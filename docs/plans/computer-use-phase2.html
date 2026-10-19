@@ -29,6 +29,9 @@
   .ui .st { display: flex; gap: 10px; padding: 6px 12px; border-bottom: 1px solid #f3efe6; }
   .ui .st i { font-style: normal; min-width: 52px; font-weight: 700; color: #5f5a4f; }
   .ui .st.now { background: #e8f0fb; }
+  .ui .fld { position: relative; }
+  .ui .ghost { position: absolute; right: 44px; top: 6px; width: 0; height: 0; border-left: 5px solid transparent; border-right: 5px solid transparent; border-bottom: 10px solid #2b6cb0; opacity: .45; transform: rotate(-30deg); }
+  .ui .real { margin-left: auto; font-size: 12px; color: #1c1b19; border: 1px solid #1c1b19; border-radius: 4px; padding: 1px 6px; }
   .ui .ask { margin: 12px; padding: 12px; border: 2px solid #2b6cb0; border-radius: 10px; background: #fff; }
   .ui .ask p { margin: 0 0 4px; }
   .ui .ask .acts { display: flex; gap: 8px; margin-top: 10px; }
@@ -37,7 +40,7 @@
 
 <header>
   <h1>Computer Use in LocalClicky Phase 2</h1>
-  <doc-changes new="19" changed="8"></doc-changes>
+  <doc-changes new="22" changed="8"></doc-changes>
   <details class="thread"><summary>Why · 1 request</summary>
     <doc-quote via="prompt" from="the user">design and plan the second phase using fable as advisor - computer use. See hey clicky demos/vids on their site for how it should look like. Basically if you say something like open youtube on browser and play a specific song it should be able to. Or submit a form on a specific website it wasn't trained on.</doc-quote>
   </details>
@@ -121,27 +124,47 @@ enum AgentStep {
 
   <doc-claim>
     <p>Clicky reads the page tree and presses the first real result.</p>
-    <doc-calls title="The ladder" caption="Each rung reads back what it changed. A noop moves to the next rung.">
+    <doc-calls title="The backends" caption="Both return one read-back result. The ladder is AX press, then pixel events, then foreground.">
 <script type="text/plain">
-~ record(for:)                                 @ Sources/LocalClicky/Capture/AccessibilityHarvester.swift:224   -- reads title, value, URL, frame
-+   **walkWindow**(app, roles, budget)         @ Sources/LocalClickyActions/AccessibilityActions.swift:1   -- 2000 nodes, depth 20, 1 s, by role
-+   **locate**(role, label, urlPrefix)         @ Sources/LocalClickyActions/AccessibilityActions.swift:1   -- skips ads, Shorts and Mix links
-+   **press**(element)                         @ Sources/LocalClickyActions/AccessibilityActions.swift:1   -- AXPress, then read back
-+     **readBack**(element) -> Effect          @ Sources/LocalClickyActions/AccessibilityActions.swift:1   -- confirmed, noop, partial, unverifiable
-~ click(atCGGlobalPoint:)                      @ Sources/LocalClicky/Actions/ClickActionExecutor.swift:24   -- only if AXPress is a noop
++ **ActionBackend**                            @ Sources/LocalClickyActions/ActionBackend.swift:1   -- walk, locate, press, type, readBack
++   **CuaDriverBackend**                       @ Sources/LocalClickyActions/CuaDriverBackend.swift:1   -- the default. cua-driver call, one pinned version
++   **AXBackend**                              @ Sources/LocalClickyActions/AccessibilityActions.swift:1   -- the fallback. Our own AX layer
+~ record(for:)                                 @ Sources/LocalClicky/Capture/AccessibilityHarvester.swift:224   -- AXBackend reads title, value, URL, frame here
+~ click(atCGGlobalPoint:)                      @ Sources/LocalClicky/Actions/ClickActionExecutor.swift:24   -- a foreground click, only after a yes
   AccessibilityTreeWalk.maxNodes, maxDepth     @ Sources/LocalBrainKit/AccessibilityTreeWalk.swift:24   -- the ink walk keeps 200 nodes and depth 6
 </script>
     </doc-calls>
     <doc-ask id="driver">
-      <p>Who presses and types: a layer we write, or the Cua Driver?</p>
-      <label><input type="radio" name="driver" value="own" checked> A layer we write <small>Gains: public API only, one permission identity, fewer resets. Costs: we write press, set value and read-back.</small></label>
-      <label><input type="radio" name="driver" value="cua"> The Cua Driver as a helper <small>Gains: tested Chromium handling and a route for forms. Costs: a second identity, private calls, a signed helper.</small></label>
+      <p>Which backend presses and types first?</p>
+      <label><input type="radio" name="driver" value="cua" checked> The Cua Driver, with our AX layer as fallback <small>Gains: a tested ladder, background actions, a read-back result. Costs: third-party input control, its own grant, a pinned version.</small></label>
+      <label><input type="radio" name="driver" value="own"> Our own AX layer first <small>Gains: public API only, one permission identity. Costs: we write press, set value, read-back and the background path.</small></label>
       <dl class="why">
-        <dt>Why this default</dt><dd>The common path needs only AX press, AX set value, key events and the click that exist. A second helper doubles the grants that Tawsif resets after each rebuild.</dd>
-        <dt>How to decide</dt><dd>P0 probes a, c and d decide this. If Chrome trees are empty and AX typing fails on most forms, pick the helper. Otherwise keep our layer.</dd>
+        <dt>Why this default</dt><dd>Tawsif prefers existing tools. The driver acts in the background by default and reports a read-back result for each action. The driver grant also survives app rebuilds.</dd>
+        <dt>Costs of the driver</dt><dd>Third-party code with input control: pin one version and read its source first. Its own Accessibility and Screen Recording grant means Tawsif runs the tccutil steps. License: MIT. The cua-perception extension is AGPL-3.0-only and unused.</dd>
+        <dt>How to decide</dt><dd>P0 runs probes a, c and d on the driver first. Switch to our layer if the driver shows no AXLink or AXTextField in the Chrome tree, or if set_value and type_text do not reach the server on most forms, or if its source shows telemetry. Otherwise keep the driver.</dd>
       </dl>
     </doc-ask>
-    <div data-if="driver=cua"><doc-note tone="warn">Then claims 1.2 and 2.2 become calls into the helper. Claim 1.3 stays as the fallback.</doc-note></div>
+    <doc-note tone="ok"><strong>Tawsif chose</strong> “seems like better to use existing tools but if our own layer has problem maybe we can switch”.</doc-note>
+    <div data-if="driver=own"><doc-note tone="warn">Then AXBackend is the only backend. Background pixel events need private calls that we write, or the real cursor moves for a click.</doc-note></div>
+    <doc-claim at="Sources/LocalClickyActions/ActionBackend.swift:1">
+      <p><b>ActionBackend.swift:1</b> · the protocol</p>
+      <doc-code title="ActionBackend.swift · sketch" lang="swift">
+<script type="text/plain">
+protocol ActionBackend {
+    func walk(pid: pid_t, roles: [String], budget: TimeInterval) async throws -> [Element]
+    func locate(role: String, label: String, urlPrefix: String?, in tree: [Element]) -> Element?
+    func press(_ element: Element) async throws -> Effect
+    func type(_ text: String, into element: Element) async throws -> Effect
+    func readBack(_ element: Element) async throws -> Effect
+}
+// CuaDriverBackend: get_window_state, click, type_text, set_value.
+// AXBackend: AXUIElement calls that we write.
+// Effect: confirmed, noop, partial, unverifiable. The same rule for both.
+// The driver's own effect values map into these four.
+</script>
+        <doc-pin line="6" title="Switch is one line">The plan names the backend in one place. A failed P0 probe changes that line.</doc-pin>
+      </doc-code>
+    </doc-claim>
     <doc-claim at="Sources/LocalClicky/Capture/AccessibilityHarvester.swift:224">
       <p><b>AccessibilityHarvester.swift:224</b> · record(for:)</p>
       <doc-code src="Sources/LocalClicky/Capture/AccessibilityHarvester.swift" lines="234-257" hl="234,236">
@@ -239,7 +262,9 @@ Sources/
   LocalClickyActions/
     + AccessibilityHarvester.swift   # same code, now public
     + ClickActionExecutor.swift      # same code, now public
-    + AccessibilityActions.swift     # new: walkWindow, locate, press, readBack, type
+    + ActionBackend.swift            # new: the protocol, fillField, sendGuard
+    + CuaDriverBackend.swift         # new: the default backend
+    + AccessibilityActions.swift     # new: AXBackend, our own AX layer
 </script>
       </doc-tree>
     </doc-claim>
@@ -292,12 +317,12 @@ type FieldMap = {
     <p>Clicky fills each field, then reads it back from the page.</p>
     <doc-calls title="Fill" caption="A value that does not read back ends the fill. The send step is skipped.">
 <script type="text/plain">
-+ **fillField**(element, value)               @ Sources/LocalClickyActions/AccessibilityActions.swift:1   -- text fields only, before the yes
-+   skip AXSearchField and search labels      @ Sources/LocalClickyActions/AccessibilityActions.swift:1   -- unless Tawsif said search
-+   checkbox, radio, pop-up: press            @ Sources/LocalClickyActions/AccessibilityActions.swift:1   -- only after the pre-fill yes
-+   AXSetValue, then readBack                 @ Sources/LocalClickyActions/AccessibilityActions.swift:1   -- confirmed: next field
-+   if noop or unverifiable: focus the field  @ Sources/LocalClickyActions/AccessibilityActions.swift:1   -- confirm the same role and frame
-+     **type**(text:) with CGEvent, readBack  @ Sources/LocalClickyActions/AccessibilityActions.swift:1   -- still wrong: say so and skip the send
++ **fillField**(element, value)               @ Sources/LocalClickyActions/ActionBackend.swift:1   -- text fields only, before the yes
++   skip AXSearchField and search labels      @ Sources/LocalClickyActions/ActionBackend.swift:1   -- unless Tawsif said search
++   checkbox, radio, pop-up: press            @ Sources/LocalClickyActions/ActionBackend.swift:1   -- only after the pre-fill yes
++   AXSetValue, then readBack                 @ Sources/LocalClickyActions/ActionBackend.swift:1   -- confirmed: next field
++   if noop or unverifiable: focus the field  @ Sources/LocalClickyActions/ActionBackend.swift:1   -- confirm the same role and frame
++     **type**(text:) with CGEvent, readBack  @ Sources/LocalClickyActions/ActionBackend.swift:1   -- still wrong: say so and skip the send
 </script>
     </doc-calls>
   </doc-claim>
@@ -306,10 +331,10 @@ type FieldMap = {
     <p>The card lists the page values. What it showed is what gets sent.</p>
     <doc-calls title="The send guard" caption="The card and the spoken line give label and value pairs. They name any spoken value not placed.">
 <script type="text/plain">
-+ **sendGuard**(card, page)                   @ Sources/LocalClickyActions/AccessibilityActions.swift:1
-+   re-activate the target app                @ Sources/LocalClickyActions/AccessibilityActions.swift:1   -- the card took focus
-+   re-harvest the window                     @ Sources/LocalClickyActions/AccessibilityActions.swift:1
-+   compare label and frame of Send, and each read-back value, with the card   @ Sources/LocalClickyActions/AccessibilityActions.swift:1   -- any difference aborts and says what changed
++ **sendGuard**(card, page)                   @ Sources/LocalClickyActions/ActionBackend.swift:1
++   re-activate the target app                @ Sources/LocalClickyActions/ActionBackend.swift:1   -- the card took focus
++   re-harvest the window                     @ Sources/LocalClickyActions/ActionBackend.swift:1
++   compare label and frame of Send, and each read-back value, with the card   @ Sources/LocalClickyActions/ActionBackend.swift:1   -- any difference aborts and says what changed
 ~ click(atCGGlobalPoint:)                     @ Sources/LocalClicky/Actions/ClickActionExecutor.swift:24   -- the send press is a visible click
 </script>
     </doc-calls>
@@ -362,6 +387,7 @@ running -end->    done     : last step
       <dt>How to decide</dt><dd>If the sites are trusted, keep one yes. If the sites are new to Tawsif and a wrong typed value is a risk, pick two yeses.</dd>
     </dl>
   </doc-ask>
+  <doc-note tone="ok"><strong>Tawsif confirmed</strong> “i agree oen ask before send”.</doc-note>
   <div data-if="consent=two"><doc-note tone="warn">Then Clicky reads the plan aloud and waits for a yes before it types. The card before sending stays.</doc-note></div>
 
   <doc-claim>
@@ -371,7 +397,7 @@ running -end->    done     : last step
 ~ start()                                      @ Sources/LocalClicky/Voice/GlobalPushToTalkShortcutMonitor.swift:30   -- add mouse moves while a run is active
 +   **InputInterlock**.shouldStop(event)       @ Sources/LocalBrainKit/InputInterlock.swift:1   -- skips events whose eventSourceUserData is the agent constant
 ~ click(atCGGlobalPoint:)                      @ Sources/LocalClicky/Actions/ClickActionExecutor.swift:24   -- set CGEventSource.userData to the agent constant
-+ **type**(text:)                              @ Sources/LocalClickyActions/AccessibilityActions.swift:1   -- the same tag on every key event
++ **type**(text:)                              @ Sources/LocalClickyActions/AccessibilityActions.swift:1   -- AXBackend: the same tag on every key event. The driver posts its own events
 ~ cancelPendingClick()                         @ Sources/LocalClicky/App/CompanionManager.swift:2131   -- a new press, or a spoken stop or wait, cancels the run
 </script>
     </doc-calls>
@@ -418,11 +444,14 @@ func gate(for c: Control, plan: AgentPlan) -> Gate {
     if c.label.matchesRiskList { return .askFirst }         // send, buy, delete, sign in, accept
     if c.insideNewSheet { return .askFirst }
     if c.raisesOtherAppWindow { return .askFirst }          // not the target app
+    if c.needsForeground { return .askFirst }               // the driver escalates to foreground
     return .allow
 }
 </script>
       <doc-pin line="3" title="The label list is the gate">The URL path is used when the label is empty.</doc-pin>
     </doc-code>
+    <doc-note tone="info"><strong>Background</strong> The driver docs say AX press, set_value, type_text and pixel events run in the background. The pixel events use private calls. This is from the vendor docs and is not tested here.</doc-note>
+    <doc-note tone="warn"><strong>Foreground</strong> Canvas apps, games and apps that poll focus need the foreground. The driver then escalates one action to the foreground, and Clicky asks first. The driver runs one input action at a time.</doc-note>
   </doc-claim>
 </doc-claim>
 
@@ -431,44 +460,65 @@ func gate(for c: Control, plan: AgentPlan) -> Gate {
   <p>Clicky shows every step on screen and by voice, VoiceOver included.</p>
   <doc-mock frame="none" w="440"><template>
 <div class="ui">
-  <div class="hd">Clicky<small>Filling the contact form on example.com</small></div>
-  <div class="st"><i>Done</i>Read the form: 3 fields</div>
+  <div class="bar"><span class="addr">example.com/contact</span></div>
+  <div class="fld"><small>Email</small><b data-ref="fld">tawsif@example.com</b><span class="ghost" data-ref="ghost"></span></div>
+  <div class="hd">Clicky<small>Filling the contact form</small></div>
   <div class="st"><i>Done</i>Name</div>
   <div class="st now" data-ref="now"><i>Doing</i>Email</div>
   <div class="st"><i>Next</i>Message</div>
-  <div class="st"><i>Next</i>Ask before Send</div>
-  <div class="ft"><span class="btn" data-ref="stop">Stop</span><span class="dim">Escape does the same</span></div>
+  <div class="ft"><span class="btn" data-ref="stop">Stop</span><span class="dim">Escape does the same</span><span class="real" data-ref="real">Your cursor</span></div>
 </div></template>
+    <doc-pin ref="ghost" anchor="tr" title="The ghost pointer">Dim, small and click-through. It shows where Clicky acts.</doc-pin>
     <doc-pin ref="now" anchor="r" offset="10,0" title="State is a word">Colour is not the only sign.</doc-pin>
-    <doc-pin ref="stop" anchor="br" title="A real button">Keyboard and VoiceOver can reach it.</doc-pin>
+    <doc-pin ref="stop" anchor="bl" title="A real button">Keyboard and VoiceOver can reach it.</doc-pin>
+    <doc-pin ref="real" anchor="br" title="Your cursor stays put">Actions do not move it.</doc-pin>
   </doc-mock>
   <doc-ask id="cursor">
-    <p>Does the blue cursor fly to each target, or stay in the background?</p>
-    <label><input type="radio" name="cursor" value="fg" checked> The cursor flies to each target <small>Gains: Tawsif sees every step before it lands. Costs: the real pointer moves.</small></label>
-    <label><input type="radio" name="cursor" value="bg"> Actions stay in the background <small>Gains: no pointer movement. Costs: private calls, a second helper, and no visible sign before a click.</small></label>
+    <p>How does Clicky show where it acts?</p>
+    <label><input type="radio" name="cursor" value="ghost" checked> Background actions, with a ghost pointer <small>Gains: the real cursor never moves. Costs: private calls in the driver, and a new overlay window.</small></label>
+    <label><input type="radio" name="cursor" value="fly"> The blue cursor flies to each target <small>Gains: Tawsif sees each step land. Costs: the real pointer moves, and the target app comes forward.</small></label>
     <dl class="why">
-      <dt>Why this default</dt><dd>The flight is how Tawsif sees a click before it lands, and the spoken line carries the same fact for VoiceOver. HeyClicky removed its overlay cursor after reports of black window captures, so background work is not proven.</dd>
-      <dt>How to decide</dt><dd>If no pointer movement matters more than a visible sign, pick background. It then needs the helper from claim 1.2 and one more stage after P4.</dd>
+      <dt>Why this default</dt><dd>Tawsif wants actions in the background. The driver tries AX press first, then pixel events, so the real cursor stays still. The ghost pointer keeps a visible sign of each step. An action that needs the foreground asks first.</dd>
+      <dt>How to decide</dt><dd>If the ghost pointer hides content or misleads, or background pixel events fail on Chrome in P0, pick the flying cursor. If both work, keep the ghost pointer.</dd>
     </dl>
   </doc-ask>
-  <div data-if="cursor=bg"><doc-note tone="warn">Then the cursor flight in claim 4.1 goes, and decision 1 moves to the helper.</doc-note></div>
+  <doc-note tone="ok"><strong>Tawsif chose</strong> “i want actions to stay in background, but perhaps it can be a second less visible pointer for now”.</doc-note>
+  <div data-if="cursor=fly"><doc-note tone="warn">Then claim 4.2 goes. The real cursor moves for each click, and the driver runs those actions in the foreground.</doc-note></div>
 
   <doc-claim>
     <p>The planner writes every spoken line. Page text never reaches the voice.</p>
-    <doc-calls title="Narration" caption="The cursor and the bubble reuse the pointing code that exists.">
+    <doc-calls title="Narration" caption="Each step has one template line. The bubble text and the speech read the same line.">
 <script type="text/plain">
 + **AgentNarration**.line(for: step)           @ Sources/LocalBrainKit/AgentNarration.swift:1   -- templates, not model text
-~ dispatchPointerFlight(toImagePoint:…)        @ Sources/LocalClicky/App/CompanionManager.swift:2070   -- also flies to an AX frame centre
-~   detectedElementBubbleText = …              @ Sources/LocalClicky/App/CompanionManager.swift:2081   -- set from the step label
     SpokenTextSegmenter                        @ Sources/LocalBrainKit/SpokenTextSegmenter.swift:21
 </script>
     </doc-calls>
-    <doc-claim at="Sources/LocalClicky/App/CompanionManager.swift:2070">
-      <p><b>CompanionManager.swift:2070</b> · dispatchPointerFlight()</p>
-      <doc-code src="Sources/LocalClicky/App/CompanionManager.swift" lines="2070-2085" hl="2081">
-        <doc-pin line="2081" title="Exists: the bubble text">The step label replaces the random phrase.</doc-pin>
-      </doc-code>
-    </doc-claim>
+  </doc-claim>
+
+  <doc-claim>
+    <p>A dim ghost pointer shows where Clicky acts. It takes no input.</p>
+    <doc-code title="GhostPointerView.swift · sketch" lang="swift">
+<script type="text/plain">
+final class GhostPointerWindow: NSWindow {
+    init() {
+        super.init(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+        ignoresMouseEvents = true          // click-through
+        sharingType = .none                // out of screenshots and screen sharing
+        level = .floating; isOpaque = false; backgroundColor = .clear
+        alphaValue = 0.45                  // dimmer and smaller than the real cursor
+    }
+    func show(at centre: CGPoint) {
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            setFrameOrigin(centre)         // a jump, no flight
+        } else {
+            animator().setFrameOrigin(centre)
+        }
+    }
+}
+</script>
+      <doc-pin line="5" title="Out of captures">HeyClicky removed its overlay cursor after reports of black window captures.</doc-pin>
+      <doc-pin line="14" title="Reduce Motion">With Reduce Motion on, the pointer jumps and does not fly.</doc-pin>
+    </doc-code>
   </doc-claim>
 
   <doc-claim>
@@ -523,16 +573,15 @@ result  <span class="g">PASS</span>   18.4 s</template></doc-mock>
 
   <doc-claim>
     <p>Six probes come first, before any build.</p>
-    <doc-mock frame="terminal" title="p0 probe" w="470" caption="Sketch of the output. Every ? stays blank until P0 measures it. Probes a, c and d decide decision 1."><template><span class="dim">$</span> localbrain-harness --p0 youtube forms
-grant    harness keeps Accessibility ?
+    <doc-mock frame="terminal" title="p0 probe" w="470" caption="Sketch of the output. Every ? stays blank until P0 measures it. Probes a, c and d run on the Cua Driver first."><template><span class="dim">$</span> localbrain-harness --p0 youtube forms --backend cua
+grant    check_permissions: AX ?  Screen ?
 a tree   AXLink ?  AXTextField ?  walk ? ms
-         wake flag off ?  on ?
          title ?  address bar ?
-b play   AXPress opens page ?  video starts ?
-c set    AXSetValue, server got ?
-d type   typed, server got ?
+b play   press opens page ?  video starts ?
+c set    set_value, server got ?
+d type   type_text, server got ?  tap saw it ?
 e wake   Electron app: tree ?  side effect ?
-f cua    observation only, no score</template></doc-mock>
+f ours   a, c and d again with --backend ax</template></doc-mock>
   </doc-claim>
 
   <doc-claim>
@@ -622,6 +671,8 @@ struct StepRecord: Codable {
     <li>No “always allow”. Each risky step asks each time.</li>
     <li>No stored profile. A form gets only the values that Tawsif said in this turn.</li>
     <li>No Chrome Apple Events toggle and no page scripts. Accessibility is enough.</li>
+    <li>No cua-perception extension. It is AGPL-3.0-only. The driver is pinned to one version, its source is read first, and its history recording stays off.</li>
+    <li><strong>Open question:</strong> with background actions, does Tawsif's own input in other apps still stop the run? P1 keeps “any input stops the run”. P2 can relax it.</li>
     <li>No gateway tools passthrough. The model outputs are an index table and a point tag.</li>
     <li>No audio-action model. <strong>Follow-up:</strong> an audio-in model, for example Voxtral, Ultravox, Qwen Omni, Gemma 3n, or gemma-4-e4b if it takes audio, can cut speech-to-text time later.</li>
     <li>Residency stays gemma-4-e4b, the 9B and Holo35. Dirk or Ornith load only for evals, never during a task. The 9B keeps ink describe turns only.</li>
