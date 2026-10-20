@@ -25,9 +25,10 @@ public protocol MediaRunWorld: AnyObject {
     /// The video results read straight from youtube's search page, best first as the page ranks them.
     /// Empty when the fetch failed or nothing usable came back. Opens nothing in Chrome.
     func directResults(query: String) async -> [DirectResult]
-    /// Called once after the driver chose among the direct results: the chosen one, or nil when the run
-    /// falls back to the page path. For the world's log.
-    func directSearchFinished(chosen: DirectResult?)
+    /// Called once after the driver chose among the direct results: the chosen one, or nil when none was
+    /// usable. `stoppedDuringLookup` is true when a stop or the clock ended the run during the lookup, so
+    /// the run does not fall back. For the world's log.
+    func directSearchFinished(chosen: DirectResult?, stoppedDuringLookup: Bool)
     /// Opens a watch page in Chrome. False when Chrome is not installed.
     func openWatchPage(_ url: String) async -> Bool
     /// Whether Chrome is already running. Asked right before `openSearchPage`: a cold launch gets
@@ -66,6 +67,9 @@ public final class MediaRunDriver {
     private var state = MediaRunState.searching
     /// Set once the chosen video's watch page has been opened directly.
     private var openedDirectly: DirectResult?
+    /// Whether the browser was already running when the run first opened anything. A browser that was
+    /// not (a cold launch) gets the longer page-load window when verifying.
+    private var browserWasRunning = true
     private var stepsTaken = 0
     private var recordCount = 0
     private var startedAt = 0.0
@@ -113,8 +117,9 @@ public final class MediaRunDriver {
         let results = await fetched
         await searchingLine
         let chosen = MediaResultPicker.bestResult(in: results, query: request.query)
-        world.directSearchFinished(chosen: chosen)
-        if let stop = interruptOrTimeUp() { return await apply(stop) }
+        let stop = interruptOrTimeUp()
+        world.directSearchFinished(chosen: chosen, stoppedDuringLookup: stop != nil)
+        if let stop { return await apply(stop) }
         if let chosen { await apply(.directFound(chosen)) }
         // The opening line is said by the next state, so this change is not announced.
         else { await apply(.directUnavailable, announcing: false) }
@@ -135,6 +140,7 @@ public final class MediaRunDriver {
         await announce()
         if let stop = interruptOrTimeUp() { return await apply(stop) }
         stepsTaken += 1
+        browserWasRunning = world.browserIsRunning()
         guard await world.openWatchPage(result.watchURL) else { return await apply(.chromeMissing) }
         openedDirectly = result
         await apply(.videoOpened, effect: .unverifiable)
@@ -142,6 +148,7 @@ public final class MediaRunDriver {
 
     private func open() async -> MediaRunEvent {
         let wasRunning = world.browserIsRunning()
+        browserWasRunning = wasRunning
         let openedAt = world.now()
         guard await world.openSearchPage(request.searchURL) else { return .chromeMissing }
         stepsTaken += 1
@@ -200,7 +207,8 @@ public final class MediaRunDriver {
         if attempt > 0 { await pressPlayButton() }
         var sawWatchPage = false
         let direct = openedDirectly
-        let event = await poll(seconds: caps.verifySeconds) {
+        // A cold browser needs the longer window for the page to load and become readable; the wall clock still bounds it.
+        let event = await poll(seconds: browserWasRunning ? caps.verifySeconds : caps.pageLoadColdSeconds) {
             let url = await self.world.pageURL()
             if let off = self.offDomainEvent(url: url) { return off }
             guard MediaPlaybackCheck.isWatchPage(url: url) else { return nil }

@@ -216,7 +216,7 @@ interlock is off.
   before the yes open nothing. The page path: `opening` (Chrome opens the results page), `locating`, `asking`, `pressing`, `verifying`. Verifying needs a
   `/watch` page with a Pause button; if the page is open but not playing, the driver
   presses Play once. The caps are `AgentCaps`: 45 s wall clock, 20 s for the consent
-  (silence is no), 6 s for the page load (15 s, `pageLoadColdSeconds`, when Chrome was not running before the open; `MediaRunWorld.browserIsRunning` says which), 6 s to verify, one Play retry, 8 steps. A page
+  (silence is no), 6 s for the page load (15 s, `pageLoadColdSeconds`, when Chrome was not running before the open; `MediaRunWorld.browserIsRunning` says which), 6 s to verify (the 15 s cold window instead when the browser was not running before the run opened anything, still inside the wall clock), one Play retry, 8 steps. A page
   off youtube.com ends the run. The run adds one history entry when it ends.
 - **Action layer** (`LocalClickyActions`): `ActionBackend` reads the page state, walks
   elements by role, presses one and reads it back. `ActionBackends.current()` returns
@@ -230,7 +230,8 @@ interlock is off.
   `WebContentAccess`: `AXManualAccessibility` first; when Chrome answers "attribute unsupported"
   (-25205, as Chrome 155 does), `AXEnhancedUserInterface` for the rest of the run. That is
   what VoiceOver sets, so it is run-scoped: its previous value is read and remembered before it
-  is set, it is left alone when already true, and `endWebContentAccess(pid:)` writes the old value
+  is set, it is left alone when already true, an unreadable value counts as true while VoiceOver is on, it is
+  never set back to false if VoiceOver was on at the start or is on at the end (VoiceOver owns it), and `endWebContentAccess(pid:)` writes the old value
   back when the run reaches any final state (idempotent; `MediaAgentRun` calls it from `show` and
   again when the driver returns). The cost: Chrome can slow down and window managers or window
   animation can be disturbed while it is on. The mode used (manual, enhanced, none) is logged. A secure text
@@ -285,7 +286,7 @@ interlock is off.
 - **TEMP debug lines**: the run writes `agent` (one line per step record, no page
   text), `agent-links` (the first 40 links of the results page) and `agent-buttons` (the
   button labels of the page being verified) to `TempAppDebugLog`. The last two are page
-  text. `agent-direct` (once per run: fetch milliseconds, result count, chosen video id and title, whether it fell back, the error; the title is page text) and `agent-end` (once, at
+  text. `agent-direct` (once per run: fetch milliseconds, result count, chosen video id and title, whether it fell back, `stoppedDuringLookup` when a stop ended it instead, the error; the title is page text) and `agent-end` (once, at
   the final state: the state, `axMode` and whether AXEnhancedUserInterface was `restored`) are also written. A page-load timeout also writes `agent-open` (`axMode` too; Accessibility trusted, Chrome running
   before and after, its pid, the last page address read, the last AXManualAccessibility
   result, seconds waited, foreground; no page text). README, "Temporary app debug log", says how to remove them.

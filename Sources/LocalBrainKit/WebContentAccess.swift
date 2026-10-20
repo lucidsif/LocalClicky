@@ -11,7 +11,9 @@
 //  the browser and disturb window animation and window managers, and VoiceOver owns it. So it is
 //  scoped to a run: its previous value is read and remembered before it is set, it is never
 //  touched when it was already true, and `finish` hands back the value to restore at the end of
-//  the run, once, after which the browser is forgotten.
+//  the run, once, after which the browser is forgotten. While VoiceOver is running it owns the
+//  attribute: an unreadable previous value then counts as true, and nothing is ever set back to
+//  false if VoiceOver was on at the start or is on at the end. The caller passes VoiceOver's state in.
 //
 
 import Foundation
@@ -41,6 +43,7 @@ public struct WebContentAccess<Key: Hashable> {
     /// Keys whose AXEnhancedUserInterface we may have set, so it may need setting back.
     private var enhancedAttempted: Set<Key> = []
     private var previousEnhanced: [Key: Bool] = [:]
+    private var voiceOverAtStart: Set<Key> = []
 
     public init(retryGapSeconds: Double = 0.5) {
         manualGate = AttemptGate(minimumGapSeconds: retryGapSeconds)
@@ -71,9 +74,12 @@ public struct WebContentAccess<Key: Hashable> {
     }
 
     /// AXEnhancedUserInterface's value before we set it; nil when it could not be read, which counts
-    /// as false (its default). Only the first report counts, so a retry never records our own change.
-    public mutating func recordPrevious(_ value: Bool?, for key: Key) {
-        if previousEnhanced[key] == nil { previousEnhanced[key] = value ?? false }
+    /// as false (its default), or as true while VoiceOver is on (VoiceOver sets it). Only the first
+    /// report counts, so a retry never records our own change.
+    public mutating func recordPrevious(_ value: Bool?, voiceOverOn: Bool, for key: Key) {
+        guard previousEnhanced[key] == nil else { return }
+        previousEnhanced[key] = value ?? voiceOverOn
+        if voiceOverOn { voiceOverAtStart.insert(key) }
     }
 
     /// The AXError of setting AXEnhancedUserInterface. Success ends it; "unsupported" gives up (nothing
@@ -95,10 +101,13 @@ public struct WebContentAccess<Key: Hashable> {
 
     /// Ends the run for this browser and forgets it. Returns the value to put back into
     /// AXEnhancedUserInterface, or nil when nothing needs restoring: it was never set by us, or it was
-    /// already true so we changed nothing. A second call returns nil. A set that failed other than
+    /// already true so we changed nothing, or VoiceOver was on at the start or is on now (it owns the
+    /// value, so it is never set back to false). A second call returns nil. A set that failed other than
     /// "unsupported" counts as attempted, because a timed-out set may still have landed.
-    public mutating func finish(_ key: Key) -> Bool? {
+    public mutating func finish(_ key: Key, voiceOverOn: Bool) -> Bool? {
+        let voiceOverOwnsIt = voiceOverOn || voiceOverAtStart.contains(key)
         defer {
+            voiceOverAtStart.remove(key)
             manualWorked.remove(key)
             manualUnsupported.remove(key)
             enhancedWorked.remove(key)
@@ -107,7 +116,7 @@ public struct WebContentAccess<Key: Hashable> {
             manualGate.forget(key)
             enhancedGate.forget(key)
         }
-        guard enhancedAttempted.contains(key), let previous = previousEnhanced[key], !previous else { return nil }
+        guard !voiceOverOwnsIt, enhancedAttempted.contains(key), let previous = previousEnhanced[key], !previous else { return nil }
         return previous
     }
 }

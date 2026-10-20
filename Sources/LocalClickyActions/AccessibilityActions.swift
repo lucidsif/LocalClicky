@@ -119,7 +119,7 @@ public struct AXBackend: ActionBackend {
     }
 
     public func endWebContentAccess(pid: pid_t) -> Bool {
-        guard let previous = Self.webContent.finish(pid) else { return false }
+        guard let previous = Self.webContent.finish(pid, voiceOverOn: NSWorkspace.shared.isVoiceOverEnabled) else { return false }
         let application = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(application, Self.perElementTimeoutSeconds)
         let result = AXUIElementSetAttributeValue(application, Self.enhancedUserInterfaceAttribute as CFString,
@@ -155,7 +155,7 @@ public struct AXBackend: ActionBackend {
                     var raw: CFTypeRef?
                     let read = AXUIElementCopyAttributeValue(application, enhancedUserInterfaceAttribute as CFString, &raw)
                     let previous = read == .success ? (raw as? NSNumber)?.boolValue : nil
-                    webContent.recordPrevious(previous, for: pid)
+                    webContent.recordPrevious(previous, voiceOverOn: NSWorkspace.shared.isVoiceOverEnabled, for: pid)
                     print("🧭 AXEnhancedUserInterface read on \(name) pid \(pid): AXError \(read.rawValue), value \(previous.map(String.init) ?? "unreadable")")
                 }
                 let result = AXUIElementSetAttributeValue(application, enhancedUserInterfaceAttribute as CFString, kCFBooleanTrue)
@@ -299,9 +299,9 @@ public struct AXBackend: ActionBackend {
             lastManualResults[pid] = code
             access.recordManual(code: code, for: pid)
         }
-        func recordPrevious(_ value: Bool?, for pid: pid_t) {
+        func recordPrevious(_ value: Bool?, voiceOverOn: Bool, for pid: pid_t) {
             lock.lock(); defer { lock.unlock() }
-            access.recordPrevious(value, for: pid)
+            access.recordPrevious(value, voiceOverOn: voiceOverOn, for: pid)
         }
         func recordEnhanced(code: Int32, for pid: pid_t) {
             lock.lock(); defer { lock.unlock() }
@@ -311,10 +311,10 @@ public struct AXBackend: ActionBackend {
             lock.lock(); defer { lock.unlock() }
             return access.mode(for: pid)
         }
-        func finish(_ pid: pid_t) -> Bool? {
+        func finish(_ pid: pid_t, voiceOverOn: Bool) -> Bool? {
             lock.lock(); defer { lock.unlock() }
             lastManualResults[pid] = nil
-            return access.finish(pid)
+            return access.finish(pid, voiceOverOn: voiceOverOn)
         }
         func lastManualResult(for pid: pid_t) -> Int32? {
             lock.lock(); defer { lock.unlock() }

@@ -18,6 +18,9 @@ private final class FakeWorld: MediaRunWorld {
     /// What the direct search returns; empty (the default) sends the run down the page path.
     var directList: [DirectResult] = []
     var directFinished: [DirectResult?] = []
+    var directStopped: [Bool] = []
+    var watchOpenedAt = 0.0
+    var pressedAt = 0.0
     var watchOpens: [String] = []
     /// What happened, in order, for tests about what comes before what.
     var events: [String] = []
@@ -55,10 +58,14 @@ private final class FakeWorld: MediaRunWorld {
         events.append("direct")
         return directList
     }
-    func directSearchFinished(chosen: DirectResult?) { directFinished.append(chosen) }
+    func directSearchFinished(chosen: DirectResult?, stoppedDuringLookup: Bool) {
+        directFinished.append(chosen)
+        directStopped.append(stoppedDuringLookup)
+    }
     func openWatchPage(_ url: String) async -> Bool {
         events.append("openWatch")
         guard chromeInstalled else { return false }
+        watchOpenedAt = clock
         watchOpens.append(url)
         return true
     }
@@ -69,7 +76,11 @@ private final class FakeWorld: MediaRunWorld {
     func pageURL() async -> String? { pageURLCalls += 1; return pageURLs(self) }
     func links() async -> [LinkCandidate] { linksCalls += 1; return linkList(self) }
     func buttonLabels() async -> [String] { buttons(self) }
-    func press(_ link: LinkCandidate) async -> ActionEffect? { linkPressCount += 1; return .unverifiable }
+    func press(_ link: LinkCandidate) async -> ActionEffect? {
+        linkPressCount += 1
+        pressedAt = clock
+        return .unverifiable
+    }
     func pressButton(at index: Int) async -> ActionEffect { playPressCount += 1; return .unverifiable }
 
     func askConsent(_ link: LinkCandidate, timeout: Double) async -> MediaRunEvent {
@@ -286,10 +297,58 @@ final class MediaRunDriverTests: XCTestCase {
         let world = directWorld()
         world.interruptWhen = { _ in .userInput }
         let final = await run(world)
+        XCTAssertEqual(world.directStopped, [true])
         XCTAssertEqual(final, .stopped(.userInput))
         XCTAssertEqual(world.askCount, 0)
         XCTAssertTrue(world.watchOpens.isEmpty)
         XCTAssertEqual(world.openCount, 0)
+    }
+
+    // MARK: - cold browser verify window
+
+    /// The watch page is readable `seconds` after it was opened.
+    private func directWorldReadableAfter(_ seconds: Double, running: Bool) -> FakeWorld {
+        let world = FakeWorld()
+        world.directList = [FakeWorld.directResult]
+        world.browserRunning = running
+        world.pageURLs = { $0.watchOpened && $0.clock - $0.watchOpenedAt >= seconds ? FakeWorld.directWatchURL : nil }
+        return world
+    }
+
+    func testColdBrowserVerifiesForTheColdWindowAfterADirectOpen() async {
+        let cold = directWorldReadableAfter(10, running: false)
+        let coldFinal = await run(cold)
+        XCTAssertEqual(coldFinal, .playing)
+        let warm = directWorldReadableAfter(10, running: true)
+        let warmFinal = await run(warm)
+        XCTAssertEqual(warmFinal, .opened)
+    }
+
+    func testColdBrowserVerifyIsStillBoundedByTheWallClock() async {
+        let world = directWorldReadableAfter(1000, running: false)
+        let caps = AgentCaps(wallClockSeconds: 12)
+        let final = await run(world, caps: caps)
+        XCTAssertEqual(final, .capped(.time))
+        XCTAssertLessThan(world.clock, caps.pageLoadColdSeconds + 12)
+    }
+
+    func testColdBrowserVerifiesForTheColdWindowAfterAPress() async {
+        func world(running: Bool) -> FakeWorld {
+            let world = FakeWorld()
+            world.browserRunning = running
+            // The results page is readable at once; the watch page only 10 s after the press.
+            world.pageURLs = { world in
+                guard world.linkPressed else { return FakeWorld.resultsURL }
+                return world.clock - world.pressedAt >= 10 ? FakeWorld.watchURL : FakeWorld.resultsURL
+            }
+            return world
+        }
+        let cold = world(running: false)
+        let coldFinal = await run(cold)
+        XCTAssertEqual(coldFinal, .playing)
+        let warm = world(running: true)
+        let warmFinal = await run(warm)
+        XCTAssertEqual(warmFinal, .handoff(.didNotOpen))
     }
 
     func testChromeMissingAfterTheYesHandsOff() async {
@@ -302,6 +361,7 @@ final class MediaRunDriverTests: XCTestCase {
     func testNoDirectResultFallsBackToThePagePath() async {
         let world = FakeWorld()
         let final = await run(world)
+        XCTAssertEqual(world.directStopped, [false])
         XCTAssertEqual(final, .playing)
         XCTAssertEqual(world.directFinished.count, 1)
         XCTAssertNil(world.directFinished[0] ?? nil)

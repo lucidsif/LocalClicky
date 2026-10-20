@@ -183,14 +183,15 @@ final class MediaAgentRun: MediaRunWorld {
         return outcome.results
     }
 
-    func directSearchFinished(chosen: DirectResult?) {
+    func directSearchFinished(chosen: DirectResult?, stoppedDuringLookup: Bool) {
         // TEMP debug logger (remove at project end)
         TempAppDebugLog.append("agent-direct", [
             "fetchMillis": directFetch?.millis ?? 0,
             "resultCount": directFetch?.results.count ?? 0,
             "chosenVideoId": Self.orNull(chosen?.videoID),
             "chosenTitle": Self.orNull(chosen.map { String($0.title.prefix(120)) }),
-            "fellBack": chosen == nil,
+            "fellBack": chosen == nil && !stoppedDuringLookup,
+            "stoppedDuringLookup": stoppedDuringLookup,
             "error": Self.orNull(directFetch?.error),
         ])
     }
