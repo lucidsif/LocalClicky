@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Computer Use Status</title>
+<link rel="stylesheet" href="/Users/lucid_ego/.claude/plugins/marketplaces/claude-community/html-plan/skills/html-plan/runtime/htmlplan.css">
+<script src="/Users/lucid_ego/.claude/plugins/marketplaces/claude-community/html-plan/skills/html-plan/runtime/htmlplan.js" defer></script>
+<style data-mock-shared>
+  .card { font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #ECEEED; background: #1b1d1c; border: 1px solid #5a605d; border-radius: 12px; overflow: hidden; }
+  .card .hd { padding: 10px 14px; border-bottom: 1px solid #3a3e3c; font-weight: 650; }
+  .card .hd small { display: block; color: #C5CCC9; font-weight: 400; }
+  .card .st { display: grid; grid-template-columns: 4.2em 1fr; padding: 6px 14px; color: #C5CCC9; }
+  .card .st i { font-style: normal; font-weight: 650; color: #ECEEED; }
+  .card .st.now { background: #26303f; color: #ECEEED; }
+  .card .q { padding: 12px 14px 4px; }
+  .card .q b { display: block; font-size: 15px; }
+  .card .q span { display: block; color: #C5CCC9; margin-top: 4px; }
+  .card .acts { display: flex; gap: 8px; padding: 10px 14px 12px; align-items: center; }
+  .card .btn { font-weight: 600; font-size: 13px; padding: 6px 12px; border-radius: 7px; border: 1px solid #9aa29e; background: #2a2d2c; color: #ECEEED; }
+  .card .btn.pri { background: #2563eb; border-color: #93b4f5; color: #fff; }
+  .card .ok { color: #7fd39a; font-weight: 650; }
+  .card .stop { color: #f38b7b; font-weight: 650; }
+</style>
+<body>
+
+<header>
+  <h1>Computer Use in LocalClicky, Built</h1>
+  <doc-changes new="26" changed="12"></doc-changes>
+  <details class="thread"><summary>Why · 2 requests</summary>
+    <doc-quote via="prompt" from="Tawsif">Basically if you say something like open youtube on browser and play a specific song it should be able to.</doc-quote>
+    <doc-quote via="prompt" from="Tawsif">also, i would want computer use to happen in background unless i explicitly say do it in foreground</doc-quote>
+  </details>
+</header>
+
+<main>
+<doc-plan>
+
+<!-- ═════ 1 · play a video ═════ -->
+<doc-claim>
+  <p>Clicky plays a named YouTube video after one yes.</p>
+  <doc-machine name="run" caption="Each run ends in playing, a hand-off, a stop or a limit.">
+<script type="text/plain">
+machine run initial opening
+state opening    # Chrome opens the YouTube results for the spoken words.
+state locating   # Clicky reads the page tree and picks the first plain video link.
+state asking     # The card asks for a yes. Silence for 20 s is no.
+state pressing   # Clicky reads the link again, then presses it with AXPress.
+state verifying  # Clicky looks for a watch page and a Pause button.
+state playing    final   # Clicky says what plays.
+state handoff    final   # Clicky stops and says what is left to do.
+state stopped    final   # Tawsif said no, or stopped the run.
+
+| .       | .        | stopped | .        | .         |
+| opening | locating | asking  | pressing | verifying |
+| handoff | .        | .       | .        | playing   |
+
+opening   -loaded->   locating  : results
+opening   -timeout->  handoff   : 6 s
+locating  -found->    asking    : link
+locating  -none->     handoff   : no link
+asking    -yes->      pressing  : yes
+asking    -no->       stopped   : no
+pressing  -moved->    handoff   : changed
+pressing  -pressed->  verifying : AXPress
+verifying -pause->    playing   : Pause
+verifying -stuck->    handoff   : no Pause
+</script>
+    <div data-state="opening"><doc-mock frame="none" w="400" label="A picture of the native step card"><template><div class="card"><div class="hd">Clicky<small>Playing lucid dreams on YouTube</small></div><div class="st now"><i>Doing</i>Opening YouTube</div><div class="st"><i>Next</i>Reading the page</div><div class="acts"><span class="btn">Stop</span></div></div></template></doc-mock></div>
+    <div data-state="locating"><doc-mock frame="none" w="400" label="A picture of the native step card"><template><div class="card"><div class="hd">Clicky<small>Playing lucid dreams on YouTube</small></div><div class="st"><i>Done</i>Opening YouTube</div><div class="st now"><i>Doing</i>Reading the page</div><div class="acts"><span class="btn">Stop</span></div></div></template></doc-mock></div>
+    <div data-state="asking"><doc-mock frame="none" w="400" label="A picture of the native consent card"><template><div class="card"><div class="q"><b>Play this on youtube.com?</b><span>Juice WRLD - Lucid Dreams (Official Music Video)</span><span>No answer in 20 seconds counts as no.</span></div><div class="acts"><span class="btn pri">Yes (Return)</span><span class="btn">No (Escape)</span></div></div></template></doc-mock></div>
+    <div data-state="pressing"><doc-mock frame="none" w="400" label="A picture of the native step card"><template><div class="card"><div class="hd">Clicky<small>Playing lucid dreams on YouTube</small></div><div class="st"><i>Done</i>Waiting for your yes</div><div class="st now"><i>Doing</i>Pressing the first result</div><div class="acts"><span class="btn">Stop</span></div></div></template></doc-mock></div>
+    <div data-state="verifying"><doc-mock frame="none" w="400" label="A picture of the native step card"><template><div class="card"><div class="hd">Clicky<small>Playing lucid dreams on YouTube</small></div><div class="st"><i>Done</i>Pressing the first result</div><div class="st now"><i>Doing</i>Checking that it plays</div><div class="acts"><span class="btn">Stop</span></div></div></template></doc-mock></div>
+    <div data-state="playing"><doc-mock frame="none" w="400" label="A picture of the native step card"><template><div class="card"><div class="hd">Clicky<small>Done</small></div><div class="st"><i>Done</i><span><span class="ok">Playing.</span> playing lucid dreams on youtube.</span></div></div></template></doc-mock></div>
+    <div data-state="handoff"><doc-mock frame="none" w="400" label="A picture of the native step card"><template><div class="card"><div class="hd">Clicky<small>Stopped</small></div><div class="st"><i>Stop</i><span><span class="stop">Stopped.</span> the video is open but did not start. press play.</span></div></div></template></doc-mock></div>
+    <div data-state="stopped"><doc-mock frame="none" w="400" label="A picture of the native step card"><template><div class="card"><div class="hd">Clicky<small>Stopped</small></div><div class="st"><i>Stop</i><span><span class="stop">Stopped.</span> okay, i won't play it.</span></div></div></template></doc-mock></div>
+  </doc-machine>
+
+  <doc-claim>
+    <p>One fixed plan runs. No model reads the page.</p>
+    <doc-calls title="The run" caption="The driver feeds each observation to the pure machine.">
+<script type="text/plain">
+~ route(transcript:context:)                   @ Sources/LocalBrainKit/ConversationRouter.swift:109   -- .playMedia after Spotify, before openApp (line 147)
++   **AgentTaskPlanner**.mediaIntent(from:)    @ Sources/LocalBrainKit/AgentTaskPlanner.swift:44
+~ handlePlayMedia(transcript:)                 @ Sources/LocalClicky/App/CompanionManager.swift:2063
++   **MediaRunDriver**.run()                   @ Sources/LocalBrainKit/MediaRunDriver.swift:67
++     **MediaRunMachine**.next(_:_:)           @ Sources/LocalBrainKit/MediaRunMachine.swift:58   -- owns every stop rule
++     **MediaResultPicker**.firstResult(in:)   @ Sources/LocalBrainKit/MediaResultPicker.swift:15
+</script>
+    </doc-calls>
+  </doc-claim>
+
+  <doc-claim>
+    <p>Our own Accessibility layer presses the link. The Cua Driver is not in.</p>
+    <doc-calls title="The action layer" caption="One line chooses the backend.">
+<script type="text/plain">
++ **ActionBackend**                            @ Sources/LocalClickyActions/ActionBackend.swift:29   -- pageState, walk, press, readBack
++   **ActionBackends**.current()               @ Sources/LocalClickyActions/ActionBackend.swift:41   -- AXBackend today
++   **AXBackend**.press(_:)                    @ Sources/LocalClickyActions/AccessibilityActions.swift:88   -- AXPress, the cursor stays still
++     allowWebContent(pid:)                    @ Sources/LocalClickyActions/AccessibilityActions.swift:114   -- AXManualAccessibility on Chrome
+?   CuaDriverBackend                           @ Sources/LocalClickyActions/ActionBackend.swift:41   -- not built
+</script>
+    </doc-calls>
+    <doc-note tone="warn"><strong>Deviation</strong> You chose the driver first. The driver is not on this Mac, and its own grant is yours to give. So AXBackend is the only backend now.</doc-note>
+    <doc-ask id="driver">
+      <p id="q-driver">Do we install the pinned Cua Driver and run the P0 probes?</p>
+      <div role="radiogroup" aria-labelledby="q-driver">
+        <label><input type="radio" name="driver" value="ax" checked> Not yet. Keep AXBackend and test it first <small>Gains: no third-party input code, no new grant. Costs: no driver ladder, our layer only.</small></label>
+        <label><input type="radio" name="driver" value="probe"> Yes. Install it, read its source, run probes a, c and d <small>Gains: the plan's default gets a fair test. Costs: a download, its own grants, your tccutil steps.</small></label>
+      </div>
+      <dl class="why">
+        <dt>Why this default</dt><dd>The YouTube path needs only AXPress, and AXBackend already has your Accessibility grant. The driver adds value for forms and canvas apps.</dd>
+        <dt>How to decide</dt><dd>If the first real run plays the video, keep AXBackend until forms. If AXPress fails on Chrome, pick the probes.</dd>
+      </dl>
+    </doc-ask>
+    <doc-note tone="info"><strong>Deviation</strong> The harvester and the click executor stay where they are. The plan moved them into the new target. The move changes no behaviour, so four small read helpers are copied instead.</doc-note>
+  </doc-claim>
+
+  <doc-claim>
+    <p>The picker takes the first plain video link on the page.</p>
+    <doc-code src="Sources/LocalBrainKit/MediaResultPicker.swift" lines="15-30" hl="16-18">
+      <doc-pin line="17" title="A query word wins">The first link that shares a word of 3 letters or more with the request wins.</doc-pin>
+      <doc-pin line="22" tone="warn" title="Fixtures are synthetic">The first real run logs the real links. They replace the test data.</doc-pin>
+    </doc-code>
+  </doc-claim>
+</doc-claim>
+
+<!-- ═════ 2 · background ═════ -->
+<doc-claim>
+  <p>The run stays in the background unless Tawsif asks for the foreground.</p>
+  <doc-code src="Sources/LocalBrainKit/AgentTaskPlanner.swift" lines="71-80">
+    <doc-pin line="71" title="Foreground words">Only these words bring Chrome to the front.</doc-pin>
+  </doc-code>
+  <doc-note tone="info"><strong>Background</strong> Chrome opens the results with <code>activates</code> false. The card does not take the app focus. The ghost pointer shows only when Chrome is in front.</doc-note>
+
+  <doc-claim>
+    <p>In the background, mouse and keys in other apps do not stop the run.</p>
+    <doc-calls title="What ends a run" caption="The plan asked this as an open question. Your message answered it.">
+<script type="text/plain">
+~ handleShortcutTransition(.pressed)           @ Sources/LocalClicky/App/CompanionManager.swift:999   -- the talk keys stop it, or answer the card
++ **MediaAgentRun**.startInterlocks()          @ Sources/LocalClicky/Agent/MediaAgentRun.swift:135   -- foreground only: 12 pt move or a key
++   **InputInterlock**.agentEventTag           @ Sources/LocalBrainKit/InputInterlock.swift:14   -- our own events never stop a run
+~ click(atCGGlobalPoint:)                      @ Sources/LocalClicky/Actions/ClickActionExecutor.swift:28   -- tagged
+</script>
+    </doc-calls>
+    <doc-ask id="keys">
+      <p id="q-keys">In the background, does the card take Return and Escape?</p>
+      <div role="radiogroup" aria-labelledby="q-keys">
+        <label><input type="radio" name="keys" value="keys" checked> Yes, while it asks, if the card is key <small>Gains: a fast answer by key. Costs: for 20 s, Return goes to the card.</small></label>
+        <label><input type="radio" name="keys" value="voice"> No. Voice and the mouse only <small>Gains: your typing never reaches the card. Costs: you must speak or click.</small></label>
+      </div>
+      <dl class="why">
+        <dt>Why this default</dt><dd>The card checks that it became the key window. If it did not, it removes the key hints and asks for a spoken yes or a click.</dd>
+        <dt>How to decide</dt><dd>If you type in another app when the card comes up, pick voice and the mouse.</dd>
+      </dl>
+    </doc-ask>
+  </doc-claim>
+</doc-claim>
+
+<!-- ═════ 3 · consent ═════ -->
+<doc-claim>
+  <p>Clicky asks once before the press, and shows what it found.</p>
+  <doc-mock frame="none" w="400" label="A picture of the native consent card" caption="The title is page text. The card shows it, and the voice never speaks it."><template><div class="card"><div class="q"><b>Play this on youtube.com?</b><span>Juice WRLD - Lucid Dreams (Official Music Video)</span><span>No answer in 20 seconds counts as no.</span></div><div class="acts"><span class="btn pri">Yes (Return)</span><span class="btn">No (Escape)</span></div></div></template></doc-mock>
+  <doc-note tone="warn"><strong>Deviation</strong> The plan's RiskGate lets an on-domain press go without a card. The task asked for a card, so YouTube shows one each run.</doc-note>
+  <doc-ask id="ytcard">
+    <p id="q-ytcard">Does the YouTube play keep its consent card?</p>
+    <div role="radiogroup" aria-labelledby="q-ytcard">
+      <label><input type="radio" name="ytcard" value="keep" checked> Keep it on every run <small>Gains: nothing is pressed without your yes. Costs: one more step before the video.</small></label>
+      <label><input type="radio" name="ytcard" value="drop"> Drop it for a press on youtube.com <small>Gains: faster, as the plan wrote it. Costs: a wrong pick plays without a yes.</small></label>
+    </div>
+    <dl class="why">
+      <dt>Why this default</dt><dd>The picker fixtures are synthetic until the first real run. A yes protects against a bad pick.</dd>
+      <dt>How to decide</dt><dd>If ten real runs pick the right video, drop the card. If any run picks a wrong video, keep it.</dd>
+    </dl>
+  </doc-ask>
+
+  <doc-claim>
+    <p>Clicky reads the target again before it presses.</p>
+    <doc-code src="Sources/LocalBrainKit/MediaRunDriver.swift" lines="129-140" hl="133">
+      <doc-pin line="133" title="Same link, 8 pt">A different label, address or place stops the run. Nothing is pressed.</doc-pin>
+    </doc-code>
+  </doc-claim>
+</doc-claim>
+
+<!-- ═════ 4 · show each step ═════ -->
+<doc-claim>
+  <p>Clicky shows each step in words, by voice, and to VoiceOver.</p>
+  <doc-mock frame="none" w="400" label="A picture of the native step card" caption="Each state is a word, not only a colour."><template><div class="card"><div class="hd">Clicky<small>Playing lucid dreams on YouTube</small></div><div class="st"><i>Done</i>Opening YouTube</div><div class="st"><i>Done</i>Reading the page</div><div class="st now"><i>Doing</i>Checking that it plays</div><div class="acts"><span class="btn">Stop</span></div></div></template></doc-mock>
+  <doc-note tone="info"><strong>Voice</strong> Four spoken lines, from templates with your words only. With VoiceOver on, they go to VoiceOver.</doc-note>
+</doc-claim>
+
+<!-- ═════ 5 · first run ═════ -->
+<doc-claim>
+  <p>The first run on Tawsif's Mac tests three guesses.</p>
+  <doc-mock frame="terminal" title="hand-off" w="480"><template><span class="dim"># 1. quit LocalClicky, then install the build</span>
+ditto ~/code/LocalClicky/dist/LocalClicky.app \
+  /Applications/LocalClicky.app
+<span class="dim"># 2. the four resets, by you</span>
+tccutil reset Accessibility \
+  com.localclicky.LocalClicky
+tccutil reset ScreenCapture \
+  com.localclicky.LocalClicky
+tccutil reset Microphone \
+  com.localclicky.LocalClicky
+tccutil reset ListenEvent \
+  com.localclicky.LocalClicky
+<span class="dim"># 3. open, allow each prompt, relaunch after Screen Recording</span>
+<span class="dim"># 4. say: go to youtube and play lucid dreams</span>
+<span class="g">guess 1</span>  AXPress starts the video, or the Play retry does
+<span class="g">guess 2</span>  a covered or closed Chrome still gives a page tree
+<span class="g">guess 3</span>  the card takes Return while your app stays in front</template></doc-mock>
+  <doc-note tone="info"><strong>Data</strong> The debug flag is on. The run logs the real links, the buttons and the 🧭 line that shows if Chrome needed AXManualAccessibility.</doc-note>
+  <doc-ask id="next">
+    <p id="q-next">What comes after the first real run?</p>
+    <div role="radiogroup" aria-labelledby="q-next">
+      <label><input type="radio" name="next" value="fix" checked> Fix what the run shows, then forms (P3) <small>Gains: the YouTube path is solid first. Costs: forms wait one round.</small></label>
+      <label><input type="radio" name="next" value="p0" > The driver probes (P0) first <small>Gains: the backend choice is settled early. Costs: needs your grant and a download.</small></label>
+      <label><input type="radio" name="next" value="holo"> The Holo35 click fallback for an empty tree <small>Gains: pages without a tree work. Costs: needs the Studio, and moves the real cursor.</small></label>
+    </div>
+    <dl class="why">
+      <dt>Why this default</dt><dd>Forms need the fill, read-back and send guard. They build on the same layer that the first run tests.</dd>
+      <dt>How to decide</dt><dd>If AXPress works on Chrome, pick forms. If it fails, pick the probes. If many pages have no tree, pick the fallback.</dd>
+    </dl>
+  </doc-ask>
+  <doc-note tone="warn"><strong>Not built</strong> Forms (P3), the injection set and TEST (P4) and the Holo35 fallback. No Studio use in this phase.</doc-note>
+</doc-claim>
+
+<doc-claim aux="shared">
+  <p>Shared: one record per step, in the debug log.</p>
+  <doc-schema id="steprecord" lang="swift" title="StepRecord" src="Sources/LocalBrainKit/AgentRun.swift" lines="69-78"></doc-schema>
+</doc-claim>
+
+<doc-claim aux="scope">
+  <p>Not changing: pointing, ink, sketches, Spotify, prompts and the local-only rule.</p>
+  <ul>
+    <li>No model and no Studio on the YouTube path.</li>
+    <li>LocalPrompts.swift is not changed.</li>
+    <li>Nothing leaves the Mac. The page text goes only to the card and the local debug log.</li>
+    <li>Clicky never reads or types into a password field.</li>
+    <li>A new play request while the card asks counts as the answer (no). Say it again after.</li>
+    <li>Nothing is pushed. You open the PR.</li>
+  </ul>
+</doc-claim>
+
+</doc-plan>
+</main>
+</body>
+</html>
