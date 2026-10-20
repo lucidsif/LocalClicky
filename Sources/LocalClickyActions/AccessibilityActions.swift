@@ -1,0 +1,271 @@
+//
+//  AccessibilityActions.swift
+//  LocalClickyActions
+//
+//  The Accessibility implementation of ActionBackend: finds a browser
+//  window's web area, reads its links and buttons, and presses one with
+//  AXPress. AXPress is delivered to the element, so it works with the browser
+//  in the background and the real cursor never moves.
+//
+//  Follows AccessibilityHarvester's idiom: every read runs off the main thread,
+//  each element gets a short messaging timeout, a hard budget returns whatever
+//  was read so far (the caller is resumed once), and nothing is ever read from
+//  a secure text field. It never prompts for permission; without it every call
+//  returns at once with nothing.
+//
+//  Chromium browsers may not expose their web content until an assistive
+//  client says it is there. The app element gets AXManualAccessibility once
+//  per process; AXEnhancedUserInterface is never touched (VoiceOver owns it).
+//
+//  What to keep, how to name it and which browsers need the nudge are decided
+//  in LocalBrainKit (WebPageReading, AccessibilityTreeWalk).
+//
+
+import AppKit
+import ApplicationServices
+import LocalBrainKit
+
+public struct AXBackend: ActionBackend {
+    /// Per-element limit for a slow or hung page.
+    private static let perElementTimeoutSeconds: Float = 0.1
+    /// Budget for the single-element calls (page state, press, read back).
+    private static let singleCallBudgetSeconds: Double = 1.0
+    private static let windowSearchMaxNodes = 600
+    private static let windowSearchMaxDepth = 14
+    private static let pageWalkMaxNodes = 5000
+    private static let pageWalkMaxDepth = 40
+    private static let secureRole = "AXSecureTextField"
+
+    private static let manualAccessibilityAttribute = "AXManualAccessibility"
+    private static let manualAccessibilitySetPids = LockedSet<pid_t>()
+
+    public init() {}
+
+    // MARK: - ActionBackend
+
+    public func pageState(pid: pid_t) async -> WebPageState? {
+        guard AXIsProcessTrusted() else { return nil }
+        let deadline = Date().addingTimeInterval(Self.singleCallBudgetSeconds)
+        return await Self.withinBudget(Self.singleCallBudgetSeconds, onTimeout: { nil }) {
+            Self.allowWebContent(pid: pid)
+            guard let page = Self.webArea(pid: pid, deadline: deadline) else { return nil }
+            return WebPageState(windowTitle: Self.string(page.window, kAXTitleAttribute),
+                                pageURL: Self.string(page.area, kAXURLAttribute))
+        }
+    }
+
+    public func walk(pid: pid_t, roles: Set<String>, budget: TimeInterval) async -> [WebElement] {
+        guard AXIsProcessTrusted() else { return [] }
+        let deadline = Date().addingTimeInterval(budget)
+        let collected = LockedList<WebElement>()
+        return await Self.withinBudget(budget, onTimeout: { collected.snapshot() }) {
+            Self.allowWebContent(pid: pid)
+            guard let page = Self.webArea(pid: pid, deadline: deadline) else { return [] }
+            // `visit` runs right before `children` for the same node, so a
+            // secure field is marked in `visit` and then not descended into.
+            var secureNode: AXUIElement?
+            _ = AccessibilityTreeWalk.breadthFirst(
+                roots: [page.area],
+                maxNodes: Self.pageWalkMaxNodes,
+                maxDepth: Self.pageWalkMaxDepth,
+                children: { node in
+                    if let secureNode, CFEqual(secureNode, node) { return [] }
+                    return Self.elements(node, kAXChildrenAttribute)
+                },
+                shouldStop: { Date() >= deadline },
+                visit: { node, _ in
+                    AXUIElementSetMessagingTimeout(node, Self.perElementTimeoutSeconds)
+                    guard let role = Self.string(node, kAXRoleAttribute) else { return false }
+                    if Self.isSecure(node, role: role) { secureNode = node; return false }
+                    if roles.contains(role) { collected.append(Self.webElement(node, role: role)) }
+                    return false
+                })
+            return collected.snapshot()
+        }
+    }
+
+    public func press(_ element: WebElement) async -> ActionEffect {
+        guard AXIsProcessTrusted() else { return .noop }
+        // A press that timed out may still have landed, so it is not a refusal.
+        return await Self.withinBudget(Self.singleCallBudgetSeconds, onTimeout: { .unverifiable }) {
+            AXUIElementSetMessagingTimeout(element.handle, Self.perElementTimeoutSeconds)
+            return AXUIElementPerformAction(element.handle, kAXPressAction as CFString) == .success
+                ? .unverifiable : .noop
+        }
+    }
+
+    public func readBack(_ element: WebElement) async -> WebElement? {
+        guard AXIsProcessTrusted() else { return nil }
+        return await Self.withinBudget(Self.singleCallBudgetSeconds, onTimeout: { nil }) {
+            AXUIElementSetMessagingTimeout(element.handle, Self.perElementTimeoutSeconds)
+            // A failed role read means the element is gone.
+            guard let role = Self.string(element.handle, kAXRoleAttribute),
+                  !Self.isSecure(element.handle, role: role) else { return nil }
+            return Self.webElement(element.handle, role: role)
+        }
+    }
+
+    // MARK: - Finding the page
+
+    /// Tells a Chromium browser an assistive client is reading, once per
+    /// process per pid. The result is printed once so the first real run shows
+    /// whether the browser needed it.
+    private static func allowWebContent(pid: pid_t) {
+        let bundleIdentifier = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+        guard WebPageReading.isChromiumBrowser(bundleIdentifier: bundleIdentifier),
+              manualAccessibilitySetPids.insertIfNew(pid) else { return }
+        let application = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(application, perElementTimeoutSeconds)
+        let result = AXUIElementSetAttributeValue(application, manualAccessibilityAttribute as CFString, kCFBooleanTrue)
+        print("🧭 AXManualAccessibility set on \(bundleIdentifier ?? "?") pid \(pid): AXError \(result.rawValue)")
+    }
+
+    /// The focused (else main) window and the web area inside it: the first
+    /// web area with an http(s) address, else the first one found.
+    private static func webArea(pid: pid_t, deadline: Date) -> (window: AXUIElement, area: AXUIElement)? {
+        let application = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(application, perElementTimeoutSeconds)
+        guard let window = element(application, kAXFocusedWindowAttribute)
+                ?? element(application, kAXMainWindowAttribute) else { return nil }
+        AXUIElementSetMessagingTimeout(window, perElementTimeoutSeconds)
+
+        var firstArea: AXUIElement?
+        var webAddressedArea: AXUIElement?
+        _ = AccessibilityTreeWalk.breadthFirst(
+            roots: [window],
+            maxNodes: windowSearchMaxNodes,
+            maxDepth: windowSearchMaxDepth,
+            children: { elements($0, kAXChildrenAttribute) },
+            shouldStop: { Date() >= deadline },
+            visit: { node, _ in
+                AXUIElementSetMessagingTimeout(node, perElementTimeoutSeconds)
+                guard string(node, kAXRoleAttribute) == "AXWebArea" else { return false }
+                if firstArea == nil { firstArea = node }
+                if WebPageReading.isWebURL(string(node, kAXURLAttribute)) { webAddressedArea = node }
+                return webAddressedArea != nil
+            })
+        guard let area = webAddressedArea ?? firstArea else { return nil }
+        return (window, area)
+    }
+
+    // MARK: - Reading one element
+
+    private static func webElement(_ node: AXUIElement, role: String) -> WebElement {
+        let label = WebPageReading.label(
+            title: string(node, kAXTitleAttribute),
+            description: string(node, kAXDescriptionAttribute),
+            childTexts: role == "AXLink" ? staticTexts(of: node) : [])
+        var url = string(node, kAXURLAttribute)
+        if role == "AXLink", url == nil {
+            url = AccessibilityLinkResolver.resolve(
+                from: node,
+                parent: { current in
+                    AXUIElementSetMessagingTimeout(current, perElementTimeoutSeconds)
+                    return element(current, kAXParentAttribute)
+                },
+                url: { string($0, kAXURLAttribute) },
+                label: { _ in nil }).url
+        }
+        return WebElement(role: role, label: label, url: url, frame: frame(of: node), handle: node)
+    }
+
+    /// The values of a link's direct static text children, which is where
+    /// Chromium puts the words of a link that has no title.
+    private static func staticTexts(of node: AXUIElement) -> [String] {
+        elements(node, kAXChildrenAttribute)
+            .filter { child in
+                AXUIElementSetMessagingTimeout(child, perElementTimeoutSeconds)
+                return string(child, kAXRoleAttribute) == "AXStaticText"
+            }
+            .prefix(WebPageReading.maxLabelTextParts)
+            .compactMap { string($0, kAXValueAttribute) }
+    }
+
+    private static func isSecure(_ node: AXUIElement, role: String) -> Bool {
+        role == secureRole || string(node, kAXSubroleAttribute) == secureRole
+    }
+
+    // MARK: - Plumbing
+
+    /// Runs `work` off the main thread and returns its result, or `onTimeout`'s
+    /// when `budget` seconds pass first, whichever comes first. `work` keeps
+    /// running after a timeout but its result is dropped.
+    private static func withinBudget<Value: Sendable>(_ budget: TimeInterval,
+                                                      onTimeout: @escaping @Sendable () -> Value,
+                                                      _ work: @escaping @Sendable () -> Value) async -> Value {
+        await withCheckedContinuation { continuation in
+            let gate = ResumeOnce(continuation: continuation)
+            DispatchQueue.global(qos: .userInitiated).async { gate.finish(work()) }
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + budget) { gate.finish(onTimeout()) }
+        }
+    }
+
+    private final class ResumeOnce<Value: Sendable>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<Value, Never>?
+        init(continuation: CheckedContinuation<Value, Never>) { self.continuation = continuation }
+        func finish(_ value: Value) {
+            lock.lock()
+            let pending = continuation
+            continuation = nil
+            lock.unlock()
+            pending?.resume(returning: value)
+        }
+    }
+
+    /// Elements gathered so far, readable from the waiting side at any moment.
+    private final class LockedList<Item: Sendable>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var items: [Item] = []
+        func append(_ item: Item) { lock.lock(); defer { lock.unlock() }; items.append(item) }
+        func snapshot() -> [Item] { lock.lock(); defer { lock.unlock() }; return items }
+    }
+
+    private final class LockedSet<Item: Hashable & Sendable>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var items: Set<Item> = []
+        /// True the first time `item` is seen.
+        func insertIfNew(_ item: Item) -> Bool { lock.lock(); defer { lock.unlock() }; return items.insert(item).inserted }
+    }
+
+    // These four read helpers are copied from AccessibilityHarvester on purpose:
+    // moving the harvester here would be churn with no behaviour change.
+
+    private static func element(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
+        var raw: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &raw) == .success,
+              let raw, CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
+        return (raw as! AXUIElement)
+    }
+
+    private static func elements(_ element: AXUIElement, _ attribute: String) -> [AXUIElement] {
+        var raw: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &raw) == .success,
+              let list = raw as? [AXUIElement] else { return [] }
+        return list
+    }
+
+    private static func string(_ element: AXUIElement, _ attribute: String) -> String? {
+        var raw: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &raw) == .success, let raw else { return nil }
+        if let text = raw as? String { return text }
+        if CFGetTypeID(raw) == CFURLGetTypeID() { return (raw as! URL).absoluteString }
+        if let number = raw as? NSNumber { return number.stringValue }
+        return nil
+    }
+
+    /// AXPosition and AXSize are already in Core Graphics top-left coordinates.
+    private static func frame(of element: AXUIElement) -> CGRect {
+        var positionRaw: CFTypeRef?
+        var sizeRaw: CFTypeRef?
+        var position = CGPoint.zero
+        var size = CGSize.zero
+        guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &positionRaw) == .success,
+              AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &sizeRaw) == .success,
+              let positionRaw, let sizeRaw,
+              CFGetTypeID(positionRaw) == AXValueGetTypeID(), CFGetTypeID(sizeRaw) == AXValueGetTypeID(),
+              AXValueGetValue(positionRaw as! AXValue, .cgPoint, &position),
+              AXValueGetValue(sizeRaw as! AXValue, .cgSize, &size) else { return .zero }
+        return CGRect(origin: position, size: size)
+    }
+}
