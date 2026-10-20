@@ -4,8 +4,10 @@
 //
 //  Detects the one multi-step computer task LocalClicky can run on its own:
 //  "go to youtube and play <video>". Pure and deterministic, no model: a play verb
-//  plus the word "youtube" is the whole trigger, so "play X on spotify", "open
-//  youtube" and "search youtube for X" (a plain browser search) never match.
+//  plus the word "youtube" is the trigger, so "play X on spotify", "open youtube" and
+//  "search youtube for X" (a plain browser search) never match. Without the word
+//  youtube, only an explicit request frame around "play" counts ("can you play X",
+//  "i want you to play X", "please play X", "play X for me"); a bare "play X" does not.
 //
 //  A run is in the background unless the words ask for the foreground ("in the
 //  foreground", "bring it up", "show me" next to the request, and a few more).
@@ -50,7 +52,11 @@ public enum AgentTaskPlanner {
             .split(separator: " ")
             .map(String.init)
         let foreground = removeForegroundPhrases(from: &words)
-        guard words.contains("youtube"), let (verb, afterVerb) = wordsAfterPlayVerb(in: words) else { return nil }
+        guard let (verb, afterVerb, beforeVerb) = wordsAfterPlayVerb(in: words) else { return nil }
+        let namesYouTube = words.contains("youtube")
+        guard namesYouTube || isExplicitPlayRequest(verb: verb, before: beforeVerb, after: afterVerb, words: words) else {
+            return nil
+        }
 
         var query = removingSite(from: afterVerb)
         stripFiller(&query)
@@ -58,7 +64,8 @@ public enum AgentTaskPlanner {
         guard !joined.isEmpty, !genericQueries.contains(joined) else {
             // "watch" is also ordinary talk ("i watch youtube a lot"), so without a
             // video name it is not a request; the play verbs still ask which video.
-            return verb == ["watch"] ? nil : .needsQuery
+            // Without the word youtube there is no site to ask about either.
+            return verb == ["watch"] || !namesYouTube ? nil : .needsQuery
         }
         return .play(MediaRequest(query: joined,
                                   searchURL: BrowserCommandPlanner.youtubeSearchURL(query: joined),
@@ -110,15 +117,45 @@ public enum AgentTaskPlanner {
     /// purpose: "can you play X on youtube" is a request.
     private static let subjectPronouns: Set<String> = ["i", "we", "they", "he", "she"]
 
-    /// The first play verb and the words after it, nil when there is none. A verb right
-    /// after a subject pronoun is skipped.
-    private static func wordsAfterPlayVerb(in words: [String]) -> (verb: [String], rest: [String])? {
+    /// The first play verb, the words after it and the words before it, nil when there is
+    /// no verb. A verb right after a subject pronoun is skipped.
+    private static func wordsAfterPlayVerb(in words: [String]) -> (verb: [String], rest: [String], before: [String])? {
         for start in words.indices where start == 0 || !subjectPronouns.contains(words[start - 1]) {
             for verb in playVerbs where words[start...].starts(with: verb) {
-                return (verb, Array(words[(start + verb.count)...]))
+                return (verb, Array(words[(start + verb.count)...]), Array(words[..<start]))
             }
         }
         return nil
+    }
+
+    // MARK: - Requests that do not name the site
+
+    /// Words that may open a request ("hey clicky, ...") and are ignored when reading its frame.
+    private static let addressWords: Set<String> = ["hey", "hi", "ok", "okay", "clicky"]
+
+    private static let requestLeadIns: Set<[String]> = [
+        ["please"], ["can", "you"], ["could", "you"], ["would", "you"], ["will", "you"],
+        ["can", "you", "please"], ["could", "you", "please"], ["would", "you", "please"],
+        ["i", "want", "you", "to"], ["i", "need", "you", "to"], ["i'd", "like", "you", "to"],
+        ["i", "would", "like", "you", "to"],
+    ]
+
+    /// Other places to play things. A request that names one is not for youtube.
+    private static let otherServices: Set<String> = [
+        "spotify", "netflix", "hulu", "soundcloud", "pandora", "tidal", "deezer", "twitch", "vimeo", "disney",
+    ]
+
+    /// With no youtube in the words, a request still counts when "play" sits in a request frame:
+    /// a lead-in before it ("can you play X", "i want you to play X", "please play X") or "for me" /
+    /// "please" at the end ("play X for me"). Only "play" and "start playing" count: "watch" and "put
+    /// on" are ordinary talk without a site ("put on a jacket").
+    private static func isExplicitPlayRequest(verb: [String], before: [String], after: [String], words: [String]) -> Bool {
+        guard verb == ["play"] || verb == ["start", "playing"], Set(words).isDisjoint(with: otherServices),
+              !words.joined(separator: " ").contains("apple music") else { return false }
+        var lead = before
+        while let first = lead.first, addressWords.contains(first) { lead.removeFirst() }
+        if requestLeadIns.contains(lead) { return true }
+        return lead.isEmpty && (after.suffix(2) == ["for", "me"] || after.last == "please")
     }
 
     /// Drops "youtube" and the preposition just before it ("on youtube").
@@ -137,21 +174,25 @@ public enum AgentTaskPlanner {
 
     private static let leadingFiller: [[String]] = [
         ["the", "music", "video", "for"], ["a", "video", "called"], ["a", "video", "of"],
-        ["the", "video"], ["the", "song"], ["me"],
+        ["the", "video"], ["the", "song"], ["me"], ["the"],
     ]
-    private static let trailingFiller: [[String]] = [["for", "me"], ["please"], ["video"], ["and"]]
+    private static let trailingFiller: [[String]] = [
+        ["for", "me"], ["please"], ["the", "song"], ["song"], ["video"], ["and"],
+    ]
 
+    /// Takes one filler phrase off either end per round and starts over, so a phrase that
+    /// only shows up once another is gone ("me the song despacito") is still found, and a
+    /// longer phrase is always tried before the shorter one it contains ("the song" before "the").
     private static func stripFiller(_ words: inout [String]) {
-        var changed = true
-        while changed {
-            changed = false
-            for phrase in leadingFiller where words.starts(with: phrase) {
+        while true {
+            if let phrase = leadingFiller.first(where: { words.starts(with: $0) }) {
                 words.removeFirst(phrase.count)
-                changed = true
-            }
-            for phrase in trailingFiller where words.count >= phrase.count && Array(words.suffix(phrase.count)) == phrase {
+            } else if let phrase = trailingFiller.first(where: {
+                words.count >= $0.count && Array(words.suffix($0.count)) == $0
+            }) {
                 words.removeLast(phrase.count)
-                changed = true
+            } else {
+                return
             }
         }
     }

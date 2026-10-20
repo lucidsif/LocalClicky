@@ -188,7 +188,11 @@ interlock is off.
 - **Trigger** (`AgentTaskPlanner.mediaIntent`): a play verb (play, start playing, put
   on, watch) plus the word youtube ("you tube" is joined). A verb right after I, we,
   they, he or she is skipped ("i watch youtube a lot"); "you" is not, so "can you play
-  X on youtube" works. `ConversationRouter` returns `.playMedia` after Spotify and
+  X on youtube" works. Without the word youtube, "play" counts only inside a request frame
+  ("can you play X", "could you play X", "please play X", "i want you to play X", "i'd like you
+  to play X", "play X for me"); a bare "play X" does not, and neither do "watch" or "put on".
+  Another service in the words (spotify, netflix, apple music and a few more) keeps it out.
+  The query loses a leading "the" and a trailing "song", "the song" or "video". `ConversationRouter` returns `.playMedia` after Spotify and
   before openApp and the browser routes. A play verb with no video name ("play a
   video on youtube") gives `.needsQuery`: the app speaks `AgentNarration.needsQueryLine`
   and starts no run. A bare "watch" without a name is no request at all.

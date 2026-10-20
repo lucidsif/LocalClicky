@@ -134,4 +134,58 @@ final class AgentTaskPlannerTests: XCTestCase {
             XCTAssertNil(AgentTaskPlanner.mediaIntent(from: words), words)
         }
     }
+
+    // MARK: - play requests that do not name the site
+
+    func testRequestFramesWithoutYouTubeNameTheVideo() {
+        let phrasings = [
+            "I want you to play lucid dreams",
+            "can you play lucid dreams",
+            "could you play lucid dreams",
+            "would you play lucid dreams",
+            "please play lucid dreams",
+            "play lucid dreams please",
+            "play lucid dreams for me",
+            "I'd like you to play lucid dreams",
+            "I would like you to play lucid dreams",
+            "hey clicky, can you play lucid dreams",
+            "can you please play lucid dreams",
+        ]
+        for words in phrasings {
+            XCTAssertEqual(query(words), "lucid dreams", words)
+        }
+    }
+
+    func testTheRealTranscriptKeepsTheTitleWordsAndDropsTheTrailingSong() {
+        XCTAssertEqual(query("I want you to play the Backstreet Boys. I want it that Way song."),
+                       "backstreet boys i want it that way")
+        let found = request("I want you to play the Backstreet Boys. I want it that Way song.")
+        XCTAssertEqual(found?.searchURL, BrowserCommandPlanner.youtubeSearchURL(query: "backstreet boys i want it that way"))
+        XCTAssertEqual(found?.foreground, false)
+    }
+
+    func testTrailingSongVideoAndSiteWordsAreStripped() {
+        XCTAssertEqual(query("play despacito song on youtube"), "despacito")
+        XCTAssertEqual(query("can you play despacito the song"), "despacito")
+        XCTAssertEqual(query("can you play the song despacito"), "despacito")
+        XCTAssertEqual(query("please play despacito video"), "despacito")
+        XCTAssertEqual(query("can you play despacito song on youtube"), "despacito")
+        XCTAssertEqual(query("play the beatles on youtube"), "beatles")
+    }
+
+    func testARequestFrameWithoutAVideoNameIsNoRequest() {
+        for words in ["can you play", "can you play the video", "please play a song", "can you play some music",
+                      "play something for me"] {
+            XCTAssertNil(AgentTaskPlanner.mediaIntent(from: words), words)
+        }
+    }
+
+    func testPronounGuardAndOtherServicesStayOut() {
+        for words in ["i play guitar", "we played football", "they watch youtube a lot", "i play lucid dreams for me",
+                      "can you play lucid dreams on netflix", "can you play lucid dreams on apple music",
+                      "play lucid dreams", "can you watch lucid dreams", "i want you to put on a jacket",
+                      "let's play a game", "the play was good"] {
+            XCTAssertNil(AgentTaskPlanner.mediaIntent(from: words), words)
+        }
+    }
 }
