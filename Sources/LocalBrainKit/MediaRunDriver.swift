@@ -66,10 +66,15 @@ public final class MediaRunDriver {
 
     public func run() async -> MediaRunState {
         startedAt = world.now()
-        await announce()
+        // Speaking the opening line takes seconds; the page starts loading while it does.
+        // The line still finishes before the next state is shown.
+        async let openingLine: Void = announce()
+        let opened = await open()
+        await openingLine
+        await apply(opened)
         while !state.isFinal {
             switch state {
-            case .opening: await open()
+            case .opening: break
             case .locating: await locate()
             case .asking(let link): await ask(link)
             case .pressing(let link): await press(link)
@@ -82,8 +87,8 @@ public final class MediaRunDriver {
 
     // MARK: - States
 
-    private func open() async {
-        guard await world.openSearchPage(request.searchURL) else { return await apply(.chromeMissing) }
+    private func open() async -> MediaRunEvent {
+        guard await world.openSearchPage(request.searchURL) else { return .chromeMissing }
         stepsTaken += 1
         let event = await poll(seconds: caps.pageLoadSeconds) {
             guard let url = await self.world.pageURL() else { return nil }
@@ -92,7 +97,7 @@ public final class MediaRunDriver {
             return nil
         } ?? .pageTimeout
         if event == .pageLoaded { resultsPageSeen = true }
-        await apply(event)
+        return event
     }
 
     private func locate() async {

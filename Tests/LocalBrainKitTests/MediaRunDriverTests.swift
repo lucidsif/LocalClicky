@@ -20,6 +20,10 @@ private final class FakeWorld: MediaRunWorld {
     var interruptWhen: (FakeWorld) -> MediaRunEvent? = { _ in nil }
     var duringAsk: (FakeWorld) -> Void = { _ in }
     var queuedInterrupt: MediaRunEvent?
+    /// While set, show() for the opening state does not return until releaseOpeningLine().
+    var holdOpeningLine = false
+    private var openingLineRelease: CheckedContinuation<Void, Never>?
+    var openCount = 0
 
     var askCount = 0
     var linkPressCount = 0
@@ -31,7 +35,7 @@ private final class FakeWorld: MediaRunWorld {
 
     var linkPressed: Bool { linkPressCount > 0 }
 
-    func openSearchPage(_ url: String) async -> Bool { chromeInstalled }
+    func openSearchPage(_ url: String) async -> Bool { openCount += 1; return chromeInstalled }
     func pageURL() async -> String? { pageURLCalls += 1; return pageURLs(self) }
     func links() async -> [LinkCandidate] { linksCalls += 1; return linkList(self) }
     func buttonLabels() async -> [String] { buttons(self) }
@@ -45,7 +49,17 @@ private final class FakeWorld: MediaRunWorld {
         return consentAnswer
     }
 
-    func show(_ state: MediaRunState, line: String) async { shown.append((state, line)) }
+    func show(_ state: MediaRunState, line: String) async {
+        shown.append((state, line))
+        if state == .opening, holdOpeningLine {
+            await withCheckedContinuation { openingLineRelease = $0 }
+        }
+    }
+
+    func releaseOpeningLine() {
+        openingLineRelease?.resume()
+        openingLineRelease = nil
+    }
 
     func pendingInterrupt() -> MediaRunEvent? {
         defer { queuedInterrupt = nil }
@@ -80,6 +94,22 @@ final class MediaRunDriverTests: XCTestCase {
                                                   .pressing(FakeWorld.link), .verifying(attempt: 0), .playing])
         XCTAssertEqual(world.shown.map(\.line).first, "opening youtube for lucid dreams.")
         XCTAssertEqual(world.shown.map(\.line).last, "playing lucid dreams on youtube.")
+    }
+
+    func testPageOpensWhileTheOpeningLineIsStillBeingSpoken() async {
+        let world = FakeWorld()
+        world.holdOpeningLine = true
+        let driver = MediaRunDriver(request: request, world: world)
+        let running = Task { await driver.run() }
+        for _ in 0..<50 { await Task.yield() }
+        XCTAssertEqual(world.openCount, 1)
+        // The opening line is still being spoken, so nothing after it has been shown.
+        XCTAssertEqual(world.shown.map(\.state), [.opening])
+        world.releaseOpeningLine()
+        let final = await running.value
+        XCTAssertEqual(final, .playing)
+        XCTAssertEqual(world.shown.map(\.state), [.opening, .locating, .asking(FakeWorld.link),
+                                                  .pressing(FakeWorld.link), .verifying(attempt: 0), .playing])
     }
 
     func testRecordsAreNumberedInOrderAndTimed() async {
