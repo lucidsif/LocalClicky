@@ -49,6 +49,7 @@ curl -fsSL https://raw.githubusercontent.com/tanavc1/LocalClicky/main/scripts/we
 | Hardware tuning | — | **autotune-style advisor picks the best models + keeps them warm** |
 | Pick / download models | — | **any model in your Ollama; one-click in-app downloads (fit-gated)** |
 | Open apps / browser / clipboard | — | **deterministic, on-device actions** |
+| Play a video on YouTube | none | **reads the page and presses a real video result, after your yes, no model involved** |
 | Internet (opt-in) | — | **on request only** — *"what's the latest… online"* (the one cloud exception) |
 | Analytics / telemetry | PostHog (full transcript!) | **none** |
 | Auto-updater | Sparkle (cloud appcast) | **none** |
@@ -219,7 +220,11 @@ spoken sentence), clear turns (transcript, cleared yes or no) and pointing turns
 (transcript, the object substituted for a follow-up, window line yes or no, the model's
 point in screenshot pixels, its label, snap kind window, ax or none, the snapped point
 in screen points, the matched element title or description, or window title; never a text field's value). It never logs an image
-or screen content beyond that label. To remove it: delete the calls marked
+or screen content beyond that label. The exception is computer use, which adds three events:
+`agent` (one line per step of a run: step, effect, your consent answer and its timing, outcome;
+no page text), `agent-links` (the first 40 links of the YouTube results page, each label cut to
+120 characters, with its address, once per run) and `agent-buttons` (the button labels of the
+page being checked, once per run). The last two are page text. To remove it: delete the calls marked
 `// TEMP debug logger (remove at project end)` in
 `Sources/LocalClicky/App/CompanionManager.swift`, then delete
 `Sources/LocalClicky/System/TempAppDebugLog.swift` and this section.
@@ -243,6 +248,31 @@ submit a form, send a message, delete, or buy anything.
 
 Browser navigation and app launching are exactly as safe as typing a URL or
 double-clicking an app in Finder.
+
+## Computer use (play a video)
+
+Say *"go to youtube and play lucid dreams"* (or *"play lucid dreams on youtube"*) and
+LocalClicky does it for you, in Google Chrome:
+
+1. Chrome opens the YouTube results for your words.
+2. A card appears and asks *"Play this on youtube.com?"*, with the title of the result it
+   picked. Say **yes** or press **Return**. It asks every time.
+3. It presses that result in the background (your mouse does not move) and checks that the
+   video is playing. If the page opened but the video did not start, it presses Play once.
+   A faint arrow shows where it is about to press, and the card lists each step in words.
+
+To stop it at any point, move the mouse, press any key, press a talk key, or press the card's
+**Stop** button. Say **no** or press **Escape** to decline; no answer for 20 seconds counts as no.
+It also stops by itself after 45 seconds, or if the page leaves youtube.com. With VoiceOver on,
+each step is announced to VoiceOver instead of spoken.
+
+What it never does: no model reads the page (the plan is fixed and the result is chosen by
+rules), nothing leaves your Mac, it never types into or reads a password field, and the page's
+text is never read out loud. It presses one video link and, if needed, one Play button, and
+nothing else.
+
+It needs **Google Chrome** and the **Accessibility** permission (the same one the hotkey uses).
+How it works: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), "Computer use: play a video".
 
 ## Internet (the one opt-in online feature)
 
@@ -331,6 +361,8 @@ push-to-talk (⌃⌥, CGEvent tap)
   router, the browser/app command planners, prompts, the `HardwareAdvisor` +
   `AutotuneBridge` (model recommendation), and `WebReachTool` (the opt-in web
   lookup). Unit-tested and exercisable headless.
+- **`Sources/LocalClickyActions/`**: the action layer for computer use: reads a Chrome page
+  through Accessibility and presses a link or button in the background.
 - **`Sources/LocalClicky/`** — the menu-bar app (SwiftUI/AppKit): blue cursor
   overlay, push-to-talk pipeline, panel UI, screen capture, neural TTS, the app
   launcher, and `CompanionManager` (the state machine that wires it all together).

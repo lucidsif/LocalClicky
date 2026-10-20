@@ -9,6 +9,7 @@ is HTTP to a local Ollama server on `127.0.0.1:11434`.
 | Target | Kind | Role |
 |---|---|---|
 | `LocalBrainKit` | library | The no‑UI "brain": Ollama client (installed‑model listing, capability detection, streaming model `pull`), format‑robust `[POINT]` parser, prompts, model config + roles, conversation router, spoken‑text segmenter, browser‑ and app‑command planners, `HardwareAdvisor` + `AutotuneBridge` (hardware‑aware model recommendation), and `WebReachTool` (the opt‑in web lookup). Pure logic, unit‑testable, no AppKit. |
+| `LocalClickyActions` | library | The action layer for computer use: reads a web page through Accessibility and presses one element in the background. `ActionBackend` is the protocol, `AXBackend` the one backend. Depends on `LocalBrainKit`; links `ApplicationServices`. See [Computer use](#computer-use-play-a-video). |
 | `CSherpaOnnx` | C target | Thin module exposing the sherpa‑onnx C API (neural TTS) to Swift. Implementations come from the vendored dylib the app links. |
 | `LocalClicky` | executable (app) | The menu‑bar SwiftUI/AppKit app: overlay, panel, capture, push‑to‑talk, neural voice, browser executor, `CompanionManager`. |
 | `localbrain-harness` | executable (CLI) | Runs the full local pipeline against the real models, headless, for verification. |
@@ -169,6 +170,92 @@ Three refinements ride on the routes above; each decision is a pure function in
   board)" in the conversation history instead of its sentence, for template and freeform
   turns alike, so a later chat turn has nothing to recite. `lastSpokenAnswer` keeps the
   real sentence for "copy your answer".
+
+## Computer use: play a video
+
+"Go to youtube and play lucid dreams" runs one fixed plan. No model reads the page,
+nothing is sent to the Studio or Ollama, and nothing leaves the Mac. Each decision
+is a pure function in `LocalBrainKit`, tested with a fake world; the app only
+supplies the real one.
+
+- **Trigger** (`AgentTaskPlanner.mediaIntent`): a play verb (play, start playing, put
+  on, watch) plus the word youtube ("you tube" is joined). A verb right after I, we,
+  they, he or she is skipped ("i watch youtube a lot"); "you" is not, so "can you play
+  X on youtube" works. `ConversationRouter` returns `.playMedia` after Spotify and
+  before openApp and the browser routes. A play verb with no video name ("play a
+  video on youtube") gives `.needsQuery`: the app speaks `AgentNarration.needsQueryLine`
+  and starts no run. A bare "watch" without a name is no request at all.
+- **The run**: `CompanionManager.handlePlayMedia` makes a `MediaAgentRun` (the
+  `MediaRunWorld`) on its own task, so the key press that cancels the response task
+  cannot end it. `MediaRunDriver` drives `MediaRunMachine`, which owns every
+  transition and every stop. States: `opening` (Chrome opens the results page),
+  `locating` (read the links), `asking` (the consent card), `pressing`, `verifying`,
+  then `playing`, or a final `handoff`, `stopped` or `capped`. Verifying needs a
+  `/watch` page with a Pause button; if the page is open but not playing, the driver
+  presses Play once. The caps are `AgentCaps`: 45 s wall clock, 20 s for the consent
+  (silence is no), 6 s for the page load, 6 s to verify, one Play retry, 8 steps. A page
+  off youtube.com ends the run. The run adds one history entry when it ends.
+- **Action layer** (`LocalClickyActions`): `ActionBackend` reads the page state, walks
+  elements by role, presses one and reads it back. `ActionBackends.current()` returns
+  `AXBackend`, the only backend. A press is `AXPress`, delivered to the element, so
+  Chrome stays in the background and the real cursor never moves. Chromium browsers
+  get `AXManualAccessibility` once per process (`WebPageReading.isChromiumBrowser`);
+  `AXEnhancedUserInterface` is never touched, because VoiceOver owns it. A secure text
+  field is neither read nor descended into. Every read runs off the main thread under
+  a budget, and without the Accessibility permission each call returns at once with
+  nothing.
+- **Picker** (`MediaResultPicker`): only a plain video link counts, meaning a `/watch`
+  link with a `v` parameter, no `list` parameter, and a label that is not empty, not just
+  a duration, and not "now playing" or similar. Of those, the first that shares a word of
+  three letters or more with the spoken query wins, else the first on the page.
+- **Consent**: one yes per run, before the press. The card (`AgentRunPanel`) asks "Play
+  this on youtube.com?" and shows the located title, cut to 120 characters. The title is
+  page text, so it is never spoken. Return, Escape, the two buttons, or a spoken yes or
+  no answer (`ConsentAnswer` takes only a whole utterance of four words or fewer; any
+  other speech while asking counts as no). Silence for 20 s is no. After a yes and before
+  the press, the driver reads the links again and compares the target to the located one:
+  same address and label, each frame edge within 8 pt (`frameToleranceInPoints`). A
+  mismatch is a handoff with nothing pressed.
+- **Step card**: one row per step with a word for its state (Done, Doing, Next, Stopped,
+  Skipped), so state never rests on colour, and a Stop button. Normally it takes no
+  focus. While asking, the app activates, the card becomes key so Return and Escape
+  reach it, VoiceOver focus moves to the question, and focus returns to the previous
+  app after the answer. Captures skip the card (`sharingType = .none`).
+- **Ghost pointer** (`GhostPointerWindow`): a faint arrow (alpha 0.45) at the link the
+  run is about to press. It is click-through, out of screen captures, and hidden from
+  Accessibility; with Reduce Motion on it jumps instead of gliding. It is only a
+  picture. The real cursor never moves.
+- **Narration** (`AgentNarration`): fixed templates; the only variable part is the
+  user's own query. Page text never reaches the voice. With VoiceOver on, each line is
+  an `announcementRequested` post instead of speech. The locating and verifying states
+  only update the card.
+- **Interlock** (`InputInterlock`): the run stops when the real mouse travels 12 pt
+  (polled every 50 ms) or any key goes down that was not posted by the agent. Agent
+  key events carry `InputInterlock.agentEventTag` in their event user data;
+  `GlobalPushToTalkShortcutMonitor.keyDownPublisher` reports it, and `ClickActionExecutor`
+  tags its clicks. Neither stops a run while it is asking, because Return and Escape are
+  the answer. A talk-key press stops a running run, but while asking the press starts a
+  spoken answer, and `CompanionManager` routes the words to `ConsentAnswer` instead of
+  a new turn. The Stop button stops a run, and while asking it means no.
+- **TEMP debug lines**: the run writes `agent` (one line per step record, no page
+  text), `agent-links` (the first 40 links of the results page) and `agent-buttons` (the
+  button labels of the page being verified) to `TempAppDebugLog`. The last two are page
+  text. README, "Temporary app debug log", says how to remove them.
+
+### Deviations from the approved plan
+
+The plan is `docs/plans/computer-use-phase2.html`.
+
+- **Cua Driver is not built.** It is not installed, and it needs the owner's grant and
+  the P0 probes first. `AXBackend` is the backend; switching is the one line in
+  `ActionBackends.current()`.
+- **The harvester and the click executor stay where they are.** Moving them into
+  `LocalClickyActions` was churn with no behaviour change, so the AX read helpers are
+  copied (the file says so).
+- **Not built yet:** the Holo35 click fallback for an empty Accessibility tree, forms
+  (P3), and the injection and TEST eval (P4).
+- **A consent card is shown on the YouTube path** although the plan's RiskGate would allow
+  an on-domain press. The done criterion asked for it.
 
 ## Choosing your models
 

@@ -22,7 +22,8 @@ look something up online, and is clearly flagged ("checking the web…").
 - **Packaging**: a Swift Package (`Package.swift`), not an Xcode project. Builds
   with Command‑Line‑Tools `swift build`; `scripts/build-app.sh` wraps the binary
   into `LocalClicky.app`. Also opens directly in Xcode via `open Package.swift`.
-- **Targets**: `LocalBrainKit` (no‑UI brain), `CSherpaOnnx` (C shim for the neural
+- **Targets**: `LocalBrainKit` (no‑UI brain), `LocalClickyActions` (Accessibility
+  action layer), `CSherpaOnnx` (C shim for the neural
   TTS runtime), `LocalClicky` (menu‑bar app), `localbrain-harness` (headless
   verification CLI), `LocalBrainKitTests`.
 - **App type**: menu‑bar only (`LSUIElement=true`), not sandboxed (needs
@@ -94,9 +95,18 @@ look something up online, and is clearly flagged ("checking the web…").
   point onto the matching window's title bar (title or app name, else menu bar, containing,
   nearest within 60 pt) or the matching small Accessibility element (radius 120 pt, label overlap
   0.5, no containers, 150 ms budget). "Title bar" is a window cue, "menu bar" a control noun. Prompt text is never changed for any of this.
+- **Computer use**: "go to youtube and play X" (`AgentTaskPlanner`, route `.playMedia`) is
+  one fixed plan with no model: `MediaRunDriver` drives `MediaRunMachine` through a
+  `MediaRunWorld` (the app's is `MediaAgentRun`). Chrome only; presses with `AXPress` through
+  `ActionBackends.current()` (`AXBackend`) so the real cursor never moves. One consent yes per
+  run before the press (silence for 20 s is no); any user key or a 12 pt mouse move stops it
+  (agent keys carry `InputInterlock.agentEventTag`). Page text goes to the card, never the
+  voice (`AgentNarration`). Caps in `AgentCaps`. Details and plan deviations:
+  `docs/ARCHITECTURE.md`, "Computer use: play a video".
 - **TEMP debug log**: `TempAppDebugLog` (flag `~/.clicky-gateway/debug.on`, file
-  `debug-app-turns.jsonl`) logs sketch, clear and pointing turns; remove at project end
-  (README, "Temporary app debug log").
+  `debug-app-turns.jsonl`) logs sketch, clear and pointing turns, plus the agent events
+  `agent`, `agent-links`, `agent-buttons` (the last two are page text); remove at project
+  end (README, "Temporary app debug log").
 
 See `docs/ARCHITECTURE.md` for the full pipeline.
 
@@ -112,6 +122,9 @@ See `docs/ARCHITECTURE.md` for the full pipeline.
 | `Sources/LocalBrainKit/PointingFollowUp.swift`, `PointSnap.swift` | Pure and unit-tested: the follow-up object of a pointing turn, and the snap decisions (title bar of a window, label match of a control) in Core Graphics points. The window and Accessibility reads are `Sources/LocalClicky/Capture/PointSnapper.swift`. |
 | `Sources/LocalBrainKit/InkTurnPolicy.swift`, `PointingTarget.swift`, `Sketch.swift` | Pure and unit‑tested: naming vs explain for an ink turn (`InkQuestion`), whether a pointing request names a window, and the sketch turn (`SketchIntent`, `ClearMarksIntent`, `SketchTemplate`, `SketchLimits`, `SketchTiming`). The prompts `inkExplain`, `windowTargetLine` and `screenSketchResponse` are pinned by sha256 in the tests; clicky-eval pins the same strings. |
 | `Sources/LocalBrainKit/PointThenDraw.swift` | Circle and arrow requests are drawn by the app from the grounding model's `[POINT]` (point route prompt), not from a model-written SHAPE tag: ring radius from the Accessibility frame under the point (at most 300 x 120 pt) else a named default, arrow tail toward the side with more room. Line, curve, polygon and highlight keep the shape-tag route, and `defaults write … drawCircleArrowWithModelShapeTags -bool YES` sends circle and arrow back to it for the eval. Placeholder radius and arrow length are set from DEV. The model's copy of the ink has a 3 px core floor (`InkTurn.minimumCoreWidthInImagePixels`) and its close-up is cut from the clean capture. |
+| `Sources/LocalBrainKit/AgentTaskPlanner.swift`, `AgentRun.swift`, `MediaRun{Machine,Driver}.swift`, `MediaResultPicker.swift`, `MediaPlaybackCheck.swift`, `AgentNarration.swift`, `ConsentAnswer.swift`, `InputInterlock.swift`, `WebPageReading.swift` | Computer use, pure and unit‑tested: trigger, caps and step record, the state machine and its driver (`MediaRunWorld` is the seam), result picker, playback checks, fixed narration, spoken yes/no, takeover rules, page-reading decisions. |
+| `Sources/LocalClickyActions/{ActionBackend,AccessibilityActions}.swift` | `ActionBackend` protocol, `ActionBackends.current()`, and `AXBackend` (read a Chrome page's links and buttons, `AXPress` in the background). |
+| `Sources/LocalClicky/Agent/*` | `MediaAgentRun` (the app's `MediaRunWorld`: Chrome, consent, interlocks), `AgentRunPanel` (step card, consent question), `GhostPointerWindow` (faint click‑through arrow). |
 | `Sources/LocalBrainKit/SpokenTextSegmenter.swift` | Splits a streaming answer into speakable sentences (skips the `[POINT]` tag). |
 | `Sources/LocalBrainKit/BrowserCommandPlanner.swift` | Maps a spoken command → concrete browser URLs (known‑site table, Gmail compose). |
 | `Sources/LocalBrainKit/AppCommandPlanner.swift` | Pure NL → app‑name extraction + deterministic install‑name matching (used by the launcher and unit‑tested). |
@@ -141,7 +154,7 @@ See `docs/ARCHITECTURE.md` for the full pipeline.
 ```bash
 scripts/bootstrap-ollama.sh        # ensure Ollama + models
 scripts/fetch-tts.sh               # vendor the neural TTS runtime + Piper voice (once)
-swift build                        # compile everything (CLT, no Xcode)
+swift build                        # compile everything
 swift run localbrain-harness --selftest          # 230 checks: parser + router + advisor + prompts + safety
 swift run localbrain-harness --advise            # hardware profile + recommended models (+ autotune if present)
 swift run localbrain-harness --models            # installed Ollama models + which role each can fill
@@ -151,9 +164,9 @@ swift run localbrain-harness --benchmark-suite shot.png 3 after # before/after r
 scripts/build-app.sh && scripts/package-dmg.sh   # produce .app + DMG
 ```
 
-Do **not** run `swift test` on a Command‑Line‑Tools‑only machine — XCTest ships
-with full Xcode. Use `localbrain-harness --selftest` instead, or run the tests in
-Xcode.
+Xcode is installed on the dev machine, so `swift test` runs the unit tests (569+). On a
+Command‑Line‑Tools‑only machine do **not** run it: XCTest ships with full Xcode; use
+`localbrain-harness --selftest` instead, or run the tests in Xcode.
 
 ## Conventions
 
