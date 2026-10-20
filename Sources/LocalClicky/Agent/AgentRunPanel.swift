@@ -96,7 +96,11 @@ final class AgentRunPanelModel: ObservableObject {
         }
     }
 
+    /// Whether the buttons name Return and Escape; false when the card could not take the keyboard.
+    @Published fileprivate(set) var showsKeyHints = true
+
     fileprivate func showQuestion(label: String?) { consentLabel = label }
+    fileprivate func setKeyHints(_ shown: Bool) { showsKeyHints = shown }
 }
 
 @MainActor
@@ -131,6 +135,20 @@ final class AgentRunPanel {
         panel.allowsKey = true
         fitToContent()
         panel.makeKeyAndOrderFront(nil)
+    }
+
+    /// Whether the card really is the key window now, which is what lets Return and Escape reach
+    /// it. A nonactivating panel can silently fail to become key, and then Return would go to the
+    /// user's app, so the buttons and the spoken line name the keys only when this is true. Checks
+    /// once more after a moment before saying no.
+    func confirmKeyboardAnswers() async -> Bool {
+        var isKey = cardPanel?.isKeyWindow ?? false
+        if !isKey {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            isKey = cardPanel?.isKeyWindow ?? false
+        }
+        model.setKeyHints(isKey)
+        return isKey
     }
 
     /// Hides the question and gives key focus back to the user's window. The card goes out and
@@ -248,11 +266,11 @@ private struct AgentRunPanelView: View {
                         .font(.system(size: 12))
                         .foregroundColor(DS.Colors.textSecondary)
                     HStack(spacing: DS.Spacing.sm) {
-                        Button("Yes (Return)", action: onYes)
+                        Button(model.showsKeyHints ? "Yes (Return)" : "Yes", action: onYes)
                             .buttonStyle(DSPrimaryButtonStyle(isFullWidth: false))
                             .keyboardShortcut(.defaultAction)
                             .accessibilityLabel("Yes, play it")
-                        Button("No (Escape)", action: onNo)
+                        Button(model.showsKeyHints ? "No (Escape)" : "No", action: onNo)
                             .buttonStyle(DSOutlinedButtonStyle(isFullWidth: false))
                             .keyboardShortcut(.cancelAction)
                             .accessibilityLabel("No, do not play it")

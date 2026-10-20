@@ -19,6 +19,8 @@ final class AgentNarrationTests: XCTestCase {
         XCTAssertEqual(AgentNarration.line(for: .opening, query: "cats", foreground: true), "opening youtube for cats.")
         XCTAssertEqual(AgentNarration.line(for: .asking(link), query: "cats"),
                        "should i play the first result for cats? say yes, or press return.")
+        XCTAssertEqual(AgentNarration.line(for: .asking(link), query: "cats", keyboardAnswers: false),
+                       "should i play the first result for cats? say yes, or press the yes button.")
         XCTAssertEqual(AgentNarration.line(for: .playing, query: "cats"), "playing cats on youtube.")
         XCTAssertEqual(AgentNarration.line(for: .handoff(.noResult), query: "cats"),
                        "i couldn't find a video for cats on the page.")
@@ -43,17 +45,22 @@ final class AgentNarrationTests: XCTestCase {
 
     func testNoDashesAndTheQueryIsTheOnlyVariableText() {
         let marker = "QUERYMARK"
-        for (state, foreground) in states.flatMap({ [($0, false), ($0, true)] }) {
-            let line = AgentNarration.line(for: state, query: marker, foreground: foreground)
-            let titled = AgentNarration.stepTitle(for: state)
-            for text in [line, titled, AgentNarration.needsQueryLine] {
-                XCTAssertFalse(text.contains("\u{2014}") || text.contains("\u{2013}"), text)
+        let modes = [(false, true), (false, false), (true, true), (true, false)]
+        for state in states {
+            for (foreground, keyboardAnswers) in modes {
+                let line = AgentNarration.line(for: state, query: marker, foreground: foreground,
+                                               keyboardAnswers: keyboardAnswers)
+                let titled = AgentNarration.stepTitle(for: state)
+                for text in [line, titled, AgentNarration.needsQueryLine] {
+                    XCTAssertFalse(text.contains("\u{2014}") || text.contains("\u{2013}"), text)
+                }
+                // Nothing from the page (the link label or URL) reaches the line.
+                XCTAssertFalse(line.contains("must never be spoken") || line.contains("youtube.com/watch"), line)
+                // With the query swapped out, the line no longer depends on it.
+                XCTAssertEqual(line.replacingOccurrences(of: marker, with: "X"),
+                               AgentNarration.line(for: state, query: "X", foreground: foreground,
+                                                   keyboardAnswers: keyboardAnswers))
             }
-            // Nothing from the page (the link label or URL) reaches the line.
-            XCTAssertFalse(line.contains("must never be spoken") || line.contains("youtube.com/watch"), line)
-            // With the query swapped out, the line no longer depends on it.
-            XCTAssertEqual(line.replacingOccurrences(of: marker, with: "X"),
-                           AgentNarration.line(for: state, query: "X", foreground: foreground))
         }
     }
 }

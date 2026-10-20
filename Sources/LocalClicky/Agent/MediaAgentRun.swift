@@ -234,12 +234,18 @@ final class MediaAgentRun: MediaRunWorld {
     }
 
     func show(_ state: MediaRunState, line: String) async {
+        var line = line
         panel.show(state, line: line)
         if case .asking(let link) = state {
             isAsking = true
             earlyConsent = nil
             // The card shows the link text; it is page text, so it is cut short and never spoken.
             panel.beginAsking(label: String(link.label.prefix(Self.consentLabelMaxCharacters)))
+            // Decide whether the card has the keyboard before the question is spoken.
+            let keyboardAnswers = await panel.confirmKeyboardAnswers()
+            print("🧭 consent panel key: \(keyboardAnswers)")
+            line = AgentNarration.line(for: state, query: request.query, foreground: request.foreground,
+                                       keyboardAnswers: keyboardAnswers)
             // In the background Chrome is usually covered, and the arrow would point into another app.
             if NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Self.chromeBundleIdentifier {
                 ghost.show(atCGGlobalPoint: CGPoint(x: link.frame.midX, y: link.frame.midY))

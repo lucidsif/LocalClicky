@@ -233,7 +233,7 @@ interlock is off.
   activating the app, so Return and Escape reach it and VoiceOver focus moves to the
   question while the user's app stays in front; after the answer it resigns key. The
   panel's `keyDown` and `cancelOperation` answer too, beside the SwiftUI shortcuts, and
-  the run takes only the first answer. Captures skip the card (`sharingType = .none`).
+  the run takes only the first answer. If the card is not the key window once the question is up (checked twice, 100 ms apart), the buttons drop "(Return)" and "(Escape)" and the asking line says "press the yes button" instead of "press return", so no key hint is given that would reach another app. Captures skip the card (`sharingType = .none`).
 - **Ghost pointer** (`GhostPointerWindow`): a faint arrow (alpha 0.45) at the link the
   run is about to press, shown only when Chrome is the frontmost app at that moment (in
   the background it usually is not, and the arrow would point into another app). It is

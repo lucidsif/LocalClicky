@@ -13,13 +13,15 @@ public enum AgentNarration {
     public static let needsQueryLine = "which video should i play on youtube?"
 
     /// `foreground` only changes the opening line: a background run says so, since nothing
-    /// appears on screen to show it.
+    /// appears on screen to show it. `keyboardAnswers` only changes the asking line: it names
+    /// Return only when the consent card really has the keyboard.
     public static func line(for state: MediaRunState, query: String, caps: AgentCaps = AgentCaps(),
-                            foreground: Bool = false) -> String {
+                            foreground: Bool = false, keyboardAnswers: Bool = true) -> String {
         switch state {
         case .opening: return "opening youtube for \(query)\(foreground ? "" : " in the background")."
         case .locating: return "reading the page."
-        case .asking: return "should i play the first result for \(query)? say yes, or press return."
+        case .asking:
+            return "should i play the first result for \(query)? say yes, or press \(keyboardAnswers ? "return" : "the yes button")."
         case .pressing: return "pressing the first result."
         case .verifying: return "checking that it plays."
         case .playing: return "playing \(query) on youtube."
