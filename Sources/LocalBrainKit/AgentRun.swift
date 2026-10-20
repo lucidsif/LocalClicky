@@ -22,6 +22,8 @@ public struct AgentCaps: Equatable, Sendable {
     public var retriesPerRung: Int
     public var consentTimeoutSeconds: Double
     public var pageLoadSeconds: Double
+    /// The open step's cap when the browser was not running before the open (a cold launch).
+    public var pageLoadColdSeconds: Double
     public var verifySeconds: Double
 
     public init(maxSteps: Int = 8,
@@ -29,12 +31,14 @@ public struct AgentCaps: Equatable, Sendable {
                 retriesPerRung: Int = 1,
                 consentTimeoutSeconds: Double = 20.0,
                 pageLoadSeconds: Double = 6.0,
+                pageLoadColdSeconds: Double = 15.0,
                 verifySeconds: Double = 6.0) {
         self.maxSteps = maxSteps
         self.wallClockSeconds = wallClockSeconds
         self.retriesPerRung = retriesPerRung
         self.consentTimeoutSeconds = consentTimeoutSeconds
         self.pageLoadSeconds = pageLoadSeconds
+        self.pageLoadColdSeconds = pageLoadColdSeconds
         self.verifySeconds = verifySeconds
     }
 }

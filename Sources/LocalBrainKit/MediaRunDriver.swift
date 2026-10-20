@@ -17,10 +17,16 @@ import Foundation
 
 @MainActor
 public protocol MediaRunWorld: AnyObject {
+    /// Whether Chrome is already running. Asked right before `openSearchPage`: a cold launch gets
+    /// the longer `AgentCaps.pageLoadColdSeconds`.
+    func browserIsRunning() -> Bool
     /// Opens the search page in Chrome. False when Chrome is not installed.
     func openSearchPage(_ url: String) async -> Bool
     /// The URL of the page in Chrome's front window, nil when it cannot be read.
     func pageURL() async -> String?
+    /// The open step timed out after `waitedSeconds` (called once, only on that outcome), so the world
+    /// can log what it sees.
+    func openFailed(waitedSeconds: Double)
     func links() async -> [LinkCandidate]
     func buttonLabels() async -> [String]
     /// Presses the link, nil when the world no longer has it.
@@ -88,15 +94,19 @@ public final class MediaRunDriver {
     // MARK: - States
 
     private func open() async -> MediaRunEvent {
+        let wasRunning = world.browserIsRunning()
+        let openedAt = world.now()
         guard await world.openSearchPage(request.searchURL) else { return .chromeMissing }
         stepsTaken += 1
-        let event = await poll(seconds: caps.pageLoadSeconds) {
+        // A cold Chrome launch plus the results page takes longer; the wall clock still bounds the run.
+        let event = await poll(seconds: wasRunning ? caps.pageLoadSeconds : caps.pageLoadColdSeconds) {
             guard let url = await self.world.pageURL() else { return nil }
             if self.isResultsPage(url) { return .pageLoaded }
             // Before the results page has loaded, whatever Chrome shows is the page it is leaving.
             return nil
         } ?? .pageTimeout
         if event == .pageLoaded { resultsPageSeen = true }
+        if event == .pageTimeout { world.openFailed(waitedSeconds: world.now() - openedAt) }
         return event
     }
 

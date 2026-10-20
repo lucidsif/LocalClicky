@@ -38,7 +38,7 @@ public struct AXBackend: ActionBackend {
     private static let secureRole = "AXSecureTextField"
 
     private static let manualAccessibilityAttribute = "AXManualAccessibility"
-    private static let manualAccessibilitySetPids = LockedSet<pid_t>()
+    private static let manualAccessibility = ManualAccessibilityState()
 
     public init() {}
 
@@ -106,18 +106,25 @@ public struct AXBackend: ActionBackend {
         }
     }
 
+    public func lastManualAccessibilityResult(pid: pid_t) -> Int32? {
+        Self.manualAccessibility.lastResult(for: pid)
+    }
+
     // MARK: - Finding the page
 
-    /// Tells a Chromium browser an assistive client is reading, once per
-    /// process per pid. The result is printed once so the first real run shows
+    /// Tells a Chromium browser an assistive client is reading. A pid is done only after the call
+    /// succeeds: on a cold launch the first call lands while the browser is still starting and
+    /// fails, so a failed pid is tried again on a later call, at most once per
+    /// `manualAccessibilityRetryGapSeconds`. Every attempt's result is printed, so a real run shows
     /// whether the browser needed it.
     private static func allowWebContent(pid: pid_t) {
         let bundleIdentifier = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
         guard WebPageReading.isChromiumBrowser(bundleIdentifier: bundleIdentifier),
-              manualAccessibilitySetPids.insertIfNew(pid) else { return }
+              manualAccessibility.shouldAttempt(pid, now: ProcessInfo.processInfo.systemUptime) else { return }
         let application = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(application, perElementTimeoutSeconds)
         let result = AXUIElementSetAttributeValue(application, manualAccessibilityAttribute as CFString, kCFBooleanTrue)
+        manualAccessibility.record(result.rawValue, for: pid)
         print("🧭 AXManualAccessibility set on \(bundleIdentifier ?? "?") pid \(pid): AXError \(result.rawValue)")
     }
 
@@ -241,11 +248,26 @@ public struct AXBackend: ActionBackend {
         func snapshot() -> [Item] { lock.lock(); defer { lock.unlock() }; return items }
     }
 
-    private final class LockedSet<Item: Hashable & Sendable>: @unchecked Sendable {
+    private static let manualAccessibilityRetryGapSeconds = 0.5
+
+    /// The retry decision (AttemptGate) and the last AXError per pid, behind one lock.
+    private final class ManualAccessibilityState: @unchecked Sendable {
         private let lock = NSLock()
-        private var items: Set<Item> = []
-        /// True the first time `item` is seen.
-        func insertIfNew(_ item: Item) -> Bool { lock.lock(); defer { lock.unlock() }; return items.insert(item).inserted }
+        private var gate = AttemptGate<pid_t>(minimumGapSeconds: AXBackend.manualAccessibilityRetryGapSeconds)
+        private var lastResults: [pid_t: Int32] = [:]
+        func shouldAttempt(_ pid: pid_t, now: Double) -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            return gate.shouldAttempt(pid, now: now)
+        }
+        func record(_ result: Int32, for pid: pid_t) {
+            lock.lock(); defer { lock.unlock() }
+            lastResults[pid] = result
+            if result == AXError.success.rawValue { gate.recordSuccess(pid) }
+        }
+        func lastResult(for pid: pid_t) -> Int32? {
+            lock.lock(); defer { lock.unlock() }
+            return lastResults[pid]
+        }
     }
 
     // These four read helpers are copied from AccessibilityHarvester on purpose:

@@ -224,7 +224,9 @@ or screen content beyond that label. The exception is computer use, which adds t
 `agent` (one line per step of a run: step, effect, your consent answer and its timing, outcome;
 no page text), `agent-links` (the first 40 links of the YouTube results page, each label cut to
 120 characters, with its address, once per run) and `agent-buttons` (the button labels of the
-page being checked, once per run). The last two are page text. To remove it: delete the calls marked
+page being checked, once per run). The last two are page text. A page-load timeout adds `agent-open`
+(Accessibility trusted, Chrome running before and after, pid, last page address, last
+AXManualAccessibility result, seconds waited, foreground; no page text). To remove it: delete the calls marked
 `// TEMP debug logger (remove at project end)` in
 `Sources/LocalClicky/App/CompanionManager.swift`, then delete
 `Sources/LocalClicky/System/TempAppDebugLog.swift` and this section.

@@ -24,6 +24,8 @@ private final class FakeWorld: MediaRunWorld {
     var holdOpeningLine = false
     private var openingLineRelease: CheckedContinuation<Void, Never>?
     var openCount = 0
+    var browserRunning = true
+    var openFailedWaits: [Double] = []
 
     var askCount = 0
     var linkPressCount = 0
@@ -35,6 +37,8 @@ private final class FakeWorld: MediaRunWorld {
 
     var linkPressed: Bool { linkPressCount > 0 }
 
+    func browserIsRunning() -> Bool { browserRunning }
+    func openFailed(waitedSeconds: Double) { openFailedWaits.append(waitedSeconds) }
     func openSearchPage(_ url: String) async -> Bool { openCount += 1; return chromeInstalled }
     func pageURL() async -> String? { pageURLCalls += 1; return pageURLs(self) }
     func links() async -> [LinkCandidate] { linksCalls += 1; return linkList(self) }
@@ -292,6 +296,54 @@ final class MediaRunDriverTests: XCTestCase {
         XCTAssertEqual(final, .handoff(.didNotOpen))
         XCTAssertEqual(world.askCount, 0)
         XCTAssertGreaterThanOrEqual(world.clock, AgentCaps().pageLoadSeconds)
+    }
+
+    /// The results page appears at `seconds` of fake clock after the open.
+    private func worldWithResultsAt(seconds: Double) -> FakeWorld {
+        let world = FakeWorld()
+        world.pageURLs = { $0.linkPressed ? FakeWorld.watchURL : ($0.clock >= seconds ? FakeWorld.resultsURL : nil) }
+        return world
+    }
+
+    func testColdStartWaitsForTheColdCapAndReachesThePlayingFlow() async {
+        let world = worldWithResultsAt(seconds: 10)
+        world.browserRunning = false
+        let final = await run(world)
+        XCTAssertEqual(final, .playing)
+        XCTAssertEqual(world.askCount, 1)
+        XCTAssertTrue(world.openFailedWaits.isEmpty)
+    }
+
+    func testWarmBrowserStillTimesOutAtTheShortCap() async {
+        let world = worldWithResultsAt(seconds: 10)
+        let final = await run(world)
+        XCTAssertEqual(final, .handoff(.didNotOpen))
+        XCTAssertEqual(world.askCount, 0)
+        XCTAssertLessThan(world.clock, AgentCaps().pageLoadColdSeconds)
+        XCTAssertEqual(world.openFailedWaits.count, 1)
+        XCTAssertGreaterThanOrEqual(world.openFailedWaits[0], AgentCaps().pageLoadSeconds)
+    }
+
+    func testColdStartThatNeverLoadsTimesOutAtTheColdCapAndReportsOnce() async {
+        let world = FakeWorld()
+        world.browserRunning = false
+        world.pageURLs = { _ in nil }
+        let final = await run(world)
+        XCTAssertEqual(final, .handoff(.didNotOpen))
+        XCTAssertGreaterThanOrEqual(world.clock, AgentCaps().pageLoadColdSeconds)
+        XCTAssertEqual(world.openFailedWaits.count, 1)
+        XCTAssertGreaterThanOrEqual(world.openFailedWaits[0], AgentCaps().pageLoadColdSeconds)
+    }
+
+    func testTheWallClockStillBoundsAColdStart() async {
+        let world = FakeWorld()
+        world.browserRunning = false
+        world.pageURLs = { _ in nil }
+        let caps = AgentCaps(wallClockSeconds: 8)
+        let final = await run(world, caps: caps)
+        XCTAssertEqual(final, .capped(.time))
+        XCTAssertLessThan(world.clock, caps.pageLoadColdSeconds)
+        XCTAssertTrue(world.openFailedWaits.isEmpty)
     }
 
     func testNoVideoLinksHandsOffNoResultAfterTheRetries() async {

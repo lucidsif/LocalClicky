@@ -64,6 +64,9 @@ final class MediaAgentRun: MediaRunWorld {
     private var buttonElements: [WebElement] = []
     private var loggedLinks = false
     private var loggedButtons = false
+    /// For the TEMP agent-open event: Chrome's state at the open and the last page URL read.
+    private var chromeWasRunningAtOpen = false
+    private var lastPageURL: String?
 
     private var consentContinuation: CheckedContinuation<MediaRunEvent, Never>?
     /// An answer that came while the question was still being spoken.
@@ -163,6 +166,11 @@ final class MediaAgentRun: MediaRunWorld {
 
     // MARK: - MediaRunWorld
 
+    func browserIsRunning() -> Bool {
+        chromeWasRunningAtOpen = chromeProcessIdentifier() != nil
+        return chromeWasRunningAtOpen
+    }
+
     func openSearchPage(_ url: String) async -> Bool {
         // BrowserActionExecutor falls back to the default browser; this run reads Chrome only.
         guard NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.chromeBundleIdentifier) != nil else {
@@ -176,7 +184,24 @@ final class MediaAgentRun: MediaRunWorld {
 
     func pageURL() async -> String? {
         guard let pid = chromeProcessIdentifier() else { return nil }
-        return await backend.pageState(pid: pid)?.pageURL
+        let url = await backend.pageState(pid: pid)?.pageURL
+        lastPageURL = url
+        return url
+    }
+
+    func openFailed(waitedSeconds: Double) {
+        let pid = chromeProcessIdentifier()
+        // TEMP debug logger (remove at project end)
+        TempAppDebugLog.append("agent-open", [
+            "axTrusted": AXIsProcessTrusted(),
+            "chromeWasRunning": chromeWasRunningAtOpen,
+            "chromeRunningNow": pid != nil,
+            "chromePid": Self.orNull(pid.map { Int($0) }),
+            "lastPageURL": Self.orNull(lastPageURL),
+            "manualAXResult": Self.orNull(pid.flatMap { backend.lastManualAccessibilityResult(pid: $0) }.map { Int($0) }),
+            "waitedSeconds": (waitedSeconds * 10).rounded() / 10,
+            "foreground": request.foreground,
+        ])
     }
 
     func links() async -> [LinkCandidate] {
@@ -296,6 +321,8 @@ final class MediaAgentRun: MediaRunWorld {
         case .stopped(let reason): return reason != .pushToTalk
         }
     }
+
+    private static func orNull(_ value: Any?) -> Any { value ?? NSNull() }
 
     private func chromeProcessIdentifier() -> pid_t? {
         NSRunningApplication.runningApplications(withBundleIdentifier: Self.chromeBundleIdentifier).first?.processIdentifier

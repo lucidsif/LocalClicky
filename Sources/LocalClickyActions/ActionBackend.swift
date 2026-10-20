@@ -35,6 +35,8 @@ public protocol ActionBackend: Sendable {
     func press(_ element: WebElement) async -> ActionEffect
     /// Reads the same element again, nil when it is gone.
     func readBack(_ element: WebElement) async -> WebElement?
+    /// The raw AXError of the last "an assistive client is reading" call for this browser pid, nil when none was made. For the debug log.
+    func lastManualAccessibilityResult(pid: pid_t) -> Int32?
 }
 
 /// The one place the backend is chosen. The plan's Cua Driver would replace this line after its probes pass.

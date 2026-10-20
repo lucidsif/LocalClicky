@@ -200,7 +200,7 @@ interlock is off.
   then `playing`, or a final `handoff`, `stopped` or `capped`. Verifying needs a
   `/watch` page with a Pause button; if the page is open but not playing, the driver
   presses Play once. The caps are `AgentCaps`: 45 s wall clock, 20 s for the consent
-  (silence is no), 6 s for the page load, 6 s to verify, one Play retry, 8 steps. A page
+  (silence is no), 6 s for the page load (15 s, `pageLoadColdSeconds`, when Chrome was not running before the open; `MediaRunWorld.browserIsRunning` says which), 6 s to verify, one Play retry, 8 steps. A page
   off youtube.com ends the run. The run adds one history entry when it ends.
 - **Action layer** (`LocalClickyActions`): `ActionBackend` reads the page state, walks
   elements by role, presses one and reads it back. `ActionBackends.current()` returns
@@ -256,7 +256,9 @@ interlock is off.
 - **TEMP debug lines**: the run writes `agent` (one line per step record, no page
   text), `agent-links` (the first 40 links of the results page) and `agent-buttons` (the
   button labels of the page being verified) to `TempAppDebugLog`. The last two are page
-  text. README, "Temporary app debug log", says how to remove them.
+  text. A page-load timeout also writes `agent-open` (Accessibility trusted, Chrome running
+  before and after, its pid, the last page address read, the last AXManualAccessibility
+  result, seconds waited, foreground; no page text). README, "Temporary app debug log", says how to remove them.
 
 ### Deviations from the approved plan
 

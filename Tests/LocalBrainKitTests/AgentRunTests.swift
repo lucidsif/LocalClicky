@@ -9,6 +9,7 @@ final class AgentRunTests: XCTestCase {
         XCTAssertEqual(caps.retriesPerRung, 1)
         XCTAssertEqual(caps.consentTimeoutSeconds, 20.0)
         XCTAssertEqual(caps.pageLoadSeconds, 6.0)
+        XCTAssertEqual(caps.pageLoadColdSeconds, 15.0)
         XCTAssertEqual(caps.verifySeconds, 6.0)
     }
 
