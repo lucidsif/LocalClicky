@@ -99,8 +99,9 @@ look something up online, and is clearly flagged ("checking the web…").
   one fixed plan with no model: `MediaRunDriver` drives `MediaRunMachine` through a
   `MediaRunWorld` (the app's is `MediaAgentRun`). Chrome only; presses with `AXPress` through
   `ActionBackends.current()` (`AXBackend`) so the real cursor never moves. One consent yes per
-  run before the press (silence for 20 s is no); any user key or a 12 pt mouse move stops it
-  (agent keys carry `InputInterlock.agentEventTag`). Page text goes to the card, never the
+  run before the press (silence for 20 s is no); background by default (Chrome opens without
+  activating, no app is activated, no interlock), and only "in the foreground" makes any user key
+  or a 12 pt mouse move stop it (agent keys carry `InputInterlock.agentEventTag`). Page text goes to the card, never the
   voice (`AgentNarration`). Caps in `AgentCaps`. Details and plan deviations:
   `docs/ARCHITECTURE.md`, "Computer use: play a video".
 - **TEMP debug log**: `TempAppDebugLog` (flag `~/.clicky-gateway/debug.on`, file

@@ -178,6 +178,13 @@ nothing is sent to the Studio or Ollama, and nothing leaves the Mac. Each decisi
 is a pure function in `LocalBrainKit`, tested with a fake world; the app only
 supplies the real one.
 
+A run is in the **background by default** (`MediaRequest.foreground` is false): the
+planner sets it only when the words ask ("in the foreground", "bring it up", "so i can
+see it", "show me" at the start or end next to a play verb, and a few more), and strips
+those words from the query. Background means Chrome opens with `activates = false`
+(`BrowserActionExecutor.execute(_, activates:)`), nothing activates LocalClicky, and the
+interlock is off.
+
 - **Trigger** (`AgentTaskPlanner.mediaIntent`): a play verb (play, start playing, put
   on, watch) plus the word youtube ("you tube" is joined). A verb right after I, we,
   they, he or she is skipped ("i watch youtube a lot"); "you" is not, so "can you play
@@ -198,7 +205,11 @@ supplies the real one.
 - **Action layer** (`LocalClickyActions`): `ActionBackend` reads the page state, walks
   elements by role, presses one and reads it back. `ActionBackends.current()` returns
   `AXBackend`, the only backend. A press is `AXPress`, delivered to the element, so
-  Chrome stays in the background and the real cursor never moves. Chromium browsers
+  Chrome stays in the background and the real cursor never moves. The page is read from
+  the focused window, or, when that has no http(s) web area (a page opened in the
+  background may be in another window), from the first of the app's other windows (at most
+  8, same limits and deadline) that has one, a youtube.com page preferred
+  (`WebPageReading.preferredWindowIndex`). Chromium browsers
   get `AXManualAccessibility` once per process (`WebPageReading.isChromiumBrowser`);
   `AXEnhancedUserInterface` is never touched, because VoiceOver owns it. A secure text
   field is neither read nor descended into. Every read runs off the main thread under
@@ -218,19 +229,24 @@ supplies the real one.
   mismatch is a handoff with nothing pressed.
 - **Step card**: one row per step with a word for its state (Done, Doing, Next, Stopped,
   Skipped), so state never rests on colour, and a Stop button. Normally it takes no
-  focus. While asking, the app activates, the card becomes key so Return and Escape
-  reach it, VoiceOver focus moves to the question, and focus returns to the previous
-  app after the answer. Captures skip the card (`sharingType = .none`).
+  focus. While asking, the card (a nonactivating panel) becomes the key window without
+  activating the app, so Return and Escape reach it and VoiceOver focus moves to the
+  question while the user's app stays in front; after the answer it resigns key. The
+  panel's `keyDown` and `cancelOperation` answer too, beside the SwiftUI shortcuts, and
+  the run takes only the first answer. Captures skip the card (`sharingType = .none`).
 - **Ghost pointer** (`GhostPointerWindow`): a faint arrow (alpha 0.45) at the link the
-  run is about to press. It is click-through, out of screen captures, and hidden from
-  Accessibility; with Reduce Motion on it jumps instead of gliding. It is only a
-  picture. The real cursor never moves.
+  run is about to press, shown only when Chrome is the frontmost app at that moment (in
+  the background it usually is not, and the arrow would point into another app). It is
+  click-through, out of screen captures, and hidden from Accessibility; with Reduce Motion
+  on it jumps instead of gliding. It is only a picture. The real cursor never moves.
 - **Narration** (`AgentNarration`): fixed templates; the only variable part is the
   user's own query. Page text never reaches the voice. With VoiceOver on, each line is
   an `announcementRequested` post instead of speech. The locating and verifying states
-  only update the card.
-- **Interlock** (`InputInterlock`): the run stops when the real mouse travels 12 pt
-  (polled every 50 ms) or any key goes down that was not posted by the agent. Agent
+  only update the card. The opening line takes the mode: "opening youtube for X in the
+  background." or, in the foreground, "opening youtube for X.".
+- **Interlock** (`InputInterlock`): in the foreground only (the mouse timer and the key
+  subscription are not started in the background), the run stops when the real mouse
+  travels 12 pt (polled every 50 ms) or any key goes down that was not posted by the agent. Agent
   key events carry `InputInterlock.agentEventTag` in their event user data;
   `GlobalPushToTalkShortcutMonitor.keyDownPublisher` reports it, and `ClickActionExecutor`
   tags its clicks. Neither stops a run while it is asking, because Return and Escape are

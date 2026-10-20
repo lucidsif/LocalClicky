@@ -19,14 +19,17 @@ enum BrowserActionExecutor {
     /// Opens each planned URL in Google Chrome when it's installed (the user asked
     /// for "chrome if there"), otherwise the default browser. Still navigation
     /// only — opening a URL can't click, submit, or script the page.
+    /// With `activates` false Chrome opens the page without coming to the front (the default
+    /// browser fallback is unchanged).
     @discardableResult
-    static func execute(_ plan: BrowserPlan) -> Int {
+    static func execute(_ plan: BrowserPlan, activates: Bool = true) -> Int {
         let chromeURL = chromeApplicationURL()
         var opened = 0
         for action in plan.actions {
             guard let url = URL(string: action.url) else { continue }
             if let chromeURL {
                 let configuration = NSWorkspace.OpenConfiguration()
+                configuration.activates = activates
                 NSWorkspace.shared.open([url], withApplicationAt: chromeURL, configuration: configuration)
                 opened += 1
             } else if NSWorkspace.shared.open(url) {

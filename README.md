@@ -252,7 +252,9 @@ double-clicking an app in Finder.
 ## Computer use (play a video)
 
 Say *"go to youtube and play lucid dreams"* (or *"play lucid dreams on youtube"*) and
-LocalClicky does it for you, in Google Chrome:
+LocalClicky does it for you, in Google Chrome. It works in the background by default: Chrome
+opens behind your current app and you can keep working. Add **"in the foreground"** (or *"bring it
+up"*, *"so I can see it"*) to bring Chrome to the front and watch it happen.
 
 1. Chrome opens the YouTube results for your words.
 2. A card appears and asks *"Play this on youtube.com?"*, with the title of the result it
@@ -261,9 +263,10 @@ LocalClicky does it for you, in Google Chrome:
    video is playing. If the page opened but the video did not start, it presses Play once.
    A faint arrow shows where it is about to press, and the card lists each step in words.
 
-To stop it at any point, move the mouse, press any key, press a talk key, or press the card's
-**Stop** button. Say **no** or press **Escape** to decline; no answer for 20 seconds counts as no.
-It also stops by itself after 45 seconds, or if the page leaves youtube.com. With VoiceOver on,
+To stop it at any point, press a talk key or the card's **Stop** button; in the foreground
+you can also move the mouse or press any key. Say **no** or press **Escape** to decline; no
+answer for 20 seconds counts as no. The card takes the keyboard only while it asks, and never
+brings LocalClicky to the front. It also stops by itself after 45 seconds, or if the page leaves youtube.com. With VoiceOver on,
 each step is announced to VoiceOver instead of spoken.
 
 What it never does: no model reads the page (the plan is fixed and the result is chosen by

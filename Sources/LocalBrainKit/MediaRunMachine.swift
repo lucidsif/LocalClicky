@@ -15,7 +15,7 @@ public enum HandoffReason: Equatable, Sendable {
 }
 
 public enum StopReason: Equatable, Sendable {
-    case userInput, declined, consentTimeout, pushToTalk
+    case userInput, declined, consentTimeout, pushToTalk, stopButton
 }
 
 public enum CapReason: Equatable, Sendable {
@@ -50,7 +50,7 @@ public enum MediaRunEvent: Equatable, Sendable {
     case pressed(ActionEffect)
     case watchPageWithPause, watchPageNoPause, notWatchPage
     case playPressed(ActionEffect)
-    case userInput, pushToTalk, timeUp, chromeMissing
+    case userInput, pushToTalk, stopButton, timeUp, chromeMissing
 }
 
 public enum MediaRunMachine {
@@ -75,6 +75,7 @@ public enum MediaRunMachine {
         switch event {
         case .userInput: return .stopped(.userInput)
         case .pushToTalk: return .stopped(.pushToTalk)
+        case .stopButton: return .stopped(.stopButton)
         case .offDomain: return .handoff(.offDomain)
         default: break
         }

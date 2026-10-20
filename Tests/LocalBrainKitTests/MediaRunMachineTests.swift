@@ -14,7 +14,7 @@ final class MediaRunMachineTests: XCTestCase {
         [.pageLoaded, .pageTimeout, .offDomain, .located(link), .notFound, .consentYes, .consentNo,
          .consentTimeout, .targetConfirmed, .targetChanged, .pressed(.confirmed), .pressed(.noop),
          .watchPageWithPause, .watchPageNoPause, .notWatchPage, .playPressed(.confirmed),
-         .userInput, .pushToTalk, .timeUp, .chromeMissing]
+         .userInput, .pushToTalk, .stopButton, .timeUp, .chromeMissing]
     }
 
     private var allStates: [MediaRunState] {
@@ -59,7 +59,7 @@ final class MediaRunMachineTests: XCTestCase {
     }
 
     func testAskingIgnoresInputPushToTalkAndOffDomain() {
-        for event in [MediaRunEvent.userInput, .pushToTalk, .offDomain] {
+        for event in [MediaRunEvent.userInput, .pushToTalk, .stopButton, .offDomain] {
             XCTAssertEqual(next(.asking(link), event), .asking(link), "\(event)")
         }
     }
@@ -95,6 +95,7 @@ final class MediaRunMachineTests: XCTestCase {
         for state in [MediaRunState.opening, .locating, .pressing(link), .verifying(attempt: 0)] {
             XCTAssertEqual(next(state, .userInput), .stopped(.userInput), "\(state)")
             XCTAssertEqual(next(state, .pushToTalk), .stopped(.pushToTalk), "\(state)")
+            XCTAssertEqual(next(state, .stopButton), .stopped(.stopButton), "\(state)")
         }
     }
 

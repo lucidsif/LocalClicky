@@ -92,7 +92,7 @@ final class MediaRunDriverTests: XCTestCase {
         XCTAssertEqual(world.playPressCount, 0)
         XCTAssertEqual(world.shown.map(\.state), [.opening, .locating, .asking(FakeWorld.link),
                                                   .pressing(FakeWorld.link), .verifying(attempt: 0), .playing])
-        XCTAssertEqual(world.shown.map(\.line).first, "opening youtube for lucid dreams.")
+        XCTAssertEqual(world.shown.map(\.line).first, "opening youtube for lucid dreams in the background.")
         XCTAssertEqual(world.shown.map(\.line).last, "playing lucid dreams on youtube.")
     }
 
@@ -110,6 +110,15 @@ final class MediaRunDriverTests: XCTestCase {
         XCTAssertEqual(final, .playing)
         XCTAssertEqual(world.shown.map(\.state), [.opening, .locating, .asking(FakeWorld.link),
                                                   .pressing(FakeWorld.link), .verifying(attempt: 0), .playing])
+    }
+
+    func testAForegroundRequestSaysSoInTheOpeningLine() async {
+        let world = FakeWorld()
+        let foreground = MediaRequest(query: "lucid dreams", searchURL: request.searchURL,
+                                      domainLock: "youtube.com", foreground: true)
+        let final = await MediaRunDriver(request: foreground, world: world).run()
+        XCTAssertEqual(final, .playing)
+        XCTAssertEqual(world.shown.map(\.line).first, "opening youtube for lucid dreams.")
     }
 
     func testRecordsAreNumberedInOrderAndTimed() async {
@@ -264,6 +273,14 @@ final class MediaRunDriverTests: XCTestCase {
         world.interruptWhen = { $0.linkPressed ? .pushToTalk : nil }
         let final = await run(world)
         XCTAssertEqual(final, .stopped(.pushToTalk))
+    }
+
+    func testStopButtonDuringVerifyingStopsWithTheStopLine() async {
+        let world = FakeWorld()
+        world.interruptWhen = { $0.linkPressed ? .stopButton : nil }
+        let final = await run(world)
+        XCTAssertEqual(final, .stopped(.stopButton))
+        XCTAssertEqual(world.shown.last?.line, "stopped.")
     }
 
     // MARK: - opening and locating

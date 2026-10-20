@@ -43,4 +43,18 @@ final class WebPageReadingTests: XCTestCase {
         _ = WebPageReading.label(title: "Named", description: nil, childTexts: { reads += 1; return ["x"] }())
         XCTAssertEqual(reads, 0)
     }
+
+    func testPreferredWindowIndex() {
+        let youtube = "https://www.youtube.com/results?search_query=cats"
+        XCTAssertNil(WebPageReading.preferredWindowIndex([]))
+        XCTAssertNil(WebPageReading.preferredWindowIndex([(0, nil), (1, "chrome://newtab/"), (2, "")]))
+        // The first web window wins when none is on youtube.
+        XCTAssertEqual(WebPageReading.preferredWindowIndex([(0, nil), (1, "https://example.com/"), (2, "http://a.org")]), 1)
+        // A youtube page, or one on a subdomain, wins over an earlier web window.
+        XCTAssertEqual(WebPageReading.preferredWindowIndex([(0, "https://example.com/"), (1, youtube)]), 1)
+        XCTAssertEqual(WebPageReading.preferredWindowIndex([(0, "https://example.com/"), (3, "https://m.youtube.com/watch?v=a")]), 3)
+        // Among several youtube pages the first is kept, and a lookalike host does not count.
+        XCTAssertEqual(WebPageReading.preferredWindowIndex([(0, youtube), (1, youtube)]), 0)
+        XCTAssertEqual(WebPageReading.preferredWindowIndex([(0, "https://notyoutube.com/"), (1, "https://example.com/")]), 0)
+    }
 }

@@ -33,6 +33,19 @@ public enum WebPageReading {
         return lowered.hasPrefix("http://") || lowered.hasPrefix("https://")
     }
 
+    /// Which window to read when the front window has no web page: the first whose address is a
+    /// web address, but one on `preferredDomain` (or a subdomain of it) wins over earlier ones.
+    /// Nil when no window shows a web page.
+    public static func preferredWindowIndex(_ windows: [(windowIndex: Int, url: String?)],
+                                            preferredDomain: String = "youtube.com") -> Int? {
+        let webWindows = windows.filter { isWebURL($0.url) }
+        let preferred = webWindows.first { window in
+            guard let host = window.url.flatMap({ URLComponents(string: $0)?.host?.lowercased() }) else { return false }
+            return host == preferredDomain || host.hasSuffix("." + preferredDomain)
+        }
+        return (preferred ?? webWindows.first)?.windowIndex
+    }
+
     /// The element's name: its title, else its description, else the first
     /// `maxLabelTextParts` non-blank `childTexts` joined by spaces. Trimmed and
     /// cut to `maxLabelCharacters`; empty when nothing names it. `childTexts`

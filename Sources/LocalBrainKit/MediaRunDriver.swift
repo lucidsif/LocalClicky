@@ -30,7 +30,7 @@ public protocol MediaRunWorld: AnyObject {
     func askConsent(_ link: LinkCandidate, timeout: Double) async -> MediaRunEvent
     /// Shows (and speaks, or announces) the line for a state.
     func show(_ state: MediaRunState, line: String) async
-    /// userInput or pushToTalk since the last call, else nil.
+    /// userInput, pushToTalk or stopButton since the last call, else nil.
     func pendingInterrupt() -> MediaRunEvent?
     func sleep(seconds: Double) async
     /// Seconds on a monotonic clock.
@@ -176,7 +176,8 @@ public final class MediaRunDriver {
     }
 
     private func announce() async {
-        await world.show(state, line: AgentNarration.line(for: state, query: request.query, caps: caps))
+        await world.show(state, line: AgentNarration.line(for: state, query: request.query, caps: caps,
+                                                                foreground: request.foreground))
     }
 
     private func record(step: String, effect: ActionEffect? = nil, consent: ConsentRecord? = nil, outcome: String) {

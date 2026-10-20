@@ -32,6 +32,7 @@ public struct AXBackend: ActionBackend {
     private static let singleCallBudgetSeconds: Double = 1.0
     private static let windowSearchMaxNodes = 600
     private static let windowSearchMaxDepth = 14
+    private static let windowFallbackMaxWindows = 8
     private static let pageWalkMaxNodes = 5000
     private static let pageWalkMaxDepth = 40
     private static let secureRole = "AXSecureTextField"
@@ -120,15 +121,34 @@ public struct AXBackend: ActionBackend {
         print("🧭 AXManualAccessibility set on \(bundleIdentifier ?? "?") pid \(pid): AXError \(result.rawValue)")
     }
 
-    /// The focused (else main) window and the web area inside it: the first
-    /// web area with an http(s) address, else the first one found.
+    /// The web area to read: the one in the focused (else main) window when it has an http(s)
+    /// address. Otherwise the first of the app's other windows (at most `windowFallbackMaxWindows`)
+    /// with one, a youtube.com page first, because the page a background open created may not be
+    /// in the focused window. Failing both, the front window's first web area, however addressed.
     private static func webArea(pid: pid_t, deadline: Date) -> (window: AXUIElement, area: AXUIElement)? {
         let application = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(application, perElementTimeoutSeconds)
-        guard let window = element(application, kAXFocusedWindowAttribute)
-                ?? element(application, kAXMainWindowAttribute) else { return nil }
-        AXUIElementSetMessagingTimeout(window, perElementTimeoutSeconds)
+        let frontWindow = element(application, kAXFocusedWindowAttribute) ?? element(application, kAXMainWindowAttribute)
+        let front = frontWindow.flatMap { window in
+            webArea(in: window, deadline: deadline).map { (window: window, found: $0) }
+        }
+        if let front, WebPageReading.isWebURL(front.found.url) { return (front.window, front.found.area) }
 
+        var candidates: [(window: AXUIElement, found: (area: AXUIElement, url: String?))] = []
+        for window in elements(application, kAXWindowsAttribute).prefix(windowFallbackMaxWindows) {
+            if let frontWindow, CFEqual(frontWindow, window) { continue }
+            if Date() >= deadline { break }
+            if let found = webArea(in: window, deadline: deadline) { candidates.append((window, found)) }
+        }
+        if let index = WebPageReading.preferredWindowIndex(candidates.enumerated().map { ($0.offset, $0.element.found.url) }) {
+            return (candidates[index].window, candidates[index].found.area)
+        }
+        return front.map { ($0.window, $0.found.area) }
+    }
+
+    /// The first web area with an http(s) address in `window`, else the first one found.
+    private static func webArea(in window: AXUIElement, deadline: Date) -> (area: AXUIElement, url: String?)? {
+        AXUIElementSetMessagingTimeout(window, perElementTimeoutSeconds)
         var firstArea: AXUIElement?
         var webAddressedArea: AXUIElement?
         _ = AccessibilityTreeWalk.breadthFirst(
@@ -145,7 +165,7 @@ public struct AXBackend: ActionBackend {
                 return webAddressedArea != nil
             })
         guard let area = webAddressedArea ?? firstArea else { return nil }
-        return (window, area)
+        return (area, string(area, kAXURLAttribute))
     }
 
     // MARK: - Reading one element

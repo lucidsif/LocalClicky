@@ -8,12 +8,15 @@ final class AgentNarrationTests: XCTestCase {
         [.opening, .locating, .asking(link), .pressing(link), .verifying(attempt: 0), .playing,
          .handoff(.noResult), .handoff(.offDomain), .handoff(.targetChanged), .handoff(.didNotOpen),
          .handoff(.didNotStart), .handoff(.chromeMissing),
-         .stopped(.userInput), .stopped(.declined), .stopped(.consentTimeout), .stopped(.pushToTalk),
+         .stopped(.userInput), .stopped(.declined), .stopped(.consentTimeout), .stopped(.pushToTalk), .stopped(.stopButton),
          .capped(.time), .capped(.steps)]
     }
 
     func testLines() {
-        XCTAssertEqual(AgentNarration.line(for: .opening, query: "cats"), "opening youtube for cats.")
+        XCTAssertEqual(AgentNarration.line(for: .opening, query: "cats"), "opening youtube for cats in the background.")
+        XCTAssertEqual(AgentNarration.line(for: .opening, query: "cats", foreground: false),
+                       "opening youtube for cats in the background.")
+        XCTAssertEqual(AgentNarration.line(for: .opening, query: "cats", foreground: true), "opening youtube for cats.")
         XCTAssertEqual(AgentNarration.line(for: .asking(link), query: "cats"),
                        "should i play the first result for cats? say yes, or press return.")
         XCTAssertEqual(AgentNarration.line(for: .playing, query: "cats"), "playing cats on youtube.")
@@ -24,6 +27,7 @@ final class AgentNarrationTests: XCTestCase {
         XCTAssertEqual(AgentNarration.line(for: .capped(.time), query: "cats", caps: AgentCaps(wallClockSeconds: 30)),
                        "stopped after 30 seconds. the video did not play.")
         XCTAssertEqual(AgentNarration.line(for: .stopped(.pushToTalk), query: "cats"), "stopped.")
+        XCTAssertEqual(AgentNarration.line(for: .stopped(.stopButton), query: "cats"), "stopped.")
         XCTAssertEqual(AgentNarration.needsQueryLine, "which video should i play on youtube?")
     }
 
@@ -39,8 +43,8 @@ final class AgentNarrationTests: XCTestCase {
 
     func testNoDashesAndTheQueryIsTheOnlyVariableText() {
         let marker = "QUERYMARK"
-        for state in states {
-            let line = AgentNarration.line(for: state, query: marker)
+        for (state, foreground) in states.flatMap({ [($0, false), ($0, true)] }) {
+            let line = AgentNarration.line(for: state, query: marker, foreground: foreground)
             let titled = AgentNarration.stepTitle(for: state)
             for text in [line, titled, AgentNarration.needsQueryLine] {
                 XCTAssertFalse(text.contains("\u{2014}") || text.contains("\u{2013}"), text)
@@ -49,7 +53,7 @@ final class AgentNarrationTests: XCTestCase {
             XCTAssertFalse(line.contains("must never be spoken") || line.contains("youtube.com/watch"), line)
             // With the query swapped out, the line no longer depends on it.
             XCTAssertEqual(line.replacingOccurrences(of: marker, with: "X"),
-                           AgentNarration.line(for: state, query: "X"))
+                           AgentNarration.line(for: state, query: "X", foreground: foreground))
         }
     }
 }

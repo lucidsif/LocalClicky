@@ -12,9 +12,12 @@ public enum AgentNarration {
 
     public static let needsQueryLine = "which video should i play on youtube?"
 
-    public static func line(for state: MediaRunState, query: String, caps: AgentCaps = AgentCaps()) -> String {
+    /// `foreground` only changes the opening line: a background run says so, since nothing
+    /// appears on screen to show it.
+    public static func line(for state: MediaRunState, query: String, caps: AgentCaps = AgentCaps(),
+                            foreground: Bool = false) -> String {
         switch state {
-        case .opening: return "opening youtube for \(query)."
+        case .opening: return "opening youtube for \(query)\(foreground ? "" : " in the background")."
         case .locating: return "reading the page."
         case .asking: return "should i play the first result for \(query)? say yes, or press return."
         case .pressing: return "pressing the first result."
@@ -34,7 +37,7 @@ public enum AgentNarration {
             case .userInput: return "stopped, because you used the mouse or keyboard."
             case .declined: return "okay, i won't play it."
             case .consentTimeout: return "no answer, so i didn't play it."
-            case .pushToTalk: return "stopped."
+            case .pushToTalk, .stopButton: return "stopped."
             }
         case .capped(let reason):
             switch reason {

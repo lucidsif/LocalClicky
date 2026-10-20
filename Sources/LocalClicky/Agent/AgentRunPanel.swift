@@ -6,9 +6,9 @@
 //  word for its state (so state never rests on colour alone), a Stop button, and,
 //  while it waits for a yes, the consent question with Yes and No.
 //
-//  Normally the card never takes focus. While asking it does: the app activates and
-//  the card becomes key so Return and Escape reach it, VoiceOver moves to the
-//  question, and once answered the app that was in front gets focus back. Screen
+//  The card never activates LocalClicky, so the user's app stays in front. While asking
+//  it becomes the key window (it is a nonactivating panel) so Return and Escape reach it
+//  and VoiceOver moves to the question; once answered it gives key focus back. Screen
 //  captures skip the card, so a screenshot turn never sees it.
 //
 
@@ -109,7 +109,6 @@ final class AgentRunPanel {
     private let onStop: () -> Void
     private var cardPanel: AgentCardPanel?
     private var hostingView: NSHostingView<AgentRunPanelView>?
-    private var appToReturnTo: NSRunningApplication?
 
     init(query: String, consentSeconds: Int, onAnswer: @escaping (ConsentAnswer) -> Void, onStop: @escaping () -> Void) {
         model = AgentRunPanelModel(query: query, consentSeconds: consentSeconds)
@@ -124,25 +123,25 @@ final class AgentRunPanel {
         fitToContent()
     }
 
-    /// Shows the question and takes focus so Return and Escape reach the buttons.
+    /// Shows the question and makes the card the key window, without activating the app, so
+    /// Return and Escape reach the buttons while the user's app stays in front.
     func beginAsking(label: String) {
-        let frontmost = NSWorkspace.shared.frontmostApplication
-        appToReturnTo = frontmost?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : frontmost
         model.showQuestion(label: label)
         let panel = ensurePanel()
         panel.allowsKey = true
         fitToContent()
-        NSApplication.shared.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
     }
 
-    /// Hides the question and hands focus back to the app that was in front.
+    /// Hides the question and gives key focus back to the user's window. The card goes out and
+    /// straight back in, now unable to take key focus.
     func endAsking() {
         model.showQuestion(label: nil)
-        cardPanel?.allowsKey = false
-        cardPanel?.resignKey()
-        appToReturnTo?.activate()
-        appToReturnTo = nil
+        guard let panel = cardPanel else { return }
+        panel.allowsKey = false
+        panel.resignKey()
+        panel.orderOut(nil)
+        panel.orderFrontRegardless()
         fitToContent()
     }
 

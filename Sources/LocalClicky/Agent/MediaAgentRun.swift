@@ -8,6 +8,12 @@
 //  pointer, speaks (or, with VoiceOver on, announces) the fixed narration lines,
 //  and watches for the user taking over.
 //
+//  A run works in the background unless the request asks for the foreground: Chrome is
+//  opened without coming to the front, nothing activates LocalClicky, and the mouse and
+//  key interlocks are off, so the user can keep working in other apps. Only the talk keys,
+//  the card's Stop, No and Escape, a spoken no, the caps and leaving youtube.com end it.
+//  In the foreground Chrome comes up and a real mouse move or key press ends the run.
+//
 //  The run owns its own Task. A key press cancels CompanionManager's response
 //  task, and that must not end a run: only the interlocks below do, and each of
 //  them only queues an event that the driver reads between steps.
@@ -77,7 +83,7 @@ final class MediaAgentRun: MediaRunWorld {
 
     func start(onFinish: @escaping @MainActor (MediaRunState) -> Void) {
         isActive = true
-        startInterlocks()
+        if request.foreground { startInterlocks() }
         task = Task {
             let finalState = await MediaRunDriver(request: request, world: self).run()
             onFinish(finalState)
@@ -106,7 +112,7 @@ final class MediaAgentRun: MediaRunWorld {
 
     /// The card's Stop button. While asking, stopping is saying no.
     private func stop() {
-        if isAsking { answer(.no) } else { interrupt(.userInput) }
+        if isAsking { answer(.no) } else { interrupt(.stopButton) }
     }
 
     private func resolveConsent(_ event: MediaRunEvent) {
@@ -163,7 +169,8 @@ final class MediaAgentRun: MediaRunWorld {
             return false
         }
         BrowserActionExecutor.execute(BrowserPlan(actions: [BrowserAction(url: url, label: "youtube")],
-                                                  spokenSummary: ""))
+                                                  spokenSummary: ""),
+                                      activates: request.foreground)
         return true
     }
 
@@ -233,7 +240,10 @@ final class MediaAgentRun: MediaRunWorld {
             earlyConsent = nil
             // The card shows the link text; it is page text, so it is cut short and never spoken.
             panel.beginAsking(label: String(link.label.prefix(Self.consentLabelMaxCharacters)))
-            ghost.show(atCGGlobalPoint: CGPoint(x: link.frame.midX, y: link.frame.midY))
+            // In the background Chrome is usually covered, and the arrow would point into another app.
+            if NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Self.chromeBundleIdentifier {
+                ghost.show(atCGGlobalPoint: CGPoint(x: link.frame.midX, y: link.frame.midY))
+            }
         }
         if state.isFinal {
             isActive = false

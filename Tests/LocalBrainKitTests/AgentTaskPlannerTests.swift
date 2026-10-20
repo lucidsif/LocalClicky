@@ -26,6 +26,52 @@ final class AgentTaskPlannerTests: XCTestCase {
         }
     }
 
+    private func request(_ words: String) -> MediaRequest? {
+        guard case .play(let request)? = AgentTaskPlanner.mediaIntent(from: words) else { return nil }
+        return request
+    }
+
+    func testARequestIsInTheBackgroundByDefault() {
+        for words in ["go to youtube and play lucid dreams", "play lucid dreams on youtube", "watch lucid dreams on youtube"] {
+            XCTAssertEqual(request(words)?.foreground, false, words)
+        }
+        XCTAssertFalse(MediaRequest(query: "a", searchURL: "b", domainLock: "c").foreground)
+    }
+
+    func testEachForegroundPhraseAsksForTheForegroundAndLeavesACleanQuery() {
+        let phrasings = [
+            "play lucid dreams on youtube in the foreground",
+            "play lucid dreams on youtube in foreground",
+            "play lucid dreams on youtube foreground",
+            "in the foreground play lucid dreams on youtube",
+            "go to youtube and play lucid dreams in front",
+            "go to youtube and play lucid dreams to the front",
+            "bring chrome up and play lucid dreams on youtube",
+            "go to youtube and play lucid dreams and bring it up",
+            "play lucid dreams on youtube where i can see it",
+            "play lucid dreams on youtube so i can see it",
+            "show me and play lucid dreams on youtube",
+            "play lucid dreams on youtube and show me",
+            "Show me, play lucid dreams on youtube.",
+        ]
+        for words in phrasings {
+            let found = request(words)
+            XCTAssertEqual(found?.query, "lucid dreams", words)
+            XCTAssertEqual(found?.foreground, true, words)
+            XCTAssertEqual(found?.searchURL, BrowserCommandPlanner.youtubeSearchURL(query: "lucid dreams"), words)
+        }
+    }
+
+    func testShowMeInsideATitleOrWithoutAPlayVerbIsNotForeground() {
+        XCTAssertEqual(request("play show me the way on youtube")?.foreground, false)
+        XCTAssertEqual(request("play show me the way on youtube")?.query, "show me the way")
+        XCTAssertNil(AgentTaskPlanner.mediaIntent(from: "show me lucid dreams on youtube"))
+    }
+
+    func testAForegroundPhraseWithoutAVideoNameStillNeedsAQuery() {
+        XCTAssertEqual(AgentTaskPlanner.mediaIntent(from: "play a video on youtube in the foreground"), .needsQuery)
+    }
+
     func testRequestCarriesTheSearchURLAndDomainLock() {
         guard case .play(let request)? = AgentTaskPlanner.mediaIntent(from: "play lucid dreams on youtube") else {
             return XCTFail("expected a play intent")

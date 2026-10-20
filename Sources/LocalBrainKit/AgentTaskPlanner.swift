@@ -7,6 +7,9 @@
 //  plus the word "youtube" is the whole trigger, so "play X on spotify", "open
 //  youtube" and "search youtube for X" (a plain browser search) never match.
 //
+//  A run is in the background unless the words ask for the foreground ("in the
+//  foreground", "bring it up", "show me" next to the request, and a few more).
+//
 
 import Foundation
 
@@ -17,11 +20,15 @@ public struct MediaRequest: Equatable, Sendable {
     public let searchURL: String
     /// The run stops if the page leaves this domain.
     public let domainLock: String
+    /// True only when the user asked to see it: Chrome comes to the front and the mouse and keys
+    /// stop the run. Otherwise the run works in the background and leaves the screen alone.
+    public let foreground: Bool
 
-    public init(query: String, searchURL: String, domainLock: String) {
+    public init(query: String, searchURL: String, domainLock: String, foreground: Bool = false) {
         self.query = query
         self.searchURL = searchURL
         self.domainLock = domainLock
+        self.foreground = foreground
     }
 }
 
@@ -37,11 +44,12 @@ public enum AgentTaskPlanner {
     public static func mediaIntent(from transcript: String) -> MediaIntent? {
         let text = ComputerActionPlanner.normalize(transcript).replacingOccurrences(of: "you tube", with: "youtube")
         // Punctuation becomes a space; apostrophes stay so "don't stop me now" survives.
-        let words = text
+        var words = text
             .map { $0.isLetter || $0.isNumber || $0 == "'" ? $0 : " " }
             .reduce(into: "") { $0.append($1) }
             .split(separator: " ")
             .map(String.init)
+        let foreground = removeForegroundPhrases(from: &words)
         guard words.contains("youtube"), let (verb, afterVerb) = wordsAfterPlayVerb(in: words) else { return nil }
 
         var query = removingSite(from: afterVerb)
@@ -54,7 +62,40 @@ public enum AgentTaskPlanner {
         }
         return .play(MediaRequest(query: joined,
                                   searchURL: BrowserCommandPlanner.youtubeSearchURL(query: joined),
-                                  domainLock: "youtube.com"))
+                                  domainLock: "youtube.com",
+                                  foreground: foreground))
+    }
+
+    /// Phrases that ask to see the run happen. They are taken out of the words so they never
+    /// reach the search. Longest first, so "in the foreground" goes before "foreground".
+    private static let foregroundPhrases: [[String]] = [
+        ["in", "the", "foreground"], ["in", "foreground"], ["foreground"], ["to", "the", "front"], ["in", "front"],
+        ["bring", "chrome", "up"], ["bring", "it", "up"],
+        ["where", "i", "can", "see", "it"], ["so", "i", "can", "see", "it"],
+    ]
+
+    /// Removes the foreground phrases and reports whether there was one. "show me" counts only
+    /// at the start or the end of the request, and only next to a play verb: it is also the
+    /// start of ordinary talk ("show me a youtube playlist") and of titles ("show me the way").
+    private static func removeForegroundPhrases(from words: inout [String]) -> Bool {
+        var found = false
+        for phrase in foregroundPhrases {
+            var index = 0
+            while index + phrase.count <= words.count {
+                if Array(words[index..<(index + phrase.count)]) == phrase {
+                    words.removeSubrange(index..<(index + phrase.count))
+                    found = true
+                } else {
+                    index += 1
+                }
+            }
+        }
+        let showMe = ["show", "me"]
+        if wordsAfterPlayVerb(in: words) != nil {
+            if words.starts(with: showMe) { words.removeFirst(2); found = true }
+            else if words.count >= 2, Array(words.suffix(2)) == showMe { words.removeLast(2); found = true }
+        }
+        return found
     }
 
     private static let playVerbs: [[String]] = [["start", "playing"], ["put", "on"], ["play"], ["watch"]]
@@ -98,7 +139,7 @@ public enum AgentTaskPlanner {
         ["the", "music", "video", "for"], ["a", "video", "called"], ["a", "video", "of"],
         ["the", "video"], ["the", "song"], ["me"],
     ]
-    private static let trailingFiller: [[String]] = [["for", "me"], ["please"], ["video"]]
+    private static let trailingFiller: [[String]] = [["for", "me"], ["please"], ["video"], ["and"]]
 
     private static func stripFiller(_ words: inout [String]) {
         var changed = true
