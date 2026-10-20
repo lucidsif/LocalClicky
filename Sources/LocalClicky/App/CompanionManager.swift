@@ -154,6 +154,9 @@ final class CompanionManager: ObservableObject {
     /// The currently running AI response task, if any. Cancelled when the user
     /// speaks again so a new response can begin immediately.
     private var currentResponseTask: Task<Void, Never>?
+    /// The play-a-video run in progress, if any. It has its own task: a key press cancels
+    /// `currentResponseTask`, and that must not end a run.
+    private var mediaAgentRun: MediaAgentRun?
     private var currentResponseIdentifier: UUID?
 
     /// Stage timing for the turn in progress, from key down to the cursor
@@ -998,6 +1001,10 @@ final class CompanionManager: ObservableObject {
         case .pressed:
             guard !buddyDictationManager.isDictationInProgress else { return }
 
+            // A press during a run is the user taking over, except while it asks: then the press
+            // starts the spoken answer (the run ignores the interrupt in that state).
+            mediaAgentRun?.interrupt(.pushToTalk)
+
             transientHideTask?.cancel()
             transientHideTask = nil
 
@@ -1188,6 +1195,14 @@ final class CompanionManager: ObservableObject {
     /// model, plays the spoken answer via on-device TTS, and — if the model
     /// returned a [POINT:x,y] tag — flies the blue cursor to that element.
     private func sendTranscriptToLocalModel(transcript: String) {
+        // While a run waits for its yes, whatever was said is the answer, not a new turn.
+        if let run = mediaAgentRun, run.isAsking {
+            run.answer(ConsentAnswer.parse(transcript) ?? .no)
+            discardPressCapture()
+            if let timer = turnTimer { finishTurnTimer(timer, outcome: "consent") }
+            settleAfterAction()
+            return
+        }
         currentResponseTask?.cancel()
         currentResponseTask = nil
         currentResponseIdentifier = nil
@@ -1277,6 +1292,11 @@ final class CompanionManager: ObservableObject {
                 }
                 if route == .spotify {
                     await handleSpotifyCommand(transcript: transcript)
+                    settleAfterAction()
+                    return
+                }
+                if route == .playMedia {
+                    await handlePlayMedia(transcript: transcript)
                     settleAfterAction()
                     return
                 }
@@ -2036,6 +2056,42 @@ final class CompanionManager: ObservableObject {
         voiceState = .responding
         do { try await speechSynthesizer.speakText(message) }
         catch { print("⚠️ TTS error during timer: \(error)") }
+    }
+
+    /// Starts a "go to youtube and play X" run and returns at once: the run lives on its own task
+    /// and adds its own history entry when it ends.
+    private func handlePlayMedia(transcript: String) async {
+        previousTurnUsedScreen = false
+        guard let intent = AgentTaskPlanner.mediaIntent(from: transcript) else { return }
+        switch intent {
+        case .needsQuery:
+            let message = AgentNarration.needsQueryLine
+            conversationHistory.append((userTranscript: transcript, assistantResponse: message))
+            if conversationHistory.count > 10 { conversationHistory.removeFirst(conversationHistory.count - 10) }
+            voiceState = .responding
+            do { try await speechSynthesizer.speakText(message) }
+            catch { print("⚠️ TTS error during play-media: \(error)") }
+        case .play(let request):
+            mediaAgentRun?.interrupt(.pushToTalk)
+            mediaAgentRun?.dismiss()
+            let run = MediaAgentRun(
+                request: request,
+                keyDowns: globalPushToTalkShortcutMonitor.keyDownPublisher.eraseToAnyPublisher(),
+                speak: { [weak self] line in
+                    do { try await self?.speechSynthesizer.speakText(line) }
+                    catch { print("⚠️ TTS error during play-media run: \(error)") }
+                })
+            mediaAgentRun = run
+            run.start { [weak self] finalState in
+                guard let self else { return }
+                let line = AgentNarration.line(for: finalState, query: request.query)
+                self.conversationHistory.append((userTranscript: transcript, assistantResponse: line))
+                if self.conversationHistory.count > 10 {
+                    self.conversationHistory.removeFirst(self.conversationHistory.count - 10)
+                }
+                self.lastSpokenAnswer = line
+            }
+        }
     }
 
     /// Controls the Spotify desktop app for an explicit "… on spotify" command.

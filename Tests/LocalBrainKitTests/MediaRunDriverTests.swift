@@ -1,0 +1,305 @@
+import CoreGraphics
+import XCTest
+@testable import LocalBrainKit
+
+/// A world with a fake clock (sleeping advances it) that counts what the driver asks of it.
+@MainActor
+private final class FakeWorld: MediaRunWorld {
+    static let label = "Juice WRLD Lucid Dreams Forget Me Official Video"
+    static let link = LinkCandidate(label: label, url: "https://www.youtube.com/watch?v=abc123",
+                                    frame: CGRect(x: 100, y: 200, width: 300, height: 20))
+    static let resultsURL = "https://www.youtube.com/results?search_query=lucid+dreams"
+    static let watchURL = "https://www.youtube.com/watch?v=abc123"
+
+    var clock = 0.0
+    var chromeInstalled = true
+    var consentAnswer = MediaRunEvent.consentYes
+    var pageURLs: (FakeWorld) -> String? = { $0.linkPressed ? watchURL : resultsURL }
+    var linkList: (FakeWorld) -> [LinkCandidate] = { _ in [link] }
+    var buttons: (FakeWorld) -> [String] = { _ in ["Pause (k)"] }
+    var interruptWhen: (FakeWorld) -> MediaRunEvent? = { _ in nil }
+    var duringAsk: (FakeWorld) -> Void = { _ in }
+    var queuedInterrupt: MediaRunEvent?
+
+    var askCount = 0
+    var linkPressCount = 0
+    var playPressCount = 0
+    var linksCalls = 0
+    var pageURLCalls = 0
+    var shown: [(state: MediaRunState, line: String)] = []
+    var records: [StepRecord] = []
+
+    var linkPressed: Bool { linkPressCount > 0 }
+
+    func openSearchPage(_ url: String) async -> Bool { chromeInstalled }
+    func pageURL() async -> String? { pageURLCalls += 1; return pageURLs(self) }
+    func links() async -> [LinkCandidate] { linksCalls += 1; return linkList(self) }
+    func buttonLabels() async -> [String] { buttons(self) }
+    func press(_ link: LinkCandidate) async -> ActionEffect? { linkPressCount += 1; return .unverifiable }
+    func pressButton(at index: Int) async -> ActionEffect { playPressCount += 1; return .unverifiable }
+
+    func askConsent(_ link: LinkCandidate, timeout: Double) async -> MediaRunEvent {
+        askCount += 1
+        duringAsk(self)
+        clock += 1
+        return consentAnswer
+    }
+
+    func show(_ state: MediaRunState, line: String) async { shown.append((state, line)) }
+
+    func pendingInterrupt() -> MediaRunEvent? {
+        defer { queuedInterrupt = nil }
+        return queuedInterrupt ?? interruptWhen(self)
+    }
+
+    func sleep(seconds: Double) async { clock += seconds }
+    func now() -> Double { clock }
+    func record(_ record: StepRecord) { records.append(record) }
+}
+
+@MainActor
+final class MediaRunDriverTests: XCTestCase {
+    private let request = MediaRequest(query: "lucid dreams",
+                                       searchURL: "https://www.youtube.com/results?search_query=lucid+dreams",
+                                       domainLock: "youtube.com")
+
+    private func run(_ world: FakeWorld, caps: AgentCaps = AgentCaps()) async -> MediaRunState {
+        await MediaRunDriver(request: request, caps: caps, world: world).run()
+    }
+
+    // MARK: - the happy path
+
+    func testHappyPathEndsPlayingWithOneAskAndOnePress() async {
+        let world = FakeWorld()
+        let final = await run(world)
+        XCTAssertEqual(final, .playing)
+        XCTAssertEqual(world.askCount, 1)
+        XCTAssertEqual(world.linkPressCount, 1)
+        XCTAssertEqual(world.playPressCount, 0)
+        XCTAssertEqual(world.shown.map(\.state), [.opening, .locating, .asking(FakeWorld.link),
+                                                  .pressing(FakeWorld.link), .verifying(attempt: 0), .playing])
+        XCTAssertEqual(world.shown.map(\.line).first, "opening youtube for lucid dreams.")
+        XCTAssertEqual(world.shown.map(\.line).last, "playing lucid dreams on youtube.")
+    }
+
+    func testRecordsAreNumberedInOrderAndTimed() async {
+        let world = FakeWorld()
+        _ = await run(world)
+        XCTAssertEqual(world.records.map(\.index), Array(1...world.records.count))
+        XCTAssertEqual(world.records.map(\.millisSinceStart), world.records.map(\.millisSinceStart).sorted())
+        XCTAssertEqual(world.records.last?.step, "playing")
+        let consent = world.records.compactMap(\.consent)
+        XCTAssertEqual(consent.map(\.answer), ["yes"])
+        XCTAssertEqual(world.records.first { $0.step == "verifying0" }?.effect, .unverifiable)
+    }
+
+    func testPageTextNeverReachesALineOrARecord() async {
+        for tweak: (FakeWorld) -> Void in [
+            { _ in },
+            { $0.consentAnswer = .consentNo },
+            { $0.linkList = { _ in [FakeWorld.link] }; $0.buttons = { _ in ["Play"] } },
+        ] {
+            let world = FakeWorld()
+            tweak(world)
+            _ = await run(world)
+            for line in world.shown.map(\.line) {
+                XCTAssertFalse(line.contains("Juice"), line)
+            }
+            for record in world.records {
+                XCTAssertFalse("\(record)".contains("Juice"), "\(record)")
+            }
+        }
+    }
+
+    // MARK: - consent
+
+    func testDeclineStopsWithoutPressing() async {
+        let world = FakeWorld()
+        world.consentAnswer = .consentNo
+        let final = await run(world)
+        XCTAssertEqual(final, .stopped(.declined))
+        XCTAssertEqual(world.linkPressCount, 0)
+        XCTAssertEqual(world.shown.last?.line, "okay, i won't play it.")
+    }
+
+    func testConsentTimeoutStopsWithoutPressing() async {
+        let world = FakeWorld()
+        world.consentAnswer = .consentTimeout
+        let final = await run(world)
+        XCTAssertEqual(final, .stopped(.consentTimeout))
+        XCTAssertEqual(world.linkPressCount, 0)
+    }
+
+    func testInterruptDuringAskingIsIgnored() async {
+        let world = FakeWorld()
+        world.duringAsk = { $0.queuedInterrupt = .userInput }
+        let final = await run(world)
+        XCTAssertEqual(final, .playing)
+        XCTAssertEqual(world.linkPressCount, 1)
+    }
+
+    // MARK: - the target
+
+    func testTargetMovedAfterConsentHandsOffWithoutPressing() async {
+        let world = FakeWorld()
+        world.linkList = { world in
+            let moved = LinkCandidate(label: FakeWorld.label, url: FakeWorld.link.url,
+                                      frame: FakeWorld.link.frame.offsetBy(dx: 0, dy: 50))
+            return world.askCount == 0 ? [FakeWorld.link] : [moved]
+        }
+        let final = await run(world)
+        XCTAssertEqual(final, .handoff(.targetChanged))
+        XCTAssertEqual(world.linkPressCount, 0)
+    }
+
+    func testTargetGoneAfterConsentHandsOffWithoutPressing() async {
+        let world = FakeWorld()
+        world.linkList = { $0.askCount == 0 ? [FakeWorld.link] : [] }
+        let final = await run(world)
+        XCTAssertEqual(final, .handoff(.targetChanged))
+        XCTAssertEqual(world.linkPressCount, 0)
+    }
+
+    func testSmallMoveAfterConsentStillPresses() async {
+        let world = FakeWorld()
+        world.linkList = { world in
+            let nudged = LinkCandidate(label: FakeWorld.label, url: FakeWorld.link.url,
+                                       frame: FakeWorld.link.frame.offsetBy(dx: 0, dy: 6))
+            return world.askCount == 0 ? [FakeWorld.link] : [nudged]
+        }
+        let final = await run(world)
+        XCTAssertEqual(final, .playing)
+        XCTAssertEqual(world.linkPressCount, 1)
+    }
+
+    func testSameTargetToleratesEightPointsPerEdgeAndNoMore() {
+        let link = FakeWorld.link
+        func moved(_ dx: CGFloat, width: CGFloat = 0) -> LinkCandidate {
+            LinkCandidate(label: link.label, url: link.url,
+                          frame: CGRect(x: link.frame.minX + dx, y: link.frame.minY,
+                                        width: link.frame.width + width, height: link.frame.height))
+        }
+        XCTAssertTrue(MediaRunDriver.isSameTarget(moved(8), link))
+        XCTAssertFalse(MediaRunDriver.isSameTarget(moved(9), link))
+        XCTAssertFalse(MediaRunDriver.isSameTarget(moved(0, width: 9), link))
+        let otherLabel = LinkCandidate(label: "x", url: link.url, frame: link.frame)
+        XCTAssertFalse(MediaRunDriver.isSameTarget(otherLabel, link))
+    }
+
+    // MARK: - verifying
+
+    func testNoPauseThenPlayPressWorks() async {
+        let world = FakeWorld()
+        world.buttons = { $0.playPressCount > 0 ? ["Pause (k)"] : ["Play (k)"] }
+        let final = await run(world)
+        XCTAssertEqual(final, .playing)
+        XCTAssertEqual(world.playPressCount, 1)
+        XCTAssertEqual(world.linkPressCount, 1)
+        XCTAssertTrue(world.records.contains { $0.step == "playPress" })
+    }
+
+    func testNoPauseTwiceHandsOffDidNotStart() async {
+        let world = FakeWorld()
+        world.buttons = { _ in ["Play (k)"] }
+        let final = await run(world)
+        XCTAssertEqual(final, .handoff(.didNotStart))
+        XCTAssertEqual(world.playPressCount, 1)
+    }
+
+    func testPlayButtonNotFoundStillPollsAgainThenHandsOff() async {
+        let world = FakeWorld()
+        world.buttons = { _ in ["Settings"] }
+        let final = await run(world)
+        XCTAssertEqual(final, .handoff(.didNotStart))
+        XCTAssertEqual(world.playPressCount, 0)
+    }
+
+    func testPageThatNeverBecomesAWatchPageHandsOffDidNotOpen() async {
+        let world = FakeWorld()
+        world.pageURLs = { _ in FakeWorld.resultsURL }
+        let final = await run(world)
+        XCTAssertEqual(final, .handoff(.didNotOpen))
+        XCTAssertEqual(world.linkPressCount, 1)
+    }
+
+    func testInterruptDuringVerifyingStops() async {
+        let world = FakeWorld()
+        world.interruptWhen = { $0.linkPressed ? .userInput : nil }
+        let final = await run(world)
+        XCTAssertEqual(final, .stopped(.userInput))
+    }
+
+    func testPushToTalkDuringVerifyingStops() async {
+        let world = FakeWorld()
+        world.interruptWhen = { $0.linkPressed ? .pushToTalk : nil }
+        let final = await run(world)
+        XCTAssertEqual(final, .stopped(.pushToTalk))
+    }
+
+    // MARK: - opening and locating
+
+    func testNeverReachingTheResultsPageHandsOffDidNotOpen() async {
+        let world = FakeWorld()
+        world.pageURLs = { _ in "https://www.google.com/" }
+        let final = await run(world)
+        XCTAssertEqual(final, .handoff(.didNotOpen))
+        XCTAssertEqual(world.askCount, 0)
+        XCTAssertGreaterThanOrEqual(world.clock, AgentCaps().pageLoadSeconds)
+    }
+
+    func testNoVideoLinksHandsOffNoResultAfterTheRetries() async {
+        let world = FakeWorld()
+        world.linkList = { _ in [] }
+        let final = await run(world)
+        XCTAssertEqual(final, .handoff(.noResult))
+        XCTAssertEqual(world.linksCalls, 1 + MediaRunDriver.locateRetries)
+        XCTAssertEqual(world.askCount, 0)
+    }
+
+    func testLinksThatAppearOnARetryAreUsed() async {
+        let world = FakeWorld()
+        world.linkList = { $0.linksCalls < 3 ? [] : [FakeWorld.link] }
+        let final = await run(world)
+        XCTAssertEqual(final, .playing)
+    }
+
+    func testOffDomainPageAfterTheResultsLoadedHandsOff() async {
+        let world = FakeWorld()
+        world.pageURLs = { $0.pageURLCalls == 1 ? FakeWorld.resultsURL : "https://example.com/ad" }
+        let final = await run(world)
+        XCTAssertEqual(final, .handoff(.offDomain))
+        XCTAssertEqual(world.askCount, 0)
+    }
+
+    func testChromeMissingHandsOff() async {
+        let world = FakeWorld()
+        world.chromeInstalled = false
+        let final = await run(world)
+        XCTAssertEqual(final, .handoff(.chromeMissing))
+        XCTAssertEqual(world.shown.last?.line, "i need google chrome for this, and i can't find it.")
+    }
+
+    // MARK: - caps
+
+    func testWallClockCapsTheRun() async {
+        let world = FakeWorld()
+        world.pageURLs = { _ in nil }
+        let final = await run(world, caps: AgentCaps(wallClockSeconds: 3))
+        XCTAssertEqual(final, .capped(.time))
+    }
+
+    func testWallClockExpiringDuringAskingPressesNothing() async {
+        let world = FakeWorld()
+        world.duringAsk = { $0.clock += 100 }
+        let final = await run(world)
+        XCTAssertEqual(final, .capped(.time))
+        XCTAssertEqual(world.linkPressCount, 0)
+    }
+
+    func testStepCapStopsTheRun() async {
+        let world = FakeWorld()
+        let final = await run(world, caps: AgentCaps(maxSteps: 1))
+        XCTAssertEqual(final, .capped(.steps))
+        XCTAssertEqual(world.linkPressCount, 0)
+    }
+}
