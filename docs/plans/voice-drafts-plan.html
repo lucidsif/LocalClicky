@@ -39,7 +39,7 @@
 <script type="text/plain">
 machine draft initial understanding
 state understanding  # The grammar finds the service, the person and the message.
-state finding        # Clicky looks for the person in macOS Contacts.
+state finding        # Clicky turns the spelled address into text and shows it.
 state writing        # The local model writes the message from Tawsif's words.
 state opening        # The draft opens in the background, filled.
 state ready     final   # Clicky says where the draft is. Nothing is sent.
@@ -51,15 +51,15 @@ state stopped   final   # Tawsif pressed Stop or the talk keys.
 
 understanding -parsed->  finding : request
 understanding -unclear-> handoff : no service
-finding       -found->   writing : address
+finding       -heard->   writing : address
 finding       -none->    writing : To empty
 writing       -done->    opening : text
 writing       -stop->    stopped : Stop
 opening       -opened->  ready   : draft
 </script>
-    <div data-state="understanding"><doc-mock frame="none" w="400" label="A picture of the native step card"><template><div class="card"><div class="hd">Clicky<small>Draft to Bob in Gmail</small></div><div class="st now"><i>Doing</i>Reading your request</div><div class="st"><i>Next</i>Finding Bob in Contacts</div><div class="acts"><span class="btn">Stop</span></div></div></template></doc-mock></div>
-    <div data-state="finding"><doc-mock frame="none" w="400" label="A picture of the native step card"><template><div class="card"><div class="hd">Clicky<small>Draft to Bob in Gmail</small></div><div class="st"><i>Done</i>Reading your request</div><div class="st now"><i>Doing</i>Finding Bob in Contacts</div><div class="acts"><span class="btn">Stop</span></div></div></template></doc-mock></div>
-    <div data-state="writing"><doc-mock frame="none" w="400" label="A picture of the native step card"><template><div class="card"><div class="hd">Clicky<small>Draft to Bob in Gmail</small></div><div class="st"><i>Done</i>Found bob@example.com</div><div class="st now"><i>Doing</i>Writing the message</div><div class="acts"><span class="btn">Stop</span></div></div></template></doc-mock></div>
+    <div data-state="understanding"><doc-mock frame="none" w="400" label="A picture of the native step card"><template><div class="card"><div class="hd">Clicky<small>Draft to Bob in Gmail</small></div><div class="st now"><i>Doing</i>Reading your request</div><div class="st"><i>Next</i>Reading the address</div><div class="acts"><span class="btn">Stop</span></div></div></template></doc-mock></div>
+    <div data-state="finding"><doc-mock frame="none" w="400" label="A picture of the native step card"><template><div class="card"><div class="hd">Clicky<small>Draft to Bob in Gmail</small></div><div class="st"><i>Done</i>Reading your request</div><div class="st now"><i>Doing</i>Reading the address</div><div class="acts"><span class="btn">Stop</span></div></div></template></doc-mock></div>
+    <div data-state="writing"><doc-mock frame="none" w="400" label="A picture of the native step card"><template><div class="card"><div class="hd">Clicky<small>Draft to Bob in Gmail</small></div><div class="st"><i>Done</i>Heard bob@example.com</div><div class="st now"><i>Doing</i>Writing the message</div><div class="acts"><span class="btn">Stop</span></div></div></template></doc-mock></div>
     <div data-state="opening"><doc-mock frame="none" w="400" label="A picture of the native step card"><template><div class="card"><div class="hd">Clicky<small>Draft to Bob in Gmail</small></div><div class="st"><i>Done</i>Writing the message</div><div class="st now"><i>Doing</i>Opening the draft in the background</div><div class="acts"><span class="btn">Stop</span></div></div></template></doc-mock></div>
     <div data-state="ready"><doc-mock frame="none" w="400" label="A picture of the native step card"><template><div class="card"><div class="hd">Clicky<small>Done</small></div><div class="st"><i>Done</i><span><span class="ok">Ready.</span> the draft to bob is in gmail. it is not sent. press send yourself.</span></div></div></template></doc-mock></div>
     <div data-state="handoff"><doc-mock frame="none" w="400" label="A picture of the native step card"><template><div class="card"><div class="hd">Clicky<small>Stopped</small></div><div class="st"><i>Stop</i><span><span class="stop">Stopped.</span> i heard a draft, but not gmail or fastmail. say which one.</span></div></div></template></doc-mock></div>
@@ -74,43 +74,42 @@ opening       -opened->  ready   : draft
 +   **EmailDraftPlanner**.request(from:)       @ Sources/LocalBrainKit/ConversationRouter.swift:153   -- new file; Gmail, Fastmail, reply or new
 -   compose rule in isBrowserCommand           @ Sources/LocalBrainKit/ConversationRouter.swift:357   -- empty draft only; the new route replaces it
 + **DraftRunDriver**.run()                     @ Sources/LocalBrainKit/MediaRunDriver.swift:67   -- same driver shape as the video run
-+   **ContactLookup**.address(for:)            @ Sources/LocalClicky/Agent/MediaAgentRun.swift:166   -- CNContactStore, app target
++   **SpelledAddress**.parse(_:)               @ Sources/LocalBrainKit/BrowserCommandPlanner.swift:49   -- new pure file; "b o b at example dot com"
 +   **DraftWriter**.body(from:to:)             @ Sources/LocalBrainKit/LocalPrompts.swift:1   -- a new prompt file; the pinned prompts stay as they are
 +   **ComposeTarget**.url(for:)                @ Sources/LocalBrainKit/BrowserCommandPlanner.swift:49
 ?   intent fallback on studio:clicky           @ Sources/LocalBrainKit/ConversationRouter.swift:109   -- only if the grammar misses too many real phrasings
 </script>
     </doc-calls>
+    <doc-note tone="info"><strong>Decided 2026-10-20</strong> Tawsif spells the address for now; later it comes from Mir'at, his second brain. Page reading is proved first, then all five ship in one build.</doc-note>
     <doc-note tone="info"><strong>Test set</strong> Every phrasing Tawsif uses goes into the routing tests first, with the exact words. "open a gmail draft and tell X i will get back to him" and "draft a reply to Bob in my gmail" are the first two.</doc-note>
   </doc-claim>
 
   <doc-claim>
-    <p>Clicky finds the address in macOS Contacts.</p>
-    <doc-code title="ContactLookup · sketch" lang="swift">
-// Name from the request -> one email address, or nil.
-func address(for name: String) async -> ContactMatch {
-    let store = CNContactStore()                  // needs the Contacts grant
-    let keys = [CNContactGivenNameKey, CNContactFamilyNameKey,
-                CNContactNicknameKey, CNContactEmailAddressesKey]
-    let found = try? store.unifiedContacts(
-        matching: CNContact.predicateForContacts(matchingName: name),
-        keysToFetch: keys as [CNKeyDescriptor])
-    switch found?.count ?? 0 {
-    case 0:  return .none                         // To stays empty, Clicky says so
-    case 1:  return .one(found![0].emailAddresses.first)
-    default: return .several(found!.prefix(3))    // the card lists them; Tawsif picks
+    <p>Tawsif spells the address, and Clicky reads it back on the card.</p>
+    <doc-code title="SpelledAddress · sketch" lang="swift">
+// "b o b at example dot com" -> "bob@example.com", or nil. Pure, no grant.
+static func parse(_ spoken: String) -> String? {
+    var t = " " + spoken.lowercased() + " "
+    for (word, mark) in [(" at ", "@"), (" dot ", "."), (" underscore ", "_"),
+                         (" dash ", "-"), (" hyphen ", "-"), (" plus ", "+")] {
+        t = t.replacingOccurrences(of: word, with: mark)
     }
+    let joined = t.filter { !$0.isWhitespace }      // "b o b" -> "bob"
+    let shape = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/
+    return joined.wholeMatch(of: shape) != nil ? joined : nil  // nil: To stays empty, Clicky says so
 }
+// Later: a lookup in Mir'at, the second brain, replaces this step.
     </doc-code>
     <doc-ask id="recipient">
       <p id="q-recipient">How does Clicky get the address of the person?</p>
       <div role="radiogroup" aria-labelledby="q-recipient">
-        <label><input type="radio" name="recipient" value="contacts" checked> From macOS Contacts, on the Mac <small>Gains: "Bob" becomes an address with no typing. Costs: a fifth grant, reset on each build.</small></label>
+        <label><input type="radio" name="recipient" value="contacts"> From macOS Contacts, on the Mac <small>Gains: "Bob" becomes an address with no typing. Costs: a fifth grant, reset on each build.</small></label>
         <label><input type="radio" name="recipient" value="empty"> Leave To empty, and Tawsif types it <small>Gains: no new grant. Costs: one more step on every draft.</small></label>
-        <label><input type="radio" name="recipient" value="spoken"> Tawsif spells the address <small>Gains: no grant, exact. Costs: slow, and speech-to-text breaks addresses.</small></label>
+        <label><input type="radio" name="recipient" value="spoken" checked> Tawsif spells the address <small>Gains: no grant, exact. Costs: slow, and speech-to-text breaks addresses.</small></label>
       </div>
       <dl class="why">
-        <dt>Why this default</dt><dd>Gmail's compose URL and a mailto link need a real address in To. A name alone opens an invalid recipient.</dd>
-        <dt>How to decide</dt><dd>If most drafts go to people in Contacts, pick Contacts. If the extra reset on each build costs too much, pick empty.</dd>
+        <dt>Why this default</dt><dd>Tawsif picked this on 2026-10-20. Gmail's compose URL and a mailto link need a real address in To, and spelling needs no grant.</dd>
+        <dt>How to decide</dt><dd>If speech-to-text breaks too many spelled addresses, pick empty. A Mir'at lookup replaces this later.</dd>
       </dl>
     </doc-ask>
   </doc-claim>
@@ -198,8 +197,8 @@ enum SendGuard {
   <doc-ask id="order">
     <p id="q-order">Do the drafts without page reading ship before this claim?</p>
     <div role="radiogroup" aria-labelledby="q-order">
-      <label><input type="radio" name="order" value="split" checked> Yes. New drafts, Bear and Mizan first; reply after the probe <small>Gains: three of the five work soon. Costs: reply and open-draft wait one round.</small></label>
-      <label><input type="radio" name="order" value="together"> No. Prove page reading, then ship all together <small>Gains: one build, one set of resets. Costs: nothing works until reading works.</small></label>
+      <label><input type="radio" name="order" value="split"> Yes. New drafts, Bear and Mizan first; reply after the probe <small>Gains: three of the five work soon. Costs: reply and open-draft wait one round.</small></label>
+      <label><input type="radio" name="order" value="together" checked> No. Prove page reading, then ship all together <small>Gains: one build, one set of resets. Costs: nothing works until reading works.</small></label>
     </div>
     <dl class="why">
       <dt>Why this default</dt><dd>New drafts, Bear notes and Mizan use URLs only. The last real run showed that Chrome page reading did not engage (axMode none).</dd>
@@ -330,7 +329,7 @@ struct EmailDraftRequest: Equatable, Sendable {
     <li>LocalPrompts.swift is not changed. The draft writer gets its own prompt.</li>
     <li>Screen and voice stay on the Mac. Mail text reaches only the Studio model, if you pick that.</li>
     <li>Clicky never reads or types into a password field.</li>
-    <li>Each ad-hoc build still needs the resets by you; Contacts adds a fifth.</li>
+    <li>Each ad-hoc build still needs the four resets by you. No new grant.</li>
     <li>Nothing is pushed. You open the PR.</li>
   </ul>
 </doc-claim>
