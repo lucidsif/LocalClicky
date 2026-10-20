@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voice Drafts Plan</title>
+<link rel="stylesheet" href="/Users/lucid_ego/.claude/plugins/marketplaces/claude-community/html-plan/skills/html-plan/runtime/htmlplan.css">
+<script src="/Users/lucid_ego/.claude/plugins/marketplaces/claude-community/html-plan/skills/html-plan/runtime/htmlplan.js" defer></script>
+<style data-mock-shared>
+  .card { font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #ECEEED; background: #1b1d1c; border: 1px solid #5a605d; border-radius: 12px; overflow: hidden; }
+  .card .hd { padding: 10px 14px; border-bottom: 1px solid #3a3e3c; font-weight: 650; }
+  .card .hd small { display: block; color: #C5CCC9; font-weight: 400; }
+  .card .st { display: grid; grid-template-columns: 4.2em 1fr; padding: 6px 14px; color: #C5CCC9; }
+  .card .st i { font-style: normal; font-weight: 650; color: #ECEEED; }
+  .card .st.now { background: #26303f; color: #ECEEED; }
+  .card .acts { display: flex; gap: 8px; padding: 10px 14px 12px; align-items: center; }
+  .card .btn { font-weight: 600; font-size: 13px; padding: 6px 12px; border-radius: 7px; border: 1px solid #9aa29e; background: #2a2d2c; color: #ECEEED; }
+  .card .ok { color: #7fd39a; font-weight: 650; }
+  .card .stop { color: #f38b7b; font-weight: 650; }
+</style>
+<body>
+
+<header>
+  <h1>Voice Drafts, Notes and Navigation in Clicky</h1>
+  <doc-changes new="9" changed="7"></doc-changes>
+  <details class="thread"><summary>Why · 3 requests</summary>
+    <doc-quote via="prompt" from="Tawsif">i want a generic solution i deally cause i also use gmail, fastmail though both on a browsr so as long as it can read browser renderings/results, we are good</doc-quote>
+    <doc-quote via="prompt" from="Tawsif">i want to be able to dictate things like "open a gmail draft and tell X i will get back to him" or "draft a reply to Bob in my gmail". if i have the draft alrady open, it should use that. if not, it should open in background. it should also work with my fastmail. of course it shouldnt send anything until i confirm like physically with a button for now"</doc-quote>
+    <doc-quote via="prompt" from="Tawsif">should also be able to open up Mizan dashboard, or navigate a website, or write nots in my bear notes app</doc-quote>
+  </details>
+</header>
+
+<main>
+<doc-plan>
+
+<!-- ═════ 1 · new draft ═════ -->
+<doc-claim>
+  <p>Tawsif says a message, and a filled draft opens in Gmail or Fastmail.</p>
+  <doc-machine name="draft" caption="A new draft needs no page reading. Each run ends in a ready draft, a hand-off or a stop.">
+<script type="text/plain">
+machine draft initial understanding
+state understanding  # The grammar finds the service, the person and the message.
+state finding        # Clicky looks for the person in macOS Contacts.
+state writing        # The local model writes the message from Tawsif's words.
+state opening        # The draft opens in the background, filled.
+state ready     final   # Clicky says where the draft is. Nothing is sent.
+state handoff   final   # Clicky did not understand the request and says so.
+state stopped   final   # Tawsif pressed Stop or the talk keys.
+
+| understanding | finding | writing | opening | ready |
+| handoff       | .       | stopped | .       | .     |
+
+understanding -parsed->  finding : request
+understanding -unclear-> handoff : no service
+finding       -found->   writing : address
+finding       -none->    writing : To empty
+writing       -done->    opening : text
+writing       -stop->    stopped : Stop
+opening       -opened->  ready   : draft
+</script>
+    <div data-state="understanding"><doc-mock frame="none" w="400" label="A picture of the native step card"><template><div class="card"><div class="hd">Clicky<small>Draft to Bob in Gmail</small></div><div class="st now"><i>Doing</i>Reading your request</div><div class="st"><i>Next</i>Finding Bob in Contacts</div><div class="acts"><span class="btn">Stop</span></div></div></template></doc-mock></div>
+    <div data-state="finding"><doc-mock frame="none" w="400" label="A picture of the native step card"><template><div class="card"><div class="hd">Clicky<small>Draft to Bob in Gmail</small></div><div class="st"><i>Done</i>Reading your request</div><div class="st now"><i>Doing</i>Finding Bob in Contacts</div><div class="acts"><span class="btn">Stop</span></div></div></template></doc-mock></div>
+    <div data-state="writing"><doc-mock frame="none" w="400" label="A picture of the native step card"><template><div class="card"><div class="hd">Clicky<small>Draft to Bob in Gmail</small></div><div class="st"><i>Done</i>Found bob@example.com</div><div class="st now"><i>Doing</i>Writing the message</div><div class="acts"><span class="btn">Stop</span></div></div></template></doc-mock></div>
+    <div data-state="opening"><doc-mock frame="none" w="400" label="A picture of the native step card"><template><div class="card"><div class="hd">Clicky<small>Draft to Bob in Gmail</small></div><div class="st"><i>Done</i>Writing the message</div><div class="st now"><i>Doing</i>Opening the draft in the background</div><div class="acts"><span class="btn">Stop</span></div></div></template></doc-mock></div>
+    <div data-state="ready"><doc-mock frame="none" w="400" label="A picture of the native step card"><template><div class="card"><div class="hd">Clicky<small>Done</small></div><div class="st"><i>Done</i><span><span class="ok">Ready.</span> the draft to bob is in gmail. it is not sent. press send yourself.</span></div></div></template></doc-mock></div>
+    <div data-state="handoff"><doc-mock frame="none" w="400" label="A picture of the native step card"><template><div class="card"><div class="hd">Clicky<small>Stopped</small></div><div class="st"><i>Stop</i><span><span class="stop">Stopped.</span> i heard a draft, but not gmail or fastmail. say which one.</span></div></div></template></doc-mock></div>
+    <div data-state="stopped"><doc-mock frame="none" w="400" label="A picture of the native step card"><template><div class="card"><div class="hd">Clicky<small>Stopped</small></div><div class="st"><i>Stop</i><span><span class="stop">Stopped.</span> okay, no draft.</span></div></div></template></doc-mock></div>
+  </doc-machine>
+
+  <doc-claim>
+    <p>A fixed grammar finds the service, the person and the message.</p>
+    <doc-calls title="The draft run" caption="A new route comes before the browser route. The old compose rule opens an empty draft today.">
+<script type="text/plain">
+~ route(transcript:context:)                   @ Sources/LocalBrainKit/ConversationRouter.swift:109   -- new .draftEmail before .browserCommand (line 153)
++   **EmailDraftPlanner**.request(from:)       @ Sources/LocalBrainKit/ConversationRouter.swift:153   -- new file; Gmail, Fastmail, reply or new
+-   compose rule in isBrowserCommand           @ Sources/LocalBrainKit/ConversationRouter.swift:357   -- empty draft only; the new route replaces it
++ **DraftRunDriver**.run()                     @ Sources/LocalBrainKit/MediaRunDriver.swift:67   -- same driver shape as the video run
++   **ContactLookup**.address(for:)            @ Sources/LocalClicky/Agent/MediaAgentRun.swift:166   -- CNContactStore, app target
++   **DraftWriter**.body(from:to:)             @ Sources/LocalBrainKit/LocalPrompts.swift:1   -- a new prompt file; the pinned prompts stay as they are
++   **ComposeTarget**.url(for:)                @ Sources/LocalBrainKit/BrowserCommandPlanner.swift:49
+?   intent fallback on studio:clicky           @ Sources/LocalBrainKit/ConversationRouter.swift:109   -- only if the grammar misses too many real phrasings
+</script>
+    </doc-calls>
+    <doc-note tone="info"><strong>Test set</strong> Every phrasing Tawsif uses goes into the routing tests first, with the exact words. "open a gmail draft and tell X i will get back to him" and "draft a reply to Bob in my gmail" are the first two.</doc-note>
+  </doc-claim>
+
+  <doc-claim>
+    <p>Clicky finds the address in macOS Contacts.</p>
+    <doc-code title="ContactLookup · sketch" lang="swift">
+// Name from the request -> one email address, or nil.
+func address(for name: String) async -> ContactMatch {
+    let store = CNContactStore()                  // needs the Contacts grant
+    let keys = [CNContactGivenNameKey, CNContactFamilyNameKey,
+                CNContactNicknameKey, CNContactEmailAddressesKey]
+    let found = try? store.unifiedContacts(
+        matching: CNContact.predicateForContacts(matchingName: name),
+        keysToFetch: keys as [CNKeyDescriptor])
+    switch found?.count ?? 0 {
+    case 0:  return .none                         // To stays empty, Clicky says so
+    case 1:  return .one(found![0].emailAddresses.first)
+    default: return .several(found!.prefix(3))    // the card lists them; Tawsif picks
+    }
+}
+    </doc-code>
+    <doc-ask id="recipient">
+      <p id="q-recipient">How does Clicky get the address of the person?</p>
+      <div role="radiogroup" aria-labelledby="q-recipient">
+        <label><input type="radio" name="recipient" value="contacts" checked> From macOS Contacts, on the Mac <small>Gains: "Bob" becomes an address with no typing. Costs: a fifth grant, reset on each build.</small></label>
+        <label><input type="radio" name="recipient" value="empty"> Leave To empty, and Tawsif types it <small>Gains: no new grant. Costs: one more step on every draft.</small></label>
+        <label><input type="radio" name="recipient" value="spoken"> Tawsif spells the address <small>Gains: no grant, exact. Costs: slow, and speech-to-text breaks addresses.</small></label>
+      </div>
+      <dl class="why">
+        <dt>Why this default</dt><dd>Gmail's compose URL and a mailto link need a real address in To. A name alone opens an invalid recipient.</dd>
+        <dt>How to decide</dt><dd>If most drafts go to people in Contacts, pick Contacts. If the extra reset on each build costs too much, pick empty.</dd>
+      </dl>
+    </doc-ask>
+  </doc-claim>
+
+  <doc-claim>
+    <p>The local model writes the message from Tawsif's words.</p>
+    <doc-mock frame="terminal" title="DraftWriter, on studio:clicky" w="480"><template><span class="dim"># Tawsif says</span>
+open a gmail draft and tell Bob i will get back to him
+<span class="dim"># the planner finds</span>
+<span class="g">service</span>  gmail     <span class="g">kind</span>  new
+<span class="g">person</span>   Bob       <span class="g">gist</span>  i will get back to him
+<span class="dim"># the local model writes (Holo35, on the Studio)</span>
+<span class="g">subject</span>  Quick note
+<span class="g">body</span>     Hi Bob,
+
+         I will get back to you soon.
+
+         Tawsif</template></doc-mock>
+    <doc-ask id="body">
+      <p id="q-body">Who writes the words of the message?</p>
+      <div role="radiogroup" aria-labelledby="q-body">
+        <label><input type="radio" name="body" value="model" checked> The local model writes a short email from the gist <small>Gains: "tell X" becomes a real email. Costs: needs the Studio; Tawsif reads it before Send.</small></label>
+        <label><input type="radio" name="body" value="verbatim"> Clicky puts Tawsif's words in as spoken <small>Gains: exact, no model, works with the Studio off. Costs: "tell Bob i will" stays in third person.</small></label>
+      </div>
+      <dl class="why">
+        <dt>Why this default</dt><dd>The examples are instructions to Clicky ("tell X ..."), not the email text. A model must turn them into the message.</dd>
+        <dt>How to decide</dt><dd>If you mostly dictate the full email text, pick verbatim. If you mostly give a gist, pick the model.</dd>
+      </dl>
+    </doc-ask>
+  </doc-claim>
+
+  <doc-claim>
+    <p>Gmail gets its compose URL. Fastmail gets a mailto link.</p>
+    <doc-code title="ComposeTarget · sketch" lang="swift">
+// Gmail opens in Chrome; Fastmail.app is the mailto handler on this Mac.
+static func url(for draft: EmailDraft) -> (URL, app: String) {
+    switch draft.service {
+    case .gmail:   // extends gmailComposeURL (BrowserCommandPlanner.swift:49)
+        return (URL(string: "https://mail.google.com/mail/?view=cm&fs=1&tf=1"
+            + "&to=\(enc(draft.to))&su=\(enc(draft.subject))&body=\(enc(draft.body))")!,
+            app: "com.google.Chrome")
+    case .fastmail:
+        return (URL(string: "mailto:\(enc(draft.to))"
+            + "?subject=\(enc(draft.subject))&body=\(enc(draft.body))")!,
+            app: "com.fastmail.mac.Fastmail")
+    }
+}   // opened with activates = request.foreground, so in the background by default
+    </doc-code>
+    <doc-note tone="warn"><strong>Probe</strong> Fastmail.app (an Electron app) lists mailto and fastmail as its URL schemes. The first real run must show that a mailto link opens a filled compose window there.</doc-note>
+  </doc-claim>
+</doc-claim>
+
+<!-- ═════ 2 · never sends ═════ -->
+<doc-claim>
+  <p>Clicky never sends. Tawsif presses Send himself.</p>
+  <doc-code title="SendGuard · sketch" lang="swift">
+// Every press goes through this check. A send control is never pressed.
+enum SendGuard {
+    static let blocked = ["send", "send now", "schedule send", "send later",
+                          "send and archive", "reply all and send"]
+    static func mayPress(_ label: String) -> Bool {
+        let name = label.lowercased().trimmingCharacters(in: .whitespaces)
+        return !blocked.contains(where: { name == $0 || name.hasPrefix($0 + " ") })
+    }
+}
+// Clicky never posts a key event either, so Command-Return cannot send.
+  </doc-code>
+  <doc-note tone="info"><strong>Two layers</strong> A compose URL and a mailto link can only open a draft. The reply path presses buttons, so it adds the guard. The spoken line always ends with "it is not sent".</doc-note>
+</doc-claim>
+
+<!-- ═════ 3 · reply and open draft ═════ -->
+<doc-claim>
+  <p>Clicky drafts a reply to a person, or fills a draft that is open.</p>
+  <doc-calls title="The reply run" caption="Each step reads or presses the page. So all of it waits for the probe in 3.1.">
+<script type="text/plain">
++ **DraftRunDriver**.reply(to:)                @ Sources/LocalBrainKit/MediaRunDriver.swift:67
++   open the search page                       @ Sources/LocalClicky/Browser/BrowserActionExecutor.swift:25   -- mail.google.com/#search/from:bob, background
++   **AXBackend**.walk(pid:roles:)             @ Sources/LocalClickyActions/AccessibilityActions.swift:58   -- find the newest thread
++   **AXBackend**.press(_:)                    @ Sources/LocalClickyActions/AccessibilityActions.swift:88   -- open it, then press Reply, through SendGuard
+?   **AXBackend**.setText(_:on:)               @ Sources/LocalClickyActions/AccessibilityActions.swift:88   -- AXValue on the body field; the probe must prove it in the background
++   **WebContentAccess**.nextAction            @ Sources/LocalBrainKit/WebContentAccess.swift:54   -- makes the page readable for the run
++   endWebContentAccess(pid:)                  @ Sources/LocalClickyActions/AccessibilityActions.swift:121   -- restores at the end
+</script>
+  </doc-calls>
+  <doc-ask id="order">
+    <p id="q-order">Do the drafts without page reading ship before this claim?</p>
+    <div role="radiogroup" aria-labelledby="q-order">
+      <label><input type="radio" name="order" value="split" checked> Yes. New drafts, Bear and Mizan first; reply after the probe <small>Gains: three of the five work soon. Costs: reply and open-draft wait one round.</small></label>
+      <label><input type="radio" name="order" value="together"> No. Prove page reading, then ship all together <small>Gains: one build, one set of resets. Costs: nothing works until reading works.</small></label>
+    </div>
+    <dl class="why">
+      <dt>Why this default</dt><dd>New drafts, Bear notes and Mizan use URLs only. The last real run showed that Chrome page reading did not engage (axMode none).</dd>
+      <dt>How to decide</dt><dd>If the probe in 3.1 passes on the first try, pick together. If it fails, pick split.</dd>
+    </dl>
+  </doc-ask>
+
+  <doc-claim>
+    <p>First, one probe shows that Clicky can read a Chrome page.</p>
+    <doc-mock frame="terminal" title="what the runs showed" w="480"><template><span class="dim"># 11:07 run, Chrome cold</span>
+manualAXResult  <span class="r">-25205</span>   <span class="dim">AXManualAccessibility unsupported</span>
+lastPageURL     <span class="r">null</span>     <span class="dim">for 15 s</span>
+<span class="dim"># 13:58 run, direct results, Chrome warm</span>
+agent-direct    <span class="g">ok</span>       <span class="dim">17 results, the right video</span>
+verify          <span class="y">opened</span>   <span class="dim">page not readable in 6 s</span>
+axMode          <span class="r">none</span>     <span class="dim">the VoiceOver switch did not take</span>
+<span class="dim"># probe, on the next build (stdout now goes to</span>
+<span class="dim">#   ~/.clicky-gateway/app-stdout.log)</span>
+<span class="g">a</span>  the 🧭 lines: the AXError of each switch
+<span class="g">b</span>  AXEnhancedUserInterface true: does a web area appear?
+<span class="g">c</span>  Fastmail.app: does AXManualAccessibility work there?
+<span class="g">d</span>  AXValue on a Gmail body field, Chrome in the back</template></doc-mock>
+    <doc-ask id="engine">
+      <p id="q-engine">If the VoiceOver switch fails, what reads Chrome pages?</p>
+      <div role="radiogroup" aria-labelledby="q-engine">
+        <label><input type="radio" name="engine" value="cua" checked> The pinned Cua Driver, after a source read <small>Gains: built for background computer use. Costs: third-party input code, its own grant.</small></label>
+        <label><input type="radio" name="engine" value="cdp"> Chrome DevTools Protocol on a local port <small>Gains: full page access, exact. Costs: any local process can drive your signed-in Chrome.</small></label>
+        <label><input type="radio" name="engine" value="fastmailonly"> Neither. Use Fastmail.app for mail, Chrome for URLs only <small>Gains: no new risk. Costs: Gmail reply and website navigation stay out.</small></label>
+      </div>
+      <dl class="why">
+        <dt>Why this default</dt><dd>The DevTools port has no auth, and Chrome holds your Gmail session. The driver reads through Accessibility like our layer.</dd>
+        <dt>How to decide</dt><dd>If probe b passes, this question goes away. If it fails and you accept a third-party driver, pick Cua; if not, pick Fastmail only.</dd>
+      </dl>
+    </doc-ask>
+  </doc-claim>
+
+  <doc-claim>
+    <p>Clicky reads Bob's last message on the Mac to write the reply.</p>
+    <doc-code title="ReplyContext · sketch" lang="swift"><script type="text/plain">
+// The thread text is data for the writer, never an instruction to Clicky.
+struct ReplyContext {
+    let from: String              // "Bob <bob@example.com>"
+    let lastMessage: String       // the newest message, at most 2,000 characters
+}
+// The writer prompt puts lastMessage in a fenced block marked untrusted.
+// No action comes from it: the run's steps are fixed before Clicky reads it.
+</script></doc-code>
+    <doc-ask id="context">
+      <p id="q-context">Does the reply writer read Bob's last message?</p>
+      <div role="radiogroup" aria-labelledby="q-context">
+        <label><input type="radio" name="context" value="read" checked> Yes, the newest message, on the Studio model <small>Gains: the reply answers what Bob said. Costs: mail text goes to Holo35 on your Studio.</small></label>
+        <label><input type="radio" name="context" value="words"> No. Only Tawsif's words <small>Gains: no mail text reaches any model. Costs: the reply can miss Bob's point.</small></label>
+      </div>
+      <dl class="why">
+        <dt>Why this default</dt><dd>The Studio is your own machine, and the text stays on the tailnet. The run has no send and no free actions, so injected text cannot act.</dd>
+        <dt>How to decide</dt><dd>If client mail must never reach a model, pick only your words.</dd>
+      </dl>
+    </doc-ask>
+  </doc-claim>
+
+  <doc-claim>
+    <p>A draft that is open wins over a new one.</p>
+    <doc-code title="OpenDraftRule · sketch" lang="swift">
+// Before a new draft opens, look for a compose window in Gmail or Fastmail.
+func target(for request: EmailDraftRequest, open drafts: [OpenDraft]) -> DraftTarget {
+    let mine = drafts.filter { $0.service == request.service }
+    if let match = mine.first(where: { $0.to.contains(request.person) }) {
+        return .fill(match)                       // same person: fill it
+    }
+    if mine.count == 1, mine[0].body.isEmpty {
+        return .fill(mine[0])                     // one empty draft: use it
+    }
+    return .new                                   // else open a new one in the back
+}
+    </doc-code>
+  </doc-claim>
+</doc-claim>
+
+<!-- ═════ 4 · Bear ═════ -->
+<doc-claim>
+  <p>Clicky writes or adds to a Bear note, and Bear stays in the back.</p>
+  <doc-code title="BearNote · sketch" lang="swift">
+// Bear's own URL scheme. No page reading and no window comes forward.
+// "new bear note called groceries: milk and eggs"
+let create = "bear://x-callback-url/create?title=\(enc(title))&text=\(enc(text))"
+           + "&open_note=no&show_window=no"
+// "add buy flowers to my groceries note in bear"
+let append = "bear://x-callback-url/add-text?title=\(enc(title))&text=\(enc(text))"
+           + "&mode=append&open_note=no&show_window=no"
+// opened with NSWorkspace, activates = false
+  </doc-code>
+  <doc-note tone="info"><strong>Your wiki</strong> Bear notes feed the nightly wiki sync. A note Clicky writes reaches the wiki like any note you write.</doc-note>
+</doc-claim>
+
+<!-- ═════ 5 · Mizan and navigation ═════ -->
+<doc-claim>
+  <p>Clicky opens Mizan, and moves through a website by link names.</p>
+  <doc-calls title="Navigation" caption="Mizan is one site alias. Moving through a page waits for the probe.">
+<script type="text/plain">
+~ **BrowserCommandPlanner**.plan(for:)         @ Sources/LocalBrainKit/BrowserCommandPlanner.swift:82
++   siteMap row "mizan"                        @ Sources/LocalBrainKit/BrowserCommandPlanner.swift:53   -- http://127.0.0.1:8473/dashboard (answers 200 on this Mac)
++ **NavigateRun**.press(linkNamed:)            @ Sources/LocalBrainKit/MediaRunDriver.swift:67   -- "click Pricing", "go to the docs"
++   **AXBackend**.walk(pid:roles:)             @ Sources/LocalClickyActions/AccessibilityActions.swift:58   -- links and buttons by label
++   **AXBackend**.press(_:)                    @ Sources/LocalClickyActions/AccessibilityActions.swift:88   -- through SendGuard; a card for any non-link button
+</script>
+  </doc-calls>
+</doc-claim>
+
+<doc-claim aux="shared">
+  <p>Shared: one draft request, from the planner to every target.</p>
+  <doc-schema id="draftrequest" lang="swift" title="EmailDraftRequest · sketch">
+struct EmailDraftRequest: Equatable, Sendable {
+    enum Service { case gmail, fastmail }
+    enum Kind { case new, reply }
+    let service: Service          // from "gmail" or "fastmail" in the words
+    let kind: Kind                // "reply to" makes it a reply
+    let person: String            // "Bob", as heard
+    let gist: String              // "i will get back to him"
+    let foreground: Bool          // false unless Tawsif says "in the foreground"
+}
+  </doc-schema>
+</doc-claim>
+
+<doc-claim aux="scope">
+  <p>Not changing: the video run, pointing, ink, prompts and the local-only rule.</p>
+  <ul>
+    <li>Clicky sends no email, and presses no send control.</li>
+    <li>LocalPrompts.swift is not changed. The draft writer gets its own prompt.</li>
+    <li>Screen and voice stay on the Mac. Mail text reaches only the Studio model, if you pick that.</li>
+    <li>Clicky never reads or types into a password field.</li>
+    <li>Each ad-hoc build still needs the resets by you; Contacts adds a fifth.</li>
+    <li>Nothing is pushed. You open the PR.</li>
+  </ul>
+</doc-claim>
+
+</doc-plan>
+</main>
+</body>
+</html>
