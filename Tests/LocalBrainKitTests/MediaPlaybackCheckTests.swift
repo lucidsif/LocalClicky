@@ -35,4 +35,11 @@ final class MediaPlaybackCheckTests: XCTestCase {
         XCTAssertNil(MediaPlaybackCheck.playButtonIndex(buttonLabels: ["Play all", "Playlist", "Play next", "Pause (k)"]))
         XCTAssertNil(MediaPlaybackCheck.playButtonIndex(buttonLabels: []))
     }
+
+    func testVideoIDOfAWatchAddress() {
+        XCTAssertEqual(MediaPlaybackCheck.videoID(inWatchURL: "https://www.youtube.com/watch?v=4fndeDfaWCg&t=3"), "4fndeDfaWCg")
+        XCTAssertNil(MediaPlaybackCheck.videoID(inWatchURL: "https://www.youtube.com/results?search_query=x"))
+        XCTAssertNil(MediaPlaybackCheck.videoID(inWatchURL: "https://www.youtube.com/watch"))
+        XCTAssertNil(MediaPlaybackCheck.videoID(inWatchURL: nil))
+    }
 }

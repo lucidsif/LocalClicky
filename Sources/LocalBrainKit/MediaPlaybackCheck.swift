@@ -17,6 +17,12 @@ public enum MediaPlaybackCheck {
         return ["youtube.com", "www.youtube.com", "m.youtube.com"].contains(host) && parts.path == "/watch"
     }
 
+    /// The `v` parameter of a watch page address, nil for anything else.
+    public static func videoID(inWatchURL url: String?) -> String? {
+        guard isWatchPage(url: url), let url else { return nil }
+        return URLComponents(string: url)?.queryItems?.first { $0.name == "v" }?.value
+    }
+
     /// True when the host is the lock or one of its subdomains. A nil URL is not on the domain.
     public static func isOnDomain(url: String?, domainLock: String) -> Bool {
         guard let url, let host = URLComponents(string: url)?.host?.lowercased() else { return false }

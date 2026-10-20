@@ -11,7 +11,16 @@ private final class FakeWorld: MediaRunWorld {
     static let resultsURL = "https://www.youtube.com/results?search_query=lucid+dreams"
     static let watchURL = "https://www.youtube.com/watch?v=abc123"
 
+    static let directResult = DirectResult(videoID: "abc123abcde", title: label)
+    static let directWatchURL = directResult.watchURL
+
     var clock = 0.0
+    /// What the direct search returns; empty (the default) sends the run down the page path.
+    var directList: [DirectResult] = []
+    var directFinished: [DirectResult?] = []
+    var watchOpens: [String] = []
+    /// What happened, in order, for tests about what comes before what.
+    var events: [String] = []
     var chromeInstalled = true
     var consentAnswer = MediaRunEvent.consentYes
     var pageURLs: (FakeWorld) -> String? = { $0.linkPressed ? watchURL : resultsURL }
@@ -20,8 +29,10 @@ private final class FakeWorld: MediaRunWorld {
     var interruptWhen: (FakeWorld) -> MediaRunEvent? = { _ in nil }
     var duringAsk: (FakeWorld) -> Void = { _ in }
     var queuedInterrupt: MediaRunEvent?
-    /// While set, show() for the opening state does not return until releaseOpeningLine().
+    /// While set, show() for the opening (or searching) state does not return until releaseOpeningLine().
     var holdOpeningLine = false
+    var holdSearchingLine = false
+    var directCalls = 0
     private var openingLineRelease: CheckedContinuation<Void, Never>?
     var openCount = 0
     var browserRunning = true
@@ -37,6 +48,21 @@ private final class FakeWorld: MediaRunWorld {
 
     var linkPressed: Bool { linkPressCount > 0 }
 
+    var watchOpened: Bool { !watchOpens.isEmpty }
+
+    func directResults(query: String) async -> [DirectResult] {
+        directCalls += 1
+        events.append("direct")
+        return directList
+    }
+    func directSearchFinished(chosen: DirectResult?) { directFinished.append(chosen) }
+    func openWatchPage(_ url: String) async -> Bool {
+        events.append("openWatch")
+        guard chromeInstalled else { return false }
+        watchOpens.append(url)
+        return true
+    }
+
     func browserIsRunning() -> Bool { browserRunning }
     func openFailed(waitedSeconds: Double) { openFailedWaits.append(waitedSeconds) }
     func openSearchPage(_ url: String) async -> Bool { openCount += 1; return chromeInstalled }
@@ -48,6 +74,7 @@ private final class FakeWorld: MediaRunWorld {
 
     func askConsent(_ link: LinkCandidate, timeout: Double) async -> MediaRunEvent {
         askCount += 1
+        events.append("ask")
         duringAsk(self)
         clock += 1
         return consentAnswer
@@ -55,7 +82,7 @@ private final class FakeWorld: MediaRunWorld {
 
     func show(_ state: MediaRunState, line: String) async {
         shown.append((state, line))
-        if state == .opening, holdOpeningLine {
+        if (state == .opening && holdOpeningLine) || (state == .searching && holdSearchingLine) {
             await withCheckedContinuation { openingLineRelease = $0 }
         }
     }
@@ -94,9 +121,10 @@ final class MediaRunDriverTests: XCTestCase {
         XCTAssertEqual(world.askCount, 1)
         XCTAssertEqual(world.linkPressCount, 1)
         XCTAssertEqual(world.playPressCount, 0)
-        XCTAssertEqual(world.shown.map(\.state), [.opening, .locating, .asking(FakeWorld.link),
+        XCTAssertEqual(world.shown.map(\.state), [.searching, .opening, .locating, .asking(FakeWorld.link),
                                                   .pressing(FakeWorld.link), .verifying(attempt: 0), .playing])
-        XCTAssertEqual(world.shown.map(\.line).first, "opening youtube for lucid dreams in the background.")
+        XCTAssertEqual(world.shown.map(\.line).first, "looking up lucid dreams on youtube.")
+        XCTAssertEqual(world.shown.map(\.line)[1], "opening youtube for lucid dreams in the background.")
         XCTAssertEqual(world.shown.map(\.line).last, "playing lucid dreams on youtube.")
     }
 
@@ -108,11 +136,11 @@ final class MediaRunDriverTests: XCTestCase {
         for _ in 0..<50 { await Task.yield() }
         XCTAssertEqual(world.openCount, 1)
         // The opening line is still being spoken, so nothing after it has been shown.
-        XCTAssertEqual(world.shown.map(\.state), [.opening])
+        XCTAssertEqual(world.shown.map(\.state), [.searching, .opening])
         world.releaseOpeningLine()
         let final = await running.value
         XCTAssertEqual(final, .playing)
-        XCTAssertEqual(world.shown.map(\.state), [.opening, .locating, .asking(FakeWorld.link),
+        XCTAssertEqual(world.shown.map(\.state), [.searching, .opening, .locating, .asking(FakeWorld.link),
                                                   .pressing(FakeWorld.link), .verifying(attempt: 0), .playing])
     }
 
@@ -122,7 +150,7 @@ final class MediaRunDriverTests: XCTestCase {
                                       domainLock: "youtube.com", foreground: true)
         let final = await MediaRunDriver(request: foreground, world: world).run()
         XCTAssertEqual(final, .playing)
-        XCTAssertEqual(world.shown.map(\.line).first, "opening youtube for lucid dreams.")
+        XCTAssertEqual(world.shown.map(\.line)[1], "opening youtube for lucid dreams.")
     }
 
     func testRecordsAreNumberedInOrderAndTimed() async {
@@ -152,6 +180,143 @@ final class MediaRunDriverTests: XCTestCase {
                 XCTAssertFalse("\(record)".contains("Juice"), "\(record)")
             }
         }
+    }
+
+    // MARK: - the direct path
+
+    private func directWorld(readable: Bool = true) -> FakeWorld {
+        let world = FakeWorld()
+        world.directList = [FakeWorld.directResult]
+        world.pageURLs = { readable && $0.watchOpened ? FakeWorld.directWatchURL : nil }
+        return world
+    }
+
+    func testDirectPathAsksAboutTheNamedVideoAndOpensItOnlyAfterTheYes() async {
+        let world = directWorld()
+        let final = await run(world)
+        XCTAssertEqual(final, .playing)
+        XCTAssertEqual(world.events, ["direct", "ask", "openWatch"])
+        XCTAssertEqual(world.openCount, 0, "the results page is never opened on the direct path")
+        XCTAssertEqual(world.watchOpens, [FakeWorld.directWatchURL])
+        XCTAssertEqual(world.linkPressCount, 0)
+        XCTAssertEqual(world.directFinished, [FakeWorld.directResult])
+        XCTAssertEqual(world.shown.map(\.state), [.searching, .askingDirect(FakeWorld.directResult),
+                                                  .openingVideo(FakeWorld.directResult), .verifying(attempt: 0), .playing])
+        XCTAssertEqual(world.shown.map(\.line), [
+            "looking up lucid dreams on youtube.",
+            "should i play \(FakeWorld.label) on youtube? say yes, or press return.",
+            "opening the video in the background.",
+            "checking that it plays.",
+            "playing lucid dreams on youtube.",
+        ])
+    }
+
+    func testTheTitleIsInTheAskingLineOnlyAndNeverInARecord() async {
+        let world = directWorld()
+        _ = await run(world)
+        XCTAssertEqual(world.shown.filter { $0.line.contains("Juice") }.map(\.state), [.askingDirect(FakeWorld.directResult)])
+        for record in world.records { XCTAssertFalse("\(record)".contains("Juice"), "\(record)") }
+        XCTAssertEqual(world.records.compactMap(\.consent).map(\.answer), ["yes"])
+    }
+
+    func testTheSearchPageIsFetchedWhileTheSearchingLineIsStillBeingSpoken() async {
+        let world = directWorld()
+        world.holdSearchingLine = true
+        let driver = MediaRunDriver(request: request, world: world)
+        let running = Task { await driver.run() }
+        for _ in 0..<50 { await Task.yield() }
+        XCTAssertEqual(world.directCalls, 1)
+        XCTAssertEqual(world.shown.map(\.state), [.searching])
+        world.releaseOpeningLine()
+        let final = await running.value
+        XCTAssertEqual(final, .playing)
+    }
+
+    func testDirectPathWithAnUnreadablePageEndsOpenedNotPlaying() async {
+        let world = directWorld(readable: false)
+        let final = await run(world)
+        XCTAssertEqual(final, .opened)
+        XCTAssertEqual(world.watchOpens.count, 1)
+        XCTAssertEqual(world.shown.last?.line, "i opened the video for lucid dreams in chrome, but i can't tell whether it started.")
+        XCTAssertFalse(world.shown.last?.line.contains("playing") ?? true)
+        XCTAssertEqual(world.records.first { $0.step == "verifying0" }?.effect, .unverifiable)
+        XCTAssertEqual(world.records.last?.step, "opened")
+        XCTAssertGreaterThanOrEqual(world.clock, AgentCaps().verifySeconds)
+    }
+
+    func testAnotherWatchPageDoesNotCountAsThisVideoPlaying() async {
+        let world = directWorld()
+        world.pageURLs = { $0.watchOpened ? "https://www.youtube.com/watch?v=someoneelse" : nil }
+        let final = await run(world)
+        XCTAssertEqual(final, .opened)
+    }
+
+    func testDirectPathPressesPlayOnceWhenThePageIsReadableButNotPlaying() async {
+        let world = directWorld()
+        world.buttons = { $0.playPressCount > 0 ? ["Pause (k)"] : ["Play (k)"] }
+        let final = await run(world)
+        XCTAssertEqual(final, .playing)
+        XCTAssertEqual(world.playPressCount, 1)
+        let stuck = directWorld()
+        stuck.buttons = { _ in ["Play (k)"] }
+        let stuckFinal = await run(stuck)
+        XCTAssertEqual(stuckFinal, .handoff(.didNotStart))
+    }
+
+    func testDeclineOpensNothing() async {
+        for answer in [MediaRunEvent.consentNo, .consentTimeout] {
+            let world = directWorld()
+            world.consentAnswer = answer
+            let final = await run(world)
+            XCTAssertEqual(final, answer == .consentNo ? .stopped(.declined) : .stopped(.consentTimeout))
+            XCTAssertTrue(world.watchOpens.isEmpty)
+            XCTAssertEqual(world.openCount, 0)
+        }
+    }
+
+    func testAStopAfterTheYesButBeforeTheOpenOpensNothing() async {
+        let world = directWorld()
+        world.interruptWhen = { $0.askCount > 0 ? .stopButton : nil }
+        let final = await run(world)
+        XCTAssertEqual(final, .stopped(.stopButton))
+        XCTAssertTrue(world.watchOpens.isEmpty)
+    }
+
+    func testAStopWhileSearchingOpensNothing() async {
+        let world = directWorld()
+        world.interruptWhen = { _ in .userInput }
+        let final = await run(world)
+        XCTAssertEqual(final, .stopped(.userInput))
+        XCTAssertEqual(world.askCount, 0)
+        XCTAssertTrue(world.watchOpens.isEmpty)
+        XCTAssertEqual(world.openCount, 0)
+    }
+
+    func testChromeMissingAfterTheYesHandsOff() async {
+        let world = directWorld()
+        world.chromeInstalled = false
+        let final = await run(world)
+        XCTAssertEqual(final, .handoff(.chromeMissing))
+    }
+
+    func testNoDirectResultFallsBackToThePagePath() async {
+        let world = FakeWorld()
+        let final = await run(world)
+        XCTAssertEqual(final, .playing)
+        XCTAssertEqual(world.directFinished.count, 1)
+        XCTAssertNil(world.directFinished[0] ?? nil)
+        XCTAssertEqual(world.openCount, 1)
+        XCTAssertTrue(world.watchOpens.isEmpty)
+        XCTAssertEqual(world.linkPressCount, 1)
+    }
+
+    func testTheQueryPicksAmongDirectResults() async {
+        let world = directWorld()
+        let other = DirectResult(videoID: "zzzzzzzzzzz", title: "Something unrelated")
+        world.directList = [other, FakeWorld.directResult]
+        _ = await run(world)
+        XCTAssertEqual(world.directFinished, [FakeWorld.directResult])
+        XCTAssertEqual(world.watchOpens, [FakeWorld.directWatchURL])
     }
 
     // MARK: - consent

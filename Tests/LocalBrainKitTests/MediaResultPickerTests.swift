@@ -76,4 +76,30 @@ final class MediaResultPickerTests: XCTestCase {
         XCTAssertNil(MediaResultPicker.firstResult(in: [], query: "x"))
         XCTAssertNil(MediaResultPicker.firstResult(in: [ad], query: "x"))
     }
+
+    // MARK: - direct results
+
+    func testDirectResultWithTheMostSharedWordsWinsAndTheEarliestOnATie() {
+        let results = [
+            DirectResult(videoID: "AAAAAAAAAAA", title: "Lucid Dreams reaction"),
+            DirectResult(videoID: "BBBBBBBBBBB", title: "Juice WRLD - Lucid Dreams (Forget Me)"),
+            DirectResult(videoID: "CCCCCCCCCCC", title: "Juice WRLD - Lucid Dreams (Official Video)"),
+        ]
+        XCTAssertEqual(MediaResultPicker.bestResult(in: results, query: "juice wrld lucid dreams")?.videoID, "BBBBBBBBBBB")
+    }
+
+    func testDirectResultsWithNoSharedWordGiveTheFirstAndNoneGivesNil() {
+        let results = [DirectResult(videoID: "AAAAAAAAAAA", title: "One"), DirectResult(videoID: "BBBBBBBBBBB", title: "Two")]
+        XCTAssertEqual(MediaResultPicker.bestResult(in: results, query: "backstreet boys")?.videoID, "AAAAAAAAAAA")
+        XCTAssertNil(MediaResultPicker.bestResult(in: [], query: "x"))
+    }
+
+    func testTheRealExampleChoosesTheOfficialVideo() {
+        let results = [
+            DirectResult(videoID: "4fndeDfaWCg", title: "Backstreet Boys - I Want It That Way (Official HD Video)"),
+            DirectResult(videoID: "BBBBBBBBBBB", title: "I Want It That Way - cover"),
+        ]
+        XCTAssertEqual(MediaResultPicker.bestResult(in: results, query: "backstreet boys i want it that way")?.videoID,
+                       "4fndeDfaWCg")
+    }
 }

@@ -60,11 +60,18 @@ final class AgentRunPanelModel: ObservableObject {
     /// The link text under the question; non-nil exactly while the question is up.
     @Published fileprivate(set) var consentLabel: String?
 
-    /// One representative state per step, so the titles come from AgentNarration.
-    private static let plan: [MediaRunState] = {
+    /// One representative state per step, so the titles come from AgentNarration. A run starts on the
+    /// direct plan (read the search page, ask, open the video, check) and switches to the page plan if
+    /// it has to fall back to opening the results page.
+    private static let directPlan: [MediaRunState] = [
+        .searching, .askingDirect(DirectResult(videoID: "", title: "")), .openingVideo(DirectResult(videoID: "", title: "")),
+        .verifying(attempt: 0),
+    ]
+    private static let pagePlan: [MediaRunState] = {
         let none = LinkCandidate(label: "", url: "", frame: .zero)
         return [.opening, .locating, .asking(none), .pressing(none), .verifying(attempt: 0)]
     }()
+    @Published fileprivate(set) var plan = AgentRunPanelModel.directPlan
 
     init(query: String, consentSeconds: Int) {
         self.query = query
@@ -72,7 +79,7 @@ final class AgentRunPanelModel: ObservableObject {
     }
 
     var rows: [Row] {
-        Self.plan.enumerated().map { index, state in
+        plan.enumerated().map { index, state in
             let word: String
             switch finalState {
             case .none: word = index < reachedStep ? "Done" : index == reachedStep ? "Doing" : "Next"
@@ -85,12 +92,15 @@ final class AgentRunPanelModel: ObservableObject {
 
     fileprivate func update(_ state: MediaRunState, line: String) {
         switch state {
-        case .opening: reachedStep = 0
+        case .searching: plan = Self.directPlan; reachedStep = 0
+        case .opening: plan = Self.pagePlan; reachedStep = 0
         case .locating: reachedStep = 1
         case .asking: reachedStep = 2
+        case .askingDirect: reachedStep = 1
+        case .openingVideo: reachedStep = 2
         case .pressing: reachedStep = 3
-        case .verifying: reachedStep = 4
-        case .playing, .handoff, .stopped, .capped:
+        case .verifying: reachedStep = plan.count - 1
+        case .playing, .opened, .handoff, .stopped, .capped:
             finalState = state
             finalLine = line
         }

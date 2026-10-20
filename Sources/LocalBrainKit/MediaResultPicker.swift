@@ -5,7 +5,8 @@
 //  Chooses which link on a YouTube results page to play. Only a plain video link
 //  counts: not an ad, a short, a playlist, a channel, or a thumbnail whose label
 //  is just its duration. Of those, the first that shares a word with the spoken
-//  query wins, else the first one on the page.
+//  query wins, else the first one on the page. Results read straight from the search
+//  page (DirectResult) are scored by how many query words their title shares.
 //
 
 import Foundation
@@ -16,6 +17,18 @@ public enum MediaResultPicker {
         let videos = links.filter(isVideoResult)
         let queryWords = significantWords(query)
         return videos.first { !significantWords($0.label).isDisjoint(with: queryWords) } ?? videos.first
+    }
+
+    /// The result whose title shares the most words with the query, the earliest on a tie. When none
+    /// shares a word, the first (the search page is already ranked).
+    public static func bestResult(in results: [DirectResult], query: String) -> DirectResult? {
+        let queryWords = significantWords(query)
+        var best: (result: DirectResult, score: Int)?
+        for result in results {
+            let score = significantWords(result.title).intersection(queryWords).count
+            if best == nil || score > best!.score { best = (result, score) }
+        }
+        return best?.result
     }
 
     public static func isVideoResult(_ link: LinkCandidate) -> Bool {

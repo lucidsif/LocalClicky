@@ -5,6 +5,7 @@ import XCTest
 final class MediaRunMachineTests: XCTestCase {
     private let caps = AgentCaps()
     private let link = LinkCandidate(label: "Lucid Dreams", url: "https://www.youtube.com/watch?v=abc", frame: .zero)
+    private let direct = DirectResult(videoID: "4fndeDfaWCg", title: "Lucid Dreams")
 
     private func next(_ state: MediaRunState, _ event: MediaRunEvent, steps: Int = 0) -> MediaRunState {
         MediaRunMachine.next(state, event, caps: caps, stepsTaken: steps)
@@ -14,12 +15,14 @@ final class MediaRunMachineTests: XCTestCase {
         [.pageLoaded, .pageTimeout, .offDomain, .located(link), .notFound, .consentYes, .consentNo,
          .consentTimeout, .targetConfirmed, .targetChanged, .pressed(.confirmed), .pressed(.noop),
          .watchPageWithPause, .watchPageNoPause, .notWatchPage, .playPressed(.confirmed),
-         .userInput, .pushToTalk, .stopButton, .timeUp, .chromeMissing]
+         .userInput, .pushToTalk, .stopButton, .timeUp, .chromeMissing,
+         .directFound(direct), .directUnavailable, .videoOpened, .cannotConfirm]
     }
 
     private var allStates: [MediaRunState] {
-        [.opening, .locating, .asking(link), .pressing(link), .verifying(attempt: 0), .verifying(attempt: 1),
-         .playing, .handoff(.noResult), .stopped(.declined), .capped(.time)]
+        [.searching, .opening, .locating, .asking(link), .askingDirect(direct), .openingVideo(direct), .pressing(link),
+         .verifying(attempt: 0), .verifying(attempt: 1),
+         .playing, .opened, .handoff(.noResult), .stopped(.declined), .capped(.time)]
     }
 
     // MARK: - the happy path
@@ -38,6 +41,43 @@ final class MediaRunMachineTests: XCTestCase {
         XCTAssertEqual(state, .verifying(attempt: 0))
         state = next(state, .watchPageWithPause)
         XCTAssertEqual(state, .playing)
+    }
+
+    func testDirectHappyPath() {
+        var state = MediaRunState.searching
+        state = next(state, .directFound(direct))
+        XCTAssertEqual(state, .askingDirect(direct))
+        state = next(state, .consentYes)
+        XCTAssertEqual(state, .openingVideo(direct))
+        state = next(state, .videoOpened)
+        XCTAssertEqual(state, .verifying(attempt: 0))
+        XCTAssertEqual(next(state, .watchPageWithPause), .playing)
+        XCTAssertEqual(next(state, .cannotConfirm), .opened)
+    }
+
+    func testSearchingFallsBackToThePagePath() {
+        XCTAssertEqual(next(.searching, .directUnavailable), .opening)
+        XCTAssertEqual(next(.searching, .pageLoaded), .searching)
+    }
+
+    func testAskingDirectAnswersLikeAsking() {
+        XCTAssertEqual(next(.askingDirect(direct), .consentNo), .stopped(.declined))
+        XCTAssertEqual(next(.askingDirect(direct), .consentTimeout), .stopped(.consentTimeout))
+        for event in [MediaRunEvent.userInput, .pushToTalk, .stopButton, .offDomain, .pageLoaded] {
+            XCTAssertEqual(next(.askingDirect(direct), event), .askingDirect(direct), "\(event)")
+        }
+    }
+
+    func testOpeningVideo() {
+        XCTAssertEqual(next(.openingVideo(direct), .chromeMissing), .handoff(.chromeMissing))
+        XCTAssertEqual(next(.openingVideo(direct), .userInput), .stopped(.userInput))
+        XCTAssertEqual(next(.openingVideo(direct), .consentYes), .openingVideo(direct))
+    }
+
+    func testCannotConfirmMeansOpenedOnlyWhileVerifying() {
+        XCTAssertEqual(next(.verifying(attempt: 1), .cannotConfirm), .opened)
+        XCTAssertEqual(next(.locating, .cannotConfirm), .locating)
+        XCTAssertEqual(next(.verifying(attempt: 0), .notWatchPage), .handoff(.didNotOpen))
     }
 
     // MARK: - each state
@@ -92,7 +132,8 @@ final class MediaRunMachineTests: XCTestCase {
     // MARK: - stops and caps
 
     func testUserInputAndPushToTalkStopEveryNonFinalNonAskingState() {
-        for state in [MediaRunState.opening, .locating, .pressing(link), .verifying(attempt: 0)] {
+        for state in [MediaRunState.searching, .opening, .locating, .pressing(link), .openingVideo(direct),
+                      .verifying(attempt: 0)] {
             XCTAssertEqual(next(state, .userInput), .stopped(.userInput), "\(state)")
             XCTAssertEqual(next(state, .pushToTalk), .stopped(.pushToTalk), "\(state)")
             XCTAssertEqual(next(state, .stopButton), .stopped(.stopButton), "\(state)")
@@ -124,8 +165,10 @@ final class MediaRunMachineTests: XCTestCase {
     }
 
     func testIsFinal() {
-        XCTAssertEqual(allStates.filter(\.isFinal).count, 4)
+        XCTAssertEqual(allStates.filter(\.isFinal).count, 5)
+        XCTAssertTrue(MediaRunState.opened.isFinal)
         XCTAssertFalse(MediaRunState.asking(link).isFinal)
+        XCTAssertFalse(MediaRunState.askingDirect(direct).isFinal)
     }
 
     func testUnrelatedEventsLeaveTheStateAlone() {

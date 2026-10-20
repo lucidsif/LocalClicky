@@ -4,8 +4,11 @@ import XCTest
 final class AgentNarrationTests: XCTestCase {
     private let link = LinkCandidate(label: "Page title that must never be spoken", url: "https://www.youtube.com/watch?v=a", frame: .zero)
 
+    private let result = DirectResult(videoID: "4fndeDfaWCg", title: "Backstreet Boys - I Want It That Way (Official HD Video)")
+
     private var states: [MediaRunState] {
-        [.opening, .locating, .asking(link), .pressing(link), .verifying(attempt: 0), .playing,
+        [.searching, .opening, .locating, .asking(link), .openingVideo(result), .pressing(link), .verifying(attempt: 0),
+         .playing, .opened,
          .handoff(.noResult), .handoff(.offDomain), .handoff(.targetChanged), .handoff(.didNotOpen),
          .handoff(.didNotStart), .handoff(.chromeMissing),
          .stopped(.userInput), .stopped(.declined), .stopped(.consentTimeout), .stopped(.pushToTalk), .stopped(.stopButton),
@@ -33,7 +36,40 @@ final class AgentNarrationTests: XCTestCase {
         XCTAssertEqual(AgentNarration.needsQueryLine, "which video should i play on youtube?")
     }
 
+    func testDirectLines() {
+        XCTAssertEqual(AgentNarration.line(for: .searching, query: "cats"), "looking up cats on youtube.")
+        XCTAssertEqual(AgentNarration.line(for: .askingDirect(result), query: "cats"),
+                       "should i play Backstreet Boys - I Want It That Way (Official HD Video) on youtube? say yes, or press return.")
+        XCTAssertEqual(AgentNarration.line(for: .askingDirect(result), query: "cats", keyboardAnswers: false),
+                       "should i play Backstreet Boys - I Want It That Way (Official HD Video) on youtube? say yes, or press the yes button.")
+        XCTAssertEqual(AgentNarration.line(for: .openingVideo(result), query: "cats"), "opening the video in the background.")
+        XCTAssertEqual(AgentNarration.line(for: .openingVideo(result), query: "cats", foreground: true), "opening the video.")
+        XCTAssertEqual(AgentNarration.line(for: .opened, query: "cats"),
+                       "i opened the video for cats in chrome, but i can't tell whether it started.")
+    }
+
+    /// The question before a direct open is the one line that names page text: the title, shortened.
+    func testOnlyTheDirectAskingLineCarriesTheTitleAndItIsMadeFitToSpeak() {
+        let title = "Marker\n  Title   with\tgaps " + String(repeating: "word ", count: 40)
+        let spoken = AgentNarration.spokenTitle(title)
+        XCTAssertTrue(spoken.hasPrefix("Marker Title with gaps word"), spoken)
+        XCTAssertFalse(spoken.contains("\n") || spoken.contains("\t") || spoken.contains("  "), spoken)
+        XCTAssertLessThanOrEqual(spoken.count, AgentNarration.spokenTitleMaxCharacters)
+        XCTAssertTrue(spoken.hasSuffix("word"), "cut at a word: \(spoken)")
+        XCTAssertEqual(AgentNarration.spokenTitle("Short"), "Short")
+        XCTAssertEqual(AgentNarration.spokenTitle(String(repeating: "x", count: 150)).count, 100)
+        let marked = DirectResult(videoID: "AAAAAAAAAAA", title: "TITLEMARK")
+        for state in states + [.askingDirect(marked)] {
+            let carries = AgentNarration.line(for: state, query: "q").contains("TITLEMARK")
+            XCTAssertEqual(carries, state == .askingDirect(marked), "\(state)")
+        }
+    }
+
     func testStepTitles() {
+        XCTAssertEqual(AgentNarration.stepTitle(for: .searching), "Looking up the video")
+        XCTAssertEqual(AgentNarration.stepTitle(for: .askingDirect(result)), "Waiting for your yes")
+        XCTAssertEqual(AgentNarration.stepTitle(for: .openingVideo(result)), "Opening the video")
+        XCTAssertEqual(AgentNarration.stepTitle(for: .opened), "Opened")
         XCTAssertEqual(AgentNarration.stepTitle(for: .opening), "Opening YouTube")
         XCTAssertEqual(AgentNarration.stepTitle(for: .locating), "Reading the page")
         XCTAssertEqual(AgentNarration.stepTitle(for: .asking(link)), "Waiting for your yes")

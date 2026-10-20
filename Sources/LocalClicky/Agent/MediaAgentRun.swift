@@ -70,6 +70,8 @@ final class MediaAgentRun: MediaRunWorld {
     /// For the TEMP agent-open event: Chrome's state at the open and the last page URL read.
     private var chromeWasRunningAtOpen = false
     private var lastPageURL: String?
+    /// For the TEMP agent-direct event: the fetch of the search page.
+    private var directFetch: YouTubeDirectSearch.Outcome?
 
     private var consentContinuation: CheckedContinuation<MediaRunEvent, Never>?
     /// An answer that came while the question was still being spoken.
@@ -175,7 +177,29 @@ final class MediaAgentRun: MediaRunWorld {
         return chromeWasRunningAtOpen
     }
 
-    func openSearchPage(_ url: String) async -> Bool {
+    func directResults(query: String) async -> [DirectResult] {
+        let outcome = await YouTubeDirectSearch.fetch(searchURL: request.searchURL)
+        directFetch = outcome
+        return outcome.results
+    }
+
+    func directSearchFinished(chosen: DirectResult?) {
+        // TEMP debug logger (remove at project end)
+        TempAppDebugLog.append("agent-direct", [
+            "fetchMillis": directFetch?.millis ?? 0,
+            "resultCount": directFetch?.results.count ?? 0,
+            "chosenVideoId": Self.orNull(chosen?.videoID),
+            "chosenTitle": Self.orNull(chosen.map { String($0.title.prefix(120)) }),
+            "fellBack": chosen == nil,
+            "error": Self.orNull(directFetch?.error),
+        ])
+    }
+
+    func openSearchPage(_ url: String) async -> Bool { openInChrome(url) }
+
+    func openWatchPage(_ url: String) async -> Bool { openInChrome(url) }
+
+    private func openInChrome(_ url: String) -> Bool {
         // BrowserActionExecutor falls back to the default browser; this run reads Chrome only.
         guard NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.chromeBundleIdentifier) != nil else {
             return false
@@ -266,19 +290,28 @@ final class MediaAgentRun: MediaRunWorld {
     func show(_ state: MediaRunState, line: String) async {
         var line = line
         panel.show(state, line: line)
-        if case .asking(let link) = state {
+        var consentLink: LinkCandidate?
+        var consentText: String?
+        switch state {
+        case .asking(let link): consentLink = link; consentText = link.label
+        case .askingDirect(let result): consentText = result.title
+        default: break
+        }
+        if let consentText {
             isAsking = true
             earlyConsent = nil
-            // The card shows the link text; it is page text, so it is cut short and never spoken.
-            panel.beginAsking(label: String(link.label.prefix(Self.consentLabelMaxCharacters)))
+            // The card shows the link text or title; it is page text, so it is cut short here. The
+            // asking line carries a direct result's title (a spoken, shortened copy) and nothing else from the page.
+            panel.beginAsking(label: String(consentText.prefix(Self.consentLabelMaxCharacters)))
             // Decide whether the card has the keyboard before the question is spoken.
             let keyboardAnswers = await panel.confirmKeyboardAnswers()
             print("🧭 consent panel key: \(keyboardAnswers)")
             line = AgentNarration.line(for: state, query: request.query, foreground: request.foreground,
                                        keyboardAnswers: keyboardAnswers)
             // In the background Chrome is usually covered, and the arrow would point into another app.
-            if NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Self.chromeBundleIdentifier {
-                ghost.show(atCGGlobalPoint: CGPoint(x: link.frame.midX, y: link.frame.midY))
+            // A direct result has no place on a page, so it gets no arrow.
+            if let consentLink, NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Self.chromeBundleIdentifier {
+                ghost.show(atCGGlobalPoint: CGPoint(x: consentLink.frame.midX, y: consentLink.frame.midY))
             }
         }
         if state.isFinal {
@@ -321,7 +354,8 @@ final class MediaAgentRun: MediaRunWorld {
     /// The states that are spoken aloud; every other state only updates the card.
     private static func isSpoken(_ state: MediaRunState) -> Bool {
         switch state {
-        case .opening, .asking, .pressing, .playing, .handoff, .capped: return true
+        case .searching, .opening, .asking, .askingDirect, .openingVideo, .pressing, .playing, .opened, .handoff, .capped:
+            return true
         case .locating, .verifying: return false
         // The user is already talking to Clicky; speech now would land in the microphone.
         case .stopped(let reason): return reason != .pushToTalk

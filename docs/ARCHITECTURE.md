@@ -173,8 +173,9 @@ Three refinements ride on the routes above; each decision is a pure function in
 
 ## Computer use: play a video
 
-"Go to youtube and play lucid dreams" runs one fixed plan. No model reads the page,
-nothing is sent to the Studio or Ollama, and nothing leaves the Mac. Each decision
+"Go to youtube and play lucid dreams" runs one fixed plan. No model reads the page and
+nothing is sent to the Studio or Ollama. The one network call is a plain GET of youtube's search
+page for the spoken query (below). Each decision
 is a pure function in `LocalBrainKit`, tested with a fake world; the app only
 supplies the real one.
 
@@ -201,7 +202,18 @@ interlock is off.
   cannot end it. `MediaRunDriver` drives `MediaRunMachine`, which owns every
   transition and every stop. States: `opening` (Chrome opens the results page),
   `locating` (read the links), `asking` (the consent card), `pressing`, `verifying`,
-  then `playing`, or a final `handoff`, `stopped` or `capped`. Verifying needs a
+  then `playing`, or a final `handoff`, `stopped` or `capped`. **Direct results come first:** a run
+  starts in `searching`, fetches youtube's search page (`YouTubeDirectSearch` in the app,
+  `YouTubeSearchResults.parse` in `LocalBrainKit`) while the "looking up X on youtube" line is
+  spoken, and nothing is opened in Chrome. With a result it goes `askingDirect` (the card and
+  the spoken question name the exact video), and only after the yes `openingVideo` opens
+  `https://www.youtube.com/watch?v=<id>` through `BrowserActionExecutor` (background unless the request
+  is foreground), then `verifying` as below. If the page can be read, a Pause button on that
+  video's page (the `v` must match) gives `playing`; if it cannot be read within `verifySeconds` the run
+  ends `opened`, spoken as "i opened the video for X in chrome, but i can't tell whether it started"
+  (step effect `unverifiable`). Without a result (fetch failed, timed out, consent page, nothing
+  parsed) it falls back to the page path in the next sentence. Decline, silence, a stop or an interrupt
+  before the yes open nothing. The page path: `opening` (Chrome opens the results page), `locating`, `asking`, `pressing`, `verifying`. Verifying needs a
   `/watch` page with a Pause button; if the page is open but not playing, the driver
   presses Play once. The caps are `AgentCaps`: 45 s wall clock, 20 s for the consent
   (silence is no), 6 s for the page load (15 s, `pageLoadColdSeconds`, when Chrome was not running before the open; `MediaRunWorld.browserIsRunning` says which), 6 s to verify, one Play retry, 8 steps. A page
@@ -228,10 +240,15 @@ interlock is off.
 - **Picker** (`MediaResultPicker`): only a plain video link counts, meaning a `/watch`
   link with a `v` parameter, no `list` parameter, and a label that is not empty, not just
   a duration, and not "now playing" or similar. Of those, the first that shares a word of
-  three letters or more with the spoken query wins, else the first on the page.
-- **Consent**: one yes per run, before the press. The card (`AgentRunPanel`) asks "Play
-  this on youtube.com?" and shows the located title, cut to 120 characters. The title is
-  page text, so it is never spoken. Return, Escape, the two buttons, or a spoken yes or
+  three letters or more with the spoken query wins, else the first on the page. Direct results
+  (`DirectResult`: id, title) skip shorts, live and upcoming streams and entries without a valid
+  11-character id, then the one whose title shares the most such words with the query wins (the earliest
+  on a tie, else the first). The ytInitialData JSON is walked for `videoRenderer` objects.
+- **Consent**: one yes per run, before the press or the open. The card (`AgentRunPanel`) asks "Play
+  this on youtube.com?" and shows the located title, cut to 120 characters. On the page path the
+  title is page text and is never spoken. On the direct path the spoken question names the video
+  ("should i play <title> on youtube?", the title flattened and cut at 100 characters) because the
+  yes is for that exact video; it is the one line that carries page text. Return, Escape, the two buttons, or a spoken yes or
   no answer (`ConsentAnswer` takes only a whole utterance of four words or fewer; any
   other speech while asking counts as no). Silence for 20 s is no. After a yes and before
   the press, the driver reads the links again and compares the target to the located one:
@@ -249,11 +266,13 @@ interlock is off.
   the background it usually is not, and the arrow would point into another app). It is
   click-through, out of screen captures, and hidden from Accessibility; with Reduce Motion
   on it jumps instead of gliding. It is only a picture. The real cursor never moves.
-- **Narration** (`AgentNarration`): fixed templates; the only variable part is the
-  user's own query. Page text never reaches the voice. With VoiceOver on, each line is
+- **Narration** (`AgentNarration`): fixed templates; the only variable parts are the
+  user's own query and, in the direct question, the title. Other page text never reaches the voice. With VoiceOver on, each line is
   an `announcementRequested` post instead of speech. The locating and verifying states
-  only update the card. The opening line takes the mode: "opening youtube for X in the
-  background." or, in the foreground, "opening youtube for X.".
+  only update the card. The first line is "looking up X on youtube." (nothing opens yet). On the page path
+  the opening line takes the mode: "opening youtube for X in the background." or, in the foreground,
+  "opening youtube for X."; after a direct yes it is "opening the video in the background." The card lists
+  the direct steps (look up, ask, open, check) and switches to the page steps on a fallback.
 - **Interlock** (`InputInterlock`): in the foreground only (the mouse timer and the key
   subscription are not started in the background), the run stops when the real mouse
   travels 12 pt (polled every 50 ms) or any key goes down that was not posted by the agent. Agent
@@ -266,7 +285,8 @@ interlock is off.
 - **TEMP debug lines**: the run writes `agent` (one line per step record, no page
   text), `agent-links` (the first 40 links of the results page) and `agent-buttons` (the
   button labels of the page being verified) to `TempAppDebugLog`. The last two are page
-  text. A page-load timeout also writes `agent-open` (Accessibility trusted, Chrome running
+  text. `agent-direct` (once per run: fetch milliseconds, result count, chosen video id and title, whether it fell back, the error; the title is page text) and `agent-end` (once, at
+  the final state: the state, `axMode` and whether AXEnhancedUserInterface was `restored`) are also written. A page-load timeout also writes `agent-open` (`axMode` too; Accessibility trusted, Chrome running
   before and after, its pid, the last page address read, the last AXManualAccessibility
   result, seconds waited, foreground; no page text). README, "Temporary app debug log", says how to remove them.
 
@@ -288,6 +308,11 @@ The plan is `docs/plans/computer-use-phase2.html`.
   both on a browsr so as long as it can read browser renderings/results, we are good". It is used only
   when AXManualAccessibility is unsupported, with its old value remembered and restored at the end of
   the run (see "Action layer").
+- **One network call, to youtube.com.** The direct search is a GET of the same address Chrome would open
+  for the query (`MediaRequest.searchURL`), from an ephemeral `URLSession` (no cookies, no cache, a
+  desktop Chrome user agent, `Accept-Language: en-US`, a 5 s limit), only for a play request the user
+  made. Only the spoken query leaves the Mac; no screen, voice or page data does. Decided by Tawsif on
+  2026-10-20 (quote above). It joins the web tool as a named exception to "no cloud".
 - **A consent card is shown on the YouTube path** although the plan's RiskGate would allow
   an on-domain press. The done criterion asked for it.
 

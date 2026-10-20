@@ -15,7 +15,7 @@ ElevenLabs) through a Cloudflare Worker.
 **LocalClicky does all of it on your Mac. No cloud, no API keys, no account, no
 analytics. Nothing you say, see, or ask ever leaves the machine.** The only
 network traffic is HTTP to a local [Ollama](https://ollama.com) server on
-`127.0.0.1`.
+`127.0.0.1`, plus the named exceptions under "Is it safe?" below.
 
 ---
 
@@ -49,7 +49,7 @@ curl -fsSL https://raw.githubusercontent.com/tanavc1/LocalClicky/main/scripts/we
 | Hardware tuning | — | **autotune-style advisor picks the best models + keeps them warm** |
 | Pick / download models | — | **any model in your Ollama; one-click in-app downloads (fit-gated)** |
 | Open apps / browser / clipboard | — | **deterministic, on-device actions** |
-| Play a video on YouTube | none | **reads the page and presses a real video result, after your yes, no model involved** |
+| Play a video on YouTube | none | **looks the video up, asks with its title, opens it after your yes, no model involved** |
 | Internet (opt-in) | — | **on request only** — *"what's the latest… online"* (the one cloud exception) |
 | Analytics / telemetry | PostHog (full transcript!) | **none** |
 | Auto-updater | Sparkle (cloud appcast) | **none** |
@@ -124,8 +124,10 @@ scripts/release.sh            # build + DMG + publish the GitHub Release (mainta
   vision, and actions are all on-device.
 - **No cloud, no telemetry, no account, no API keys.** The *only* outbound traffic
   is: (1) localhost to your own Ollama, (2) one-time setup downloads you trigger
-  (Ollama itself + models, from `ollama.com`), and (3) the **opt-in** web lookup,
-  which only runs when you explicitly ask it to (and says *"checking the web…"*).
+  (Ollama itself + models, from `ollama.com`), (3) the **opt-in** web lookup,
+  which only runs when you explicitly ask it to (and says *"checking the web…"*), and (4) when you
+  ask it to play something on YouTube, one search request to youtube.com for the words you said (no
+  cookies, no account, nothing else sent).
   A `grep` for trackers/keys comes back empty — there's nothing to find.
 - **No app can quietly watch you.** The screen is captured *only* while you hold
   the hotkey, and the image goes straight to your local model and nowhere else.
@@ -220,14 +222,15 @@ spoken sentence), clear turns (transcript, cleared yes or no) and pointing turns
 (transcript, the object substituted for a follow-up, window line yes or no, the model's
 point in screenshot pixels, its label, snap kind window, ax or none, the snapped point
 in screen points, the matched element title or description, or window title; never a text field's value). It never logs an image
-or screen content beyond that label. The exception is computer use, which adds three events:
+or screen content beyond that label. The exception is computer use, which adds more events:
 `agent` (one line per step of a run: step, effect, your consent answer and its timing, outcome;
 no page text), `agent-links` (the first 40 links of the YouTube results page, each label cut to
 120 characters, with its address, once per run) and `agent-buttons` (the button labels of the
 page being checked, once per run). The last two are page text. A page-load timeout adds `agent-open`
 (Accessibility trusted, Chrome running before and after, pid, last page address, last
 AXManualAccessibility result, which attribute made the page readable (`axMode`: manual, enhanced or none),
-seconds waited, foreground; no page text). `agent-end` (once, at the final state: the state, `axMode`, and `restored`,
+seconds waited, foreground; no page text). `agent-direct` (the YouTube search-page lookup: milliseconds, result count, chosen video id and
+title, whether it fell back, the error; the title is page text), `agent-end` (once, at the final state: the state, `axMode`, and `restored`,
 whether AXEnhancedUserInterface was put back). To remove it: delete the calls marked
 `// TEMP debug logger (remove at project end)` in
 `Sources/LocalClicky/App/CompanionManager.swift`, then delete
@@ -260,12 +263,15 @@ LocalClicky does it for you, in Google Chrome. It works in the background by def
 opens behind your current app and you can keep working. Add **"in the foreground"** (or *"bring it
 up"*, *"so I can see it"*) to bring Chrome to the front and watch it happen.
 
-1. Chrome opens the YouTube results for your words.
-2. A card appears and asks *"Play this on youtube.com?"*, with the title of the result it
-   picked. Say **yes** or press **Return**. It asks every time.
-3. It presses that result in the background (your mouse does not move) and checks that the
-   video is playing. If the page opened but the video did not start, it presses Play once.
-   A faint arrow shows where it is about to press, and the card lists each step in words.
+1. It looks up your words on YouTube's search page (a plain request, the one the browser would
+   make; nothing is opened yet) and picks the best match.
+2. A card appears and asks *"Play this on youtube.com?"*, and it says the title of the video it
+   picked out loud. Say **yes** or press **Return**. It asks every time.
+3. Only then does Chrome open that video (in the background). If Chrome's page can be read, it
+   checks that the video is playing, and presses Play once if the page opened but the video did
+   not start. If the page cannot be read, it says it opened the video and that it cannot tell
+   whether it started. If the lookup fails, it falls back to opening the results page in Chrome and
+   pressing the first result (a faint arrow shows where). The card lists each step in words.
 
 To stop it at any point, press a talk key or the card's **Stop** button; in the foreground
 you can also move the mouse or press any key. Say **no** or press **Escape** to decline; no
@@ -274,8 +280,9 @@ brings LocalClicky to the front. It also stops by itself after 45 seconds, or if
 each step is announced to VoiceOver instead of spoken.
 
 What it never does: no model reads the page (the plan is fixed and the result is chosen by
-rules), nothing leaves your Mac, it never types into or reads a password field, and the page's
-text is never read out loud. It presses one video link and, if needed, one Play button, and
+rules), nothing leaves your Mac except that one search request (only the words you said, no cookies, no account,
+no screen or voice data), it never types into or reads a password field, and the page's
+text is never read out loud, except the title of the video it asks about. It presses one video link and, if needed, one Play button, and
 nothing else.
 
 It needs **Google Chrome** and the **Accessibility** permission (the same one the hotkey uses).

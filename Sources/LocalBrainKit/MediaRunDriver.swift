@@ -8,8 +8,13 @@
 //  owns the polling, the retries and the clocks; MediaRunMachine owns every
 //  transition, so nothing here decides where a run goes next.
 //
-//  Page text (a link's label) only ever goes to the world's consent card. It is
-//  never in a narration line or a step record.
+//  Page text (a link's label, a result's title) goes to the world's consent card. It is
+//  never in a step record, and the only narration line that carries it is the question
+//  before a direct open, which names the video the yes is for.
+//
+//  The run starts with a direct search (the results read from youtube's search page, nothing
+//  opened). With a result it asks about that video and opens its watch page only after the yes.
+//  With none it falls back to opening the results page in Chrome and reading it.
 //
 
 import CoreGraphics
@@ -17,6 +22,14 @@ import Foundation
 
 @MainActor
 public protocol MediaRunWorld: AnyObject {
+    /// The video results read straight from youtube's search page, best first as the page ranks them.
+    /// Empty when the fetch failed or nothing usable came back. Opens nothing in Chrome.
+    func directResults(query: String) async -> [DirectResult]
+    /// Called once after the driver chose among the direct results: the chosen one, or nil when the run
+    /// falls back to the page path. For the world's log.
+    func directSearchFinished(chosen: DirectResult?)
+    /// Opens a watch page in Chrome. False when Chrome is not installed.
+    func openWatchPage(_ url: String) async -> Bool
     /// Whether Chrome is already running. Asked right before `openSearchPage`: a cold launch gets
     /// the longer `AgentCaps.pageLoadColdSeconds`.
     func browserIsRunning() -> Bool
@@ -50,7 +63,9 @@ public final class MediaRunDriver {
     private let caps: AgentCaps
     private let world: MediaRunWorld
 
-    private var state = MediaRunState.opening
+    private var state = MediaRunState.searching
+    /// Set once the chosen video's watch page has been opened directly.
+    private var openedDirectly: DirectResult?
     private var stepsTaken = 0
     private var recordCount = 0
     private var startedAt = 0.0
@@ -72,26 +87,58 @@ public final class MediaRunDriver {
 
     public func run() async -> MediaRunState {
         startedAt = world.now()
-        // Speaking the opening line takes seconds; the page starts loading while it does.
-        // The line still finishes before the next state is shown.
-        async let openingLine: Void = announce()
-        let opened = await open()
-        await openingLine
-        await apply(opened)
         while !state.isFinal {
             switch state {
-            case .opening: break
+            case .searching: await search()
+            case .opening: await openResultsPage()
             case .locating: await locate()
             case .asking(let link): await ask(link)
+            case .askingDirect(let result): await ask(result.consentLink)
+            case .openingVideo(let result): await openVideo(result)
             case .pressing(let link): await press(link)
             case .verifying(let attempt): await verify(attempt: attempt)
-            case .playing, .handoff, .stopped, .capped: break
+            case .playing, .opened, .handoff, .stopped, .capped: break
             }
         }
         return state
     }
 
     // MARK: - States
+
+    /// Speaking the line takes seconds; the search page is fetched while it does. The line still
+    /// finishes before the next state is shown. Nothing is opened in Chrome here.
+    private func search() async {
+        async let searchingLine: Void = announce()
+        async let fetched = world.directResults(query: request.query)
+        let results = await fetched
+        await searchingLine
+        let chosen = MediaResultPicker.bestResult(in: results, query: request.query)
+        world.directSearchFinished(chosen: chosen)
+        if let stop = interruptOrTimeUp() { return await apply(stop) }
+        if let chosen { await apply(.directFound(chosen)) }
+        // The opening line is said by the next state, so this change is not announced.
+        else { await apply(.directUnavailable, announcing: false) }
+    }
+
+    /// The page path: speaking the opening line takes seconds, and the page starts loading while it does.
+    private func openResultsPage() async {
+        async let openingLine: Void = announce()
+        let opened = await open()
+        await openingLine
+        await apply(opened)
+    }
+
+    /// After the yes: open the watch page. Nothing is opened before it, and a stop that came in while
+    /// the line was spoken still wins.
+    private func openVideo(_ result: DirectResult) async {
+        if let stop = interruptOrTimeUp() { return await apply(stop) }
+        await announce()
+        if let stop = interruptOrTimeUp() { return await apply(stop) }
+        stepsTaken += 1
+        guard await world.openWatchPage(result.watchURL) else { return await apply(.chromeMissing) }
+        openedDirectly = result
+        await apply(.videoOpened, effect: .unverifiable)
+    }
 
     private func open() async -> MediaRunEvent {
         let wasRunning = world.browserIsRunning()
@@ -152,14 +199,18 @@ public final class MediaRunDriver {
     private func verify(attempt: Int) async {
         if attempt > 0 { await pressPlayButton() }
         var sawWatchPage = false
+        let direct = openedDirectly
         let event = await poll(seconds: caps.verifySeconds) {
             let url = await self.world.pageURL()
             if let off = self.offDomainEvent(url: url) { return off }
             guard MediaPlaybackCheck.isWatchPage(url: url) else { return nil }
+            // After a direct open only that video's page counts, not another watch tab.
+            if let direct, MediaPlaybackCheck.videoID(inWatchURL: url) != direct.videoID { return nil }
             sawWatchPage = true
             let pausing = MediaPlaybackCheck.pauseButtonPresent(buttonLabels: await self.world.buttonLabels())
             return pausing ? .watchPageWithPause : nil
-        } ?? (sawWatchPage ? .watchPageNoPause : .notWatchPage)
+            // A page that cannot be read after a direct open is not a failure to open: the open was asked for.
+        } ?? (sawWatchPage ? .watchPageNoPause : (direct == nil ? .notWatchPage : .cannotConfirm))
         await apply(event)
     }
 
@@ -251,12 +302,16 @@ public final class MediaRunDriver {
 
     private static func name(of state: MediaRunState) -> String {
         switch state {
+        case .searching: return "searching"
         case .opening: return "opening"
         case .locating: return "locating"
         case .asking: return "asking"
+        case .askingDirect: return "askingDirect"
+        case .openingVideo: return "openingVideo"
         case .pressing: return "pressing"
         case .verifying(let attempt): return "verifying\(attempt)"
         case .playing: return "playing"
+        case .opened: return "opened"
         case .handoff(let reason): return "handoff.\(reason)"
         case .stopped(let reason): return "stopped.\(reason)"
         case .capped(let reason): return "capped.\(reason)"
