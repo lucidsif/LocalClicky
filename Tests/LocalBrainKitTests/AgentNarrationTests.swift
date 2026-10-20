@@ -1,0 +1,55 @@
+import XCTest
+@testable import LocalBrainKit
+
+final class AgentNarrationTests: XCTestCase {
+    private let link = LinkCandidate(label: "Page title that must never be spoken", url: "https://www.youtube.com/watch?v=a", frame: .zero)
+
+    private var states: [MediaRunState] {
+        [.opening, .locating, .asking(link), .pressing(link), .verifying(attempt: 0), .playing,
+         .handoff(.noResult), .handoff(.offDomain), .handoff(.targetChanged), .handoff(.didNotOpen),
+         .handoff(.didNotStart), .handoff(.chromeMissing),
+         .stopped(.userInput), .stopped(.declined), .stopped(.consentTimeout), .stopped(.pushToTalk),
+         .capped(.time), .capped(.steps)]
+    }
+
+    func testLines() {
+        XCTAssertEqual(AgentNarration.line(for: .opening, query: "cats"), "opening youtube for cats.")
+        XCTAssertEqual(AgentNarration.line(for: .asking(link), query: "cats"),
+                       "should i play the first result for cats? say yes, or press return.")
+        XCTAssertEqual(AgentNarration.line(for: .playing, query: "cats"), "playing cats on youtube.")
+        XCTAssertEqual(AgentNarration.line(for: .handoff(.noResult), query: "cats"),
+                       "i couldn't find a video for cats on the page.")
+        XCTAssertEqual(AgentNarration.line(for: .capped(.time), query: "cats"),
+                       "stopped after 45 seconds. the video did not play.")
+        XCTAssertEqual(AgentNarration.line(for: .capped(.time), query: "cats", caps: AgentCaps(wallClockSeconds: 30)),
+                       "stopped after 30 seconds. the video did not play.")
+        XCTAssertEqual(AgentNarration.line(for: .stopped(.pushToTalk), query: "cats"), "stopped.")
+        XCTAssertEqual(AgentNarration.needsQueryLine, "which video should i play on youtube?")
+    }
+
+    func testStepTitles() {
+        XCTAssertEqual(AgentNarration.stepTitle(for: .opening), "Opening YouTube")
+        XCTAssertEqual(AgentNarration.stepTitle(for: .locating), "Reading the page")
+        XCTAssertEqual(AgentNarration.stepTitle(for: .asking(link)), "Waiting for your yes")
+        XCTAssertEqual(AgentNarration.stepTitle(for: .pressing(link)), "Pressing the first result")
+        XCTAssertEqual(AgentNarration.stepTitle(for: .verifying(attempt: 1)), "Checking that it plays")
+        XCTAssertEqual(AgentNarration.stepTitle(for: .playing), "Playing")
+        XCTAssertEqual(AgentNarration.stepTitle(for: .stopped(.declined)), "Stopped")
+    }
+
+    func testNoDashesAndTheQueryIsTheOnlyVariableText() {
+        let marker = "QUERYMARK"
+        for state in states {
+            let line = AgentNarration.line(for: state, query: marker)
+            let titled = AgentNarration.stepTitle(for: state)
+            for text in [line, titled, AgentNarration.needsQueryLine] {
+                XCTAssertFalse(text.contains("\u{2014}") || text.contains("\u{2013}"), text)
+            }
+            // Nothing from the page (the link label or URL) reaches the line.
+            XCTAssertFalse(line.contains("must never be spoken") || line.contains("youtube.com/watch"), line)
+            // With the query swapped out, the line no longer depends on it.
+            XCTAssertEqual(line.replacingOccurrences(of: marker, with: "X"),
+                           AgentNarration.line(for: state, query: "X"))
+        }
+    }
+}

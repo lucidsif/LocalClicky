@@ -69,6 +69,9 @@ public enum ConversationRoute: Equatable, Sendable {
     /// Control the Spotify desktop app ("play despacito on spotify", "pause
     /// spotify", "next song on spotify"). Handled via the Spotify scripting bridge.
     case spotify
+    /// Play a video on YouTube by reading the page ("go to youtube and play lucid
+    /// dreams"). Handled by the agent run (MediaRunMachine), with a consent card.
+    case playMedia
 }
 
 public enum ConversationRouter {
@@ -139,6 +142,9 @@ public enum ConversationRouter {
             //        instead of just launching it. ("open spotify" has no playback
             //        verb, so it still falls through to openApp.)
             if ComputerActionPlanner.spotifyAction(from: text) != nil { return .spotify }
+            //    a7) "go to youtube and play X": a play verb plus youtube. After Spotify
+            //        and before openApp/browser so it is not read as a plain site open.
+            if AgentTaskPlanner.mediaIntent(from: text) != nil { return .playMedia }
             //    b) "launch spotify" / "open the notes app" — open an installed app.
             //       Checked before the browser so explicit app phrasing isn't read
             //       as a website (e.g. "launch spotify" opens the app, not the site).
