@@ -37,6 +37,12 @@ public protocol ActionBackend: Sendable {
     func readBack(_ element: WebElement) async -> WebElement?
     /// The raw AXError of the last "an assistive client is reading" call for this browser pid, nil when none was made. For the debug log.
     func lastManualAccessibilityResult(pid: pid_t) -> Int32?
+    /// How the browser's web content was made readable in the current run (manual, enhanced or none). For the debug log.
+    func webContentMode(pid: pid_t) -> WebContentAccessMode
+    /// Ends the run's web content access for this browser: puts AXEnhancedUserInterface back to the value it had
+    /// before the run, but only if the run changed it, and forgets the browser. True when a value was written back.
+    /// Safe to call more than once.
+    @discardableResult func endWebContentAccess(pid: pid_t) -> Bool
 }
 
 /// The one place the backend is chosen. The plan's Cua Driver would replace this line after its probes pass.

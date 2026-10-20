@@ -21,6 +21,9 @@
 //  Page text (link labels, button labels) goes to the consent card and, while the
 //  TEMP debug logger is on, to its local file. It is never spoken or announced.
 //
+//  If Chrome needed AXEnhancedUserInterface to expose its page, the run puts it back as soon
+//  as it reaches a final state (and again when the driver returns, which does nothing twice).
+//
 
 import AppKit
 import Combine
@@ -89,6 +92,7 @@ final class MediaAgentRun: MediaRunWorld {
         if request.foreground { startInterlocks() }
         task = Task {
             let finalState = await MediaRunDriver(request: request, world: self).run()
+            endWebContentAccess(finalState: nil)
             onFinish(finalState)
             try? await Task.sleep(nanoseconds: UInt64(Self.finalCardSeconds * 1_000_000_000))
             if !Task.isCancelled { panel.hide() }
@@ -199,6 +203,7 @@ final class MediaAgentRun: MediaRunWorld {
             "chromePid": Self.orNull(pid.map { Int($0) }),
             "lastPageURL": Self.orNull(lastPageURL),
             "manualAXResult": Self.orNull(pid.flatMap { backend.lastManualAccessibilityResult(pid: $0) }.map { Int($0) }),
+            "axMode": Self.orNull(pid.map { backend.webContentMode(pid: $0).rawValue }),
             "waitedSeconds": (waitedSeconds * 10).rounded() / 10,
             "foreground": request.foreground,
         ])
@@ -281,6 +286,7 @@ final class MediaAgentRun: MediaRunWorld {
             isAsking = false
             stopInterlocks()
             ghost.hide()
+            endWebContentAccess(finalState: state)
         }
         if NSWorkspace.shared.isVoiceOverEnabled {
             NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
@@ -323,6 +329,19 @@ final class MediaAgentRun: MediaRunWorld {
     }
 
     private static func orNull(_ value: Any?) -> Any { value ?? NSNull() }
+
+    /// Gives Chrome its AXEnhancedUserInterface back (a no-op unless this run changed it). With a
+    /// `finalState` it also writes the TEMP agent-end event: which attribute worked and whether
+    /// something was restored.
+    private func endWebContentAccess(finalState: MediaRunState?) {
+        guard let pid = chromeProcessIdentifier() else { return }
+        let mode = backend.webContentMode(pid: pid)
+        let restored = backend.endWebContentAccess(pid: pid)
+        guard let finalState else { return }
+        // TEMP debug logger (remove at project end)
+        TempAppDebugLog.append("agent-end", ["state": String(describing: finalState), "axMode": mode.rawValue,
+                                             "restored": restored])
+    }
 
     private func chromeProcessIdentifier() -> pid_t? {
         NSRunningApplication.runningApplications(withBundleIdentifier: Self.chromeBundleIdentifier).first?.processIdentifier

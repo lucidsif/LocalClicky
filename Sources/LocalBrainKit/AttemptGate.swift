@@ -31,4 +31,10 @@ public struct AttemptGate<Key: Hashable> {
     public mutating func recordSuccess(_ key: Key) {
         succeeded.insert(key)
     }
+
+    /// Treats `key` as never seen, so its next run starts from scratch.
+    public mutating func forget(_ key: Key) {
+        succeeded.remove(key)
+        lastAttemptAt[key] = nil
+    }
 }

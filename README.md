@@ -226,7 +226,9 @@ no page text), `agent-links` (the first 40 links of the YouTube results page, ea
 120 characters, with its address, once per run) and `agent-buttons` (the button labels of the
 page being checked, once per run). The last two are page text. A page-load timeout adds `agent-open`
 (Accessibility trusted, Chrome running before and after, pid, last page address, last
-AXManualAccessibility result, seconds waited, foreground; no page text). To remove it: delete the calls marked
+AXManualAccessibility result, which attribute made the page readable (`axMode`: manual, enhanced or none),
+seconds waited, foreground; no page text). `agent-end` (once, at the final state: the state, `axMode`, and `restored`,
+whether AXEnhancedUserInterface was put back). To remove it: delete the calls marked
 `// TEMP debug logger (remove at project end)` in
 `Sources/LocalClicky/App/CompanionManager.swift`, then delete
 `Sources/LocalClicky/System/TempAppDebugLog.swift` and this section.

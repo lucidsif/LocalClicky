@@ -14,8 +14,11 @@
 //  returns at once with nothing.
 //
 //  Chromium browsers may not expose their web content until an assistive
-//  client says it is there. The app element gets AXManualAccessibility once
-//  per process; AXEnhancedUserInterface is never touched (VoiceOver owns it).
+//  client says it is there. The app element gets AXManualAccessibility first. Chrome 155
+//  answers that with "attribute unsupported", and then AXEnhancedUserInterface (what
+//  VoiceOver sets) is used instead, for the length of one run only: its previous value is
+//  read first, and endWebContentAccess puts it back. WebContentAccess (LocalBrainKit)
+//  holds those decisions.
 //
 //  What to keep, how to name it and which browsers need the nudge are decided
 //  in LocalBrainKit (WebPageReading, AccessibilityTreeWalk).
@@ -38,7 +41,8 @@ public struct AXBackend: ActionBackend {
     private static let secureRole = "AXSecureTextField"
 
     private static let manualAccessibilityAttribute = "AXManualAccessibility"
-    private static let manualAccessibility = ManualAccessibilityState()
+    private static let enhancedUserInterfaceAttribute = "AXEnhancedUserInterface"
+    private static let webContent = WebContentState()
 
     public init() {}
 
@@ -107,25 +111,58 @@ public struct AXBackend: ActionBackend {
     }
 
     public func lastManualAccessibilityResult(pid: pid_t) -> Int32? {
-        Self.manualAccessibility.lastResult(for: pid)
+        Self.webContent.lastManualResult(for: pid)
+    }
+
+    public func webContentMode(pid: pid_t) -> WebContentAccessMode {
+        Self.webContent.mode(for: pid)
+    }
+
+    public func endWebContentAccess(pid: pid_t) -> Bool {
+        guard let previous = Self.webContent.finish(pid) else { return false }
+        let application = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(application, Self.perElementTimeoutSeconds)
+        let result = AXUIElementSetAttributeValue(application, Self.enhancedUserInterfaceAttribute as CFString,
+                                                  previous ? kCFBooleanTrue : kCFBooleanFalse)
+        print("🧭 AXEnhancedUserInterface restored to \(previous) on pid \(pid): AXError \(result.rawValue)")
+        return result == .success
     }
 
     // MARK: - Finding the page
 
-    /// Tells a Chromium browser an assistive client is reading. A pid is done only after the call
-    /// succeeds: on a cold launch the first call lands while the browser is still starting and
-    /// fails, so a failed pid is tried again on a later call, at most once per
-    /// `manualAccessibilityRetryGapSeconds`. Every attempt's result is printed, so a real run shows
-    /// whether the browser needed it.
+    /// Tells a Chromium browser an assistive client is reading, so it exposes its web content. What to
+    /// call, and when to retry, is WebContentAccess's decision: AXManualAccessibility first, and when the
+    /// browser says it is unsupported, AXEnhancedUserInterface for the rest of the run (restored by
+    /// endWebContentAccess). A cold launch can fail the first call while the browser starts, so other
+    /// errors are tried again, at most once per gap. Every result is printed, so a real run shows what the
+    /// browser needed.
     private static func allowWebContent(pid: pid_t) {
         let bundleIdentifier = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
-        guard WebPageReading.isChromiumBrowser(bundleIdentifier: bundleIdentifier),
-              manualAccessibility.shouldAttempt(pid, now: ProcessInfo.processInfo.systemUptime) else { return }
+        guard WebPageReading.isChromiumBrowser(bundleIdentifier: bundleIdentifier) else { return }
         let application = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(application, perElementTimeoutSeconds)
-        let result = AXUIElementSetAttributeValue(application, manualAccessibilityAttribute as CFString, kCFBooleanTrue)
-        manualAccessibility.record(result.rawValue, for: pid)
-        print("🧭 AXManualAccessibility set on \(bundleIdentifier ?? "?") pid \(pid): AXError \(result.rawValue)")
+        let name = bundleIdentifier ?? "?"
+        // At most two steps per call: the manual try, then the enhanced one right after "unsupported".
+        for _ in 0..<2 {
+            guard let action = webContent.nextAction(for: pid, now: ProcessInfo.processInfo.systemUptime) else { return }
+            switch action {
+            case .setManual:
+                let result = AXUIElementSetAttributeValue(application, manualAccessibilityAttribute as CFString, kCFBooleanTrue)
+                webContent.recordManual(code: result.rawValue, for: pid)
+                print("🧭 AXManualAccessibility set on \(name) pid \(pid): AXError \(result.rawValue)")
+            case .setEnhanced(let readPreviousFirst):
+                if readPreviousFirst {
+                    var raw: CFTypeRef?
+                    let read = AXUIElementCopyAttributeValue(application, enhancedUserInterfaceAttribute as CFString, &raw)
+                    let previous = read == .success ? (raw as? NSNumber)?.boolValue : nil
+                    webContent.recordPrevious(previous, for: pid)
+                    print("🧭 AXEnhancedUserInterface read on \(name) pid \(pid): AXError \(read.rawValue), value \(previous.map(String.init) ?? "unreadable")")
+                }
+                let result = AXUIElementSetAttributeValue(application, enhancedUserInterfaceAttribute as CFString, kCFBooleanTrue)
+                webContent.recordEnhanced(code: result.rawValue, for: pid)
+                print("🧭 AXEnhancedUserInterface set on \(name) pid \(pid): AXError \(result.rawValue)")
+            }
+        }
     }
 
     /// The web area to read: the one in the focused (else main) window when it has an http(s)
@@ -248,25 +285,40 @@ public struct AXBackend: ActionBackend {
         func snapshot() -> [Item] { lock.lock(); defer { lock.unlock() }; return items }
     }
 
-    private static let manualAccessibilityRetryGapSeconds = 0.5
-
-    /// The retry decision (AttemptGate) and the last AXError per pid, behind one lock.
-    private final class ManualAccessibilityState: @unchecked Sendable {
+    /// The access decisions (WebContentAccess) and the last AXManualAccessibility error per pid, behind one lock.
+    private final class WebContentState: @unchecked Sendable {
         private let lock = NSLock()
-        private var gate = AttemptGate<pid_t>(minimumGapSeconds: AXBackend.manualAccessibilityRetryGapSeconds)
-        private var lastResults: [pid_t: Int32] = [:]
-        func shouldAttempt(_ pid: pid_t, now: Double) -> Bool {
+        private var access = WebContentAccess<pid_t>()
+        private var lastManualResults: [pid_t: Int32] = [:]
+        func nextAction(for pid: pid_t, now: Double) -> WebContentAccess<pid_t>.Action? {
             lock.lock(); defer { lock.unlock() }
-            return gate.shouldAttempt(pid, now: now)
+            return access.nextAction(for: pid, now: now)
         }
-        func record(_ result: Int32, for pid: pid_t) {
+        func recordManual(code: Int32, for pid: pid_t) {
             lock.lock(); defer { lock.unlock() }
-            lastResults[pid] = result
-            if result == AXError.success.rawValue { gate.recordSuccess(pid) }
+            lastManualResults[pid] = code
+            access.recordManual(code: code, for: pid)
         }
-        func lastResult(for pid: pid_t) -> Int32? {
+        func recordPrevious(_ value: Bool?, for pid: pid_t) {
             lock.lock(); defer { lock.unlock() }
-            return lastResults[pid]
+            access.recordPrevious(value, for: pid)
+        }
+        func recordEnhanced(code: Int32, for pid: pid_t) {
+            lock.lock(); defer { lock.unlock() }
+            access.recordEnhanced(code: code, for: pid)
+        }
+        func mode(for pid: pid_t) -> WebContentAccessMode {
+            lock.lock(); defer { lock.unlock() }
+            return access.mode(for: pid)
+        }
+        func finish(_ pid: pid_t) -> Bool? {
+            lock.lock(); defer { lock.unlock() }
+            lastManualResults[pid] = nil
+            return access.finish(pid)
+        }
+        func lastManualResult(for pid: pid_t) -> Int32? {
+            lock.lock(); defer { lock.unlock() }
+            return lastManualResults[pid]
         }
     }
 

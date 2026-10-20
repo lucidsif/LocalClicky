@@ -40,4 +40,14 @@ final class AttemptGateTests: XCTestCase {
         XCTAssertTrue(gate.shouldAttempt(2, now: 100.1))
         XCTAssertFalse(gate.shouldAttempt(2, now: 100.2))
     }
+
+    func testForgetStartsTheKeyOverButLeavesOthers() {
+        var gate = AttemptGate<Int>(minimumGapSeconds: 0.5)
+        _ = gate.shouldAttempt(1, now: 100)
+        gate.recordSuccess(1)
+        _ = gate.shouldAttempt(2, now: 100)
+        gate.forget(1)
+        XCTAssertTrue(gate.shouldAttempt(1, now: 100.1))
+        XCTAssertFalse(gate.shouldAttempt(2, now: 100.1))
+    }
 }

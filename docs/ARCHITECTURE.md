@@ -214,8 +214,14 @@ interlock is off.
   background may be in another window), from the first of the app's other windows (at most
   8, same limits and deadline) that has one, a youtube.com page preferred
   (`WebPageReading.preferredWindowIndex`). Chromium browsers
-  get `AXManualAccessibility` once per process (`WebPageReading.isChromiumBrowser`);
-  `AXEnhancedUserInterface` is never touched, because VoiceOver owns it. A secure text
+  (`WebPageReading.isChromiumBrowser`) are told an assistive client is reading, decided by
+  `WebContentAccess`: `AXManualAccessibility` first; when Chrome answers "attribute unsupported"
+  (-25205, as Chrome 155 does), `AXEnhancedUserInterface` for the rest of the run. That is
+  what VoiceOver sets, so it is run-scoped: its previous value is read and remembered before it
+  is set, it is left alone when already true, and `endWebContentAccess(pid:)` writes the old value
+  back when the run reaches any final state (idempotent; `MediaAgentRun` calls it from `show` and
+  again when the driver returns). The cost: Chrome can slow down and window managers or window
+  animation can be disturbed while it is on. The mode used (manual, enhanced, none) is logged. A secure text
   field is neither read nor descended into. Every read runs off the main thread under
   a budget, and without the Accessibility permission each call returns at once with
   nothing.
@@ -276,6 +282,12 @@ The plan is `docs/plans/computer-use-phase2.html`.
   copied (the file says so).
 - **Not built yet:** the Holo35 click fallback for an empty Accessibility tree, forms
   (P3), and the injection and TEST eval (P4).
+- **AXEnhancedUserInterface is touched, run-scoped.** The plan said never to touch it, because VoiceOver
+  owns it. Changed on 2026-10-20 by Tawsif's decision: "ok try results directly. and then use voiceover
+  switch if it. fails i guess. i want a generic solution i deally cause i also use gmail, fastmail though
+  both on a browsr so as long as it can read browser renderings/results, we are good". It is used only
+  when AXManualAccessibility is unsupported, with its old value remembered and restored at the end of
+  the run (see "Action layer").
 - **A consent card is shown on the YouTube path** although the plan's RiskGate would allow
   an on-domain press. The done criterion asked for it.
 
