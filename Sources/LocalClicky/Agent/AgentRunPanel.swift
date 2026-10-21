@@ -19,7 +19,7 @@ import SwiftUI
 /// A panel that can become key only while a consent question is up. While it is, Return and
 /// Escape answer here directly, so they do not depend on SwiftUI's key equivalents alone. A
 /// key can reach both paths; the run takes only the first answer.
-private final class AgentCardPanel: NSPanel {
+final class AgentCardPanel: NSPanel {
     var allowsKey = false
     var onYes: (() -> Void)?
     var onNo: (() -> Void)?

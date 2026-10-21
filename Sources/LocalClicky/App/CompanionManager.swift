@@ -157,6 +157,9 @@ final class CompanionManager: ObservableObject {
     /// The play-a-video run in progress, if any. It has its own task: a key press cancels
     /// `currentResponseTask`, and that must not end a run.
     private var mediaAgentRun: MediaAgentRun?
+    private var draftAgentRun: DraftAgentRun?
+    /// A draft request that named no service, kept for the next turn's "gmail" or "fastmail".
+    private var pendingDraftRequest: EmailDraftRequest?
     private var currentResponseIdentifier: UUID?
 
     /// Stage timing for the turn in progress, from key down to the cursor
@@ -1004,6 +1007,7 @@ final class CompanionManager: ObservableObject {
             // A press during a run is the user taking over, except while it asks: then the press
             // starts the spoken answer (the run ignores the interrupt in that state).
             mediaAgentRun?.interrupt(.pushToTalk)
+            draftAgentRun?.interrupt()
 
             transientHideTask?.cancel()
             transientHideTask = nil
@@ -1203,6 +1207,17 @@ final class CompanionManager: ObservableObject {
             settleAfterAction()
             return
         }
+        // The answer to "gmail or fastmail?": a turn that is only a service name finishes the draft.
+        if let pending = pendingDraftRequest {
+            pendingDraftRequest = nil
+            if let service = EmailDraftPlanner.serviceAnswer(from: transcript) {
+                discardPressCapture()
+                if let timer = turnTimer { finishTurnTimer(timer, outcome: "draft") }
+                startDraftRun(pending.withService(service), transcript: transcript)
+                settleAfterAction()
+                return
+            }
+        }
         currentResponseTask?.cancel()
         currentResponseTask = nil
         currentResponseIdentifier = nil
@@ -1297,6 +1312,21 @@ final class CompanionManager: ObservableObject {
                 }
                 if route == .playMedia {
                     await handlePlayMedia(transcript: transcript)
+                    settleAfterAction()
+                    return
+                }
+                if route == .draftEmail {
+                    await handleDraftEmail(transcript: transcript)
+                    settleAfterAction()
+                    return
+                }
+                if route == .bearNote {
+                    await handleBearNote(transcript: transcript)
+                    settleAfterAction()
+                    return
+                }
+                if route == .refuseSend {
+                    await speakReply(SendGuard.refusalLine, for: transcript)
                     settleAfterAction()
                     return
                 }
@@ -2092,6 +2122,67 @@ final class CompanionManager: ObservableObject {
                 self.lastSpokenAnswer = line
             }
         }
+    }
+
+    /// Speaks one fixed reply and records the turn.
+    private func speakReply(_ message: String, for transcript: String) async {
+        previousTurnUsedScreen = false
+        conversationHistory.append((userTranscript: transcript, assistantResponse: message))
+        if conversationHistory.count > 10 { conversationHistory.removeFirst(conversationHistory.count - 10) }
+        lastSpokenAnswer = message
+        voiceState = .responding
+        do { try await speechSynthesizer.speakText(message) }
+        catch { print("⚠️ TTS error during reply: \(error)") }
+    }
+
+    /// "draft an email to X in gmail ...": opens a draft in the background, never sends. With no service
+    /// named it asks which and keeps the request for the next turn.
+    private func handleDraftEmail(transcript: String) async {
+        previousTurnUsedScreen = false
+        guard let request = EmailDraftPlanner.request(from: transcript) else { return }
+        guard request.service != nil else {
+            pendingDraftRequest = request
+            await speakReply(DraftNarration.line(for: .handoff(.needsService)), for: transcript)
+            return
+        }
+        startDraftRun(request, transcript: transcript)
+    }
+
+    private func startDraftRun(_ request: EmailDraftRequest, transcript: String) {
+        previousTurnUsedScreen = false
+        draftAgentRun?.interrupt()
+        draftAgentRun?.dismiss()
+        let ctx = contextWindow(forModel: ModelPreferences.draftModel)
+        let run = DraftAgentRun(
+            request: request, client: ollamaClient, model: ModelPreferences.draftModel,
+            keepAlive: hardwareRecommendation.keepAlive, contextWindow: ctx,
+            speak: { [weak self] line in
+                do { try await self?.speechSynthesizer.speakText(line) }
+                catch { print("⚠️ TTS error during draft run: \(error)") }
+            })
+        draftAgentRun = run
+        run.start { [weak self] finalState in
+            guard let self else { return }
+            let line = DraftNarration.line(for: finalState)
+            self.conversationHistory.append((userTranscript: transcript, assistantResponse: line))
+            if self.conversationHistory.count > 10 { self.conversationHistory.removeFirst(self.conversationHistory.count - 10) }
+            self.lastSpokenAnswer = line
+        }
+    }
+
+    /// "write a note in bear: ...": opens Bear's own link in the background and says so.
+    private func handleBearNote(transcript: String) async {
+        guard let request = BearNotePlanner.request(from: transcript) else { return }
+        if request.text.isEmpty {
+            await speakReply("what should the note say?", for: transcript)
+            return
+        }
+        let opened = await BrowserActionExecutor.openInApp(
+            url: BearNotePlanner.url(for: request), bundleIdentifier: BearNotePlanner.bundleIdentifier, activates: false)
+        let message = opened ? "sent the note to bear." : "i could not reach bear, so nothing was saved."
+        TempAppDebugLog.append("bear", ["mode": String(describing: request.mode), "titled": request.title != nil,
+                                        "textChars": request.text.count, "opened": opened])
+        await speakReply(message, for: transcript)
     }
 
     /// Controls the Spotify desktop app for an explicit "… on spotify" command.

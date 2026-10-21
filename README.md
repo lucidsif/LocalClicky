@@ -229,7 +229,7 @@ no page text), `agent-links` (the first 40 links of the YouTube results page, ea
 page being checked, once per run). The last two are page text. A page-load timeout adds `agent-open`
 (Accessibility trusted, Chrome running before and after, pid, last page address, last
 AXManualAccessibility result, which attribute made the page readable (`axMode`: manual, enhanced or none),
-seconds waited, foreground; no page text). `agent-direct` (the YouTube search-page lookup: milliseconds, result count, chosen video id and
+seconds waited, foreground; no page text). `draft` (one per email draft run: service, kind, recipient kind, whether an address parsed, gist and body lengths, writer model or fallback and its milliseconds, the fallback reason, whether the link opened, final state; no address and no message text) and `bear` (mode, titled or not, text length, opened). `agent-direct` (the YouTube search-page lookup: milliseconds, result count, chosen video id and
 title, whether it fell back, the error; the title is page text), `agent-end` (once, at the final state: the state, `axMode`, and `restored`,
 whether AXEnhancedUserInterface was put back, plus `lastPageURL`, `firstWebAreaMs`, `restoreAXError` and `readBackAfterRestore`).
 `agent-ax` (one line per attribute set made to make a page readable: attribute, AXError, uptime, timeout, value read back,
@@ -269,6 +269,9 @@ submit a form, send a message, delete, or buy anything.
 | "search youtube for lofi", "coffee shops on google maps" | opens a scoped site search |
 | "open mizan", "open the mizan dashboard" (also how speech-to-text spells it: "mezan", "me zan", "my dashboard") | opens the Mizan dashboard at `http://127.0.0.1:8473/dashboard` |
 | "open gmail and start a draft" | opens a fresh Gmail compose window |
+| "draft an email to bob@example.com in gmail saying i will get back to him", "draft a reply to bob in my gmail" | writes the body (the Studio model, `studio:clicky`; with the Studio off, your own words become the body and it says so), then opens the draft in Gmail (Chrome, `/mail/u/0/`) or Fastmail (a mailto link) without bringing the app forward. It never sends: it ends "it is not sent. press send yourself." A spoken address ("bob at example dot com") fills To; a name alone leaves To empty and says so. With no service named it asks "gmail or fastmail?" and takes your next word as the answer. Replying to a message and using the draft already open are not read yet: both open a new draft and say so. |
+| "write a note in bear: buy milk", "add buy flowers to my groceries note in bear" | creates or appends to a Bear note through Bear's own link, in the background, tagged `clicky` |
+| "click send", "press the send button" | refused out loud, never clicked |
 | "launch spotify", "open the notes app", "open terminal" | opens an installed Mac app |
 | "copy your answer", "copy that to my clipboard" | copies the last spoken answer to the clipboard |
 

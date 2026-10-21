@@ -69,7 +69,25 @@ public struct EmailDraftRequest: Equatable, Sendable {
     }
 }
 
+extension EmailDraftRequest {
+    /// The same request with the service the user named when asked ("gmail or fastmail?").
+    public func withService(_ service: EmailService) -> EmailDraftRequest {
+        EmailDraftRequest(service: service, kind: kind, useOpenDraft: useOpenDraft, recipient: recipient,
+                          gist: gist, subject: subject)
+    }
+}
+
 public enum EmailDraftPlanner {
+
+    /// The answer to "gmail or fastmail?": a turn that is only a service name, with at most "in", "use",
+    /// "on", "with", "my" and "please" around it.
+    public static func serviceAnswer(from transcript: String) -> EmailService? {
+        let lowers = tokenize(transcript).map(\.lower)
+        let filler: Set<String> = ["in", "use", "on", "with", "my", "please", "the", "just", "uh", "um", "and", "using"]
+        let rest = lowers.filter { !filler.contains($0) }
+        for spelling in serviceSpellings where rest == spelling.words { return spelling.service }
+        return nil
+    }
 
     /// Nil when `transcript` is not a draft command.
     public static func request(from transcript: String) -> EmailDraftRequest? {

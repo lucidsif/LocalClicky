@@ -250,6 +250,20 @@ interlock is off.
   delete, archive, report spam or move to trash is never pressed (`press` returns `.noop`). A prefix match means a
   YouTube link titled "Send ..." is refused too. The action layer posts no key or mouse event; a test scans
   `Sources/LocalClickyActions` for `CGEvent` and the like and fails if one appears.
+- **Email drafts and Bear notes** (route `.draftEmail`, `.bearNote`; no page is read). `ConversationRouter.route`
+  checks `EmailDraftPlanner.request` and `BearNotePlanner.request` first, before the keyword routes, so words inside
+  a message ("play", "youtube", "weather") cannot take the turn. Both are command-form grammars (a leading verb after
+  address words, plus draft, email or a service as evidence), so "open up, my gmail in the browser" stays
+  `.browserCommand` and the fragment "john in the email" stays chat. `DraftRunDriver` drives a `DraftRunWorld`
+  (the app's is `DraftAgentRun`): understanding, finding, writing, opening, ready. `DraftWriter` asks the draft model
+  (`ModelPreferences.draftModel`, default `studio:clicky`, the chat gateway) for the body; HTTP 503, the gateway's
+  "studio connection is off" text, an empty answer or the 30 s window fall back to the gist as the body with one
+  short spoken notice. `ComposeTarget` builds the Gmail compose link (`/mail/u/N/`, `ModelPreferences.gmailAccountIndex`)
+  or a Fastmail mailto link (RFC 6068), strict RFC 3986 encoded (`StrictURLEncoder`), and `BrowserActionExecutor.openInApp`
+  opens it without activating the app. Nothing sends: opening a link only makes a draft, and every closing line ends
+  "it is not sent. press send yourself." A spoken "click send" routes to `.refuseSend` before any grounding. No
+  service named: the run asks and `pendingDraftRequest` takes the next turn's service name.
+  The `draft` TEMP event holds counts and names only.
 - **Picker** (`MediaResultPicker`): only a plain video link counts, meaning a `/watch`
   link with a `v` parameter, no `list` parameter, and a label that is not empty, not just
   a duration, and not "now playing" or similar. Of those, the first that shares a word of

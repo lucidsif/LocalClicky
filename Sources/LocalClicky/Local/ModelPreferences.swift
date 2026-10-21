@@ -21,6 +21,8 @@ enum ModelPreferences {
     private static let visionKey = "localClicky.visionModelName"
     private static let groundingKey = "localClicky.groundingModelName"
     private static let drawingKey = "drawingEnabled"
+    private static let draftModelKey = "localClicky.draftModelName"
+    private static let gmailAccountKey = "localClicky.gmailAccountIndex"
 
     static var chatModel: String {
         get { UserDefaults.standard.string(forKey: chatKey) ?? LocalModels.defaultChatModel }
@@ -45,6 +47,21 @@ enum ModelPreferences {
     static var drawingEnabled: Bool {
         get { UserDefaults.standard.bool(forKey: drawingKey) }
         set { UserDefaults.standard.set(newValue, forKey: drawingKey) }
+    }
+
+    /// The model that writes email draft bodies, through the same gateway as chat. A config value.
+    static var draftModel: String {
+        get { UserDefaults.standard.string(forKey: draftModelKey) ?? DraftWriter.defaultModel }
+        set { UserDefaults.standard.set(newValue, forKey: draftModelKey) }
+    }
+
+    /// Which signed-in Google account a Gmail draft opens in (the /u/N/ of the compose link).
+    static var gmailAccountIndex: Int {
+        get {
+            UserDefaults.standard.object(forKey: gmailAccountKey) == nil
+                ? ComposeTarget.defaultGmailAccountIndex : max(0, UserDefaults.standard.integer(forKey: gmailAccountKey))
+        }
+        set { UserDefaults.standard.set(max(0, newValue), forKey: gmailAccountKey) }
     }
 
     static func model(for role: ModelRole) -> String {

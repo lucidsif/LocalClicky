@@ -72,6 +72,13 @@ public enum ConversationRoute: Equatable, Sendable {
     /// Play a video on YouTube by reading the page ("go to youtube and play lucid
     /// dreams"). Handled by the agent run (MediaRunMachine), with a consent card.
     case playMedia
+    /// Open an unsent email draft in Gmail or Fastmail from a spoken request ("open a gmail draft and tell
+    /// bob i will get back to him"). Handled by the draft run (DraftRunDriver); it never sends.
+    case draftEmail
+    /// Write into Bear by its URL scheme ("write a note in bear: ..."). Handled by BearNotePlanner.
+    case bearNote
+    /// "click send" and the like: answered with SendGuard.refusalLine, never a screen click.
+    case refuseSend
 }
 
 public enum ConversationRouter {
@@ -115,7 +122,16 @@ public enum ConversationRouter {
         // them (e.g. "where do i click to open settings" must point, not launch
         // Settings; "click the new tab button" must click on screen, not open a
         // browser tab).
+        // 0) A draft or a Bear note is a command that starts with its own verb, so it is tested before
+        //    every keyword route below: words inside the message ("tell bob the weather is nice", "play",
+        //    "youtube", "in text") must not turn it into a web answer, a video or a search. Questions and
+        //    fragments are not commands and fall through unchanged.
+        if EmailDraftPlanner.request(from: transcript) != nil { return .draftEmail }
+        if BearNotePlanner.request(from: transcript) != nil { return .bearNote }
+
         let isClickCommand = wantsClick(text)
+        //    Clicking Send is never done for the user, with or without the screen.
+        if isClickCommand, SendGuard.clickTargetsSend(text) { return .refuseSend }
         let isPointingQuestion = isClickCommand || wantsPointing(text)
             || (context.previousTurnWasPointing && PointingFollowUp.isBareFollowUp(text))
 
@@ -354,10 +370,11 @@ public enum ConversationRouter {
             || text.hasPrefix("google ") {
             return true
         }
-        // Compose / draft an email is a browser action (Gmail compose).
+        // Compose / draft an email used to be a browser action here (an empty Gmail compose). A spoken
+        // draft command now has its own route, tested first in route(); what is left is the old rule for
+        // words the draft planner does not take as a command ("open my email").
         let composeVerb = ["compose", "draft", "write", "start", "open", "new"].contains { text.contains($0) }
         if composeVerb && (text.contains("email") || text.contains("e-mail") || text.contains("draft")) {
-            // "open up a draft", "compose an email", "write an email", "new email"
             return true
         }
 
