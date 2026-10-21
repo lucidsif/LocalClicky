@@ -4,7 +4,7 @@ import XCTest
 final class EmailDraftPlannerTests: XCTestCase {
     private func plan(_ words: String) -> EmailDraftRequest? { EmailDraftPlanner.request(from: words) }
 
-    // MARK: - Tawsif's own words
+    // MARK: - the owner's own words
 
     func testOpenAGmailDraftAndTellX() {
         XCTAssertEqual(plan("open a gmail draft and tell X i will get back to him"),

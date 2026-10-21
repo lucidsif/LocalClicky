@@ -353,10 +353,12 @@ public final class DraftRunDriver {
     private let request: EmailDraftRequest
     private let caps: DraftCaps
     private let gmailAccountIndex: Int
+    private let userName: String
     private let world: DraftRunWorld
 
     public init(request: EmailDraftRequest, caps: DraftCaps = DraftCaps(),
-                gmailAccountIndex: Int = ComposeTarget.defaultGmailAccountIndex, world: DraftRunWorld) {
+                gmailAccountIndex: Int = ComposeTarget.defaultGmailAccountIndex, userName: String = "", world: DraftRunWorld) {
+        self.userName = userName
         self.request = request
         self.caps = caps
         self.gmailAccountIndex = gmailAccountIndex
@@ -393,7 +395,7 @@ public final class DraftRunDriver {
         var body = ""
         if !request.gist.isEmpty {
             let remaining = max(1, caps.wallClockSeconds - (world.now() - startedAt))
-            let written = await DraftWriter.write(gist: request.gist, recipient: request.recipient,
+            let written = await DraftWriter.write(gist: request.gist, recipient: request.recipient, userName: userName,
                                                   timeoutSeconds: min(caps.writerSeconds, remaining),
                                                   generate: world.makeGenerator())
             body = written.text
@@ -510,7 +512,7 @@ public final class DraftRunDriver {
     private func rewriteReply(body: String, context: String) async -> String {
         guard !request.gist.isEmpty, writerName == "model", !timeIsUp else { return body }
         let remaining = max(1, caps.wallClockSeconds - (world.now() - startedAt))
-        let written = await DraftWriter.write(gist: request.gist, recipient: request.recipient, quotedMessage: context,
+        let written = await DraftWriter.write(gist: request.gist, recipient: request.recipient, quotedMessage: context, userName: userName,
                                               timeoutSeconds: min(caps.writerSeconds, remaining), generate: world.makeGenerator())
         replyWriter = written.usedModel ? "model" : "fallback"
         guard written.usedModel else { return body }

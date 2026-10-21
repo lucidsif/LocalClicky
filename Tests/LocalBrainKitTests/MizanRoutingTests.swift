@@ -23,7 +23,7 @@ final class MizanRoutingTests: XCTestCase {
     func testOtherSitesAreUnchanged() {
         XCTAssertEqual(BrowserCommandPlanner.plan(for: "open gmail").actions.map(\.url), ["https://mail.google.com/mail/u/0/"])
         XCTAssertEqual(BrowserCommandPlanner.plan(for: "open youtube").actions.map(\.url), ["https://www.youtube.com/"])
-        // Tawsif's own phrase: a plain open of Gmail, not a Gmail search for "up".
+        // the owner's own phrase: a plain open of Gmail, not a Gmail search for "up".
         for words in ["Open up, my Gmail in the browser", "open up my gmail", "open my gmail in the browser"] {
             XCTAssertEqual(BrowserCommandPlanner.plan(for: words).actions.map(\.url), ["https://mail.google.com/mail/u/0/"], words)
         }

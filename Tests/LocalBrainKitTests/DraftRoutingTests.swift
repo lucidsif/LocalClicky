@@ -16,7 +16,7 @@ final class DraftRoutingTests: XCTestCase {
         DrawingRouting.route(transcript: words, context: screenContext, hasUsableInk: false, drawingEnabled: true)
     }
 
-    func testTawsifsExactDraftRequestsRouteToDrafts() {
+    func testTheOwnersExactDraftRequestsRouteToDrafts() {
         for words in ["open a gmail draft and tell x i will get back to him", "draft a reply to bob in my gmail",
                       "use the current draft on screen not create new draft"] {
             XCTAssertEqual(route(words), .draftEmail, words)

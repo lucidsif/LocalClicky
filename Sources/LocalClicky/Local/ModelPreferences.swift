@@ -23,6 +23,7 @@ enum ModelPreferences {
     private static let drawingKey = "drawingEnabled"
     private static let draftModelKey = "localClicky.draftModelName"
     private static let gmailAccountKey = "localClicky.gmailAccountIndex"
+    private static let userNameKey = "localClicky.userDisplayName"
 
     static var chatModel: String {
         get { UserDefaults.standard.string(forKey: chatKey) ?? LocalModels.defaultChatModel }
@@ -62,6 +63,13 @@ enum ModelPreferences {
                 ? ComposeTarget.defaultGmailAccountIndex : max(0, UserDefaults.standard.integer(forKey: gmailAccountKey))
         }
         set { UserDefaults.standard.set(max(0, newValue), forKey: gmailAccountKey) }
+    }
+
+    /// The name the draft writer signs as ("write as <name>"). Empty by default: the email is then written as
+    /// "the user", in the first person. Set it with `defaults write <bundle id> localClicky.userDisplayName <name>`.
+    static var userDisplayName: String {
+        get { UserDefaults.standard.string(forKey: userNameKey) ?? "" }
+        set { UserDefaults.standard.set(newValue, forKey: userNameKey) }
     }
 
     static func model(for role: ModelRole) -> String {

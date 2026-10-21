@@ -256,7 +256,7 @@ interlock is off.
   address words, plus draft, email or a service as evidence), so "open up, my gmail in the browser" stays
   `.browserCommand` and the fragment "john in the email" stays chat. `DraftRunDriver` drives a `DraftRunWorld`
   (the app's is `DraftAgentRun`): understanding, finding, writing, opening, ready. `DraftWriter` asks the draft model
-  (`ModelPreferences.draftModel`, default `studio:clicky`, the chat gateway) for the body; HTTP 503, the gateway's
+  (`ModelPreferences.draftModel`, default `studio:clicky`, the chat gateway; the email is written as `ModelPreferences.userDisplayName`, empty by default, then "the user") for the body; HTTP 503, the gateway's
   "studio connection is off" text, an empty answer or the 30 s window fall back to the gist as the body with one
   short spoken notice. `ComposeTarget` builds the Gmail compose link (`/mail/u/N/`, `ModelPreferences.gmailAccountIndex`)
   or a Fastmail mailto link (RFC 6068), strict RFC 3986 encoded (`StrictURLEncoder`), and `BrowserActionExecutor.openInApp`
@@ -369,7 +369,7 @@ The plan is `docs/plans/computer-use-phase2.html`.
 - **Not built yet:** the Holo35 click fallback for an empty Accessibility tree, forms
   (P3), and the injection and TEST eval (P4).
 - **AXEnhancedUserInterface is touched, run-scoped.** The plan said never to touch it, because VoiceOver
-  owns it. Changed on 2026-10-20 by Tawsif's decision: "ok try results directly. and then use voiceover
+  owns it. Changed on 2026-10-20 by the owner's decision: "ok try results directly. and then use voiceover
   switch if it. fails i guess. i want a generic solution i deally cause i also use gmail, fastmail though
   both on a browsr so as long as it can read browser renderings/results, we are good". It is used only
   when AXManualAccessibility is unsupported, with its old value remembered and restored at the end of
@@ -377,7 +377,7 @@ The plan is `docs/plans/computer-use-phase2.html`.
 - **One network call, to youtube.com.** The direct search is a GET of the same address Chrome would open
   for the query (`MediaRequest.searchURL`), from an ephemeral `URLSession` (no cookies, no cache, a
   desktop Chrome user agent, `Accept-Language: en-US`, a 5 s limit), only for a play request the user
-  made. Only the spoken query leaves the Mac; no screen, voice or page data does. Decided by Tawsif on
+  made. Only the spoken query leaves the Mac; no screen, voice or page data does. Decided by the owner on
   2026-10-20 (quote above). It joins the web tool as a named exception to "no cloud".
 - **A consent card is shown on the YouTube path** although the plan's RiskGate would allow
   an on-domain press. The done criterion asked for it.

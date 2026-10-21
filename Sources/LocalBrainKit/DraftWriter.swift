@@ -47,7 +47,7 @@ public enum DraftWriter {
     public typealias Generate = @Sendable (_ system: String, _ user: String) async throws -> String
 
     /// Asks the model for the body; on any failure, returns the cleaned gist instead.
-    public static func write(gist: String, recipient: Recipient, quotedMessage: String? = nil,
+    public static func write(gist: String, recipient: Recipient, quotedMessage: String? = nil, userName: String = "",
                              timeoutSeconds: Double = defaultTimeoutSeconds,
                              clock: @Sendable () -> Double = { ProcessInfo.processInfo.systemUptime },
                              generate: @escaping Generate) async -> DraftBody {
@@ -55,7 +55,7 @@ public enum DraftWriter {
         func finished(_ text: String, model: Bool, reason: DraftFallbackReason?) -> DraftBody {
             DraftBody(text: text, usedModel: model, fallbackReason: reason, millis: Int((clock() - started) * 1000))
         }
-        let system = quotedMessage == nil ? DraftPrompts.system : DraftPrompts.replySystem
+        let system = quotedMessage == nil ? DraftPrompts.system(userName: userName) : DraftPrompts.replySystem(userName: userName)
         let user = DraftPrompts.user(recipient: recipient, gist: gist, quotedMessage: quotedMessage)
         let outcome = await race(timeoutSeconds: timeoutSeconds) { try await generate(system, user) }
         switch outcome {

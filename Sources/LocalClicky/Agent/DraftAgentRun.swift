@@ -58,7 +58,7 @@ final class DraftAgentRun: DraftRunWorld {
         isActive = true
         task = Task {
             let final = await DraftRunDriver(request: request, gmailAccountIndex: ModelPreferences.gmailAccountIndex,
-                                             world: self).run()
+                                             userName: ModelPreferences.userDisplayName, world: self).run()
             isActive = false
             // The driver already put the app back; this does nothing twice.
             if let service = request.service { endPageAccess(service: service) }
