@@ -50,7 +50,17 @@ public enum BrowserCommandPlanner {
 
     /// Site keyword → URL, ordered most-specific-first so "google maps" wins over
     /// "maps"/"google" and is consumed before the generic terms are checked.
+    /// The Mizan dashboard on this Mac (loopback only).
+    static let mizanURL = "http://127.0.0.1:8473/dashboard"
+
     static let siteMap: [(keyword: String, url: String, label: String)] = [
+        // Mizan, with the ways speech-to-text spells it. The longer phrase first, so it is consumed whole.
+        ("mizan dashboard", mizanURL, "mizan"),
+        ("my dashboard", mizanURL, "mizan"),
+        ("mizan", mizanURL, "mizan"),
+        ("mezan", mizanURL, "mizan"),
+        ("meezan", mizanURL, "mizan"),
+        ("me zan", mizanURL, "mizan"),
         ("google calendar", "https://calendar.google.com/", "google calendar"),
         ("google drive", "https://drive.google.com/", "google drive"),
         ("google docs", "https://docs.google.com/document/u/0/", "google docs"),
@@ -310,8 +320,15 @@ public enum BrowserCommandPlanner {
                     .trimmingCharacters(in: .whitespacesAndNewlines)
             }
         }
+        // "open up, my gmail in the browser": what is left of the verb phrase is filler, not a search.
+        let words = query.lowercased().split(whereSeparator: { !$0.isLetter && $0 != "'" }).map(String.init)
+        if words.allSatisfy({ queryFiller.contains($0) }) { return nil }
         return query.isEmpty ? nil : query
     }
+
+    private static let queryFiller: Set<String> = [
+        "up", "my", "the", "a", "an", "in", "on", "browser", "chrome", "please", "for", "me", "now", "tab", "new",
+    ]
 
     static func encodedQuery(_ query: String) -> String {
         query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? query

@@ -393,6 +393,7 @@ public enum ConversationRouter {
         "github", "twitter", "reddit", "amazon", "wikipedia",
         "stack overflow", "stackoverflow", "linkedin", "notion", "spotify",
         "netflix", "outlook", "yahoo", "chatgpt", "claude", "perplexity",
+        "mizan", "mezan", "meezan", "me zan", "my dashboard",
     ]
 
     // MARK: - Text vs screen

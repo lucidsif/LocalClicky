@@ -229,7 +229,8 @@ interlock is off.
   (`WebPageReading.isChromiumBrowser`) and Fastmail's Electron app
   (`WebPageReading.needsAssistiveClientNudge`) are told an assistive client is reading, decided by
   `WebContentAccess` and made once per run, before the page opens, by `AXBackend.beginWebContentAccess(pid:)`
-  (on its own app element with a 2 s messaging timeout; the 0.1 s per-element timeout stays for the
+  (on its own app element with a 2 s messaging timeout, and `endWebContentAccess` restores on its own app element
+  with the same 2 s, so the write-back does not fail spuriously; the 0.1 s per-element timeout stays for the
   tree walk, and `pageState` and `walk` never set anything). A cold-launched Chrome has no process at the
   open, so `MediaAgentRun` makes the call at the first read after it started.
   `AXManualAccessibility` first; when Chrome answers "attribute unsupported" (-25205, as Chrome 155 does)
@@ -243,6 +244,12 @@ interlock is off.
   field is neither read nor descended into. Every read runs off the main thread under
   a budget, and without the Accessibility permission each call returns at once with
   nothing.
+- **SendGuard** (`LocalBrainKit`, used by `AXBackend.press`): a control whose
+  normalised label (lowercase letters and digits, single spaces, bidirectional and other format marks removed)
+  is, or starts with, send, send now, schedule send, send later, send and archive, discard, discard draft,
+  delete, archive, report spam or move to trash is never pressed (`press` returns `.noop`). A prefix match means a
+  YouTube link titled "Send ..." is refused too. The action layer posts no key or mouse event; a test scans
+  `Sources/LocalClickyActions` for `CGEvent` and the like and fails if one appears.
 - **Picker** (`MediaResultPicker`): only a plain video link counts, meaning a `/watch`
   link with a `v` parameter, no `list` parameter, and a label that is not empty, not just
   a duration, and not "now playing" or similar. Of those, the first that shares a word of

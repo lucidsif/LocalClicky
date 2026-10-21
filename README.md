@@ -267,6 +267,7 @@ submit a form, send a message, delete, or buy anything.
 | "open a new tab and go to gmail" | opens the URL(s) in your default browser |
 | "search for swift concurrency" | opens a web search |
 | "search youtube for lofi", "coffee shops on google maps" | opens a scoped site search |
+| "open mizan", "open the mizan dashboard" (also how speech-to-text spells it: "mezan", "me zan", "my dashboard") | opens the Mizan dashboard at `http://127.0.0.1:8473/dashboard` |
 | "open gmail and start a draft" | opens a fresh Gmail compose window |
 | "launch spotify", "open the notes app", "open terminal" | opens an installed Mac app |
 | "copy your answer", "copy that to my clipboard" | copies the last spoken answer to the clipboard |

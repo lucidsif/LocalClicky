@@ -7,6 +7,9 @@
 //  AXPress. AXPress is delivered to the element, so it works with the browser
 //  in the background and the real cursor never moves.
 //
+//  Nothing here posts a key or mouse event, and press refuses any control SendGuard names (send,
+//  discard, delete and the like).
+//
 //  Follows AccessibilityHarvester's idiom: every read runs off the main thread,
 //  each element gets a short messaging timeout, a hard budget returns whatever
 //  was read so far (the caller is resumed once), and nothing is ever read from
@@ -96,6 +99,8 @@ public struct AXBackend: ActionBackend {
 
     public func press(_ element: WebElement) async -> ActionEffect {
         guard AXIsProcessTrusted() else { return .noop }
+        // The backstop: a control that sends or discards is never pressed, whoever asked (SendGuard).
+        guard SendGuard.mayPress(label: element.label) else { return .noop }
         // A press that timed out may still have landed, so it is not a refusal.
         return await Self.withinBudget(Self.singleCallBudgetSeconds, onTimeout: { .unverifiable }) {
             AXUIElementSetMessagingTimeout(element.handle, Self.perElementTimeoutSeconds)
@@ -128,8 +133,11 @@ public struct AXBackend: ActionBackend {
         guard let previous = Self.webContent.finish(pid, voiceOverOn: NSWorkspace.shared.isVoiceOverEnabled) else {
             return WebContentRestoreReport(restored: false, axError: nil, readBackAfterRestore: nil)
         }
+        // Its own app element with the same generous timeout as the set: a busy browser can take longer than
+        // the per-element limit to answer an app-level write, and a spurious failure here would leave the
+        // switch on.
         let application = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(application, Self.perElementTimeoutSeconds)
+        AXUIElementSetMessagingTimeout(application, Self.accessSetTimeoutSeconds)
         let result = AXUIElementSetAttributeValue(application, Self.enhancedUserInterfaceAttribute as CFString,
                                                   previous ? kCFBooleanTrue : kCFBooleanFalse)
         let readBack = Self.readBackText(application, Self.enhancedUserInterfaceAttribute)
