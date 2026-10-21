@@ -43,6 +43,7 @@ public struct AXBackend: ActionBackend {
     private static let beginMaxSteps = 8
     /// Budget for the single-element calls (page state, press, read back).
     private static let singleCallBudgetSeconds: Double = 1.0
+    private static let accessSetBudgetSeconds: Double = 3.0
     static let windowSearchMaxNodes = 600
     static let windowSearchMaxDepth = 14
     private static let windowFallbackMaxWindows = 8
@@ -156,6 +157,167 @@ public struct AXBackend: ActionBackend {
         }
     }
 
+    // MARK: - Mail pages (drafts)
+
+    public func webAreaStatus(pid: pid_t, preferredDomain: String) async -> WebAreaStatus? {
+        guard AXIsProcessTrusted() else { return nil }
+        let deadline = Date().addingTimeInterval(Self.singleCallBudgetSeconds)
+        return await Self.withinBudget(Self.singleCallBudgetSeconds, onTimeout: { nil }) {
+            guard let page = Self.webArea(pid: pid, deadline: deadline, preferredDomain: preferredDomain) else { return nil }
+            AXUIElementSetMessagingTimeout(page.area, Self.perElementTimeoutSeconds)
+            return WebAreaStatus(url: Self.string(page.area, kAXURLAttribute),
+                                 childCount: Self.elements(page.area, kAXChildrenAttribute).count)
+        }
+    }
+
+    public func pageURL(pid: pid_t, preferredDomain: String) async -> String? {
+        guard AXIsProcessTrusted() else { return nil }
+        let deadline = Date().addingTimeInterval(Self.singleCallBudgetSeconds)
+        return await Self.withinBudget(Self.singleCallBudgetSeconds, onTimeout: { nil }) {
+            Self.webArea(pid: pid, deadline: deadline, preferredDomain: preferredDomain)
+                .flatMap { Self.string($0.area, kAXURLAttribute) }
+        }
+    }
+
+    public func composeFields(pid: pid_t, service: EmailService, budget: TimeInterval) async -> [ComposeField] {
+        guard AXIsProcessTrusted() else { return [] }
+        let deadline = Date().addingTimeInterval(budget)
+        let found = LockedList<ComposeField>()
+        return await Self.withinBudget(budget, onTimeout: { found.snapshot() }) {
+            guard let page = Self.webArea(pid: pid, deadline: deadline, preferredDomain: LabelMap.preferredDomain(for: service)) else { return [] }
+            _ = AccessibilityTreeWalk.breadthFirst(
+                roots: [page.area], maxNodes: Self.pageWalkMaxNodes, maxDepth: Self.pageWalkMaxDepth,
+                children: { Self.elements($0, kAXChildrenAttribute) },
+                shouldStop: { Date() >= deadline },
+                visit: { node, _ in
+                    AXUIElementSetMessagingTimeout(node, Self.perElementTimeoutSeconds)
+                    let role = Self.string(node, kAXRoleAttribute)
+                    guard LabelMap.isComposeBody(role: role, description: Self.string(node, kAXDescriptionAttribute), service: service),
+                          !Self.isSecure(node, role: role ?? "") else { return false }
+                    var settable: DarwinBoolean = false
+                    guard AXUIElementIsAttributeSettable(node, kAXValueAttribute as CFString, &settable) == .success,
+                          settable.boolValue else { return false }
+                    found.append(ComposeField(isEmpty: (Self.rawText(node, kAXValueAttribute) ?? "").isEmpty, handle: node))
+                    return false
+                })
+            return found.snapshot()
+        }
+    }
+
+    public func setValue(_ text: String, in field: ComposeField, appending: Bool) async -> Bool {
+        guard AXIsProcessTrusted(), !text.isEmpty else { return false }
+        return await Self.withinBudget(Self.accessSetBudgetSeconds, onTimeout: { false }) {
+            AXUIElementSetMessagingTimeout(field.handle, Self.accessSetTimeoutSeconds)
+            var combined = text
+            if appending {
+                guard let old = Self.rawText(field.handle, kAXValueAttribute) else { return false }
+                combined = old.isEmpty ? text : old + "\n\n" + text
+            }
+            // The only write a draft makes to a page: the body's value. No focus, no raise, no event.
+            guard AXUIElementSetAttributeValue(field.handle, kAXValueAttribute as CFString, combined as CFString) == .success,
+                  let after = Self.rawText(field.handle, kAXValueAttribute) else { return false }
+            return after.trimmingCharacters(in: .whitespacesAndNewlines) == combined.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+    }
+
+    public func messageRows(pid: pid_t, preferredDomain: String, budget: TimeInterval) async -> [WebElement] {
+        guard AXIsProcessTrusted() else { return [] }
+        let deadline = Date().addingTimeInterval(budget)
+        let collected = LockedList<WebElement>()
+        return await Self.withinBudget(budget, onTimeout: { collected.snapshot() }) {
+            guard let page = Self.webArea(pid: pid, deadline: deadline, preferredDomain: preferredDomain) else { return [] }
+            _ = AccessibilityTreeWalk.breadthFirst(
+                roots: [page.area], maxNodes: Self.pageWalkMaxNodes, maxDepth: Self.pageWalkMaxDepth,
+                children: { Self.elements($0, kAXChildrenAttribute) },
+                shouldStop: { Date() >= deadline },
+                visit: { node, _ in
+                    AXUIElementSetMessagingTimeout(node, Self.perElementTimeoutSeconds)
+                    guard let role = Self.string(node, kAXRoleAttribute), LabelMap.isThreadRow(role: role) else { return false }
+                    collected.append(Self.draftElement(node, role: role))
+                    return false
+                })
+            return collected.snapshot()
+        }
+    }
+
+    public func readThread(pid: pid_t, preferredDomain: String, budget: TimeInterval) async -> ThreadPage {
+        guard AXIsProcessTrusted() else { return ThreadPage(items: [], replyButton: nil) }
+        let deadline = Date().addingTimeInterval(budget)
+        let items = LockedList<PageItem>()
+        let reply = LockedList<WebElement>()
+        return await Self.withinBudget(budget, onTimeout: { ThreadPage(items: items.snapshot(), replyButton: reply.snapshot().last) }) {
+            guard let page = Self.webArea(pid: pid, deadline: deadline, preferredDomain: preferredDomain) else {
+                return ThreadPage(items: [], replyButton: nil)
+            }
+            // Document order: a stack, with each node's children pushed in reverse.
+            var stack: [(node: AXUIElement, depth: Int)] = [(page.area, 0)]
+            var visited = 0
+            while let (node, depth) = stack.popLast(), visited < Self.pageWalkMaxNodes, depth <= Self.pageWalkMaxDepth, Date() < deadline {
+                visited += 1
+                AXUIElementSetMessagingTimeout(node, Self.perElementTimeoutSeconds)
+                let role = Self.string(node, kAXRoleAttribute) ?? ""
+                if Self.isSecure(node, role: role) { continue }
+                if role == LabelMap.staticTextRole {
+                    if let text = Self.string(node, kAXValueAttribute), !text.isEmpty { items.append(.text(String(text.prefix(400)))) }
+                    continue
+                }
+                if role == LabelMap.buttonRole {
+                    let element = Self.draftElement(node, role: role)
+                    items.append(.button(element.label))
+                    if LabelMap.isReplyButton(role: role, label: element.label) { reply.append(element) }
+                    continue
+                }
+                for child in Self.elements(node, kAXChildrenAttribute).reversed() { stack.append((child, depth + 1)) }
+            }
+            return ThreadPage(items: items.snapshot(), replyButton: reply.snapshot().last)
+        }
+    }
+
+    public func pressControl(_ element: WebElement) async -> ActionEffect {
+        guard LabelMap.mayPressInDraft(role: element.role) else { return .noop }
+        return await press(element)
+    }
+
+    /// A row or button of a mail page: named by its title or description, else by its static texts (a row's
+    /// are gathered a few levels down, since a mail row keeps the sender in a nested cell).
+    private static func draftElement(_ node: AXUIElement, role: String) -> WebElement {
+        let label = WebPageReading.label(
+            title: string(node, kAXTitleAttribute), description: string(node, kAXDescriptionAttribute),
+            childTexts: nestedTexts(of: node, maxDepth: role == LabelMap.threadRowRole ? 4 : 1))
+        return WebElement(role: role, label: label, url: nil, frame: frame(of: node), handle: node)
+    }
+
+    private static func nestedTexts(of root: AXUIElement, maxDepth: Int) -> [String] {
+        var texts: [String] = []
+        var frontier = [root]
+        for _ in 0..<maxDepth {
+            var next: [AXUIElement] = []
+            for node in frontier {
+                for child in elements(node, kAXChildrenAttribute) {
+                    AXUIElementSetMessagingTimeout(child, perElementTimeoutSeconds)
+                    if string(child, kAXRoleAttribute) == LabelMap.staticTextRole {
+                        if let text = string(child, kAXValueAttribute) { texts.append(text) }
+                    } else {
+                        next.append(child)
+                    }
+                    if texts.count >= 10 { return texts }
+                }
+            }
+            frontier = next
+        }
+        return texts
+    }
+
+    /// A string attribute exactly as stored (an empty string stays empty; a missing or unreadable value is nil
+    /// except for AXNoValue, which reads as empty).
+    private static func rawText(_ element: AXUIElement, _ attribute: String) -> String? {
+        var raw: CFTypeRef?
+        let read = AXUIElementCopyAttributeValue(element, attribute as CFString, &raw)
+        if read == .noValue { return "" }
+        guard read == .success else { return nil }
+        return raw as? String
+    }
+
     // MARK: - Finding the page
 
     /// Tells the app an assistive client is reading, so it exposes its web content. What to call, and
@@ -231,7 +393,7 @@ public struct AXBackend: ActionBackend {
     /// address. Otherwise the first of the app's other windows (at most `windowFallbackMaxWindows`)
     /// with one, a youtube.com page first, because the page a background open created may not be
     /// in the focused window. Failing both, the front window's first web area, however addressed.
-    private static func webArea(pid: pid_t, deadline: Date) -> (window: AXUIElement, area: AXUIElement)? {
+    private static func webArea(pid: pid_t, deadline: Date, preferredDomain: String = "youtube.com") -> (window: AXUIElement, area: AXUIElement)? {
         let application = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(application, perElementTimeoutSeconds)
         let frontWindow = element(application, kAXFocusedWindowAttribute) ?? element(application, kAXMainWindowAttribute)
@@ -246,7 +408,8 @@ public struct AXBackend: ActionBackend {
             if Date() >= deadline { break }
             if let found = webArea(in: window, deadline: deadline) { candidates.append((window, found)) }
         }
-        if let index = WebPageReading.preferredWindowIndex(candidates.enumerated().map { ($0.offset, $0.element.found.url) }) {
+        if let index = WebPageReading.preferredWindowIndex(candidates.enumerated().map { ($0.offset, $0.element.found.url) },
+                                                           preferredDomain: preferredDomain) {
             return (candidates[index].window, candidates[index].found.area)
         }
         return front.map { ($0.window, $0.found.area) }

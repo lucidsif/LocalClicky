@@ -78,4 +78,18 @@ final class SendGuardTests: XCTestCase {
             }
         }
     }
+
+    func testNoPageWritePathSetsFocusOrRaisesAWindow() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        var files = try FileManager.default.contentsOfDirectory(at: root.appendingPathComponent("Sources/LocalClickyActions"),
+                                                                includingPropertiesForKeys: nil)
+        files += ["DraftAgentRun.swift", "DraftRunPanel.swift"].map { root.appendingPathComponent("Sources/LocalClicky/Agent/\($0)") }
+        let forbidden = ["AXRaise", "kAXFocusedAttribute", "\"AXFocused\"", "kAXFrontmostAttribute", "AXFrontmost", ".activate("]
+        for file in files where file.pathExtension == "swift" {
+            let source = try String(contentsOf: file, encoding: .utf8)
+            for token in forbidden {
+                XCTAssertFalse(source.contains(token), "\(file.lastPathComponent) mentions \(token)")
+            }
+        }
+    }
 }

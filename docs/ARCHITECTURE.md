@@ -264,6 +264,24 @@ interlock is off.
   "it is not sent. press send yourself." A spoken "click send" routes to `.refuseSend` before any grounding. No
   service named: the run asks and `pendingDraftRequest` takes the next turn's service name.
   The `draft` TEMP event holds counts and names only.
+- **Page features of drafts** (Chrome, Gmail; gated at run time, no flag). The writer always runs first, before any page step,
+  from the gist alone (Studio off: the gist is the body, as before). "Use the open draft" and replies then call
+  `beginWebContentAccess` and look for the service's web area with children for up to 4 seconds (`PageGate`, domain from
+  `LabelMap.preferredDomain`; `AXBackend.webAreaStatus`). Not found: the run opens a new draft and says why, the same as
+  without the page features. Found: `composeFields` lists the settable compose bodies; exactly one is used (none or several:
+  a new draft, said aloud). An empty body gets the text by `setValue` (AXValue set, then read back); a body with text asks
+  "the open draft already has text. add to it?" on the card (Return, Escape, a spoken yes or no, 20 s of silence is no) and
+  on yes appends after a blank line (the 2000 character cap applies to the written text, not the total). A reply opens
+  `#search/from%3A<person>` in Chrome in the background, finds the first `AXRow` naming the person, presses it, checks that
+  the page address changed, reads the page in document order (`readThread`, DFS), takes the texts before the last button
+  labelled exactly "Reply" as `ReplyContext` (last 2000 characters; only its length is logged, the text is not used yet),
+  presses that button and fills the new body the same way. No message, no Reply control or no body within the caps ends
+  with "i could not find a message from <name> in gmail. say the address for a new draft, or open the message and ask
+  again." and opens nothing. Presses go through `pressControl`: rows and buttons only, never a link, and `press` applies
+  SendGuard (so a row whose text starts with "send", "delete" or "archive" is refused and ends as that handoff). Nothing sets
+  focus, raises a window or posts an event (a test scans for it). `endWebContentAccess` runs on every path before the
+  closing line. Every role and label the page steps look for is a guess held in `LabelMap` until the compose probe
+  confirms it; changing one is a change to that file and `LabelMapTests`.
 - **Picker** (`MediaResultPicker`): only a plain video link counts, meaning a `/watch`
   link with a `v` parameter, no `list` parameter, and a label that is not empty, not just
   a duration, and not "now playing" or similar. Of those, the first that shares a word of

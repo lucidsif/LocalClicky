@@ -53,6 +53,11 @@ public enum BearNotePlanner {
 
     // MARK: - URLs
 
+    /// What is said after the link opened. Never "sent": that word is only for email.
+    public static let addedLine = "added the note to bear."
+    public static let failedLine = "i could not reach bear, so nothing was saved."
+    public static let askTextLine = "what should the note say?"
+
     private static let flags = "open_note=no&show_window=no"
 
     /// `bear://x-callback-url/create?...` for a new note (tagged clicky), `.../add-text?...&mode=append` for an existing one.

@@ -22,6 +22,25 @@ public struct WebElement: @unchecked Sendable {
     let handle: AXUIElement
 }
 
+/// A text area of a mail page that a draft may write into (a compose body). `handle` is the live element.
+public struct ComposeField: @unchecked Sendable {
+    /// True when it held no text (or no value) when it was read.
+    public let isEmpty: Bool
+    let handle: AXUIElement
+}
+
+/// A web area that was found, with the address it shows and how many children it has.
+public struct WebAreaStatus: Sendable, Equatable {
+    public let url: String?
+    public let childCount: Int
+}
+
+/// A mail message page read in document order, and its last Reply control.
+public struct ThreadPage: Sendable {
+    public let items: [PageItem]
+    public let replyButton: WebElement?
+}
+
 public struct WebPageState: Sendable, Equatable {
     public let windowTitle: String?
     public let pageURL: String?
@@ -101,6 +120,24 @@ public protocol ActionBackend: Sendable {
     func walk(pid: pid_t, roles: Set<String>, budget: TimeInterval) async -> [WebElement]
     /// Presses the element. `.unverifiable` when the press was accepted (the caller verifies on the page), `.noop` when it was refused.
     func press(_ element: WebElement) async -> ActionEffect
+    // Mail pages (drafts). `preferredDomain` picks the window whose web area is on that domain. None of
+    // these sets AXFocused, raises a window or posts an event; the only write is a compose body's AXValue.
+
+    /// The service's web area, if one is found: its address and child count. Nil when there is none.
+    func webAreaStatus(pid: pid_t, preferredDomain: String) async -> WebAreaStatus?
+    /// The address of the preferred domain's web area, nil when none is found.
+    func pageURL(pid: pid_t, preferredDomain: String) async -> String?
+    /// The settable compose bodies of the service's page, in tree order, within `budget` seconds.
+    func composeFields(pid: pid_t, service: EmailService, budget: TimeInterval) async -> [ComposeField]
+    /// Sets the field's value to `text` (after its old text and a blank line when `appending`) and reads it
+    /// back. False when the old text could not be read for an append, the set failed, or the read back differs.
+    func setValue(_ text: String, in field: ComposeField, appending: Bool) async -> Bool
+    /// Message rows (AXRow) of the service's page; each label is the row's static texts joined.
+    func messageRows(pid: pid_t, preferredDomain: String, budget: TimeInterval) async -> [WebElement]
+    /// The message page in document order, with its last Reply control.
+    func readThread(pid: pid_t, preferredDomain: String, budget: TimeInterval) async -> ThreadPage
+    /// Presses a row or a button, through `press` (so SendGuard applies). Refuses anything else, links included.
+    func pressControl(_ element: WebElement) async -> ActionEffect
     /// Reads the same element again, nil when it is gone.
     func readBack(_ element: WebElement) async -> WebElement?
     /// The raw AXError of the last "an assistive client is reading" call for this browser pid, nil when none was made. For the debug log.

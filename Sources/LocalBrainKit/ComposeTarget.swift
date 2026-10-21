@@ -23,6 +23,12 @@ public enum ComposeTarget {
             + "&to=\(StrictURLEncoder.encode(to))&su=\(StrictURLEncoder.encode(subject))&body=\(StrictURLEncoder.encode(body, lineBreak: .lf))"
     }
 
+    /// Gmail's search for mail from one person, as the page's own hash route: `#search/from%3Abob`. Opening it
+    /// only searches; it does not touch a message.
+    public static func gmailSearchURL(from person: String, accountIndex: Int = defaultGmailAccountIndex) -> String {
+        "https://mail.google.com/mail/u/\(max(0, accountIndex))/#search/\(StrictURLEncoder.encode("from:" + person))"
+    }
+
     /// `mailto:to?subject=&body=`. The address keeps its "@" (RFC 6068 allows it); every other
     /// reserved character in it is encoded.
     public static func mailtoURL(to: String, subject: String, body: String) -> String {

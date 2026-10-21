@@ -1218,6 +1218,14 @@ final class CompanionManager: ObservableObject {
                 return
             }
         }
+        // The same for the draft run's "add to the open draft?" question.
+        if let run = draftAgentRun, run.isAsking {
+            run.answer(ConsentAnswer.parse(transcript) ?? .no)
+            discardPressCapture()
+            if let timer = turnTimer { finishTurnTimer(timer, outcome: "consent") }
+            settleAfterAction()
+            return
+        }
         currentResponseTask?.cancel()
         currentResponseTask = nil
         currentResponseIdentifier = nil
@@ -2174,12 +2182,12 @@ final class CompanionManager: ObservableObject {
     private func handleBearNote(transcript: String) async {
         guard let request = BearNotePlanner.request(from: transcript) else { return }
         if request.text.isEmpty {
-            await speakReply("what should the note say?", for: transcript)
+            await speakReply(BearNotePlanner.askTextLine, for: transcript)
             return
         }
         let opened = await BrowserActionExecutor.openInApp(
             url: BearNotePlanner.url(for: request), bundleIdentifier: BearNotePlanner.bundleIdentifier, activates: false)
-        let message = opened ? "sent the note to bear." : "i could not reach bear, so nothing was saved."
+        let message = opened ? BearNotePlanner.addedLine : BearNotePlanner.failedLine
         TempAppDebugLog.append("bear", ["mode": String(describing: request.mode), "titled": request.title != nil,
                                         "textChars": request.text.count, "opened": opened])
         await speakReply(message, for: transcript)

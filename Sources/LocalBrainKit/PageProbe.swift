@@ -49,8 +49,7 @@ public enum PageProbeMatcher {
 
     /// True for the compose body of Gmail: a text area (or text field) described as "Message Body".
     public static func isComposeBody(role: String?, description: String?) -> Bool {
-        guard role == "AXTextArea" || role == "AXTextField" else { return false }
-        return description?.lowercased().contains("message body") == true
+        LabelMap.isComposeBody(role: role, description: description)
     }
 
     /// True for the "Saved" or "Draft saved" text Gmail shows after it stored a draft.
