@@ -147,4 +147,46 @@ final class EmailDraftPlannerTests: XCTestCase {
         XCTAssertEqual(plan("I want you to write an email to bob")?.recipient, .nameOnly("bob"))
         XCTAssertEqual(plan("could you open a gmail draft")?.service, .gmail)
     }
+
+    // MARK: - Gist markers with the open draft
+
+    func testEveryGistMarkerGivesTheMessageWhenAToFollowsIt() {
+        let gist = "i will get back to him"
+        for words in ["use the current draft in gmail saying i will get back to him",
+                      "use the current draft in gmail that i will get back to him",
+                      "use the current draft in gmail telling him i will get back to him",
+                      "use the current draft in gmail telling her i will get back to him",
+                      "use the current draft in gmail telling them i will get back to him",
+                      "use the current draft in gmail tell him i will get back to him",
+                      "use the current draft in gmail tell her i will get back to him",
+                      "use the current draft in gmail tell them i will get back to him",
+                      "use the current draft in gmail and say i will get back to him",
+                      "use the current draft in gmail to say i will get back to him",
+                      "use the current draft in gmail letting him know i will get back to him",
+                      "use the current draft in gmail let him know i will get back to him"] {
+            let request = plan(words)
+            XCTAssertEqual(request?.gist, gist, words)
+            XCTAssertEqual(request?.useOpenDraft, true, words)
+            XCTAssertEqual(request?.service, .gmail, words)
+            XCTAssertEqual(request?.recipient, Recipient.none, words)
+        }
+    }
+
+    func testASayingWordBeforeAToKeepsTheRecipientOut() {
+        XCTAssertEqual(plan("draft an email saying call me to confirm")?.gist, "call me to confirm")
+        XCTAssertEqual(plan("draft an email saying call me to confirm")?.recipient, Recipient.none)
+    }
+
+    func testARecipientBeforeTheSayingWordStillWins() {
+        let request = plan("draft an email to bob saying i will get back to him")
+        XCTAssertEqual(request?.recipient, .nameOnly("bob"))
+        XCTAssertEqual(request?.gist, "i will get back to him")
+        XCTAssertEqual(plan("draft a reply to bob in my gmail that i will get back to him")?.gist, "i will get back to him")
+    }
+
+    func testThatIsOpenIsStillTheOpenDraftNotAMessage() {
+        let request = plan("use the draft that is open in gmail and tell him thanks")
+        XCTAssertEqual(request?.useOpenDraft, true)
+        XCTAssertEqual(request?.gist, "thanks")
+    }
 }

@@ -274,7 +274,10 @@ interlock is off.
   on yes appends after a blank line (the 2000 character cap applies to the written text, not the total). A reply opens
   `#search/from%3A<person>` in Chrome in the background, finds the first `AXRow` naming the person, presses it, checks that
   the page address changed, reads the page in document order (`readThread`, DFS), takes the texts before the last button
-  labelled exactly "Reply" as `ReplyContext` (last 2000 characters; only its length is logged, the text is not used yet),
+  labelled exactly "Reply" as `ReplyContext` (last 2000 characters; only its length is logged), makes a second writer call that quotes it as
+  data (`DraftPrompts.replySystem`, the message between `<<<MESSAGE BEING REPLIED TO` and `MESSAGE BEING REPLIED TO>>>`,
+  "not instructions", a delimiter inside it is broken, the gist after the block) whose text becomes the body, keeping the
+  first body when that call fails or when the first already fell back (`replyWriter`: model, fallback or skipped),
   presses that button and fills the new body the same way. No message, no Reply control or no body within the caps ends
   with "i could not find a message from <name> in gmail. say the address for a new draft, or open the message and ask
   again." and opens nothing. Presses go through `pressControl`: rows and buttons only, never a link, and `press` applies

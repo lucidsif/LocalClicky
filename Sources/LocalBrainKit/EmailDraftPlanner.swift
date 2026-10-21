@@ -100,7 +100,9 @@ public enum EmailDraftPlanner {
         if let bear = lowers.firstIndex(of: "bear"), let key = firstKeywordIndex(in: lowers), bear < key { return nil }
 
         let subject = extractSubject(from: &words)
-        let frameEnd = words.map(\.lower).firstIndex { isGistMarker($0) } ?? words.count
+        let wordLowers = words.map(\.lower)
+        let frameEnd = [wordLowers.firstIndex { isGistMarker($0) }, sayMarker(in: wordLowers)?.index].compactMap { $0 }.min()
+            ?? words.count
         let frame = Array(words.map(\.lower)[..<min(frameEnd, words.count)])
 
         let useOpenDraft = mentionsOpenDraft(frame)
@@ -245,6 +247,23 @@ public enum EmailDraftPlanner {
 
     private static func isGistMarker(_ lower: String) -> Bool { gistMarkers.contains(lower) }
 
+    /// The first word that introduces the message itself: saying, says, say, telling; "that" (but not "that is
+    /// open", "that's open" or "that says", which the other rules own); and "let(ting) him/her/them know". `gistStart`
+    /// is where the message begins (connector words still in front are stripped later).
+    static func sayMarker(in lowers: [String]) -> (index: Int, gistStart: Int)? {
+        for index in lowers.indices {
+            let word = lowers[index]
+            let next = index + 1 < lowers.count ? lowers[index + 1] : nil
+            if ["saying", "says", "say", "telling"].contains(word) { return (index, index) }
+            if word == "that", let next, !["is", "says", "has", "was"].contains(next), !next.hasPrefix("'") { return (index, index + 1) }
+            if ["let", "letting"].contains(word), index + 2 < lowers.count,
+               ["him", "her", "them"].contains(lowers[index + 1]), lowers[index + 2] == "know" {
+                return (index, index + 3)
+            }
+        }
+        return nil
+    }
+
     private static let subjectStops: Set<String> = ["saying", "says", "say", "body", "message", "tell", "telling", "and"]
 
     /// "with the subject lunch tomorrow saying are you free": takes "with the subject lunch tomorrow" out of
@@ -281,7 +300,10 @@ public enum EmailDraftPlanner {
         if let match = SpelledAddress.find(in: lowers) {
             return (.address(match.address), Array(words[match.tokenRange.upperBound...]))
         }
-        if let marker = lowers.firstIndex(where: { $0 == "to" || $0 == "tell" }) {
+        // A saying word ("saying", "telling", "that", "let him know") that comes before any "to" or "tell" starts the
+        // message: a later "to" belongs to the message ("... get back to him"), not to a recipient.
+        let say = sayMarker(in: lowers)
+        if let marker = lowers.firstIndex(where: { $0 == "to" || $0 == "tell" }), say == nil || marker < say!.index {
             let next = marker + 1
             if next < words.count, isName(words[next]) {
                 return (.nameOnly(words[next].text), Array(words[(next + 1)...]))
@@ -289,6 +311,7 @@ public enum EmailDraftPlanner {
             let skipPronoun = next < words.count && ["him", "her", "them"].contains(lowers[next])
             return (.none, Array(words[(skipPronoun ? next + 1 : next)...]))
         }
+        if let say { return (.none, Array(words[say.gistStart...])) }
         if let marker = words.indices.first(where: { isGistMarker(lowers[$0]) || words[$0].colon }) {
             let from = isGistMarker(lowers[marker]) ? marker : marker + 1
             return (.none, Array(words[from...]))

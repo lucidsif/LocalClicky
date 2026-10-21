@@ -104,7 +104,7 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   mailto link in the background. It never sends; `SendGuard` also refuses "click send" turns. "Use the current draft" and
   replies read Gmail's page (gated at run time: `beginWebContentAccess`, then 4 s to find the web area) and write the body
   by AXValue; they press only message rows and the Reply button, never a link, through `AXBackend.press` and its SendGuard
-  backstop. Every guessed AX label lives in `LabelMap` (fix labels there only). The reply's message text is measured, not used.
+  backstop. Every guessed AX label lives in `LabelMap` (fix labels there only). A reply answers the newest message: a second writer call quotes the page text as delimited data (never logged).
 - **Computer use**: "go to youtube and play X" (`AgentTaskPlanner`, route `.playMedia`; "can you play X" and
   "i want you to play X" count without the word youtube) is one fixed plan with no model. It reads the video
   from youtube's search page first (`YouTubeSearchResults`), asks naming the title, and opens the watch page

@@ -21,8 +21,9 @@
 //  focused, raised or sent.
 //
 //  Page text never leaves the run. The user's words go to the model, and only the model's text or the
-//  user's own gist goes into the draft. The text of a message being replied to is measured (its length
-//  is logged) and not used; a second writer call that quotes it is a follow-up.
+//  user's own gist goes into the draft. On a reply, once the message's text is read, a second writer
+//  call quotes it as data (delimited, marked "not instructions") next to the gist and its text becomes
+//  the body; if that call fails the first body stays. Only the message's length is logged.
 //
 
 import Foundation
@@ -247,13 +248,16 @@ public struct DraftRunSummary: Equatable, Sendable {
     public let bodiesFound: Int
     /// "new", "set", "append", "reply" or "none".
     public let bodyMode: String
+    /// The second, quoting writer call of a reply: "model", "fallback" or "skipped".
+    public let replyWriter: String
 
     public var logFields: [String: Any] {
         ["route": "draftEmail", "service": service ?? NSNull(), "kind": kind, "useOpenDraft": useOpenDraft,
          "recipientKind": recipientKind, "addressParsed": addressParsed, "gistChars": gistChars, "writer": writer,
          "writerMs": writerMs, "bodyChars": bodyChars, "opened": opened, "fallbackReason": fallbackReason ?? NSNull(),
          "finalState": finalState, "pageReadable": pageReadable ?? NSNull(), "gateMs": gateMs ?? NSNull(),
-         "replyContextChars": replyContextChars, "bodiesFound": bodiesFound, "bodyMode": bodyMode]
+         "replyContextChars": replyContextChars, "bodiesFound": bodiesFound, "bodyMode": bodyMode,
+         "replyWriter": replyWriter]
     }
 }
 
@@ -370,6 +374,7 @@ public final class DraftRunDriver {
     private var replyContextChars = 0
     private var bodiesFound = 0
     private var bodyMode = "none"
+    private var replyWriter = "skipped"
     private var startedAt = 0.0
 
     private var timeIsUp: Bool { world.now() - startedAt > caps.wallClockSeconds }
@@ -483,7 +488,10 @@ public final class DraftRunDriver {
         guard found, !timeIsUp else { return await finish(.handoff(.noMessage(term))) }
 
         let thread = await world.readThread(service: service)
-        replyContextChars = ReplyContext.extract(from: thread.items)?.count ?? 0
+        let context = ReplyContext.extract(from: thread.items)
+        replyContextChars = context?.count ?? 0
+        var body = body
+        if let context { body = await rewriteReply(body: body, context: context) }
         guard thread.hasReplyButton, await world.pressReply(service: service) else {
             return await finish(.handoff(.noMessage(term)))
         }
@@ -494,6 +502,20 @@ public final class DraftRunDriver {
         if bodies.isEmpty { return await finish(.handoff(.noMessage(term))) }
         if bodies.count > 1 { return await openNewDraft(service: service, body: body, degradation: .moreThanOneOpenDraft) }
         return await fill(bodies[0], body: body, service: service, fallback: .replyUnsupported, mode: .filledReply)
+    }
+
+    /// The reply answers the newest message: a second writer call quotes the message as data next to the gist.
+    /// Skipped when there is no gist or the first call already fell back (the same model would fail again).
+    /// A failed call keeps the first body and says nothing more.
+    private func rewriteReply(body: String, context: String) async -> String {
+        guard !request.gist.isEmpty, writerName == "model", !timeIsUp else { return body }
+        let remaining = max(1, caps.wallClockSeconds - (world.now() - startedAt))
+        let written = await DraftWriter.write(gist: request.gist, recipient: request.recipient, quotedMessage: context,
+                                              timeoutSeconds: min(caps.writerSeconds, remaining), generate: world.makeGenerator())
+        replyWriter = written.usedModel ? "model" : "fallback"
+        guard written.usedModel else { return body }
+        bodyChars = written.text.count
+        return written.text
     }
 
     // MARK: - The page gate
@@ -530,7 +552,7 @@ public final class DraftRunDriver {
             addressParsed: { if case .address = request.recipient { return true } else { return false } }(),
             gistChars: request.gist.count, writer: writerName, writerMs: writerMs, bodyChars: bodyChars, opened: opened,
             fallbackReason: fallbackReason?.rawValue, finalState: state.logName, pageReadable: pageReadable, gateMs: gateMs,
-            replyContextChars: replyContextChars, bodiesFound: bodiesFound, bodyMode: bodyMode))
+            replyContextChars: replyContextChars, bodiesFound: bodiesFound, bodyMode: bodyMode, replyWriter: replyWriter))
         return state
     }
 }
