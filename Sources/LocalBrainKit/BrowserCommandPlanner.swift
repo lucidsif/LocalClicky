@@ -50,17 +50,7 @@ public enum BrowserCommandPlanner {
 
     /// Site keyword → URL, ordered most-specific-first so "google maps" wins over
     /// "maps"/"google" and is consumed before the generic terms are checked.
-    /// The Mizan dashboard on this Mac (loopback only).
-    static let mizanURL = "http://127.0.0.1:8473/dashboard"
-
     static let siteMap: [(keyword: String, url: String, label: String)] = [
-        // Mizan, with the ways speech-to-text spells it. The longer phrase first, so it is consumed whole.
-        ("mizan dashboard", mizanURL, "mizan"),
-        ("my dashboard", mizanURL, "mizan"),
-        ("mizan", mizanURL, "mizan"),
-        ("mezan", mizanURL, "mizan"),
-        ("meezan", mizanURL, "mizan"),
-        ("me zan", mizanURL, "mizan"),
         ("google calendar", "https://calendar.google.com/", "google calendar"),
         ("google drive", "https://drive.google.com/", "google drive"),
         ("google docs", "https://docs.google.com/document/u/0/", "google docs"),
@@ -89,7 +79,9 @@ public enum BrowserCommandPlanner {
         ("google", "https://www.google.com/", "google"),
     ]
 
-    public static func plan(for transcript: String) -> BrowserPlan {
+    /// `customSites` is the user's own spoken name -> address table (CustomSites); it is tried before the built-in
+    /// sites. Empty by default.
+    public static func plan(for transcript: String, customSites: [String: String] = [:]) -> BrowserPlan {
         let text = transcript.lowercased()
 
         // 1) Compose / draft an email → Gmail compose (a fresh draft, ready to type).
@@ -134,7 +126,8 @@ public enum BrowserCommandPlanner {
         // 4) Known sites (consume each match so generic terms don't double-fire).
         if actions.isEmpty {
             var working = " \(text) "
-            for site in siteMap where working.contains(site.keyword) {
+            let sites = CustomSites.entries(from: customSites).map { (keyword: $0.keyword, url: $0.url, label: $0.keyword) } + siteMap
+            for site in sites where working.contains(site.keyword) {
                 actions.append(BrowserAction(url: site.url, label: site.label))
                 labels.append("opening \(site.label)")
                 working = working.replacingOccurrences(of: site.keyword, with: " ")

@@ -1,7 +1,7 @@
 import XCTest
 @testable import LocalBrainKit
 
-/// Pins the route every existing kind of request takes today, so the draft, Bear, Mizan and send-refusal
+/// Pins the route every existing kind of request takes today, so the draft, Bear, custom-site and send-refusal
 /// routes added next to them cannot take one over. Each row is a transcript and the route it has always had.
 final class VoiceRoutingRegressionTests: XCTestCase {
     private let screenContext = ConversationRouter.Context(visionModeSelected: true, screenAvailable: true,

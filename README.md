@@ -267,13 +267,21 @@ submit a form, send a message, delete, or buy anything.
 | "open a new tab and go to gmail" | opens the URL(s) in your default browser |
 | "search for swift concurrency" | opens a web search |
 | "search youtube for lofi", "coffee shops on google maps" | opens a scoped site search |
-| "open mizan", "open the mizan dashboard" (also how speech-to-text spells it: "mezan", "me zan", "my dashboard") | opens the Mizan dashboard at `http://127.0.0.1:8473/dashboard` |
+| "open my dashboard" (or any name you add as a custom site, see below) | opens the address you mapped to that name |
 | "open gmail and start a draft" | opens a fresh Gmail compose window |
 | "draft an email to bob@example.com in gmail saying i will get back to him", "draft a reply to bob in my gmail" | writes the body (the Studio model, `studio:clicky`; with the Studio off, your own words become the body and it says so), then opens the draft in Gmail (Chrome, `/mail/u/0/`) or Fastmail (a mailto link) without bringing the app forward. It never sends: it ends "it is not sent. press send yourself." A spoken address ("bob at example dot com") fills To; a name alone leaves To empty and says so. With no service named it asks "gmail or fastmail?" and takes your next word as the answer. "Use the current draft" fills the compose body already open in Chrome (after a yes on the card when it already has text), and "draft a reply to bob in my gmail" searches Gmail for bob, opens the message, presses Reply and fills the body, written to answer the message (the page text is quoted to the model as data). Both read the page, only after a 4 second check that Gmail's page can be read; when it cannot, you get a new draft and the spoken reason. No message from bob found: it says so and opens nothing. Fastmail replies are not done yet. |
 | "write a note in bear: buy milk", "add buy flowers to my groceries note in bear" | creates or appends to a Bear note through Bear's own link, in the background, tagged `clicky`; says "added the note to bear." |
 | "click send", "press the send button" | refused out loud, never clicked |
 | "launch spotify", "open the notes app", "open terminal" | opens an installed Mac app |
 | "copy your answer", "copy that to my clipboard" | copies the last spoken answer to the clipboard |
+
+**Custom sites.** You can give a site your own spoken name, for example a dashboard on this Mac. It is a setting, empty by default, and nothing personal is built in. The name is what you say, the value is an http or https address; anything else is ignored. A speech-to-text spelling of a name is just another entry. Names are matched longest first, before the built-in sites.
+
+```
+defaults write com.localclicky.LocalClicky localClicky.customSites -dict "my dashboard" "http://127.0.0.1:9999/" "my dash board" "http://127.0.0.1:9999/"
+```
+
+Then "open my dashboard" opens that address. Use `defaults delete com.localclicky.LocalClicky localClicky.customSites` to clear it.
 
 Browser navigation and app launching are exactly as safe as typing a URL or
 double-clicking an app in Finder.

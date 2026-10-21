@@ -1269,7 +1269,8 @@ final class CompanionManager: ObservableObject {
                         screenAvailable: hasScreenRecordingPermission,
                         previousTurnUsedScreen: previousTurnUsedScreen,
                         hasConversationHistory: !conversationHistory.isEmpty,
-                        previousTurnWasPointing: previousTurnWasPointing
+                        previousTurnWasPointing: previousTurnWasPointing,
+                        customSites: ModelPreferences.customSites
                     ),
                     hasUsableInk: inkPackage != nil,
                     drawingEnabled: drawingEnabled
@@ -1800,7 +1801,7 @@ final class CompanionManager: ObservableObject {
     /// action is plain navigation (reversible, nothing destructive), so it runs
     /// without a confirmation prompt — the executor can't do anything riskier.
     private func handleBrowserCommand(transcript: String) async {
-        let plan = BrowserCommandPlanner.plan(for: transcript)
+        let plan = BrowserCommandPlanner.plan(for: transcript, customSites: ModelPreferences.customSites)
         if plan.isUnderstood {
             let opened = BrowserActionExecutor.execute(plan)
             print("🌐 Browser: opened \(opened)/\(plan.actions.count) — \(plan.actions.map { $0.label }.joined(separator: ", "))")
@@ -1912,7 +1913,7 @@ final class CompanionManager: ObservableObject {
         } else {
             // No installed app matched — try the same words as a web destination
             // before giving up, so we still do something useful when we can.
-            let browserPlan = BrowserCommandPlanner.plan(for: transcript)
+            let browserPlan = BrowserCommandPlanner.plan(for: transcript, customSites: ModelPreferences.customSites)
             if browserPlan.isUnderstood {
                 BrowserActionExecutor.execute(browserPlan)
                 summary = browserPlan.spokenSummary

@@ -99,17 +99,21 @@ public enum ConversationRouter {
         /// follow-up ("again", "that one", "show me again") be a pointing turn
         /// (PointingFollowUp); without it those words are not about the screen.
         public let previousTurnWasPointing: Bool
+        /// The user's own spoken site names (CustomSites); a name in the words makes "open <name>" a browser open.
+        public let customSites: [String: String]
 
         public init(visionModeSelected: Bool,
                     screenAvailable: Bool,
                     previousTurnUsedScreen: Bool,
                     hasConversationHistory: Bool,
-                    previousTurnWasPointing: Bool = false) {
+                    previousTurnWasPointing: Bool = false,
+                    customSites: [String: String] = [:]) {
             self.visionModeSelected = visionModeSelected
             self.screenAvailable = screenAvailable
             self.previousTurnUsedScreen = previousTurnUsedScreen
             self.hasConversationHistory = hasConversationHistory
             self.previousTurnWasPointing = previousTurnWasPointing
+            self.customSites = customSites
         }
     }
 
@@ -166,7 +170,7 @@ public enum ConversationRouter {
             //       as a website (e.g. "launch spotify" opens the app, not the site).
             if AppCommandPlanner.isAppLaunch(text) { return .openApp }
             //    c) "open a new tab and go to gmail" — navigate the browser.
-            if isBrowserCommand(text) { return .browserCommand }
+            if isBrowserCommand(text, customSites: context.customSites) { return .browserCommand }
         }
 
         // 2) No screen this turn (text-only mode, or no permission) → text path.
@@ -358,7 +362,7 @@ public enum ConversationRouter {
     /// Imperative verb aimed at the web/browser. Tightly gated so on-screen
     /// requests like "open the file menu" or "click the settings button" do NOT
     /// get mistaken for browser navigation.
-    static func isBrowserCommand(_ text: String) -> Bool {
+    static func isBrowserCommand(_ text: String, customSites: [String: String] = [:]) -> Bool {
         // A new browser tab is unambiguous.
         if text.contains("new tab") || text.contains("open a tab") || text.contains("open another tab") {
             return true
@@ -384,13 +388,13 @@ public enum ConversationRouter {
         let hasNavVerb = navVerbs.contains { text.contains($0) }
         guard hasNavVerb else { return false }
 
-        if hasWebTarget(text) { return true }
+        if hasWebTarget(text, customSites: customSites) { return true }
         return false
     }
 
     /// True if the text names something clearly on the web: a known site, a URL,
     /// or a generic web noun.
-    static func hasWebTarget(_ text: String) -> Bool {
+    static func hasWebTarget(_ text: String, customSites: [String: String] = [:]) -> Bool {
         if text.contains("http://") || text.contains("https://") || text.contains("www.")
             || text.contains(".com") || text.contains(".org") || text.contains(".net")
             || text.contains(".io") || text.contains(".dev") || text.contains(".gov") {
@@ -399,6 +403,7 @@ public enum ConversationRouter {
         let webNouns = ["website", "web site", "web page", "webpage", "browser", " tab",
                         "my email", "my inbox", "my mail", "the internet"]
         if webNouns.contains(where: text.contains) { return true }
+        if CustomSites.entries(from: customSites).contains(where: { text.contains($0.keyword) }) { return true }
         return knownSites.contains { text.contains($0) }
     }
 
@@ -410,7 +415,6 @@ public enum ConversationRouter {
         "github", "twitter", "reddit", "amazon", "wikipedia",
         "stack overflow", "stackoverflow", "linkedin", "notion", "spotify",
         "netflix", "outlook", "yahoo", "chatgpt", "claude", "perplexity",
-        "mizan", "mezan", "meezan", "me zan", "my dashboard",
     ]
 
     // MARK: - Text vs screen
