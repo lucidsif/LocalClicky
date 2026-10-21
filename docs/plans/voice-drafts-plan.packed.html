@@ -2033,7 +2033,7 @@ opening       -opened->  ready   : draft
 -   compose rule in isBrowserCommand           @ Sources/LocalBrainKit/ConversationRouter.swift:357   -- empty draft only; the new route replaces it
 + **DraftRunDriver**.run()                     @ Sources/LocalBrainKit/MediaRunDriver.swift:67   -- same driver shape as the video run
 +   **SpelledAddress**.parse(_:)               @ Sources/LocalBrainKit/BrowserCommandPlanner.swift:49   -- new pure file; "b o b at example dot com"
-+   **DraftWriter**.body(from:to:)             @ Sources/LocalBrainKit/LocalPrompts.swift:1   -- a new prompt file; the pinned prompts stay as they are
++   **DraftWriter**.body(from:to:)             @ Sources/LocalBrainKit/DraftPrompts.swift:1   -- new file; LocalPrompts.swift is not changed
 +   **ComposeTarget**.url(for:)                @ Sources/LocalBrainKit/BrowserCommandPlanner.swift:49
 ?   intent fallback on studio:clicky           @ Sources/LocalBrainKit/ConversationRouter.swift:109   -- only if the grammar misses too many real phrasings
 </script>
@@ -2079,7 +2079,7 @@ open a gmail draft and tell Bob i will get back to him
 <span class="dim"># the planner finds</span>
 <span class="g">service</span>  gmail     <span class="g">kind</span>  new
 <span class="g">person</span>   Bob       <span class="g">gist</span>  i will get back to him
-<span class="dim"># the local model writes (Holo35, on the Studio)</span>
+<span class="dim"># the local model writes (studio:clicky, a config value)</span>
 <span class="g">subject</span>  Quick note
 <span class="g">body</span>     Hi Bob,
 
@@ -2133,7 +2133,7 @@ enum SendGuard {
         return !blocked.contains(where: { name == $0 || name.hasPrefix($0 + " ") })
     }
 }
-// Clicky never posts a key event either, so Command-Return cannot send.
+// The draft and reply runs post no key events. A spoken "click send" gets "press send yourself."
   </doc-code>
   <doc-note tone="info"><strong>Two layers</strong> A compose URL and a mailto link can only open a draft. The reply path presses buttons, so it adds the guard. The spoken line always ends with "it is not sent".</doc-note>
 </doc-claim>
@@ -2177,7 +2177,7 @@ axMode          <span class="r">none</span>     <span class="dim">the VoiceOver 
 <span class="dim">#   ~/.clicky-gateway/app-stdout.log)</span>
 <span class="g">a</span>  the 🧭 lines: the AXError of each switch
 <span class="g">b</span>  AXEnhancedUserInterface true: does a web area appear?
-<span class="g">c</span>  Fastmail.app: does AXManualAccessibility work there?
+<span class="g">c</span>  Fastmail.app (Electron, added to the nudge list): does AXManualAccessibility work there?
 <span class="g">d</span>  AXValue on a Gmail body field, Chrome in the back</template></doc-mock>
     <doc-ask id="engine">
       <p id="q-engine">If the VoiceOver switch fails, what reads Chrome pages?</p>
@@ -2188,7 +2188,7 @@ axMode          <span class="r">none</span>     <span class="dim">the VoiceOver 
       </div>
       <dl class="why">
         <dt>Why this default</dt><dd>The DevTools port has no auth, and Chrome holds your Gmail session. The driver reads through Accessibility like our layer.</dd>
-        <dt>How to decide</dt><dd>If probe b passes, this question goes away. If it fails and you accept a third-party driver, pick Cua; if not, pick Fastmail only.</dd>
+        <dt>How to decide</dt><dd>If probe b passes, this question goes away. Cua reads through Accessibility too, so it helps only if the probe shows our switch is the fault. If the page itself stays dark, pick Fastmail only.</dd>
       </dl>
     </doc-ask>
   </doc-claim>
@@ -2207,7 +2207,7 @@ struct ReplyContext {
     <doc-ask id="context">
       <p id="q-context">Does the reply writer read Bob's last message?</p>
       <div role="radiogroup" aria-labelledby="q-context">
-        <label><input type="radio" name="context" value="read" checked> Yes, the newest message, on the Studio model <small>Gains: the reply answers what Bob said. Costs: mail text goes to Holo35 on your Studio.</small></label>
+        <label><input type="radio" name="context" value="read" checked> Yes, the newest message, on the Studio model <small>Gains: the reply answers what Bob said. Costs: mail text goes to the Studio model.</small></label>
         <label><input type="radio" name="context" value="words"> No. Only Tawsif's words <small>Gains: no mail text reaches any model. Costs: the reply can miss Bob's point.</small></label>
       </div>
       <dl class="why">
