@@ -46,4 +46,16 @@ final class DraftPromptsTests: XCTestCase {
         }
         XCTAssertTrue(box.system.contains("whose name is Sam"))
     }
+
+    func testNeitherPromptGendersTheUser() {
+        for name in ["", "Sam"] {
+            for prompt in [DraftPrompts.system(userName: name), DraftPrompts.replySystem(userName: name)] {
+                let words = prompt.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init)
+                for gendered in ["he", "him", "his", "she", "her", "hers"] {
+                    XCTAssertFalse(words.contains(gendered), "\(gendered) in the prompt for name '\(name)'")
+                }
+                XCTAssertTrue(prompt.contains("the gist of what the user wants to say"))
+            }
+        }
+    }
 }

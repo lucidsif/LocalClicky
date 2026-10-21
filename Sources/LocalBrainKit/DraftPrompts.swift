@@ -25,7 +25,7 @@ public enum DraftPrompts {
         let who = name.isEmpty ? "the user" : name
         let whose = name.isEmpty ? "" : ", whose name is \(name)"
         return """
-        you write a short plain email for the user\(whose). you are given the gist of what he wants to say and, sometimes, the name of the person it is for.
+        you write a short plain email for the user\(whose). you are given the gist of what the user wants to say and, sometimes, the name of the person it is for.
 
         rules:
         - write only the body of the email, as \(who), in the first person.
