@@ -13,12 +13,13 @@
 //  a secure text field. It never prompts for permission; without it every call
 //  returns at once with nothing.
 //
-//  Chromium browsers may not expose their web content until an assistive
-//  client says it is there. The app element gets AXManualAccessibility first. Chrome 155
-//  answers that with "attribute unsupported", and then AXEnhancedUserInterface (what
-//  VoiceOver sets) is used instead, for the length of one run only: its previous value is
-//  read first, and endWebContentAccess puts it back. WebContentAccess (LocalBrainKit)
-//  holds those decisions.
+//  Chromium browsers (and Fastmail's Electron app) may not expose their web content until an
+//  assistive client says it is there. beginWebContentAccess, called once per run before the page is
+//  opened, gives the app element AXManualAccessibility first. Chrome 155 answers that with "attribute
+//  unsupported", and then AXEnhancedUserInterface (what VoiceOver sets) is used instead, for the length
+//  of one run only: its previous value is read first, and endWebContentAccess puts it back.
+//  WebContentAccess (LocalBrainKit) holds those decisions. The read calls (pageState, walk) never
+//  set anything, and keep the short per-element timeout.
 //
 //  What to keep, how to name it and which browsers need the nudge are decided
 //  in LocalBrainKit (WebPageReading, AccessibilityTreeWalk).
@@ -30,18 +31,24 @@ import LocalBrainKit
 
 public struct AXBackend: ActionBackend {
     /// Per-element limit for a slow or hung page.
-    private static let perElementTimeoutSeconds: Float = 0.1
+    static let perElementTimeoutSeconds: Float = 0.1
+    /// Messaging timeout of the app element that gets the attribute sets: a busy browser can take longer
+    /// than the per-element limit to answer an app-level set, and a timeout there looks like a failure.
+    private static let accessSetTimeoutSeconds: Float = 2.0
+    /// Upper bound of beginWebContentAccess: two manual tries, two enhanced tries and the gaps between.
+    private static let beginBudgetSeconds = 12.0
+    private static let beginMaxSteps = 8
     /// Budget for the single-element calls (page state, press, read back).
     private static let singleCallBudgetSeconds: Double = 1.0
-    private static let windowSearchMaxNodes = 600
-    private static let windowSearchMaxDepth = 14
+    static let windowSearchMaxNodes = 600
+    static let windowSearchMaxDepth = 14
     private static let windowFallbackMaxWindows = 8
     private static let pageWalkMaxNodes = 5000
     private static let pageWalkMaxDepth = 40
     private static let secureRole = "AXSecureTextField"
 
-    private static let manualAccessibilityAttribute = "AXManualAccessibility"
-    private static let enhancedUserInterfaceAttribute = "AXEnhancedUserInterface"
+    static let manualAccessibilityAttribute = "AXManualAccessibility"
+    static let enhancedUserInterfaceAttribute = "AXEnhancedUserInterface"
     private static let webContent = WebContentState()
 
     public init() {}
@@ -52,7 +59,6 @@ public struct AXBackend: ActionBackend {
         guard AXIsProcessTrusted() else { return nil }
         let deadline = Date().addingTimeInterval(Self.singleCallBudgetSeconds)
         return await Self.withinBudget(Self.singleCallBudgetSeconds, onTimeout: { nil }) {
-            Self.allowWebContent(pid: pid)
             guard let page = Self.webArea(pid: pid, deadline: deadline) else { return nil }
             return WebPageState(windowTitle: Self.string(page.window, kAXTitleAttribute),
                                 pageURL: Self.string(page.area, kAXURLAttribute))
@@ -64,7 +70,6 @@ public struct AXBackend: ActionBackend {
         let deadline = Date().addingTimeInterval(budget)
         let collected = LockedList<WebElement>()
         return await Self.withinBudget(budget, onTimeout: { collected.snapshot() }) {
-            Self.allowWebContent(pid: pid)
             guard let page = Self.webArea(pid: pid, deadline: deadline) else { return [] }
             // `visit` runs right before `children` for the same node, so a
             // secure field is marked in `visit` and then not descended into.
@@ -118,37 +123,76 @@ public struct AXBackend: ActionBackend {
         Self.webContent.mode(for: pid)
     }
 
-    public func endWebContentAccess(pid: pid_t) -> Bool {
-        guard let previous = Self.webContent.finish(pid, voiceOverOn: NSWorkspace.shared.isVoiceOverEnabled) else { return false }
+    @discardableResult
+    public func endWebContentAccess(pid: pid_t) -> WebContentRestoreReport {
+        guard let previous = Self.webContent.finish(pid, voiceOverOn: NSWorkspace.shared.isVoiceOverEnabled) else {
+            return WebContentRestoreReport(restored: false, axError: nil, readBackAfterRestore: nil)
+        }
         let application = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(application, Self.perElementTimeoutSeconds)
         let result = AXUIElementSetAttributeValue(application, Self.enhancedUserInterfaceAttribute as CFString,
                                                   previous ? kCFBooleanTrue : kCFBooleanFalse)
-        print("🧭 AXEnhancedUserInterface restored to \(previous) on pid \(pid): AXError \(result.rawValue)")
-        return result == .success
+        let readBack = Self.readBackText(application, Self.enhancedUserInterfaceAttribute)
+        print("🧭 AXEnhancedUserInterface restored to \(previous) on pid \(pid): AXError \(result.rawValue), read back \(readBack)")
+        return WebContentRestoreReport(restored: result == .success, axError: result.rawValue, readBackAfterRestore: readBack)
+    }
+
+    public func beginWebContentAccess(pid: pid_t) async -> [WebContentSetAttempt] {
+        guard AXIsProcessTrusted() else { return [] }
+        let bundleIdentifier = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+        guard WebPageReading.needsAssistiveClientNudge(bundleIdentifier: bundleIdentifier) else { return [] }
+        let attempts = LockedList<WebContentSetAttempt>()
+        return await Self.withinBudget(Self.beginBudgetSeconds, onTimeout: { attempts.snapshot() }) {
+            Self.setWebContentAccess(pid: pid, attempts: attempts)
+            return attempts.snapshot()
+        }
     }
 
     // MARK: - Finding the page
 
-    /// Tells a Chromium browser an assistive client is reading, so it exposes its web content. What to
-    /// call, and when to retry, is WebContentAccess's decision: AXManualAccessibility first, and when the
-    /// browser says it is unsupported, AXEnhancedUserInterface for the rest of the run (restored by
-    /// endWebContentAccess). A cold launch can fail the first call while the browser starts, so other
-    /// errors are tried again, at most once per gap. Every result is printed, so a real run shows what the
-    /// browser needed.
-    private static func allowWebContent(pid: pid_t) {
-        let bundleIdentifier = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
-        guard WebPageReading.isChromiumBrowser(bundleIdentifier: bundleIdentifier) else { return }
+    /// Tells the app an assistive client is reading, so it exposes its web content. What to call, and
+    /// when to retry, is WebContentAccess's decision: AXManualAccessibility first, and when the app says
+    /// it is unsupported (or fails twice), AXEnhancedUserInterface for the rest of the run (restored by
+    /// endWebContentAccess). Runs on the app element with `accessSetTimeoutSeconds`, waiting out the retry
+    /// gap itself, so the caller makes one call per run. Every attempt is printed and recorded, so a real
+    /// run shows what the app answered.
+    private static func setWebContentAccess(pid: pid_t, attempts: LockedList<WebContentSetAttempt>) {
+        let running = NSRunningApplication(processIdentifier: pid)
+        let bundleIdentifier = running?.bundleIdentifier
+        let version = running?.bundleURL.flatMap { Bundle(url: $0)?.infoDictionary?["CFBundleShortVersionString"] as? String }
         let application = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(application, perElementTimeoutSeconds)
+        AXUIElementSetMessagingTimeout(application, accessSetTimeoutSeconds)
         let name = bundleIdentifier ?? "?"
-        // At most two steps per call: the manual try, then the enhanced one right after "unsupported".
-        for _ in 0..<2 {
-            guard let action = webContent.nextAction(for: pid, now: ProcessInfo.processInfo.systemUptime) else { return }
+
+        func record(_ attribute: String, code: Int32, at uptime: Double) {
+            var listed = false
+            var names: CFArray?
+            if AXUIElementCopyAttributeNames(application, &names) == .success, let names = names as? [String] {
+                listed = names.contains(attribute)
+            }
+            var settableFlag: DarwinBoolean = false
+            let settable = AXUIElementIsAttributeSettable(application, attribute as CFString, &settableFlag) == .success
+                ? settableFlag.boolValue : nil
+            attempts.append(WebContentSetAttempt(
+                attribute: attribute, axError: code, uptimeMs: Int(uptime * 1000),
+                timeoutSeconds: Double(accessSetTimeoutSeconds), readBack: readBackText(application, attribute),
+                voiceOverOn: NSWorkspace.shared.isVoiceOverEnabled, appBundleId: bundleIdentifier, appVersion: version,
+                attributeListed: listed, settable: settable))
+        }
+
+        for _ in 0..<beginMaxSteps {
+            let now = ProcessInfo.processInfo.systemUptime
+            guard let action = webContent.nextAction(for: pid, now: now) else {
+                if webContent.isSettled(for: pid) { return }
+                // Too soon after the last try: wait out the gap.
+                Thread.sleep(forTimeInterval: 0.55)
+                continue
+            }
             switch action {
             case .setManual:
                 let result = AXUIElementSetAttributeValue(application, manualAccessibilityAttribute as CFString, kCFBooleanTrue)
                 webContent.recordManual(code: result.rawValue, for: pid)
+                record(manualAccessibilityAttribute, code: result.rawValue, at: now)
                 print("🧭 AXManualAccessibility set on \(name) pid \(pid): AXError \(result.rawValue)")
             case .setEnhanced(let readPreviousFirst):
                 if readPreviousFirst {
@@ -160,9 +204,19 @@ public struct AXBackend: ActionBackend {
                 }
                 let result = AXUIElementSetAttributeValue(application, enhancedUserInterfaceAttribute as CFString, kCFBooleanTrue)
                 webContent.recordEnhanced(code: result.rawValue, for: pid)
+                record(enhancedUserInterfaceAttribute, code: result.rawValue, at: now)
                 print("🧭 AXEnhancedUserInterface set on \(name) pid \(pid): AXError \(result.rawValue)")
             }
         }
+    }
+
+    /// An attribute's value as text for the log: "1" or "0" for a boolean, "error <code>" when it could not be read.
+    static func readBackText(_ element: AXUIElement, _ attribute: String) -> String {
+        var raw: CFTypeRef?
+        let read = AXUIElementCopyAttributeValue(element, attribute as CFString, &raw)
+        guard read == .success, let raw else { return "error \(read.rawValue)" }
+        if let number = raw as? NSNumber { return number.stringValue }
+        return String(describing: raw)
     }
 
     /// The web area to read: the one in the focused (else main) window when it has an http(s)
@@ -254,7 +308,7 @@ public struct AXBackend: ActionBackend {
     /// Runs `work` off the main thread and returns its result, or `onTimeout`'s
     /// when `budget` seconds pass first, whichever comes first. `work` keeps
     /// running after a timeout but its result is dropped.
-    private static func withinBudget<Value: Sendable>(_ budget: TimeInterval,
+    static func withinBudget<Value: Sendable>(_ budget: TimeInterval,
                                                       onTimeout: @escaping @Sendable () -> Value,
                                                       _ work: @escaping @Sendable () -> Value) async -> Value {
         await withCheckedContinuation { continuation in
@@ -278,7 +332,7 @@ public struct AXBackend: ActionBackend {
     }
 
     /// Elements gathered so far, readable from the waiting side at any moment.
-    private final class LockedList<Item: Sendable>: @unchecked Sendable {
+    final class LockedList<Item: Sendable>: @unchecked Sendable {
         private let lock = NSLock()
         private var items: [Item] = []
         func append(_ item: Item) { lock.lock(); defer { lock.unlock() }; items.append(item) }
@@ -311,6 +365,10 @@ public struct AXBackend: ActionBackend {
             lock.lock(); defer { lock.unlock() }
             return access.mode(for: pid)
         }
+        func isSettled(for pid: pid_t) -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            return access.isSettled(for: pid)
+        }
         func finish(_ pid: pid_t, voiceOverOn: Bool) -> Bool? {
             lock.lock(); defer { lock.unlock() }
             lastManualResults[pid] = nil
@@ -325,21 +383,21 @@ public struct AXBackend: ActionBackend {
     // These four read helpers are copied from AccessibilityHarvester on purpose:
     // moving the harvester here would be churn with no behaviour change.
 
-    private static func element(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
+    static func element(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
         var raw: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attribute as CFString, &raw) == .success,
               let raw, CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
         return (raw as! AXUIElement)
     }
 
-    private static func elements(_ element: AXUIElement, _ attribute: String) -> [AXUIElement] {
+    static func elements(_ element: AXUIElement, _ attribute: String) -> [AXUIElement] {
         var raw: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attribute as CFString, &raw) == .success,
               let list = raw as? [AXUIElement] else { return [] }
         return list
     }
 
-    private static func string(_ element: AXUIElement, _ attribute: String) -> String? {
+    static func string(_ element: AXUIElement, _ attribute: String) -> String? {
         var raw: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attribute as CFString, &raw) == .success, let raw else { return nil }
         if let text = raw as? String { return text }
@@ -349,7 +407,7 @@ public struct AXBackend: ActionBackend {
     }
 
     /// AXPosition and AXSize are already in Core Graphics top-left coordinates.
-    private static func frame(of element: AXUIElement) -> CGRect {
+    static func frame(of element: AXUIElement) -> CGRect {
         var positionRaw: CFTypeRef?
         var sizeRaw: CFTypeRef?
         var position = CGPoint.zero

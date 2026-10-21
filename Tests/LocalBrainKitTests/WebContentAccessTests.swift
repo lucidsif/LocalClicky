@@ -19,15 +19,77 @@ final class WebContentAccessTests: XCTestCase {
         XCTAssertNil(access.finish(1, voiceOverOn: false), "nothing was set on AXEnhancedUserInterface, so nothing is restored")
     }
 
-    func testAManualErrorOtherThanUnsupportedRetriesAfterTheGapAndNeverTouchesEnhanced() {
+    func testOneTransientManualErrorRetriesAfterTheGapAndStaysOnManual() {
         var access = Access(retryGapSeconds: 0.5)
         XCTAssertEqual(access.nextAction(for: 1, now: 0), .setManual)
         access.recordManual(code: -25204, for: 1)
         XCTAssertNil(access.nextAction(for: 1, now: 0.2))
+        XCTAssertFalse(access.isSettled(for: 1))
+        XCTAssertEqual(access.nextAction(for: 1, now: 0.5), .setManual)
+        access.recordManual(code: ok, for: 1)
+        XCTAssertEqual(access.mode(for: 1), .manual)
+        XCTAssertTrue(access.isSettled(for: 1))
+    }
+
+    func testTwoManualCannotCompleteErrorsMoveOnToEnhanced() {
+        var access = Access(retryGapSeconds: 0.5)
+        XCTAssertEqual(access.nextAction(for: 1, now: 0), .setManual)
+        access.recordManual(code: -25204, for: 1)
         XCTAssertEqual(access.nextAction(for: 1, now: 0.5), .setManual)
         access.recordManual(code: -25204, for: 1)
-        XCTAssertEqual(access.mode(for: 1), .none)
-        XCTAssertNil(access.finish(1, voiceOverOn: false))
+        // The second failure ends manual: the next call is the enhanced one, with no further gap.
+        XCTAssertEqual(access.nextAction(for: 1, now: 0.5), .setEnhanced(readPreviousFirst: true))
+        access.recordPrevious(false, voiceOverOn: false, for: 1)
+        access.recordEnhanced(code: ok, for: 1)
+        XCTAssertEqual(access.mode(for: 1), .enhanced)
+        XCTAssertEqual(access.finish(1, voiceOverOn: false), false)
+    }
+
+    func testAnyNonZeroCodeCountsAsAManualFailure() {
+        var access = Access(retryGapSeconds: 0)
+        for code in [Int32(-25211), Int32(-25201)] {
+            XCTAssertEqual(access.nextAction(for: 1, now: 0), .setManual)
+            access.recordManual(code: code, for: 1)
+        }
+        XCTAssertEqual(access.nextAction(for: 1, now: 0), .setEnhanced(readPreviousFirst: true))
+    }
+
+    func testUnsupportedOnTheFirstTryGoesStraightToEnhanced() {
+        var access = Access()
+        XCTAssertEqual(access.nextAction(for: 1, now: 0), .setManual)
+        access.recordManual(code: unsupported, for: 1)
+        XCTAssertEqual(access.nextAction(for: 1, now: 0), .setEnhanced(readPreviousFirst: true))
+    }
+
+    func testZeroOnTheFirstTryStaysManual() {
+        var access = Access()
+        _ = access.nextAction(for: 1, now: 0)
+        access.recordManual(code: ok, for: 1)
+        XCTAssertNil(access.nextAction(for: 1, now: 0))
+        XCTAssertTrue(access.isSettled(for: 1))
+    }
+
+    func testManualFailuresAreForgottenAtTheEndOfTheRun() {
+        var access = Access(retryGapSeconds: 0)
+        _ = access.nextAction(for: 1, now: 0)
+        access.recordManual(code: -25204, for: 1)
+        _ = access.finish(1, voiceOverOn: false)
+        // A new run needs two fresh failures again.
+        XCTAssertEqual(access.nextAction(for: 1, now: 1), .setManual)
+        access.recordManual(code: -25204, for: 1)
+        XCTAssertEqual(access.nextAction(for: 1, now: 1), .setManual)
+    }
+
+    func testSettledOnlyWhenACallWorkedOrTheLastResortGaveUp() {
+        var access = Access()
+        XCTAssertFalse(access.isSettled(for: 1))
+        _ = access.nextAction(for: 1, now: 0)
+        access.recordManual(code: unsupported, for: 1)
+        XCTAssertFalse(access.isSettled(for: 1))
+        _ = access.nextAction(for: 1, now: 0)
+        access.recordPrevious(false, voiceOverOn: false, for: 1)
+        access.recordEnhanced(code: unsupported, for: 1)
+        XCTAssertTrue(access.isSettled(for: 1))
     }
 
     func testUnsupportedMovesToEnhancedAtOnceAndRemembersThePreviousValueFirst() {

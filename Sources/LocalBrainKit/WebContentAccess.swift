@@ -15,6 +15,11 @@
 //  attribute: an unreadable previous value then counts as true, and nothing is ever set back to
 //  false if VoiceOver was on at the start or is on at the end. The caller passes VoiceOver's state in.
 //
+//  The browser may be busy when the first call lands and answer with a transient error (-25204,
+//  cannot complete). That is retried once; a second failure of any kind, like "unsupported" on the
+//  first, moves on to AXEnhancedUserInterface, so a flaky first answer can no longer keep the
+//  fallback from ever being tried.
+//
 
 import Foundation
 
@@ -39,7 +44,9 @@ public struct WebContentAccess<Key: Hashable> {
     private var enhancedGate: AttemptGate<Key>
     private var manualWorked: Set<Key> = []
     private var manualUnsupported: Set<Key> = []
+    private var manualFailures: [Key: Int] = [:]
     private var enhancedWorked: Set<Key> = []
+    private var enhancedGaveUp: Set<Key> = []
     /// Keys whose AXEnhancedUserInterface we may have set, so it may need setting back.
     private var enhancedAttempted: Set<Key> = []
     private var previousEnhanced: [Key: Bool] = [:]
@@ -60,9 +67,13 @@ public struct WebContentAccess<Key: Hashable> {
         return manualGate.shouldAttempt(key, now: now) ? .setManual : nil
     }
 
+    /// How many failures of AXManualAccessibility other than "unsupported" are tolerated before
+    /// AXEnhancedUserInterface is tried.
+    public static var manualFailuresBeforeEnhanced: Int { 2 }
+
     /// The AXError of the AXManualAccessibility call. Success ends it; "unsupported" ends it too and
     /// moves on to AXEnhancedUserInterface at once; any other error is retried after the gap (the
-    /// browser may still be starting).
+    /// browser may still be starting), and the second one moves on to AXEnhancedUserInterface.
     public mutating func recordManual(code: Int32, for key: Key) {
         if code == Self.successCode {
             manualWorked.insert(key)
@@ -70,6 +81,13 @@ public struct WebContentAccess<Key: Hashable> {
         } else if code == Self.attributeUnsupportedCode {
             manualUnsupported.insert(key)
             manualGate.recordSuccess(key)
+        } else {
+            let failures = (manualFailures[key] ?? 0) + 1
+            manualFailures[key] = failures
+            if failures >= Self.manualFailuresBeforeEnhanced {
+                manualUnsupported.insert(key)
+                manualGate.recordSuccess(key)
+            }
         }
     }
 
@@ -90,8 +108,15 @@ public struct WebContentAccess<Key: Hashable> {
             enhancedGate.recordSuccess(key)
         } else if code == Self.attributeUnsupportedCode {
             enhancedAttempted.remove(key)
+            enhancedGaveUp.insert(key)
             enhancedGate.recordSuccess(key)
         }
+    }
+
+    /// True when no further call can change anything for this browser: a call worked, or the last
+    /// resort said "unsupported". Not true while a failed call is still waiting for its retry.
+    public func isSettled(for key: Key) -> Bool {
+        manualWorked.contains(key) || enhancedWorked.contains(key) || enhancedGaveUp.contains(key)
     }
 
     public func mode(for key: Key) -> WebContentAccessMode {
@@ -110,7 +135,9 @@ public struct WebContentAccess<Key: Hashable> {
             voiceOverAtStart.remove(key)
             manualWorked.remove(key)
             manualUnsupported.remove(key)
+            manualFailures[key] = nil
             enhancedWorked.remove(key)
+            enhancedGaveUp.remove(key)
             enhancedAttempted.remove(key)
             previousEnhanced[key] = nil
             manualGate.forget(key)

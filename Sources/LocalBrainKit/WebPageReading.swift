@@ -27,6 +27,16 @@ public enum WebPageReading {
         return chromiumBundlePrefixes.contains { bundleIdentifier.hasPrefix($0) }
     }
 
+    /// Fastmail's desktop app is an Electron (Chromium) shell, so it gets the same assistive-client
+    /// nudge as a Chromium browser. Only AXManualAccessibility is expected to matter there.
+    public static let fastmailBundleIdentifier = "com.fastmail.mac.Fastmail"
+
+    /// True for the apps told an assistive client is reading before their web content is expected:
+    /// the Chromium browsers and Fastmail's Electron app.
+    public static func needsAssistiveClientNudge(bundleIdentifier: String?) -> Bool {
+        isChromiumBrowser(bundleIdentifier: bundleIdentifier) || bundleIdentifier == fastmailBundleIdentifier
+    }
+
     /// True for an http or https address, the only kind a page's web area has.
     public static func isWebURL(_ text: String?) -> Bool {
         guard let lowered = text?.lowercased() else { return false }

@@ -226,14 +226,19 @@ interlock is off.
   background may be in another window), from the first of the app's other windows (at most
   8, same limits and deadline) that has one, a youtube.com page preferred
   (`WebPageReading.preferredWindowIndex`). Chromium browsers
-  (`WebPageReading.isChromiumBrowser`) are told an assistive client is reading, decided by
-  `WebContentAccess`: `AXManualAccessibility` first; when Chrome answers "attribute unsupported"
-  (-25205, as Chrome 155 does), `AXEnhancedUserInterface` for the rest of the run. That is
+  (`WebPageReading.isChromiumBrowser`) and Fastmail's Electron app
+  (`WebPageReading.needsAssistiveClientNudge`) are told an assistive client is reading, decided by
+  `WebContentAccess` and made once per run, before the page opens, by `AXBackend.beginWebContentAccess(pid:)`
+  (on its own app element with a 2 s messaging timeout; the 0.1 s per-element timeout stays for the
+  tree walk, and `pageState` and `walk` never set anything). A cold-launched Chrome has no process at the
+  open, so `MediaAgentRun` makes the call at the first read after it started.
+  `AXManualAccessibility` first; when Chrome answers "attribute unsupported" (-25205, as Chrome 155 does)
+  or fails twice with any other error, `AXEnhancedUserInterface` for the rest of the run. That is
   what VoiceOver sets, so it is run-scoped: its previous value is read and remembered before it
   is set, it is left alone when already true, an unreadable value counts as true while VoiceOver is on, it is
   never set back to false if VoiceOver was on at the start or is on at the end (VoiceOver owns it), and `endWebContentAccess(pid:)` writes the old value
   back when the run reaches any final state (idempotent; `MediaAgentRun` calls it from `show` and
-  again when the driver returns). The cost: Chrome can slow down and window managers or window
+  again when the driver returns) and reports the write-back's AXError and the value read after it. The cost: Chrome can slow down and window managers or window
   animation can be disturbed while it is on. The mode used (manual, enhanced, none) is logged. A secure text
   field is neither read nor descended into. Every read runs off the main thread under
   a budget, and without the Accessibility permission each call returns at once with
@@ -287,9 +292,27 @@ interlock is off.
   text), `agent-links` (the first 40 links of the results page) and `agent-buttons` (the
   button labels of the page being verified) to `TempAppDebugLog`. The last two are page
   text. `agent-direct` (once per run: fetch milliseconds, result count, chosen video id and title, whether it fell back, `stoppedDuringLookup` when a stop ended it instead, the error; the title is page text) and `agent-end` (once, at
-  the final state: the state, `axMode` and whether AXEnhancedUserInterface was `restored`) are also written. A page-load timeout also writes `agent-open` (`axMode` too; Accessibility trusted, Chrome running
+  the final state: the state, `axMode`, whether AXEnhancedUserInterface was `restored`, `lastPageURL`, `firstWebAreaMs`, `restoreAXError` and `readBackAfterRestore`) are also written. A page-load timeout also writes `agent-open` (`axMode` too; Accessibility trusted, Chrome running
   before and after, its pid, the last page address read, the last AXManualAccessibility
-  result, seconds waited, foreground; no page text). README, "Temporary app debug log", says how to remove them.
+  result, seconds waited, foreground; no page text). `agent-ax` is one line per attribute set
+  (attribute, `axError`, `uptimeMs`, `timeoutSeconds`, `readBack`, `voiceOverOn`, `appBundleId`, `appVersion`,
+  `attributeListed`, `settable`). `agent-walk` is a look at the front window's tree at most every 0.5 s for 10 s after the
+  access began, 20 a run (`windowIndex`, `windowTitle`, `nodesVisited`, `maxDepth`, `stopReason`: found, maxNodes, maxDepth,
+  deadline or exhausted, `elapsedMs`, `webAreaFound`, `webAreaURL`, `webAreaChildCount`, `windowOnScreen`, `windowBounds`, `omnibox`,
+  the address bar's value; the title and addresses are page text). README, "Temporary app debug log", says how to remove them.
+- **TEMP page probe** (`PageProbeRunner`, `AXPageProbe`, `AXBackend.walkTelemetry`; pure parts in
+  `PageProbe.swift`): decides without voice whether a Chromium or Electron page can be read. While
+  `~/.clicky-gateway/debug.on` exists, a 2 s timer looks for `~/.clicky-gateway/probe.request`; its first word
+  is read, the file deleted and the probe run. `chrome` and `fastmail` begin access, walk the front window for
+  10 s (no page is opened) and restore. `mailto` opens a safe mailto in Fastmail.app with
+  `activates = false` and logs the frontmost app and Fastmail's window titles before and 2 s after (`probe-mailto`).
+  `compose` finds Gmail's "Message Body" in Chrome's front window, and if it is settable and empty writes a
+  marker, reads it back and looks 3 s later for the "Saved" text (`probe-compose`); it also writes roles,
+  descriptions and titles (never values) of up to 300 nodes of the compose region to `probe-compose-tree.jsonl`.
+  The result is `probe-result.json` (`word`, `ts`, `axMode`, `codes`, `webAreaFound`, `webAreaChildCount`,
+  `firstWebAreaMs`, `omnibox`, `notes`). Nothing is pressed, focused or raised, no key or mouse event is posted, and no mail is sent.
+  The address-bar label ("Address and search bar" and near variants), "Message Body", and
+  Fastmail's bundle id `com.fastmail.mac.Fastmail` are guesses until a probe run shows the real ones.
 
 ### Deviations from the approved plan
 

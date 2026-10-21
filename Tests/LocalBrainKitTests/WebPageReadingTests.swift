@@ -13,6 +13,15 @@ final class WebPageReadingTests: XCTestCase {
         XCTAssertFalse(WebPageReading.isChromiumBrowser(bundleIdentifier: nil))
     }
 
+    func testFastmailGetsTheNudgeButIsNotABrowser() {
+        XCTAssertTrue(WebPageReading.needsAssistiveClientNudge(bundleIdentifier: "com.fastmail.mac.Fastmail"))
+        XCTAssertFalse(WebPageReading.isChromiumBrowser(bundleIdentifier: "com.fastmail.mac.Fastmail"))
+        XCTAssertTrue(WebPageReading.needsAssistiveClientNudge(bundleIdentifier: "com.google.Chrome"))
+        XCTAssertFalse(WebPageReading.needsAssistiveClientNudge(bundleIdentifier: "com.apple.Safari"))
+        XCTAssertFalse(WebPageReading.needsAssistiveClientNudge(bundleIdentifier: "com.fastmail.mac.Fastmail.helper"))
+        XCTAssertFalse(WebPageReading.needsAssistiveClientNudge(bundleIdentifier: nil))
+    }
+
     func testOnlyHttpAndHttpsAreWebURLs() {
         XCTAssertTrue(WebPageReading.isWebURL("https://www.youtube.com/results?search_query=x"))
         XCTAssertTrue(WebPageReading.isWebURL("HTTP://example.com"))

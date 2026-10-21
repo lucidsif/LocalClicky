@@ -231,10 +231,28 @@ page being checked, once per run). The last two are page text. A page-load timeo
 AXManualAccessibility result, which attribute made the page readable (`axMode`: manual, enhanced or none),
 seconds waited, foreground; no page text). `agent-direct` (the YouTube search-page lookup: milliseconds, result count, chosen video id and
 title, whether it fell back, the error; the title is page text), `agent-end` (once, at the final state: the state, `axMode`, and `restored`,
-whether AXEnhancedUserInterface was put back). To remove it: delete the calls marked
+whether AXEnhancedUserInterface was put back, plus `lastPageURL`, `firstWebAreaMs`, `restoreAXError` and `readBackAfterRestore`).
+`agent-ax` (one line per attribute set made to make a page readable: attribute, AXError, uptime, timeout, value read back,
+VoiceOver, app bundle id and version, whether the app lists the attribute, whether it is settable) and `agent-walk` (a look at the
+front window's tree, at most twice a second for 10 s, 20 a run: nodes visited, depth, why the walk stopped, the web area's
+address and child count, whether the window is on screen, the address bar's value; page text). Stdout is line-buffered, so the
+app's 🧭 lines reach `~/.clicky-gateway/app-stdout.log` as they happen.
+
+**Page probe (TEMP).** While the flag file exists you can run a probe without voice: write one word into
+`~/.clicky-gateway/probe.request` (`echo chrome > ~/.clicky-gateway/probe.request`). Within 2 seconds the app reads the
+word, deletes the file, runs the probe and writes `~/.clicky-gateway/probe-result.json`
+(`word`, `ts`, `axMode`, `codes`, `webAreaFound`, `webAreaChildCount`, `firstWebAreaMs`, `omnibox`, `notes`):
+`chrome` makes Chrome readable and walks its front window for 10 s (no page is opened, the switch is put back);
+`fastmail` does the same for Fastmail.app; `mailto` opens a safe mailto in Fastmail.app without activating it and logs
+the frontmost app and Fastmail's window titles before and 2 s after (`probe-mailto`); `compose` finds Gmail's
+"Message Body" in Chrome's front window and, if it is settable and empty, writes a marker, reads it back and looks 3 s
+later for Gmail's "Saved" text (`probe-compose`), and writes the compose region's roles, descriptions and titles
+(never values) to `~/.clicky-gateway/probe-compose-tree.jsonl`. A probe never presses a button, focuses or raises a
+window, posts a key or mouse event, or sends mail. To remove it: delete the calls marked
 `// TEMP debug logger (remove at project end)` in
-`Sources/LocalClicky/App/CompanionManager.swift`, then delete
-`Sources/LocalClicky/System/TempAppDebugLog.swift` and this section.
+`Sources/LocalClicky/App/CompanionManager.swift`, `Sources/LocalClicky/Agent/MediaAgentRun.swift` and
+`Sources/LocalClicky/App/LocalClickyApp.swift`, then delete
+`Sources/LocalClicky/System/TempAppDebugLog.swift`, `Sources/LocalClicky/Agent/PageProbeRunner.swift` and this section.
 
 ## Actions (what it can *do*)
 

@@ -103,7 +103,7 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   only after the yes; the Accessibility page path is the fallback, and a direct open whose page cannot be
   read ends `opened`, not `playing`. `MediaRunDriver` drives `MediaRunMachine` through a
   `MediaRunWorld` (the app's is `MediaAgentRun`). Chrome only; presses with `AXPress` through
-  `ActionBackends.current()` (`AXBackend`) so the real cursor never moves. Chrome's page is made readable with `AXManualAccessibility`, else (Chrome 155 says unsupported) `AXEnhancedUserInterface` for that run only, restored at the end (`WebContentAccess`). One consent yes per
+  `ActionBackends.current()` (`AXBackend`) so the real cursor never moves. Chrome's page is made readable once per run, before the open (`AXBackend.beginWebContentAccess`), with `AXManualAccessibility`, else (Chrome 155 says unsupported, or two other failures) `AXEnhancedUserInterface` for that run only, restored at the end (`WebContentAccess`). One consent yes per
   run before the press (silence for 20 s is no); background by default (Chrome opens without
   activating, no app is activated, no interlock), and only "in the foreground" makes any user key
   or a 12 pt mouse move stop it (agent keys carry `InputInterlock.agentEventTag`). Page text goes to the card, never the
@@ -111,8 +111,11 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   `docs/ARCHITECTURE.md`, "Computer use: play a video".
 - **TEMP debug log**: `TempAppDebugLog` (flag `~/.clicky-gateway/debug.on`, file
   `debug-app-turns.jsonl`) logs sketch, clear and pointing turns, plus the agent events
-  `agent`, `agent-links`, `agent-buttons` (the last two are page text), `agent-open` (on a page-load timeout), `agent-direct` (the search-page lookup) and `agent-end` (final state, `axMode`, `restored`); remove at project
-  end (README, "Temporary app debug log").
+  `agent`, `agent-links`, `agent-buttons` (the last two are page text), `agent-open` (on a page-load timeout), `agent-direct` (the search-page lookup) and `agent-end` (final state, `axMode`, `restored`, `lastPageURL`, `firstWebAreaMs`, `restoreAXError`, `readBackAfterRestore`); also `agent-ax` (one per attribute set) and `agent-walk` (tree look,
+  10 s, 20 a run); remove at project end (README, "Temporary app debug log").
+- **TEMP page probe**: while `debug.on` exists, write `chrome`, `fastmail`, `mailto` or `compose` into
+  `~/.clicky-gateway/probe.request`; within 2 s `PageProbeRunner` runs it and writes `probe-result.json` (and
+  `probe-compose-tree.jsonl` for `compose`). It never presses, focuses or posts events. Details: `docs/ARCHITECTURE.md`.
 
 See `docs/ARCHITECTURE.md` for the full pipeline.
 
