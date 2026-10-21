@@ -358,7 +358,7 @@ interlock is off.
 
 ### Deviations from the approved plan
 
-The plan is `docs/plans/computer-use-phase2.html`.
+The plans live in `docs/plans/`, which stays in the local checkout and is not published.
 
 - **Cua Driver is not built.** It is not installed, and it needs the owner's grant and
   the P0 probes first. `AXBackend` is the backend; switching is the one line in
