@@ -176,9 +176,14 @@ scripts/release.sh            # build + DMG + publish the GitHub Release (mainta
   loud. Say the moves to get them drawn (*"with an x in the center and an o in the top
   left"*, *"x top right and o bottom left"*); *"a game in progress"* or *"with some
   moves"* brings back the old demo board. It also draws a box, line, arrow, circle,
-  triangle, star, smiley, cross or check mark (*"draw a smiley face"*); anything else
-  (*"draw a house"*) is drawn by the grounding model, at most eight strokes. Besides
-  draw, sketch and doodle, the verbs put, place, make, show me, give me, add and
+  triangle, star, smiley, cross or check mark (*"draw a smiley face"*); anything else is
+  drawn by the grounding model as a sketch in steps: *"draw a house"* is one step, and
+  *"sketch out how to do parallel parking"*, *"diagram my morning routine"* or
+  *"illustrate how a heart pumps blood"* take up to six, each one short sentence spoken
+  while its own marks appear, at most 24 marks in all, with short labels (up to four
+  words) next to the parts that need a name. Without a drawing word, *"how do i parallel
+  park"* and *"show me how to reset my password"* stay ordinary questions. Besides
+  draw, sketch, doodle, diagram and illustrate, the verbs put, place, make, show me, give me, add and
   create work when what follows is just one of those figures, with at most a board word,
   a placement, a size or a move (*"put a tic tac toe on the bottom left of my screen"*);
   *"make a note"*, *"add a reminder"*, *"show me the box score"* and *"show me the star

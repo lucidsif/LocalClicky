@@ -1436,8 +1436,8 @@ final class CompanionManager: ObservableObject {
                         model = pointingModel
                     } else if wantsSketch {
                         // Freeform sketch (sketchPlan returned nil, so the grounding
-                        // model can draw): its own prompt, in the gateway's 0 to 1000 frame.
-                        systemPrompt = LocalPrompts.screenSketchResponse
+                        // model can draw): its own step prompt, in the gateway's 0 to 1000 frame.
+                        systemPrompt = SketchPrompts.stepSketch
                         model = resolvedGroundingModelName()
                     } else if wantsDrawing {
                         // Drawing turn: the grounding model with the shape
@@ -1557,7 +1557,7 @@ final class CompanionManager: ObservableObject {
                     if wantsPointing || pointThenDrawKind != nil { return 130 }
                     // Up to three tag-first beat lines: tags are token-heavy.
                     if wantsDrawing { return 260 }
-                    // Up to SketchLimits.maxTags tags and one sentence.
+                    // Up to SketchLimits.maxSteps steps and maxStepTags tags (the number is justified there).
                     if wantsSketch { return SketchLimits.freeformAnswerMaxTokens }
                     if cursorScreenCapture == nil { return 420 }
                     return 320
@@ -1576,14 +1576,16 @@ final class CompanionManager: ObservableObject {
                 let shapeDetector = StreamingShapeDetector()
                 // Marks wait for their sentence to be spoken: a tag binds to the
                 // next sentence queued after it, and shows when that clip starts.
+                // A step sketch holds each step's marks for its own sentence (hold mode), because it closes every
+                // step's marks at the end of the stream, long before the later steps are spoken.
                 let scheduler: SpeechMarkSchedulerBox<InkDrawing>? = drawingCapture == nil ? nil : {
-                    let box = SpeechMarkSchedulerBox<InkDrawing>(firstClipID: nextClipIDBase)
+                    let box = SpeechMarkSchedulerBox<InkDrawing>(firstClipID: nextClipIDBase, holdsBoundMarks: wantsSketch)
                     nextClipIDBase += 100_000
                     return box
                 }()
                 defer { scheduler?.finishInput() }
                 if let scheduler, let capture = drawingCapture {
-                    startMarkDriver(scheduler, in: capture, timer: timer)
+                    startMarkDriver(scheduler, in: capture, timer: timer, showsLabels: wantsSketch)
                     if wantsSketch { marksHoldSeconds = SketchTiming.holdSeconds }
                 }
 
@@ -1601,9 +1603,9 @@ final class CompanionManager: ObservableObject {
                         // Tags first, then sentences: a tag-first beat line
                         // delivered in one chunk must close its mark before its
                         // sentence is queued, so the mark binds to that sentence.
-                        if let scheduler, drawFromPointKind == nil {
-                            for drawing in shapeDetector.feed(accumulated: accumulated)
-                            where !wantsSketch || SketchLimits.admits(drawing, alreadyClosed: scheduler.closedCount) {
+                        // A step sketch is read whole after the stream (SketchStepParser).
+                        if let scheduler, drawFromPointKind == nil, !wantsSketch {
+                            for drawing in shapeDetector.feed(accumulated: accumulated) {
                                 scheduler.markClosed(drawing)
                             }
                         }
@@ -1664,18 +1666,21 @@ final class CompanionManager: ObservableObject {
 
                 // A tag that closed in the very last chunk. The detector never
                 // returns a tag twice, so this only adds what the stream missed.
+                var sketchReply: SketchReply?
                 if let scheduler, !Task.isCancelled {
-                    for drawing in drawFromPointKind == nil ? shapeDetector.feed(accumulated: result.text) : []
-                    where !wantsSketch || SketchLimits.admits(drawing, alreadyClosed: scheduler.closedCount) {
+                    for drawing in drawFromPointKind == nil && !wantsSketch ? shapeDetector.feed(accumulated: result.text) : [] {
                         scheduler.markClosed(drawing)
                     }
-                    scheduler.finishInput()
-                    timer?.setMarks(scheduler.closedCount)
-                    // A sketch speaks its own words once, or says it drew nothing or has no sentence
-                    // (SketchLimits.spokenSentence); it is spoken as one sentence at the end.
+                    // A step sketch: each step's marks close, then its sentence is queued, so the marks bind to
+                    // it and (hold mode) show when that sentence starts. A reply with no valid tag says so.
                     if wantsSketch {
-                        drawnFromPointSentence = SketchLimits.spokenSentence(in: result.text, closedTags: scheduler.closedCount)
+                        let reply = SketchStepParser.parse(result.text)
+                        sketchReply = reply
+                        if reply.isEmpty { drawnFromPointSentence = SketchLimits.failureSentence }
                     }
+                    // A step sketch closes its marks below, with the sentences, and finishes its input there.
+                    if sketchReply == nil || sketchReply?.isEmpty == true { scheduler.finishInput() }
+                    timer?.setMarks(sketchReply?.tagCount ?? scheduler.closedCount)
                 }
 
                 guard !Task.isCancelled else {
@@ -1687,6 +1692,7 @@ final class CompanionManager: ObservableObject {
                 let pointing = PointingTagParser.parse(from: result.text)
                 // A drawing turn's words carry SHAPE and HIGHLIGHT tags too; none goes into the history.
                 let spokenText = drawnFromPointSentence
+                    ?? (sketchReply.map { $0.steps.map(\.sentence).filter { !$0.isEmpty }.joined(separator: " ") })
                     ?? (drawingCapture != nil ? ShapeTagParser.parse(from: result.text).spokenText : pointing.spokenText)
                 if pointing.hasPoint {
                     timer?.mark(.tagParsed)
@@ -1699,7 +1705,15 @@ final class CompanionManager: ObservableObject {
                     speakable: SpokenTextSegmenter.speakablePrefix(result.text))
                 if let drawnFromPointSentence {
                     sentenceContinuation.yield((clipID: scheduler?.sentenceQueued(), text: drawnFromPointSentence))
-                } else if !remainder.isEmpty {
+                } else if let scheduler, let sketchReply {
+                    for step in sketchReply.steps {
+                        for shape in step.shapes { scheduler.markClosed(.shape(shape)) }
+                        // A step with no sentence queues none: its marks bind to the next step's sentence.
+                        guard !step.sentence.isEmpty else { continue }
+                        sentenceContinuation.yield((clipID: scheduler.sentenceQueued(), text: step.sentence))
+                    }
+                    scheduler.finishInput()
+                } else if !remainder.isEmpty && !wantsSketch {
                     sentenceContinuation.yield((clipID: scheduler?.sentenceQueued(), text: remainder))
                 }
                 sentenceContinuation.finish()
@@ -1760,6 +1774,8 @@ final class CompanionManager: ObservableObject {
                 // Wait until every sentence has been synthesized and queued, then
                 // reflect that we're speaking.
                 await speakingTask.value
+                // Every sentence is with the speech client now: a step sketch's held marks wait only for its clips.
+                scheduler?.markSpeechQueued()
                 // Let the first mark reach the screen before the turn record is
                 // written, so first_mark is the real display time. Bounded: a
                 // mark is never held longer than SpeechMarkTiming.startTimeout.
@@ -2323,16 +2339,30 @@ final class CompanionManager: ObservableObject {
     /// the stream is done, or at a barge-in (`cancelPendingMarks`).
     private func startMarkDriver(_ scheduler: SpeechMarkSchedulerBox<InkDrawing>,
                                  in capture: CompanionScreenCapture,
-                                 timer: TurnTimer?) {
+                                 timer: TurnTimer?,
+                                 showsLabels: Bool = false) {
         cancelPendingMarks()
         markScheduler = scheduler
         speechSynthesizer.onClipStart = { [weak scheduler] start in
             scheduler?.clipStarted(id: start.id, audibleIn: start.audibleIn)
         }
         markDriverTask = Task { [weak self] in
+            // Hold mode (a step sketch): the marks wait for their clips. If every sentence has been handed to
+            // the speech client and nothing has played for SketchTiming.flushGraceSeconds (speech failed, or a
+            // clip never announced itself), the wait ends and what is left shows.
+            var silentSince: Double?
             while !Task.isCancelled {
+                if scheduler.isHolding, scheduler.isSpeechQueued, scheduler.hasPending {
+                    let now = ProcessInfo.processInfo.systemUptime
+                    if self?.speechSynthesizer.isPlaying == true {
+                        silentSince = nil
+                    } else {
+                        silentSince = silentSince ?? now
+                        if now - (silentSince ?? now) >= SketchTiming.flushGraceSeconds { scheduler.flush() }
+                    }
+                }
                 let due = scheduler.release()
-                if !due.isEmpty { self?.showMarks(due, in: capture, timer: timer) }
+                if !due.isEmpty { self?.showMarks(due, in: capture, timer: timer, showsLabels: showsLabels) }
                 if scheduler.isDone { break }
                 try? await Task.sleep(nanoseconds: 25_000_000)
             }
@@ -2372,7 +2402,8 @@ final class CompanionManager: ObservableObject {
 
     /// Hands marks to the overlay of the display the screenshot was taken of.
     /// first_mark is recorded here, at the moment of display.
-    private func showMarks(_ drawings: [InkDrawing], in capture: CompanionScreenCapture, timer: TurnTimer?) {
+    private func showMarks(_ drawings: [InkDrawing], in capture: CompanionScreenCapture, timer: TurnTimer?,
+                           showsLabels: Bool = false) {
         let mapping = ScreenMapping(displayFrame: capture.displayFrame,
                                     displayWidthInPoints: capture.displayWidthInPoints,
                                     displayHeightInPoints: capture.displayHeightInPoints,
@@ -2380,10 +2411,17 @@ final class CompanionManager: ObservableObject {
                                     screenshotHeightInPixels: capture.screenshotHeightInPixels)
         let reduceMotion = InkDisplayOptions.current().reduceMotion
         for drawing in drawings {
-            let geometry = MarkGeometryBuilder.geometry(for: MarkGeometryBuilder.overlayDrawing(from: drawing, mapping: mapping))
+            let overlayDrawing = MarkGeometryBuilder.overlayDrawing(from: drawing, mapping: mapping)
+            let geometry = MarkGeometryBuilder.geometry(for: overlayDrawing)
             guard geometry.passes.contains(where: { !$0.isEmpty }) else { continue }
+            // Only a freeform sketch labels its shapes; a circle drawn at a button has no caption.
+            var label: MarkLabel?
+            if showsLabels, case .shape(let tag) = drawing {
+                label = SketchLabelPlacement.label(for: overlayDrawing, text: tag.label,
+                                                   bounds: CGSize(width: capture.displayWidthInPoints, height: capture.displayHeightInPoints))
+            }
             timer?.mark(.firstMark)
-            assistantMarks.add(geometry: geometry, displayFrame: capture.displayFrame, reduceMotion: reduceMotion)
+            assistantMarks.add(geometry: geometry, displayFrame: capture.displayFrame, reduceMotion: reduceMotion, label: label)
         }
     }
 

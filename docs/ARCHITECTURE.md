@@ -136,7 +136,11 @@ Three refinements ride on the routes above; each decision is a pure function in
   `SketchIntent.parse` returns a `SketchRequest` (figure, `SketchAnchor`, `SketchSize`,
   board) for words that ask for a figure that marks nothing; it is tested before the
   mark patterns and returns nil when the words name a target ("around the error",
-  "it"). draw, sketch and doodle also reach a freeform figure; put, place, make, show me,
+  "it"). draw, sketch, doodle, diagram and illustrate also reach a freeform figure (diagram and
+  illustrate only where a command starts, so "the diagram of the heart shows" is not one; a
+  leading "out", "how to" and "how do i" are dropped from the phrase after a drawing verb, so
+  "sketch out how to do parallel parking" is "parallel parking", and the same words after
+  "show me" or with no drawing word are untouched); put, place, make, show me,
   give me, add and create reach a figure only when the whole object is a `named` figure
   (the name, then at most a board word, a placement, a size or a tic tac toe move), so
   "show me the star wars trailer" and "show me the box score" are not sketches.
@@ -151,11 +155,29 @@ Three refinements ride on the routes above; each decision is a pure function in
   an edge margin, and the one sentence it speaks names the figure, the real place
   ("in the bottom left of your screen") and every tic tac toe move (or "empty") for
   anyone who cannot see the overlay. Freeform keeps the middle and the usual size: the
-  prompt has no placement. A freeform sketch with tags but no sentence speaks
-  `SketchLimits.drawnSentence`. Any other figure is a freeform sketch: the grounding model
-  writes up to `SketchLimits.maxTags` tags with `screenSketchResponse` (0 to 1000
-  frame, rescaled by the gateway), and `SketchLimits.freeformEnabled` turns that path
-  off with one line. A sketch holds `SketchTiming.holdSeconds` (10 s) after its
+  prompt has no placement. Any other figure is a freeform step sketch: the grounding model
+  writes up to `SketchLimits.maxSteps` (6) steps with `SketchPrompts.stepSketch` (0 to 1000
+  frame, rescaled by the gateway; `LocalPrompts.screenSketchResponse` stays pinned and
+  unused). A step is `[STEP]`, one short sentence, then its SHAPE tags; a label rides in the
+  tag's own label field (`[SHAPE:polygon:...:car in front]`), so the gateway, which rescales
+  SHAPE tags only, needs no change. The reply is read whole after the stream by
+  `SketchStepParser` (no early marks): at most `maxStepTags` (24) tags over all steps, labels
+  cut to `maxLabelWords` (4) words, a tag that does not validate, a HIGHLIGHT, and anything
+  past a limit dropped and counted, never guessed. A reply with no marker is one step. With
+  no valid tag the turn says `failureSentence`; tags with no sentence get `drawnSentence`.
+  Step marks bind to their sentence: the app closes a step's marks, then queues its
+  sentence (`SpeechMarkScheduler` binds every mark closed since the last sentence), step
+  by step, and the scheduler runs in hold mode (`holdsBoundMarks`): a bound mark has no
+  1.5 s timeout, because every step closes at the end of the stream and step 3 would
+  otherwise appear during step 1. It shows when its clip starts (or any later clip
+  starts); once every sentence has gone to the speech client and nothing has played for
+  `SketchTiming.flushGraceSeconds`, the mark driver flushes what is left. A step with no
+  sentence binds its marks to the next step's. A shape's label is drawn by
+  `AssistantMarksLayer` (`SketchLabelPlacement`: above the top edge of a closed shape or
+  curve, at the centre of a line or arrow, kept on screen) as white 15 pt text on a 0.85 black
+  backing (worst-case contrast about 15:1, tested against 4.5:1); only a sketch carries
+  labels, a circle drawn at a button has none. `SketchLimits.freeformEnabled` turns the
+  model path off with one line. `freeformAnswerMaxTokens` (1600) is derived in its comment. A sketch holds `SketchTiming.holdSeconds` (10 s) after its
   speech instead of the 1.5 s of a mark; a key press or "clear that" (`.clearMarks`)
   ends it.
 - **Clear** (`ClearMarksIntent`): "clear/erase/wipe/remove/get rid of/undo" plus a drawing
