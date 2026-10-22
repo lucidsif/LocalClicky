@@ -44,6 +44,11 @@ public enum SketchLimits {
     /// Spoken when the model's reply holds no valid tag.
     public static let failureSentence = "i could not draw that one."
 
+    /// Spoken when an extend turn cannot run (the model path is off, or no grounding model is installed).
+    public static let cannotExtendSentence = "i cannot add to that sketch right now."
+    /// Spoken for "keep it", "clear that" and the like when nothing is drawn.
+    public static let nothingDrawnSentence = "nothing is drawn right now."
+
     /// Spoken when tags closed but the reply holds no sentence (the prompt asks for one; a screen reader user needs it).
     public static let drawnSentence = "here is the drawing, in the middle of your screen."
 }
@@ -74,7 +79,9 @@ public enum SketchHistory {
 public enum SketchTiming {
     /// A sketch is the point of its turn, so it stays this long after the speech
     /// (a mark that accompanies a sentence holds 1.5 s). A key press or "clear that" ends it sooner.
-    public static let holdSeconds: Double = 10
+    /// 20 s, not 10: there has to be time to say "keep it", and a key press takes an unkept sketch off
+    /// the screen (the record stays, so "keep it" redraws it; see SketchCanvas).
+    public static let holdSeconds: Double = 20
     /// A step sketch's held marks (SpeechMarkScheduler hold mode) wait for their clips. When every sentence
     /// has gone to the speech client and nothing has played for this long, the wait ends and the rest show.
     public static let flushGraceSeconds: Double = 2
@@ -145,13 +152,16 @@ public struct SketchRequest: Equatable, Sendable {
     public let size: SketchSize
     /// Tic tac toe only: 9 cells, row-major (`SketchTemplate.emptyBoard` otherwise).
     public let board: String
+    /// The words kept it in the request itself: "sketch and keep how to parallel park", "draw a house and keep it".
+    public let keep: Bool
 
     public init(figure: SketchFigure, anchor: SketchAnchor = .centre, size: SketchSize = .normal,
-                board: String = SketchTemplate.emptyBoard) {
+                board: String = SketchTemplate.emptyBoard, keep: Bool = false) {
         self.figure = figure
         self.anchor = anchor
         self.size = size
         self.board = board
+        self.keep = keep
     }
 }
 
@@ -168,6 +178,10 @@ public enum SketchIntent {
         var text = transcript.lowercased()
         // "draw up", "draw conclusions" and "draw attention" are not drawing.
         guard text.range(of: #"\bdraw\s+(?:up|conclusions?|attention)\b"#, options: .regularExpression) == nil else { return nil }
+
+        // "and keep it" is not a target ("it") and not part of the thing to draw: it keeps the sketch.
+        let keep = text.range(of: keepInRequest, options: .regularExpression) != nil
+        if keep { text = text.replacingOccurrences(of: keepInRequest, with: " ", options: .regularExpression) }
 
         // Tic tac toe words come first: a move ("x in the centre") holds a region word the placement
         // patterns would otherwise strip, and "an x on the left" holds a target cue.
@@ -243,12 +257,16 @@ public enum SketchIntent {
                     board = SketchTemplate.demoBoard
                 }
             }
-            return SketchRequest(figure: figure, anchor: anchor ?? .centre, size: size, board: board)
+            return SketchRequest(figure: figure, anchor: anchor ?? .centre, size: size, board: board, keep: keep)
         }
         return nil
     }
 
     private static let emptyBoardString = SketchTemplate.emptyBoard
+
+    /// "and keep it", "then keep that on the screen", ", pin it", "and leave it on screen", "and keep" (the object after it
+    /// is the thing to draw: "sketch and keep how to parallel park").
+    private static let keepInRequest = #"(?:\b(?:and|then)\s+|,\s*)(?:(?:keep|pin)(?:\s+(?:it|that|this|them))?|leave\s+it)(?:\s+on(?:\s+(?:the|my))?\s+screen)?\b"#
 
     private static let drawingVerbs: Set<String> = ["draw", "sketch", "doodle", "diagram", "illustrate"]
 

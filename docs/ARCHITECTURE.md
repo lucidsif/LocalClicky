@@ -177,9 +177,39 @@ Three refinements ride on the routes above; each decision is a pure function in
   curve, at the centre of a line or arrow, kept on screen) as white 15 pt text on a 0.85 black
   backing (worst-case contrast about 15:1, tested against 4.5:1); only a sketch carries
   labels, a circle drawn at a button has none. `SketchLimits.freeformEnabled` turns the
-  model path off with one line. `freeformAnswerMaxTokens` (1600) is derived in its comment. A sketch holds `SketchTiming.holdSeconds` (10 s) after its
-  speech instead of the 1.5 s of a mark; a key press or "clear that" (`.clearMarks`)
-  ends it.
+  model path off with one line. `freeformAnswerMaxTokens` (1600) is derived in its comment. An unkept sketch holds `SketchTiming.holdSeconds` (20 s, so there is time to say
+  "keep it") after its speech instead of the 1.5 s of a mark; a key press or "clear that"
+  (`.clearMarks`) ends it.
+- **The sketch record and keeping** (`SketchCanvas`, pure; `CompanionManager.sketchCanvas`): every
+  sketch, template or freeform, is recorded when it is drawn: groups of (step sentences, SHAPE tags
+  on the 0 to 1000 grid, converted from screenshot pixels with the screenshot size), a `kept` flag,
+  and the pixel size it was drawn at. The marks are a drawing of the record. States: empty, showing
+  (unkept), kept, extending (a kept sketch with an extend turn in flight). A key press takes an
+  unkept sketch off the screen (`assistantMarks.clearNow`) but leaves the record, so "keep it" redraws
+  it from the record; any turn that is not about the sketch (`sketchRoutes`) forgets an unkept record,
+  and so does the end of its fade. `DrawingRouting.route` takes the canvas status (none, showing,
+  kept) and returns `.keepSketch` ("keep it", the whole utterance, so "keep it short" is not it; with
+  nothing drawn it says "nothing is drawn right now."), `.describeSketch` (any sketch), `.undoSketch` and
+  `.extendSketch` (kept only); without a kept sketch "undo that" and "add ..." route as before. These
+  checks come after the action routes and the click guard and before the sketch and mark patterns.
+  "and keep" inside a sketch request is `SketchRequest.keep` (taken out of the words first, since
+  its "it" would be a target cue). A new sketch replaces a kept one. Undo pops the last group and
+  redraws (the only group: clears). Describe reads "step 1: ... step 2: ..." from the record, no model.
+- **Extend** (`.extendSketch`, `SketchPrompts.extend`): a freeform sketch turn with the kept tags quoted
+  in the user turn between `<<<SKETCH ON SCREEN` and `SKETCH ON SCREEN>>>` as data, not instructions
+  (the `DraftPrompts` convention: a delimiter inside a label is broken, a label is one line), then the
+  request. The reply has the sketch format and limits; it is recorded as a new group and drawn over the
+  kept marks in the pixels the sketch was first drawn at (the grid makes the screenshot size of the
+  extend irrelevant). Extend words (`SketchCanvasIntent.wantsExtend`): add or label (not a number, a
+  reminder, a note... or "to my list"), "the next step", "... too", "also draw ...", "extend the
+  sketch". They route only with a kept sketch, so a kept sketch does take "add a star" from the
+  template route, and "add milk to my shopping list" is the kind of phrase the exclusions are for.
+- **The kept layer** (`KeptSketchWindows.swift`): kept marks live in their own click-through window per
+  screen (`ignoresMouseEvents`, `sharingType = .none`, one level below the cursor overlay), driven by
+  a second `AssistantMarksModel`. It is not on `OverlayWindow` because `.none` there would hide the
+  blue cursor from the user's screen sharing and the overlay is torn down with the transient cursor.
+  The model's screenshots exclude it twice: `CompanionScreenCaptureUtility` already removes every window
+  of this app from its capture filter, and `sharingType = .none`. Not yet verified live.
 - **Clear** (`ClearMarksIntent`): "clear/erase/wipe/remove/get rid of/undo" plus a drawing
   word, a tic tac toe name (any speech-to-text spelling), "the board", "the grid", or
   "the/that/your" plus any template figure name. A bare "that" counts only after clear,
@@ -187,7 +217,8 @@ Three refinements ride on the routes above; each decision is a pure function in
   is routed before the base route. The key press clears the marks before the words are
   heard, so `CompanionManager` remembers whether marks were showing at the press
   (`marksShownAtPress`); with none it speaks "nothing is drawn right now." and the turn
-  ends there, never falling through to chat.
+  ends there, never falling through to chat. With a sketch on the record (kept or not) "clear"
+  also drops the record and the kept window.
 - **History note** (`SketchHistory.note`): a sketch turn records "(drew a tic tac toe
   board)" in the conversation history instead of its sentence, for template and freeform
   turns alike, so a later chat turn has nothing to recite. `lastSpokenAnswer` keeps the

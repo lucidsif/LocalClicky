@@ -134,7 +134,7 @@ final class SketchTemplateTests: XCTestCase {
     }
 
     func testTheSketchHoldAndTheStepLimits() {
-        XCTAssertEqual(SketchTiming.holdSeconds, 10)
+        XCTAssertEqual(SketchTiming.holdSeconds, 20)
         XCTAssertEqual(SketchLimits.maxSteps, 6)
         XCTAssertEqual(SketchLimits.maxStepTags, 24)
         XCTAssertEqual(SketchLimits.maxLabelWords, 4)
