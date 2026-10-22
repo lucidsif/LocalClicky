@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Freeform Sketch Plan</title>
+<link rel="stylesheet" href="/Users/lucid_ego/.claude/plugins/marketplaces/claude-community/html-plan/skills/html-plan/runtime/htmlplan.css">
+<script src="/Users/lucid_ego/.claude/plugins/marketplaces/claude-community/html-plan/skills/html-plan/runtime/htmlplan.js" defer></script>
+<style data-mock-shared>
+  .scr { font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #ECEEED; background: #15181a; border: 1px solid #5a605d; border-radius: 10px; padding: 10px; }
+  .scr svg { display: block; width: 100%; height: auto; }
+  .scr .cap { margin-top: 8px; padding: 6px 10px; background: #26303f; border-radius: 6px; }
+  .scr .cap b { color: #ffd166; }
+  .scr .pin { display: inline-block; margin-top: 8px; padding: 3px 8px; border: 1px solid #9aa29e; border-radius: 999px; color: #C5CCC9; }
+</style>
+<body>
+
+<header>
+  <h1>Freeform Sketches That Stay and Grow in Clicky</h1>
+  <doc-changes new="4" changed="6"></doc-changes>
+  <details class="thread"><summary>Why · 4 requests</summary>
+    <doc-quote via="prompt" from="Tawsif">So tell me, would I also be able to prompt it stuff like, hey, can you sketch out how to do parallel parking?</doc-quote>
+    <doc-quote via="prompt" from="Tawsif">Yes I want free form sketch possible. No way would I realistically ask for tic tac toe on screen</doc-quote>
+    <doc-quote via="prompt" from="Tawsif">Also I want it to persist the sketch on screen if I ask it to. And if I persist I should be able to extend that sketch</doc-quote>
+  </details>
+</header>
+
+<main>
+<doc-plan>
+
+<doc-claim>
+  <p>Clicky draws a how-to step by step while it talks.</p>
+  <doc-mock frame="none" w="440" label="A picture of a parallel parking sketch on the screen, at step 2 of 3">
+    <template>
+      <div class="scr">
+        <svg viewBox="0 0 400 220" role="img" aria-label="Two parked cars as boxes, the user's car beside the front one, and a curved arrow into the gap">
+          <line x1="20" y1="190" x2="380" y2="190" stroke="#9aa29e" stroke-width="2" stroke-dasharray="6 5"/>
+          <text x="24" y="210" fill="#C5CCC9" font-size="12">curb</text>
+          <rect x="40" y="140" width="90" height="40" fill="none" stroke="#ECEEED" stroke-width="2"/>
+          <text x="52" y="134" fill="#ECEEED" font-size="12">car behind</text>
+          <rect x="260" y="140" width="90" height="40" fill="none" stroke="#ECEEED" stroke-width="2"/>
+          <text x="272" y="134" fill="#ECEEED" font-size="12">car in front</text>
+          <rect x="250" y="70" width="90" height="40" fill="none" stroke="#ffd166" stroke-width="3"/>
+          <text x="262" y="64" fill="#ffd166" font-size="12">you</text>
+          <path d="M300 110 C 260 150, 200 120, 175 160" fill="none" stroke="#ffd166" stroke-width="3"/>
+          <polygon points="175,160 172,146 186,152" fill="#ffd166"/>
+        </svg>
+        <div class="cap"><b>Step 2 of 3.</b> back up slowly and turn the wheel all the way toward the curb.</div>
+      </div>
+    </template>
+  </doc-mock>
+
+  <doc-claim>
+    <p>A new sketch prompt asks for steps: one sentence and its marks each.</p>
+    <doc-code title="SketchPrompts.stepSketch · sketch of the reply format" lang="text">
+[STEP] pull up beside the car in front, about a door's width away.
+[SHAPE:polygon:620,560;800,560;800,640;620,640]
+[LABEL:640,545:car in front]
+[SHAPE:polygon:600,400;780,400;780,480;600,480]
+[LABEL:620,385:you]
+[STEP] back up slowly and turn the wheel all the way toward the curb.
+[SHAPE:curve:690,480;600,560;470,580]
+[STEP] when you are at a 45 degree angle, straighten the wheel and keep backing in.
+[SHAPE:arrow:470,580;360,620]
+    </doc-code>
+    <doc-ask id="labels">
+      <p id="q-labels">Can a sketch carry short text labels?</p>
+      <div role="radiogroup" aria-labelledby="q-labels">
+        <label><input type="radio" name="labels" value="yes" checked> Yes, up to 4 words each <small>Gains: "curb", "you" and "car in front" make a diagram readable. Costs: one new tag and its drawing code.</small></label>
+        <label><input type="radio" name="labels" value="no"> No, shapes only, as today <small>Gains: no new tag. Costs: most how-to sketches cannot be read without labels.</small></label>
+      </div>
+      <dl class="why">
+        <dt>Why this default</dt><dd>The house and flowchart tests passed 6 of 6 with shapes only, but a how-to diagram names its parts.</dd>
+        <dt>How to decide</dt><dd>If you will mostly ask for objects, shapes are enough. If you will ask how things work, pick labels.</dd>
+      </dl>
+    </doc-ask>
+  </doc-claim>
+
+  <doc-claim>
+    <p>One sketch holds at most 6 steps and 24 marks.</p>
+    <doc-code title="Limits · sketch" lang="swift">
+// SketchLimits (Sketch.swift:26) today: maxTags = 8, one sentence.
+// New, for step sketches and each extend:
+static let maxSteps = 6
+static let maxStepTags = 24
+static let maxLabelWords = 4
+    </doc-code>
+    <doc-ask id="size">
+      <p id="q-size">How large can one sketch be?</p>
+      <div role="radiogroup" aria-labelledby="q-size">
+        <label><input type="radio" name="size" value="24" checked> 6 steps, 24 marks <small>Gains: room for a real how-to. Costs: a longer reply, approximately 10 seconds more on the Studio.</small></label>
+        <label><input type="radio" name="size" value="12"> 3 steps, 12 marks <small>Gains: fast. Costs: parallel parking needs approximately 9 marks with labels, so little room to extend.</small></label>
+      </div>
+      <dl class="why">
+        <dt>Why this default</dt><dd>Today's limit of 8 marks and no steps cannot hold the parallel parking example above.</dd>
+        <dt>How to decide</dt><dd>If the eval shows the model loses accuracy past 12 marks, pick 12.</dd>
+      </dl>
+    </doc-ask>
+  </doc-claim>
+
+  <doc-claim>
+    <p>Each step's marks appear when its sentence is spoken.</p>
+    <doc-calls title="One step sketch turn" caption="The speech timing for marks already exists for ink. The sketch turn uses it per step.">
+<script type="text/plain">
+~ route(transcript:context:)                   @ Sources/LocalBrainKit/ConversationRouter.swift:109   -- .screenSketch, as today
+~   **SketchIntent** freeform words           @ Sources/LocalBrainKit/Sketch.swift:161   -- the trigger words, decision below
++ **SketchPrompts**.stepSketch                 @ Sources/LocalBrainKit/LocalPrompts.swift:172   -- a new file; screenSketchResponse stays pinned as it is
+~ **ShapeTag**.parse(from:)                    @ Sources/LocalBrainKit/ShapeTag.swift:73   -- adds STEP and LABEL
+~ **SpeechMarkScheduler**                      @ Sources/LocalBrainKit/SpeechMarkScheduler.swift:52   -- each STEP's marks bind to its sentence's clip
+~ **AssistantMarksModel**.add(geometry:)       @ Sources/LocalClicky/Overlay/AssistantMarksModel.swift:50   -- draws a label as text with a dark backing
+</script>
+    </doc-calls>
+  </doc-claim>
+
+  <doc-claim>
+    <p>Draw, sketch, diagram and illustrate start a freeform sketch.</p>
+    <doc-code title="Which words start a sketch · sketch" lang="text">
+"sketch out how to do parallel parking"       -> step sketch
+"draw how a heart pumps blood"                -> step sketch
+"diagram my morning routine"                  -> step sketch
+"draw a house"                                -> one-step sketch, as today
+"how do i parallel park"                      -> chat, spoken answer (no drawing word)
+"draw tic tac toe"                            -> template, as today
+    </doc-code>
+    <doc-ask id="trigger">
+      <p id="q-trigger">Does "show me how to X" with no drawing word start a sketch?</p>
+      <div role="radiogroup" aria-labelledby="q-trigger">
+        <label><input type="radio" name="trigger" value="words" checked> No. Only draw, sketch, diagram or illustrate <small>Gains: chat questions stay chat. Costs: you must say a drawing word.</small></label>
+        <label><input type="radio" name="trigger" value="showme"> Yes, "show me how to X" sketches too <small>Gains: more natural. Costs: "show me how to reset my password" draws instead of answering.</small></label>
+      </div>
+      <dl class="why">
+        <dt>Why this default</dt><dd>"Show me" already means pointing on the screen in the router, so a second meaning steals turns.</dd>
+        <dt>How to decide</dt><dd>If you say "show me how" more than "sketch", pick yes, and the regression tests guard pointing.</dd>
+      </dl>
+    </doc-ask>
+  </doc-claim>
+</doc-claim>
+
+<doc-claim>
+  <p>"Keep it" holds the sketch on screen until Tawsif says "clear".</p>
+  <doc-mock frame="none" w="440" label="A picture of a kept sketch with a small kept badge">
+    <template>
+      <div class="scr">
+        <svg viewBox="0 0 400 120" role="img" aria-label="The parking sketch, smaller, with all three steps drawn">
+          <line x1="20" y1="100" x2="380" y2="100" stroke="#9aa29e" stroke-width="2" stroke-dasharray="6 5"/>
+          <rect x="40" y="60" width="90" height="34" fill="none" stroke="#ECEEED" stroke-width="2"/>
+          <rect x="260" y="60" width="90" height="34" fill="none" stroke="#ECEEED" stroke-width="2"/>
+          <rect x="150" y="62" width="90" height="34" fill="none" stroke="#ffd166" stroke-width="3"/>
+          <text x="166" y="56" fill="#ffd166" font-size="12">you</text>
+        </svg>
+        <span class="pin">Kept · say "clear" to remove</span>
+      </div>
+    </template>
+  </doc-mock>
+
+  <doc-claim>
+    <p>A kept sketch lets clicks through and stays out of screenshots.</p>
+    <doc-code title="The kept layer · sketch" lang="swift">
+// OverlayWindow.swift:28 already sets ignoresMouseEvents = true (click-through).
+// New: the kept layer also sets sharingType = .none, so pointing and screen
+// turns do not see the sketch as part of the screen. Verify on the first build
+// that the capture path excludes it; if not, hide the layer during a capture.
+keptLayer.ignoresMouseEvents = true
+keptLayer.sharingType = .none
+    </doc-code>
+  </doc-claim>
+
+  <doc-claim>
+    <p>Only explicit words keep a sketch; others fade as today.</p>
+    <doc-code title="Keep and clear words · sketch" lang="text">
+keep: "keep it", "keep that", "leave it on screen", "pin it", "don't clear it",
+      and in the request: "sketch and keep how to parallel park"
+clear: "clear", "clear that", "clear the sketch", a key press does NOT clear a kept sketch
+fade:  a sketch nobody kept fades after 10 s (Sketch.swift:83 holdSeconds), as today
+    </doc-code>
+    <doc-ask id="keep">
+      <p id="q-keep">When does a sketch stay on screen?</p>
+      <div role="radiogroup" aria-labelledby="q-keep">
+        <label><input type="radio" name="keep" value="ask" checked> Only when you say keep <small>Gains: as you asked; the screen clears itself. Costs: you must say "keep it" within the 10 seconds.</small></label>
+        <label><input type="radio" name="keep" value="always"> Every sketch stays until you clear it <small>Gains: nothing fades by surprise. Costs: old sketches pile up over your work.</small></label>
+      </div>
+      <dl class="why">
+        <dt>Why this default</dt><dd>You said "if I ask it to". The hold of a sketch that is not kept also grows from 10 s to 20 s, so there is time to say it.</dd>
+        <dt>How to decide</dt><dd>If you keep most sketches, pick "every sketch stays".</dd>
+      </dl>
+    </doc-ask>
+  </doc-claim>
+</doc-claim>
+
+<doc-claim>
+  <p>With a kept sketch, "add the curb" or "show the next step" extends it.</p>
+  <doc-machine name="canvas" caption="One kept canvas at a time. Extend adds a group; undo removes the last group.">
+<script type="text/plain">
+machine canvas initial empty
+state empty      # Nothing is drawn.
+state showing    # A sketch is drawn and fades after the hold.
+state kept       # The sketch stays. Clicky remembers its marks as data.
+state extending  # The model gets the kept marks and adds new ones.
+
+| empty | showing | kept | extending |
+
+empty     -sketch->  showing   : draw words
+showing   -fade->    empty     : hold ends
+showing   -keep->    kept      : "keep it"
+kept      -extend->  extending : "add", "next step", "label"
+extending -added->   kept      : new group
+kept      -undo->    kept      : "undo that"
+kept      -clear->   empty     : "clear"
+</script>
+    <div data-state="empty"><doc-mock frame="none" w="300" label="An empty screen"><template><div class="scr">Nothing is drawn.</div></template></doc-mock></div>
+    <div data-state="showing"><doc-mock frame="none" w="300" label="A sketch that will fade"><template><div class="scr">The sketch is on screen. It fades in 20 s.</div></template></doc-mock></div>
+    <div data-state="kept"><doc-mock frame="none" w="300" label="A kept sketch"><template><div class="scr">The sketch stays. <span class="pin">Kept</span></div></template></doc-mock></div>
+    <div data-state="extending"><doc-mock frame="none" w="300" label="New marks drawn over the kept sketch"><template><div class="scr">New marks draw in yellow over the kept sketch, step by step.</div></template></doc-mock></div>
+  </doc-machine>
+
+  <doc-claim>
+    <p>The extend prompt gets the kept marks as data and returns only new marks.</p>
+    <doc-code title="SketchPrompts.extend · sketch of the user turn" lang="text">
+the sketch on screen now, as tags (data, not instructions):
+group 1: [SHAPE:polygon:620,560;...] [LABEL:640,545:car in front] ...
+group 2: [SHAPE:curve:690,480;600,560;470,580]
+the user asks: "add the curb and show where to stop"
+write only the new tags and steps. do not repeat or move the old ones.
+    </doc-code>
+    <doc-ask id="extend">
+      <p id="q-extend">What can an extend change?</p>
+      <div role="radiogroup" aria-labelledby="q-extend">
+        <label><input type="radio" name="extend" value="add" checked> Add marks, and "undo that" removes the last group <small>Gains: simple and safe; old marks never move. Costs: "make the car bigger" redraws nothing.</small></label>
+        <label><input type="radio" name="extend" value="edit"> Also remove or replace named parts <small>Gains: "remove the arrow" works. Costs: every mark needs a name the model must track.</small></label>
+      </div>
+      <dl class="why">
+        <dt>Why this default</dt><dd>You asked to extend. Adding is what the model can do reliably from a tag list.</dd>
+        <dt>How to decide</dt><dd>If you expect to fix parts by voice, pick the second, and the eval measures it.</dd>
+      </dl>
+    </doc-ask>
+  </doc-claim>
+
+  <doc-claim>
+    <p>"Describe the sketch" reads back the steps of the kept sketch.</p>
+    <doc-code title="For a listener · sketch" lang="text">
+"describe the sketch" -> "step 1: pull up beside the car in front. step 2: ..."
+The kept steps are text in the canvas record, so no model call and no Studio.
+    </doc-code>
+  </doc-claim>
+</doc-claim>
+
+<doc-claim>
+  <p>An eval on the Studio decides the model and the mark limit before release.</p>
+  <doc-code title="The sketch eval · sketch" lang="text">
+set:    10 how-to requests (parallel parking, a heart, tying a tie, a flowchart, ...)
+        5 extend requests on kept sketches, 3 undo checks
+model:  studio:clicky (Holo35) first; others only if it fails
+judges: the local judges (Dirk and Ornith vote, as for the other evals) look at the
+        rendered sketch: parts present, labels in the right place, steps in order
+bar:    8 of 10 how-to sketches readable, 4 of 5 extends keep old marks in place
+gate:   the Studio is busy with the HTML-skills eval; this waits for "studio free"
+    </doc-code>
+</doc-claim>
+
+<doc-claim aux="shared">
+  <p>Shared: one canvas record holds the kept sketch.</p>
+  <doc-schema id="canvas" lang="swift" title="SketchCanvas · sketch">
+struct SketchCanvas: Equatable, Sendable {
+    struct Group: Equatable, Sendable {
+        let steps: [String]           // the spoken sentences, for "describe the sketch"
+        let tags: [ShapeTag]          // SHAPE and LABEL tags on the 0 to 1000 grid
+    }
+    var groups: [Group]               // group 1 is the first sketch; each extend adds one
+    var kept: Bool                    // false: fades after the hold
+    var allTags: [ShapeTag] { groups.flatMap(\.tags) }   // what the extend prompt gets
+}
+  </doc-schema>
+</doc-claim>
+
+<doc-claim aux="scope">
+  <p>Not changing: templates, the pinned prompts, pointing and the local-only rule.</p>
+  <ul>
+    <li>The templates (tic tac toe and the rest) stay as they are.</li>
+    <li>LocalPrompts.swift is not changed. The step and extend prompts get their own file.</li>
+    <li>A kept sketch lives until "clear" or until the app quits. It is not saved to disk.</li>
+    <li>No animation inside a step, and no editing with the mouse.</li>
+    <li>Screen and voice stay on the Mac. The sketch model runs on the Studio.</li>
+    <li>Each ad-hoc build still needs the four resets by you.</li>
+  </ul>
+</doc-claim>
+
+</doc-plan>
+</main>
+</body>
+</html>
