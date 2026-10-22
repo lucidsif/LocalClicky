@@ -1620,8 +1620,8 @@ final class CompanionManager: ObservableObject {
                 let shapeDetector = StreamingShapeDetector()
                 // Marks wait for their sentence to be spoken: a tag binds to the
                 // next sentence queued after it, and shows when that clip starts.
-                // A step sketch holds each step's marks for its own sentence (hold mode), because it closes every
-                // step's marks at the end of the stream, long before the later steps are spoken.
+                // A step sketch holds each step's marks for its own sentence (hold mode), because it closes a
+                // step's marks as soon as the step is complete, long before the later steps are spoken.
                 let scheduler: SpeechMarkSchedulerBox<InkDrawing>? = drawingCapture == nil ? nil : {
                     let box = SpeechMarkSchedulerBox<InkDrawing>(firstClipID: nextClipIDBase, holdsBoundMarks: wantsSketch)
                     nextClipIDBase += 100_000
@@ -1633,6 +1633,31 @@ final class CompanionManager: ObservableObject {
                     startMarkDriver(scheduler, mapping: wantsExtend ? (sketchMapping ?? screenMapping(for: capture)) : screenMapping(for: capture),
                                     timer: timer, showsLabels: wantsSketch, toKeptLayer: sketchKeptFromStart)
                     if wantsSketch, !sketchKeptFromStart { marksHoldSeconds = SketchTiming.holdSeconds }
+                }
+
+                // A step sketch streams: each step is closed and queued the moment it is complete (the next
+                // [STEP] marker has fully arrived), so step 1 is spoken and drawn while the model writes step 2.
+                // Its marks close first, then its sentence is queued, so they bind to it and (hold mode) show when
+                // that clip starts, never before. The canvas record is written when the stream ends.
+                let sketchStream = SketchStepStream()
+                let sketchPixels = drawingCapture.map { (width: $0.screenshotWidthInPixels, height: $0.screenshotHeightInPixels) }
+                let extendPixels = (width: sketchCanvas.imageWidth, height: sketchCanvas.imageHeight)
+                let sketchFirstStep = OneShotFlag()
+                let emitSketchStep: @Sendable (SketchStep) -> Void = { [weak self] step in
+                    guard let scheduler, let sketchPixels else { return }
+                    // The previous kept sketch goes when the new one's first step starts, not when the reply ends.
+                    if !wantsExtend, sketchFirstStep.trip() {
+                        Task { @MainActor [weak self] in self?.clearKeptLayer() }
+                    }
+                    let shapes = wantsExtend
+                        ? SketchCanvas.pixelTags(from: SketchCanvas.gridTags(from: step.shapes, imageWidth: sketchPixels.width,
+                                                                              imageHeight: sketchPixels.height),
+                                                 imageWidth: extendPixels.width, imageHeight: extendPixels.height)
+                        : step.shapes
+                    for shape in shapes { scheduler.markClosed(.shape(shape)) }
+                    // A step with no sentence queues none: its marks bind to the next step's sentence.
+                    guard !step.sentence.isEmpty else { return }
+                    sentenceContinuation.yield((clipID: scheduler.sentenceQueued(), text: step.sentence))
                 }
 
                 timer?.mark(.requestSent)
@@ -1649,7 +1674,10 @@ final class CompanionManager: ObservableObject {
                         // Tags first, then sentences: a tag-first beat line
                         // delivered in one chunk must close its mark before its
                         // sentence is queued, so the mark binds to that sentence.
-                        // A step sketch is read whole after the stream (SketchStepParser).
+                        // A step sketch is read step by step (SketchStepStream, below).
+                        if wantsSketch {
+                            for step in sketchStream.feed(accumulated: accumulated) { emitSketchStep(step) }
+                        }
                         if let scheduler, drawFromPointKind == nil, !wantsSketch {
                             for drawing in shapeDetector.feed(accumulated: accumulated) {
                                 scheduler.markClosed(drawing)
@@ -1720,6 +1748,8 @@ final class CompanionManager: ObservableObject {
                     // A step sketch: each step's marks close, then its sentence is queued, so the marks bind to
                     // it and (hold mode) show when that sentence starts. A reply with no valid tag says so.
                     if wantsSketch {
+                        // The open step is complete now. The reply read whole is the same steps the stream gave.
+                        for step in sketchStream.finish(accumulated: result.text) { emitSketchStep(step) }
                         let reply = SketchStepParser.parse(result.text)
                         sketchReply = reply
                         if reply.isEmpty { drawnFromPointSentence = SketchLimits.failureSentence }
@@ -1758,12 +1788,10 @@ final class CompanionManager: ObservableObject {
                                                    pixelTags: sketchReply.steps.flatMap(\.shapes),
                                                    imageWidth: capture.screenshotWidthInPixels,
                                                    imageHeight: capture.screenshotHeightInPixels)
-                    var markPixels = (width: capture.screenshotWidthInPixels, height: capture.screenshotHeightInPixels)
                     if wantsExtend {
                         sketchCanvas.finishExtend(with: group)
-                        markPixels = (sketchCanvas.imageWidth, sketchCanvas.imageHeight)
                     } else {
-                        clearKeptLayer()
+                        // (The old kept layer was cleared when the first step started; this turn's own kept marks stay.)
                         sketchCanvas.begin(group, kept: sketchKeptFromStart, imageWidth: capture.screenshotWidthInPixels,
                                            imageHeight: capture.screenshotHeightInPixels)
                         sketchMapping = screenMapping(for: capture)
@@ -1771,16 +1799,9 @@ final class CompanionManager: ObservableObject {
                     logSketchEvent(route: route, figure: sketchRequest.map { String(describing: $0.figure) },
                                    steps: sketchReply.steps.count, tags: sketchReply.tagCount, labels: sketchReply.labelCount,
                                    dropped: sketchReply.droppedTags, extend: wantsExtend, startedAt: sketchTurnStart)
-                    for step in sketchReply.steps {
-                        let shapes = wantsExtend
-                            ? SketchCanvas.pixelTags(from: SketchCanvas.gridTags(from: step.shapes, imageWidth: capture.screenshotWidthInPixels,
-                                                                                  imageHeight: capture.screenshotHeightInPixels),
-                                                     imageWidth: markPixels.width, imageHeight: markPixels.height)
-                            : step.shapes
-                        for shape in shapes { scheduler.markClosed(.shape(shape)) }
-                        // A step with no sentence queues none: its marks bind to the next step's sentence.
-                        guard !step.sentence.isEmpty else { continue }
-                        sentenceContinuation.yield((clipID: scheduler.sentenceQueued(), text: step.sentence))
+                    // Tags but not one sentence: the marks are all closed and unbound, so one sentence says it drew.
+                    if SketchStepParser.needsDrawnSentence(sketchReply) {
+                        sentenceContinuation.yield((clipID: scheduler.sentenceQueued(), text: SketchLimits.drawnSentence))
                     }
                     scheduler.finishInput()
                 } else if !remainder.isEmpty && !wantsSketch {
@@ -2798,4 +2819,17 @@ final class CompanionManager: ObservableObject {
         Task { try? await speechSynthesizer.speakText(utterance) }
     }
 
+}
+
+/// True once, for the first caller: "is this the first step of the stream".
+private final class OneShotFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var tripped = false
+
+    func trip() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if tripped { return false }
+        tripped = true
+        return true
+    }
 }

@@ -13,11 +13,15 @@
 //  keeps it out of any other capture. (Neither is checked live yet: the first build of this has
 //  to be tried with a pointing turn while a sketch is kept.)
 //
+//  It also holds the "Kept. Say clear to remove." pill (KeptBadge), under the sketch; the pill goes when
+//  the marks do and is hidden from VoiceOver, which hears the spoken confirmation instead.
+//
 //  The window sits one level below the overlay, so the blue cursor and its bubbles stay on top.
 //  A key press does not touch it; "clear" (AssistantMarksModel.clearNow on the kept model) does.
 //
 
 import AppKit
+import LocalBrainKit
 import SwiftUI
 
 final class KeptSketchWindow: NSWindow {
@@ -41,15 +45,39 @@ final class KeptSketchWindow: NSWindow {
     override var canBecomeMain: Bool { false }
 }
 
-/// One screen's kept marks: the marks layer over nothing.
+/// One screen's kept marks: the marks layer over nothing, and the "Kept" pill under them.
 struct KeptSketchView: View {
     @ObservedObject var marks: AssistantMarksModel
     @ObservedObject var inkTrail: InkTrailModel
     let screenFrame: CGRect
 
     var body: some View {
-        AssistantMarksLayer(marks: marks, style: inkTrail.style, screenFrame: screenFrame)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        ZStack {
+            AssistantMarksLayer(marks: marks, style: inkTrail.style, screenFrame: screenFrame)
+            // Gone with the sketch: no marks on this screen, no pill.
+            if let center = badgeCenter {
+                Text(KeptBadge.text)
+                    .font(.system(size: SketchLabelStyle.fontSize, weight: .semibold))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.horizontal, SketchLabelPlacement.backingPadding / 2)
+                    .padding(.vertical, 3)
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color.black.opacity(SketchLabelStyle.backingOpacity)))
+                    .position(center)
+                    .allowsHitTesting(false)
+                    // VoiceOver already hears "kept. say clear to remove it." when the sketch is kept.
+                    .accessibilityHidden(true)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var badgeCenter: CGPoint? {
+        let mine = marks.marks.filter { $0.displayFrame == screenFrame }
+        guard let bounds = KeptBadge.bounds(of: mine.map(\.geometry)) else { return nil }
+        return KeptBadge.position(sketchBounds: bounds, screen: screenFrame.size)
     }
 }
 

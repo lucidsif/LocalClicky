@@ -180,7 +180,7 @@ scripts/release.sh            # build + DMG + publish the GitHub Release (mainta
   drawn by the grounding model as a sketch in steps: *"draw a house"* is one step, and
   *"sketch out how to do parallel parking"*, *"diagram my morning routine"* or
   *"illustrate how a heart pumps blood"* take up to six, each one short sentence spoken
-  while its own marks appear, at most 24 marks in all, with short labels (up to four
+  while its own marks appear (step 1 is spoken and drawn while the model is still writing step 2), at most 24 marks in all, with short labels (up to four
   words) next to the parts that need a name. Without a drawing word, *"how do i parallel
   park"* and *"show me how to reset my password"* stay ordinary questions. Besides
   draw, sketch, doodle, diagram and illustrate, the verbs put, place, make, show me, give me, add and
@@ -211,7 +211,9 @@ scripts/release.sh            # build + DMG + publish the GitHub Release (mainta
   each time), *"undo that"* or *"undo the last part"* takes the last addition away (the first sketch
   is cleared), and *"describe the sketch"* or *"what did you draw"* reads the steps back from the
   record with no model. The kept marks are in their own click-through window, built to stay out of
-  screen sharing and out of the screenshots the model sees (see docs/ARCHITECTURE.md). With no sketch kept,
+  screen sharing and out of the screenshots the model sees (see docs/ARCHITECTURE.md), with a small
+  pill under the sketch that reads *"Kept. Say clear to remove."* (it goes with the sketch and is
+  not read out; VoiceOver already hears the spoken confirmation). With no sketch kept,
   these words do what they always did, and *"keep it"* says *"nothing is drawn right now."*
 - **Get an answer as text** beside the cursor: *"give me Martin Luther King's
   birthday in text"*, *"give text."* — a tight, honest answer in the blue bubble.

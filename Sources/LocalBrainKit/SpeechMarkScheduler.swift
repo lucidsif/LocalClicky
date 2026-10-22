@@ -38,9 +38,9 @@
 //  own timeout.
 //
 //  Hold mode (`holdsBoundMarks`, off by default, used by step sketches). A step
-//  sketch closes every step's marks and queues every step's sentence at once, at
-//  the end of the stream, so step 3's clip starts seconds after its marks
-//  closed. The timeout above would show step 3 during step 1. In hold mode a
+//  sketch closes each step's marks and queues its sentence as the step streams
+//  in, so step 3's clip starts seconds after its marks closed (the clips play
+//  one after another). The timeout above would show step 3 during step 1. In hold mode a
 //  mark bound to a sentence has no timeout: it waits for its clip, or for any
 //  later clip to start (a clip whose synthesis failed never announces itself,
 //  and a later clip starting proves the earlier ones are over). Marks that no

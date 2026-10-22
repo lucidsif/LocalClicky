@@ -78,3 +78,40 @@ public enum SketchLabelPlacement {
         return MarkLabel(text: text, position: CGPoint(x: x, y: y))
     }
 }
+
+/// The pill that tells the user a sketch is kept and how to remove it. Drawn in the kept window, near
+/// the bottom of the kept sketch's bounds. It is sighted-only: VoiceOver already hears
+/// "kept. say clear to remove it." (the spoken confirmation), so the pill is hidden from accessibility
+/// and says nothing itself. The colours are the labels' (white on black at 0.85), so the contrast is the
+/// same worst case, at least 4.5:1 over any background.
+public enum KeptBadge {
+    public static let text = "Kept. Say clear to remove."
+    public static let gapBelowSketch: Double = 14
+    /// Rough height of the pill (label font plus its vertical padding), to keep it on the screen.
+    public static let estimatedHeight: Double = 26
+    public static let screenMargin: Double = 10
+
+    public static var worstCaseContrast: Double { SketchLabelStyle.worstCaseContrast }
+
+    /// The box around every point of the given marks, or nil when they hold none.
+    public static func bounds(of geometries: [MarkGeometry]) -> CGRect? {
+        let points = geometries.flatMap { $0.passes.flatMap { $0.flatMap(\.points) } }
+        guard let first = points.first else { return nil }
+        var minX = first.x, maxX = first.x, minY = first.y, maxY = first.y
+        for point in points {
+            minX = min(minX, point.x); maxX = max(maxX, point.x)
+            minY = min(minY, point.y); maxY = max(maxY, point.y)
+        }
+        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+    }
+
+    /// The centre of the pill: centred under the sketch, kept on the screen (`screen` is the overlay's
+    /// size). A sketch that reaches the bottom edge gets the pill at the bottom margin, over its lowest part.
+    public static func position(sketchBounds: CGRect, screen: CGSize) -> CGPoint {
+        let half = (Double(text.count) * SketchLabelPlacement.estimatedCharacterWidth + SketchLabelPlacement.backingPadding) / 2
+        let x = min(max(Double(sketchBounds.midX), half + screenMargin), max(half + screenMargin, Double(screen.width) - half - screenMargin))
+        let wantedY = Double(sketchBounds.maxY) + gapBelowSketch + estimatedHeight / 2
+        let lowest = Double(screen.height) - screenMargin - estimatedHeight / 2
+        return CGPoint(x: x, y: min(wantedY, max(estimatedHeight / 2, lowest)))
+    }
+}

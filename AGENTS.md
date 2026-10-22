@@ -76,11 +76,12 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   template figure. `SketchTemplate` draws named figures with no model call, an empty
   board unless moves or "game in progress" are said, and speaks the real position; other
   figures (draw, sketch, doodle, diagram, illustrate) go to the grounding model as a step sketch
-  (`SketchPrompts.stepSketch`, up to 6 steps and 24 tags, labels in the SHAPE label field, read by
-  `SketchStepParser`; each step's marks bind to its sentence in a hold-mode `SpeechMarkScheduler`)
+  (`SketchPrompts.stepSketch`, up to 6 steps and 24 tags, labels in the SHAPE label field, read as it streams by
+  `SketchStepStream`, so step 1 is spoken and drawn while step 2 is written; each step's marks bind to
+  its sentence in a hold-mode `SpeechMarkScheduler`)
   behind `SketchLimits.freeformEnabled`, always in the middle. An unkept sketch holds 20 s
   (`SketchTiming.holdSeconds`); "keep it" (or "and keep" in the request) keeps it until "clear" or quit, in
-  its own `sharingType = .none` window (`KeptSketchWindows`), never on a key press. `SketchCanvas` is the
+  its own `sharingType = .none` window (`KeptSketchWindows`, with a "Kept. Say clear to remove." pill), never on a key press. `SketchCanvas` is the
   pure record (groups of steps and grid tags, kept flag): "add ..." extends a kept sketch
   (`SketchPrompts.extend`), "undo that" pops a group, "describe the sketch" reads the steps with no model call.
   `ClearMarksIntent` accepts figure names ("clear the

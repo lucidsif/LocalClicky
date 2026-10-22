@@ -160,15 +160,19 @@ Three refinements ride on the routes above; each decision is a pure function in
   frame, rescaled by the gateway; `LocalPrompts.screenSketchResponse` stays pinned and
   unused). A step is `[STEP]`, one short sentence, then its SHAPE tags; a label rides in the
   tag's own label field (`[SHAPE:polygon:...:car in front]`), so the gateway, which rescales
-  SHAPE tags only, needs no change. The reply is read whole after the stream by
-  `SketchStepParser` (no early marks): at most `maxStepTags` (24) tags over all steps, labels
+  SHAPE tags only, needs no change. The reply is read as it streams by
+  `SketchStepStream` (`SketchStepParser.parse` is that stream fed the whole reply, so the two
+  cannot differ): a step is handed over once the next `[STEP]` marker has fully arrived, or
+  at the end of the stream for the last one, so a tag or marker cut off at a chunk boundary is
+  never read early and step 1 is spoken and drawn while step 2 is still being written. At most `maxStepTags` (24) tags over all steps, labels
   cut to `maxLabelWords` (4) words, a tag that does not validate, a HIGHLIGHT, and anything
   past a limit dropped and counted, never guessed. A reply with no marker is one step. With
   no valid tag the turn says `failureSentence`; tags with no sentence get `drawnSentence`.
   Step marks bind to their sentence: the app closes a step's marks, then queues its
   sentence (`SpeechMarkScheduler` binds every mark closed since the last sentence), step
-  by step, and the scheduler runs in hold mode (`holdsBoundMarks`): a bound mark has no
-  1.5 s timeout, because every step closes at the end of the stream and step 3 would
+  by step as each completes (in `onText`; the canvas record is written when the stream
+  ends, and the previous kept layer is cleared when the first step starts), and the scheduler runs in hold mode (`holdsBoundMarks`): a bound mark has no
+  1.5 s timeout, because step 3 closes while step 1's clip is still playing and would
   otherwise appear during step 1. It shows when its clip starts (or any later clip
   starts); once every sentence has gone to the speech client and nothing has played for
   `SketchTiming.flushGraceSeconds`, the mark driver flushes what is left. A step with no
@@ -209,7 +213,11 @@ Three refinements ride on the routes above; each decision is a pure function in
   a second `AssistantMarksModel`. It is not on `OverlayWindow` because `.none` there would hide the
   blue cursor from the user's screen sharing and the overlay is torn down with the transient cursor.
   The model's screenshots exclude it twice: `CompanionScreenCaptureUtility` already removes every window
-  of this app from its capture filter, and `sharingType = .none`. Not yet verified live.
+  of this app from its capture filter, and `sharingType = .none`. Not yet verified live. The window
+  also holds the "Kept. Say clear to remove." pill (`KeptBadge`: centred under the sketch's bounds,
+  kept on screen, white on 0.85 black like the labels, contrast about 15:1 against the 4.5:1 required);
+  it is removed with the marks, hidden from accessibility, and says nothing (the spoken
+  "kept. say clear to remove it." is the VoiceOver path).
 - **Clear** (`ClearMarksIntent`): "clear/erase/wipe/remove/get rid of/undo" plus a drawing
   word, a tic tac toe name (any speech-to-text spelling), "the board", "the grid", or
   "the/that/your" plus any template figure name. A bare "that" counts only after clear,
