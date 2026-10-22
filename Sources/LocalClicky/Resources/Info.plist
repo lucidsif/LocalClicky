@@ -36,7 +36,7 @@
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSScreenCaptureUsageDescription</key>
-	<string>LocalClicky captures a screenshot only when you press the hot key, so the local vision model can see your screen and point at things. The screenshot never leaves your Mac.</string>
+	<string>LocalClicky captures a screenshot only when you press the hot key, so the vision model can see your screen and point at things. The screenshot goes to the model you choose: local models keep it on your Macs, cloud models send it to their provider.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>LocalClicky uses on-device speech recognition to transcribe your voice. Nothing is sent to any server.</string>
 </dict>
