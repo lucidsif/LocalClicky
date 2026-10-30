@@ -115,6 +115,14 @@ public struct ScreenMapping: Equatable, Sendable {
         return CGPoint(x: appKit.x, y: primaryScreenHeight - appKit.y)
     }
 
+    /// A model point normalised to 0...999 on the screenshot (999 is the far edge, the range
+    /// `AgentAction` clicks use) to a Core Graphics global point. Built from the pixel functions above.
+    public func cgGlobalPoint(forNormalizedPoint point: CGPoint, primaryScreenHeight: CGFloat) -> CGPoint {
+        let pixel = CGPoint(x: point.x / 999 * shotWidth, y: point.y / 999 * shotHeight)
+        return cgGlobalPoint(forDisplayLocalPoint: displayLocalPoint(forImagePoint: pixel),
+                             primaryScreenHeight: primaryScreenHeight)
+    }
+
     /// Core Graphics global point (origin top-left of the primary display, y
     /// down) to display-local point: the inverse of `cgGlobalPoint`. Not
     /// clamped.

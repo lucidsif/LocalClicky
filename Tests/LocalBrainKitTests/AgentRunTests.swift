@@ -34,4 +34,20 @@ final class AgentRunTests: XCTestCase {
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(record)) as? [String: Any])
         XCTAssertEqual(Set(object.keys), ["runId", "task", "index", "step", "millisSinceStart", "outcome"])
     }
+
+    func testDriveCapsAreTwentyStepsAndThreeMinutesWithTheOtherLimitsUnchanged() {
+        XCTAssertEqual(AgentCaps.drive.maxSteps, 20)
+        XCTAssertEqual(AgentCaps.drive.wallClockSeconds, 180)
+        XCTAssertEqual(AgentCaps.drive.consentTimeoutSeconds, AgentCaps().consentTimeoutSeconds)
+    }
+
+    func testDriveFieldsEncodeWhenSetAndRoundTrip() throws {
+        let record = StepRecord(runId: "r1", task: "drive", index: 1, step: "click", millisSinceStart: 10, outcome: "executed",
+                                model: "m", action: "click", verdict: "allow", foreground: false, modelMillis: 900)
+        let data = try JSONEncoder().encode(record)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(Set(object.keys), ["runId", "task", "index", "step", "millisSinceStart", "outcome",
+                                          "model", "action", "verdict", "foreground", "modelMillis"])
+        XCTAssertEqual(try JSONDecoder().decode(StepRecord.self, from: data), record)
+    }
 }

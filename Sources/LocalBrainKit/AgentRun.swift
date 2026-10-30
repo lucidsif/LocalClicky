@@ -43,6 +43,11 @@ public struct AgentCaps: Equatable, Sendable {
     }
 }
 
+extension AgentCaps {
+    /// A model-driven drive run: more steps and more time than the fixed media run, same other limits.
+    public static let drive = AgentCaps(maxSteps: 20, wallClockSeconds: 180)
+}
+
 /// A link read from the page's accessibility tree.
 public struct LinkCandidate: Equatable, Sendable {
     public let label: String
@@ -80,10 +85,18 @@ public struct StepRecord: Codable, Equatable, Sendable {
     public let consent: ConsentRecord?
     public let millisSinceStart: Int
     public let outcome: String
+    // Drive runs only. Names and flags, never screen text: `action` is the case name.
+    public let model: String?
+    public let action: String?
+    public let verdict: String?
+    public let foreground: Bool?
+    public let modelMillis: Int?
 
     public init(runId: String, task: String, index: Int, step: String, rung: String? = nil,
                 effect: ActionEffect? = nil, consent: ConsentRecord? = nil,
-                millisSinceStart: Int, outcome: String) {
+                millisSinceStart: Int, outcome: String,
+                model: String? = nil, action: String? = nil, verdict: String? = nil,
+                foreground: Bool? = nil, modelMillis: Int? = nil) {
         self.runId = runId
         self.task = task
         self.index = index
@@ -93,5 +106,10 @@ public struct StepRecord: Codable, Equatable, Sendable {
         self.consent = consent
         self.millisSinceStart = millisSinceStart
         self.outcome = outcome
+        self.model = model
+        self.action = action
+        self.verdict = verdict
+        self.foreground = foreground
+        self.modelMillis = modelMillis
     }
 }

@@ -169,4 +169,28 @@ final class ScreenMappingTests: XCTestCase {
         // top is AppKit y 1080, which is CG y 982 - 1080 = -98.
         assertPoint(left.cgGlobalPoint(forDisplayLocalPoint: .zero, primaryScreenHeight: 982), CGPoint(x: -1920, y: -98))
     }
+
+    // MARK: - Drive mode: a model point in 0...999 on the screenshot
+
+    func testNormalizedPointCornersAndCenterOnEachDisplay() {
+        let primaryHeight: CGFloat = 982
+        for mapping in [primary, left, above] {
+            let width = CGFloat(mapping.displayWidthInPoints), height = CGFloat(mapping.displayHeightInPoints)
+            // The Core Graphics origin of this display: its AppKit top-left, flipped on the primary height.
+            let origin = CGPoint(x: mapping.displayFrame.minX, y: primaryHeight - (mapping.displayFrame.minY + height))
+            assertPoint(mapping.cgGlobalPoint(forNormalizedPoint: .zero, primaryScreenHeight: primaryHeight), origin)
+            assertPoint(mapping.cgGlobalPoint(forNormalizedPoint: CGPoint(x: 999, y: 999), primaryScreenHeight: primaryHeight),
+                        CGPoint(x: origin.x + width, y: origin.y + height))
+            assertPoint(mapping.cgGlobalPoint(forNormalizedPoint: CGPoint(x: 499.5, y: 499.5), primaryScreenHeight: primaryHeight),
+                        CGPoint(x: origin.x + width / 2, y: origin.y + height / 2))
+        }
+    }
+
+    func testNormalizedPointMatchesTheImagePixelChain() {
+        // 500/999 of the 1152 x 748 screenshot, through the existing pixel functions.
+        let pixel = CGPoint(x: 500.0 / 999 * 1152, y: 250.0 / 999 * 748)
+        let expected = primary.cgGlobalPoint(forDisplayLocalPoint: primary.displayLocalPoint(forImagePoint: pixel),
+                                             primaryScreenHeight: 982)
+        assertPoint(primary.cgGlobalPoint(forNormalizedPoint: CGPoint(x: 500, y: 250), primaryScreenHeight: 982), expected)
+    }
 }

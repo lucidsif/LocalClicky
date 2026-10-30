@@ -1,0 +1,353 @@
+//
+//  AgentLoop.swift
+//  LocalBrainKit
+//
+//  Runs one model-driven "drive the mac" task from the first look to a final outcome. Every side effect
+//  (screenshot, model call, Accessibility hit test, the action itself, cards, speech, the clock) goes
+//  through AgentWorld, so the whole loop is tested with a fake, as MediaRunDriver is.
+//
+//  Per step: stop if the user took over or a cap is hit; look; ask the model; read its reply as one
+//  action (two unreadable replies in a row end the run); judge it with RiskGate (refuse is spoken and
+//  skipped, two in a row end the run; ask shows a card and anything but a yes ends the run); when the
+//  step needs the real keys or mouse and the task did not say foreground, show a foreground card; read
+//  the target again and press nothing if its label or place moved; run it. The model sees the last
+//  three steps as text and the current screenshot only.
+//
+//  The run log never carries screen text: a record has the action's case name, flags and timings.
+//
+
+import CoreGraphics
+import Foundation
+
+/// What the run looks at each step. `frontAppName` and `frontBundleID` name the app the step would act on.
+public struct Observation: Sendable {
+    public let jpeg: Data
+    public let pixelWidth: Int
+    public let pixelHeight: Int
+    public let frontAppName: String
+    public let frontBundleID: String
+    /// The page's host when that app is a browser.
+    public let pageHost: String?
+    /// A short summary of the app's Accessibility tree, for the model.
+    public let accessibilitySummary: String
+
+    public init(jpeg: Data, pixelWidth: Int, pixelHeight: Int, frontAppName: String, frontBundleID: String,
+                pageHost: String? = nil, accessibilitySummary: String = "") {
+        self.jpeg = jpeg
+        self.pixelWidth = pixelWidth
+        self.pixelHeight = pixelHeight
+        self.frontAppName = frontAppName
+        self.frontBundleID = frontBundleID
+        self.pageHost = pageHost
+        self.accessibilitySummary = accessibilitySummary
+    }
+}
+
+/// An Accessibility element an action lands on. `frame` is in Core Graphics global points.
+public struct AgentTarget: Equatable, Sendable {
+    public let role: String
+    public let label: String
+    public let frame: CGRect
+    public let isSecure: Bool
+
+    public init(role: String, label: String, frame: CGRect, isSecure: Bool = false) {
+        self.role = role
+        self.label = label
+        self.frame = frame
+        self.isSecure = isSecure
+    }
+}
+
+/// A question for the user. `text` may name the control, so it goes to the card, not into the log.
+public struct AgentCard: Equatable, Sendable {
+    public enum Kind: Equatable, Sendable { case risk, foreground }
+    public let kind: Kind
+    public let text: String
+    public let timeoutSeconds: Double
+}
+
+public enum AgentRunEnd: Equatable, Sendable {
+    case done(String)
+    case askedUser(String)
+    /// The user said no to a card, or did not answer.
+    case declined
+    case interrupted
+    case capped(CapReason)
+    /// Two replies in a row held no usable action.
+    case unreadable
+    /// Two steps in a row were refused.
+    case refused
+}
+
+@MainActor
+public protocol AgentWorld: AnyObject {
+    func observe() async -> Observation
+    /// One model call. `history` is the last three steps as text; the screenshot is the observation's.
+    func askModel(system: String, history: [String], observation: Observation) async -> String
+    /// The element a click lands on (hit test at its point), or the focused field for a type. Nil when
+    /// there is none, and always nil for the other actions.
+    func target(for action: AgentAction) async -> AgentTarget?
+    func execute(_ action: AgentAction, target: AgentTarget?, foreground: Bool) async -> ActionEffect
+    /// The element again, nil when it is gone.
+    func readBack(_ target: AgentTarget) async -> AgentTarget?
+    /// Shows the card and waits. Nil is silence, which counts as no.
+    func consent(card: AgentCard) async -> ConsentAnswer?
+    /// Whether this step needs the real keys or mouse: key combos, drags, a click with no element.
+    func needsForeground(_ action: AgentAction, target: AgentTarget?) -> Bool
+    /// A line for the card and the voice. Step lines may name a control or the typed words, so the
+    /// world keeps those on the card; the refusal and ending lines are fixed.
+    func announce(_ line: String) async
+    /// True once since the last call if the user took over or pressed stop.
+    func interrupted() -> Bool
+    /// Seconds on a monotonic clock.
+    func now() -> Double
+    func record(_ record: StepRecord)
+}
+
+@MainActor
+public final class AgentLoop {
+    private let world: AgentWorld
+    private let caps: AgentCaps
+    private let model: String
+
+    private var startedAt = 0.0
+    private var stepsTaken = 0
+    private var recordCount = 0
+    private var history: [String] = []
+    private var unreadableInARow = 0
+    private var refusedInARow = 0
+    private var taskApp: String?
+    /// Apps already acted in; the first action in any other app asks.
+    private var actedApps: Set<String> = []
+    /// An openApp/openURL ran: the next look says which app it led to.
+    private var justOpened = false
+    private let runId = UUID().uuidString
+
+    /// How far a target may move between choosing it and acting on it, per edge, in points.
+    static let frameToleranceInPoints: CGFloat = 8
+    static let historySteps = 3
+
+    public init(world: AgentWorld, caps: AgentCaps = .drive, model: String = "") {
+        self.world = world
+        self.caps = caps
+        self.model = model
+    }
+
+    /// `foreground` is the task's own "do it in the foreground". `taskHost` is the site the task names.
+    public func run(task: String, foreground: Bool = false, taskHost: String? = nil) async -> AgentRunEnd {
+        startedAt = world.now()
+        let system = LocalPrompts.agentSystem + "\n\ntask: \(task)"
+        while true {
+            if let end = stopReason() { return await finish(end) }
+            if stepsTaken >= caps.maxSteps { return await finish(.capped(.steps)) }
+            stepsTaken += 1
+
+            let observation = await world.observe()
+            noteOpened(in: observation)
+            let askedAt = world.now()
+            let reply = await world.askModel(system: system, history: Array(history.suffix(Self.historySteps)),
+                                             observation: observation)
+            let modelMillis = Int((world.now() - askedAt) * 1000)
+            if let end = stopReason() { return await finish(end) }
+
+            let parsed: ParsedReply
+            switch ActionAdapter.parseReply(reply) {
+            case .failure:
+                unreadableInARow += 1
+                log(step: "unreadable", outcome: "unreadable", modelMillis: modelMillis)
+                history.append("your last reply was not one valid action.")
+                if unreadableInARow >= 2 { return await finish(.unreadable) }
+                continue
+            case .success(let reply):
+                unreadableInARow = 0
+                parsed = reply
+            }
+            let action = parsed.action
+            let summary = Self.summary(of: action)
+
+            let hasTarget: Bool
+            switch action {
+            case .click, .type: hasTarget = true
+            default: hasTarget = false
+            }
+            let target = hasTarget ? await world.target(for: action) : nil
+            let context = StepContext(
+                taskText: task, taskApp: taskApp, frontAppName: observation.frontAppName,
+                frontBundleID: observation.frontBundleID, targetRole: target?.role, targetLabel: target?.label,
+                targetIsSecureField: target?.isSecure ?? false, pageHost: observation.pageHost, taskHost: taskHost,
+                isFirstActionInApp: !actedApps.contains(Self.appKey(observation)))
+
+            var consent: ConsentRecord?
+            let verdict = RiskGate.judge(action, context)
+            switch verdict {
+            case .refuse(let reason):
+                refusedInARow += 1
+                await world.announce("i won't do that: \(reason)")
+                log(step: action.caseName, action: action, verdict: "refuse", outcome: "refused", modelMillis: modelMillis)
+                history.append("\(summary) -> refused. \(reason)")
+                if refusedInARow >= 2 { return await finish(.refused) }
+                continue
+            case .ask(let reason):
+                refusedInARow = 0
+                let (answer, record) = await ask(.risk, "\(reason) \(summary). yes or no?")
+                consent = record
+                guard answer == .yes else {
+                    log(step: action.caseName, action: action, verdict: "ask", consent: consent, outcome: "declined",
+                        modelMillis: modelMillis)
+                    return await finish(.declined)
+                }
+            case .allow:
+                refusedInARow = 0
+            }
+
+            // done and ask_user end the run; they only reach here as allowed.
+            switch action {
+            case .done(let text):
+                log(step: action.caseName, action: action, verdict: "allow", outcome: "done", modelMillis: modelMillis)
+                return await finish(.done(text))
+            case .askUser(let question):
+                log(step: action.caseName, action: action, verdict: "allow", outcome: "askedUser", modelMillis: modelMillis)
+                return await finish(.askedUser(question))
+            default: break
+            }
+
+            var useForeground = foreground
+            if !foreground && world.needsForeground(action, target: target) {
+                let (answer, record) = await ask(.foreground,
+                    "this step needs the real keys or mouse in \(observation.frontAppName): \(summary). bring it to the front? yes or no.")
+                consent = record
+                guard answer == .yes else {
+                    log(step: action.caseName, action: action, verdict: Self.name(verdict), consent: consent,
+                        outcome: "declined", modelMillis: modelMillis)
+                    return await finish(.declined)
+                }
+                useForeground = true
+            }
+            // A card can wait for the whole consent window; the user may have taken over meanwhile.
+            if let end = stopReason() { return await finish(end) }
+
+            if let target, !(await targetUnchanged(target)) {
+                await world.announce("the screen changed before i acted, so i skipped that step. nothing was done.")
+                log(step: action.caseName, action: action, verdict: Self.name(verdict), consent: consent,
+                    foreground: useForeground, outcome: "targetChanged", modelMillis: modelMillis)
+                history.append("\(summary) -> the target changed, nothing was done.")
+                continue
+            }
+
+            await world.announce(summary)
+            let effect = await world.execute(action, target: target, foreground: useForeground)
+            switch action {
+            case .openApp, .openURL: justOpened = true
+            case .click, .type, .key, .scroll: actedApps.insert(Self.appKey(observation))
+            default: break
+            }
+            log(step: action.caseName, action: action, verdict: Self.name(verdict), effect: effect, consent: consent,
+                foreground: useForeground, outcome: parsed.actionCount > 1 ? "executed.firstOfMany" : "executed",
+                modelMillis: modelMillis)
+            history.append("\(summary) -> \(effect.rawValue)")
+        }
+    }
+
+    // MARK: - Steps
+
+    private func ask(_ kind: AgentCard.Kind, _ text: String) async -> (ConsentAnswer?, ConsentRecord) {
+        let askedAt = world.now()
+        let remaining = max(caps.wallClockSeconds - (askedAt - startedAt), 0)
+        let answer = await world.consent(card: AgentCard(kind: kind, text: text,
+                                                         timeoutSeconds: min(caps.consentTimeoutSeconds, remaining)))
+        let name = answer == .yes ? "yes" : answer == .no ? "no" : "timeout"
+        return (answer, ConsentRecord(shown: true, answer: name, millis: Int((world.now() - askedAt) * 1000)))
+    }
+
+    /// The same element still: same label, every edge within the tolerance.
+    private func targetUnchanged(_ target: AgentTarget) async -> Bool {
+        guard let now = await world.readBack(target), now.label == target.label else { return false }
+        let a = target.frame, b = now.frame, limit = Self.frameToleranceInPoints
+        return abs(a.minX - b.minX) <= limit && abs(a.maxX - b.maxX) <= limit
+            && abs(a.minY - b.minY) <= limit && abs(a.maxY - b.maxY) <= limit
+    }
+
+    private func stopReason() -> AgentRunEnd? {
+        if world.interrupted() { return .interrupted }
+        return world.now() - startedAt >= caps.wallClockSeconds ? .capped(.time) : nil
+    }
+
+    /// The app an openApp/openURL led to becomes the task app, and counts as already acted in: the user
+    /// said yes to opening it.
+    private func noteOpened(in observation: Observation) {
+        guard justOpened else { return }
+        justOpened = false
+        if taskApp == nil { taskApp = observation.frontAppName }
+        actedApps.insert(Self.appKey(observation))
+    }
+
+    private func finish(_ end: AgentRunEnd) async -> AgentRunEnd {
+        await world.announce(Self.line(for: end))
+        log(step: "end", outcome: Self.name(end))
+        return end
+    }
+
+    private func log(step: String, action: AgentAction? = nil, verdict: String? = nil, effect: ActionEffect? = nil,
+                     consent: ConsentRecord? = nil, foreground: Bool? = nil, outcome: String, modelMillis: Int? = nil) {
+        recordCount += 1
+        world.record(StepRecord(runId: runId, task: "drive", index: recordCount, step: step, effect: effect,
+                                consent: consent, millisSinceStart: Int((world.now() - startedAt) * 1000),
+                                outcome: outcome, model: model.isEmpty ? nil : model, action: action?.caseName,
+                                verdict: verdict, foreground: foreground, modelMillis: modelMillis))
+    }
+
+    // MARK: - Words
+
+    private static func appKey(_ observation: Observation) -> String {
+        observation.frontBundleID.isEmpty ? observation.frontAppName.lowercased() : observation.frontBundleID.lowercased()
+    }
+
+    private static func name(_ verdict: RiskVerdict) -> String {
+        switch verdict {
+        case .refuse: return "refuse"
+        case .ask: return "ask"
+        case .allow: return "allow"
+        }
+    }
+
+    private static func name(_ end: AgentRunEnd) -> String {
+        switch end {
+        case .done: return "done"
+        case .askedUser: return "askedUser"
+        case .declined: return "declined"
+        case .interrupted: return "interrupted"
+        case .capped(let reason): return "capped.\(reason)"
+        case .unreadable: return "unreadable"
+        case .refused: return "refused"
+        }
+    }
+
+    /// What is spoken when a run ends. Fixed lines, except the model's own summary or question.
+    static func line(for end: AgentRunEnd) -> String {
+        switch end {
+        case .done(let summary): return summary.isEmpty ? "done." : summary
+        case .askedUser(let question): return question
+        case .declined: return "okay, i stopped."
+        case .interrupted: return "stopped."
+        case .capped(.steps): return "that took too many steps, so i stopped."
+        case .capped(.time): return "that took too long, so i stopped."
+        case .unreadable: return "i couldn't read the model's answer twice, so i stopped."
+        case .refused: return "two steps in a row were not allowed, so i stopped."
+        }
+    }
+
+    /// One action as a short line for the card, the voice and the model's history.
+    static func summary(of action: AgentAction) -> String {
+        switch action {
+        case .click(let x, let y, let label): return label.isEmpty ? "click at \(x),\(y)" : "click \(label) at \(x),\(y)"
+        case .type(let text, let into): return "type \"\(text)\"" + (into.map { " into \($0)" } ?? "")
+        case .key(let combo): return "press \(combo)"
+        case .scroll(let direction, let amount): return "scroll \(direction.rawValue) \(amount)"
+        case .openApp(let name): return "open \(name)"
+        case .openURL(let url): return "open \(url)"
+        case .wait(let seconds): return "wait \(seconds) seconds"
+        case .askUser(let question): return "ask: \(question)"
+        case .done(let text): return "done: \(text)"
+        }
+    }
+}
