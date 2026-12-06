@@ -123,7 +123,6 @@ public struct AXBackend: ActionBackend {
 
     // MARK: - Drive mode
 
-    private static let textRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"]
     private static let pressParentLevels = 3
 
     public func element(at point: CGPoint, pid: pid_t) async -> ScreenElement? {
@@ -137,7 +136,7 @@ public struct AXBackend: ActionBackend {
             // A label inside a button is hit; the button is what gets pressed.
             for _ in 0...Self.pressParentLevels {
                 if let hit = Self.screenElement(node), FrameGuard.contains(point, in: hit.frame),
-                   hit.isSecure || Self.textRoles.contains(hit.role) || Self.canPress(node) { return hit }
+                   hit.isSecure || Self.canPress(node) { return hit }
                 guard let parent = Self.element(node, kAXParentAttribute) else { return nil }
                 node = parent
             }
@@ -173,12 +172,7 @@ public struct AXBackend: ActionBackend {
         guard SendGuard.mayPress(label: element.label) else { return .noop }
         return await Self.withinBudget(Self.singleCallBudgetSeconds, onTimeout: { .unverifiable }) {
             AXUIElementSetMessagingTimeout(element.handle, Self.perElementTimeoutSeconds)
-            if AXUIElementPerformAction(element.handle, kAXPressAction as CFString) == .success { return .unverifiable }
-            // A text field has no press; a click on it means "put the cursor here".
-            guard Self.textRoles.contains(element.role),
-                  AXUIElementSetAttributeValue(element.handle, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success
-            else { return .noop }
-            return .unverifiable
+            return AXUIElementPerformAction(element.handle, kAXPressAction as CFString) == .success ? .unverifiable : .noop
         }
     }
 

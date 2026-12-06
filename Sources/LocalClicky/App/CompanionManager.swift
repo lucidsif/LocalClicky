@@ -168,9 +168,14 @@ final class CompanionManager: ObservableObject {
     /// `currentResponseTask`, and that must not end a run.
     private var mediaAgentRun: MediaAgentRun?
     private var draftAgentRun: DraftAgentRun?
+    private var driveAgentRun: DriveAgentRun?
+    /// A drive task that ended with `ask_user`, kept for the next drive turn's answer.
+    private var pendingDriveFollowUp: (task: String, question: String)?
     /// A draft request that named no service, kept for the next turn's "gmail" or "fastmail".
     private var pendingDraftRequest: EmailDraftRequest?
     private var currentResponseIdentifier: UUID?
+
+    @Published private(set) var isDriving = false
 
     /// Stage timing for the turn in progress, from key down to the cursor
     /// landing. Timings only, never the question or the answer (see TurnTimer).
@@ -254,6 +259,8 @@ final class CompanionManager: ObservableObject {
     private var marksHoldSeconds: Double?
 
     private var shortcutTransitionCancellable: AnyCancellable?
+    private var driveShortcutTransitionCancellable: AnyCancellable?
+    private var activeShortcutIsDrive = false
     private var voiceStateCancellable: AnyCancellable?
     private var audioPowerCancellable: AnyCancellable?
     private var accessibilityCheckTimer: Timer?
@@ -756,8 +763,12 @@ final class CompanionManager: ObservableObject {
         transientHideTask?.cancel()
         currentResponseTask?.cancel()
         currentResponseTask = nil
+        driveAgentRun?.stop()
+        driveAgentRun?.dismiss()
+        isDriving = false
         cancelPendingMarks()
         shortcutTransitionCancellable?.cancel()
+        driveShortcutTransitionCancellable?.cancel()
         voiceStateCancellable?.cancel()
         audioPowerCancellable?.cancel()
         accessibilityCheckTimer?.invalidate()
@@ -1007,17 +1018,25 @@ final class CompanionManager: ObservableObject {
             .shortcutTransitionPublisher
             .receive(on: DispatchQueue.main)
             .sink { [weak self] transition in self?.handleShortcutTransition(transition) }
+        driveShortcutTransitionCancellable = globalPushToTalkShortcutMonitor
+            .driveShortcutTransitionPublisher
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] transition in self?.handleDriveShortcutTransition(transition) }
     }
 
     private func handleShortcutTransition(_ transition: BuddyPushToTalkShortcut.ShortcutTransition) {
         switch transition {
         case .pressed:
             guard !buddyDictationManager.isDictationInProgress else { return }
+            activeShortcutIsDrive = false
 
             // A press during a run is the user taking over, except while it asks: then the press
             // starts the spoken answer (the run ignores the interrupt in that state).
             mediaAgentRun?.interrupt(.pushToTalk)
             draftAgentRun?.interrupt()
+            if let driveAgentRun, !driveAgentRun.isAwaitingConsent {
+                driveAgentRun.stop(byTalkPress: true)
+            }
 
             transientHideTask?.cancel()
             transientHideTask = nil
@@ -1068,11 +1087,75 @@ final class CompanionManager: ObservableObject {
                 )
             }
         case .released:
+            guard !activeShortcutIsDrive else { return }
             turnTimer?.mark(.keyUp)
             // End the ink now rather than on the poll's next tick, so the hold
             // and fade start at the release.
             let inkSamples = inkTrail.endStroke(finalPoint: NSEvent.mouseLocation)
             startInkPreparation(samples: inkSamples)
+            pendingKeyboardShortcutStartTask?.cancel()
+            pendingKeyboardShortcutStartTask = nil
+            buddyDictationManager.stopPushToTalkFromKeyboardShortcut()
+        case .none:
+            break
+        }
+    }
+
+    private func handleDriveShortcutTransition(_ transition: BuddyPushToTalkShortcut.ShortcutTransition) {
+        switch transition {
+        case .pressed:
+            guard !buddyDictationManager.isDictationInProgress else { return }
+            activeShortcutIsDrive = true
+
+            // Pressing the drive key while a drive card is asking starts the spoken yes/no answer.
+            mediaAgentRun?.interrupt(.pushToTalk)
+            draftAgentRun?.interrupt()
+            if let driveAgentRun, !driveAgentRun.isAwaitingConsent {
+                driveAgentRun.stop(byTalkPress: true)
+            }
+
+            transientHideTask?.cancel()
+            transientHideTask = nil
+
+            if !isClickyCursorEnabled && !isOverlayVisible {
+                overlayWindowManager.hasShownOverlayBefore = true
+                overlayWindowManager.showOverlay(onScreens: NSScreen.screens, companionManager: self)
+                isOverlayVisible = true
+            }
+
+            NotificationCenter.default.post(name: .clickyDismissPanel, object: nil)
+
+            currentResponseTask?.cancel()
+            currentResponseTask = nil
+            currentResponseIdentifier = nil
+            speechSynthesizer.stopPlayback()
+            cancelPendingMarks()
+            marksClearTask?.cancel()
+            marksClearTask = nil
+            sketchExpiryTask?.cancel()
+            sketchExpiryTask = nil
+            assistantMarks.clearNow()
+            clearDetectedElementLocation()
+            dismissSideText()
+            lastResponseLatencyDescription = nil
+            cancelPendingClick()
+
+            pendingKeyboardShortcutStartTask?.cancel()
+            pendingKeyboardShortcutStartTask = Task {
+                await buddyDictationManager.startPushToTalkFromKeyboardShortcut(
+                    currentDraftText: "",
+                    updateDraftText: { _ in },
+                    submitDraftText: { [weak self] finalTranscript in
+                        guard let self else { return }
+                        self.lastTranscript = finalTranscript
+                        print("🚗 LocalClicky received drive transcript: \(finalTranscript)")
+                        self.handleDriveTranscript(finalTranscript)
+                    }
+                )
+            }
+        case .released:
+            guard activeShortcutIsDrive else { return }
+            activeShortcutIsDrive = false
             pendingKeyboardShortcutStartTask?.cancel()
             pendingKeyboardShortcutStartTask = nil
             buddyDictationManager.stopPushToTalkFromKeyboardShortcut()
@@ -1235,6 +1318,14 @@ final class CompanionManager: ObservableObject {
         // The same for the draft run's "add to the open draft?" question.
         if let run = draftAgentRun, run.isAsking {
             run.answer(ConsentAnswer.parse(transcript) ?? .no)
+            discardPressCapture()
+            if let timer = turnTimer { finishTurnTimer(timer, outcome: "consent") }
+            settleAfterAction()
+            return
+        }
+        // The same for a drive run's consent card.
+        if let run = driveAgentRun, run.isAwaitingConsent {
+            run.deliverSpokenConsent(ConsentAnswer.parse(transcript) ?? .no)
             discardPressCapture()
             if let timer = turnTimer { finishTurnTimer(timer, outcome: "consent") }
             settleAfterAction()
@@ -2415,6 +2506,91 @@ final class CompanionManager: ObservableObject {
             self.conversationHistory.append((userTranscript: transcript, assistantResponse: line))
             if self.conversationHistory.count > 10 { self.conversationHistory.removeFirst(self.conversationHistory.count - 10) }
             self.lastSpokenAnswer = line
+        }
+    }
+
+    // MARK: - Drive mode
+
+    func reloadDriveShortcut() {
+        globalPushToTalkShortcutMonitor.reloadDriveShortcut()
+    }
+
+    func stopDriveRun() {
+        pendingDriveFollowUp = nil
+        driveAgentRun?.stop()
+        isDriving = false
+    }
+
+    private func handleDriveTranscript(_ transcript: String) {
+        let trimmed = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            settleAfterAction()
+            return
+        }
+        if let run = driveAgentRun, run.isAwaitingConsent {
+            run.deliverSpokenConsent(ConsentAnswer.parse(trimmed) ?? .no)
+            settleAfterAction()
+            return
+        }
+        guard DriveModelGuard.allows(ModelPreferences.driveModel) else {
+            currentResponseTask?.cancel()
+            currentResponseTask = Task { [weak self] in
+                guard let self else { return }
+                await self.speakReply(DriveModelGuard.refusalLine, for: trimmed)
+                self.settleAfterAction()
+            }
+            return
+        }
+        let task: String
+        if let pending = pendingDriveFollowUp {
+            pendingDriveFollowUp = nil
+            task = DriveTask.continued(task: pending.task, question: pending.question, answer: trimmed)
+        } else {
+            task = trimmed
+        }
+        startDriveRun(task: task, originalTranscript: trimmed)
+    }
+
+    private func startDriveRun(task: String, originalTranscript: String) {
+        previousTurnUsedScreen = false
+        mediaAgentRun?.interrupt(.pushToTalk)
+        mediaAgentRun?.dismiss()
+        draftAgentRun?.interrupt()
+        draftAgentRun?.dismiss()
+        driveAgentRun?.dismiss()
+
+        let model = ModelPreferences.driveModel
+        let run = DriveAgentRun(
+            client: ollamaClient,
+            model: model,
+            keepAlive: hardwareRecommendation.keepAlive,
+            contextWindow: LocalModels.visionContextWindow,
+            timeoutChoice: ModelPreferences.driveCardTimeout,
+            keyDowns: globalPushToTalkShortcutMonitor.keyDownFlagsPublisher.eraseToAnyPublisher(),
+            speak: { [weak self] line in
+                do { try await self?.speechSynthesizer.speakText(line) }
+                catch { print("⚠️ TTS error during drive run: \(error)") }
+            }
+        )
+        driveAgentRun = run
+        isDriving = true
+        let foreground = DriveTask.wantsForeground(task)
+        let taskHost = DriveTask.host(in: task)
+        run.start(task: task, foreground: foreground, taskHost: taskHost) { [weak self] end in
+            guard let self, self.driveAgentRun === run else { return }
+            self.isDriving = false
+            if case .askedUser(let question) = end {
+                self.pendingDriveFollowUp = (task: task, question: question)
+            } else {
+                self.pendingDriveFollowUp = nil
+            }
+            let endBody = DriveNarration.endCard(end, driveKey: ModelPreferences.driveShortcut.displayText).body
+            self.conversationHistory.append((userTranscript: originalTranscript, assistantResponse: endBody))
+            if self.conversationHistory.count > 10 {
+                self.conversationHistory.removeFirst(self.conversationHistory.count - 10)
+            }
+            self.lastSpokenAnswer = endBody
+            self.settleAfterAction()
         }
     }
 

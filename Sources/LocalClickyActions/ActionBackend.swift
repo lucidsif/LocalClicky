@@ -161,7 +161,7 @@ public protocol ActionBackend: Sendable {
     func focusedElement(pid: pid_t) async -> ScreenElement?
     /// The frame (Core Graphics global points) of the app's focused window, else its main window.
     func focusedWindowFrame(pid: pid_t) async -> CGRect?
-    /// Presses the element (SendGuard applies), or focuses a text field that cannot be pressed.
+    /// Presses the element (SendGuard applies).
     func press(_ element: ScreenElement) async -> ActionEffect
     /// Adds `text` to the end of the element's value and reads it back. Never on a secure field.
     func type(_ text: String, into element: ScreenElement) async -> ActionEffect

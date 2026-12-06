@@ -18,6 +18,13 @@ struct CompanionPanelView: View {
     /// Empty means "use the recommended/first fitting model".
     @State private var selectedDownloadModel: String = ""
 
+    // Drive mode settings, bound directly to UserDefaults via ModelPreferences keys
+    // so pickers and toggles reflect changes immediately.
+    @AppStorage(ModelPreferences.driveModelKey) private var driveModel: String = DriveModelGuard.defaultModel
+    @AppStorage(ModelPreferences.driveShortcutKey) private var driveShortcutRaw: String = BuddyPushToTalkShortcut.ShortcutOption.shiftControlSpace.rawValue
+    @AppStorage(ModelPreferences.driveCardTimeoutKey) private var driveCardTimeout: Int = DriveSettings.defaultTimeoutChoice
+    @AppStorage(ModelPreferences.driveSpeakEachStepKey) private var driveSpeakEachStep: Bool = true
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             panelHeader
@@ -30,6 +37,12 @@ struct CompanionPanelView: View {
                 .padding(.horizontal, 16)
 
             if companionManager.allPermissionsGranted {
+                if companionManager.isDriving {
+                    drivingStatusRow
+                        .padding(.horizontal, 16)
+                        .padding(.top, 10)
+                }
+
                 Spacer()
                     .frame(height: 12)
 
@@ -43,6 +56,10 @@ struct CompanionPanelView: View {
                     .padding(.horizontal, 16)
 
                 drawingSection
+                    .padding(.horizontal, 16)
+                    .padding(.top, 10)
+
+                driveModeSection
                     .padding(.horizontal, 16)
                     .padding(.top, 10)
 
@@ -589,6 +606,194 @@ struct CompanionPanelView: View {
                     .foregroundColor(DS.Colors.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+        }
+    }
+
+    // MARK: - Drive Mode
+
+    private var driveShortcut: BuddyPushToTalkShortcut.ShortcutOption {
+        BuddyPushToTalkShortcut.ShortcutOption(rawValue: driveShortcutRaw) ?? .shiftControlSpace
+    }
+
+    private var isDriveModelMissingInOllama: Bool {
+        guard companionManager.isLocalEngineReachable, !companionManager.installedModels.isEmpty else { return false }
+        let installedNames = companionManager.installedModels.map(\.name)
+        return !OllamaClient.modelInstalled(driveModel, among: installedNames)
+    }
+
+    private var drivingStatusRow: some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(DS.Colors.blue400)
+                .frame(width: 7, height: 7)
+
+            Text("Clicky is driving")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(DS.Colors.textPrimary)
+
+            Spacer()
+
+            Button(action: { companionManager.stopDriveRun() }) {
+                Text("Stop")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(DS.Colors.textOnAccent)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(
+                        Capsule()
+                            .fill(DS.Colors.destructive)
+                    )
+            }
+            .buttonStyle(.plain)
+            .pointerCursor()
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: DS.CornerRadius.medium, style: .continuous)
+                .fill(Color.white.opacity(0.06))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: DS.CornerRadius.medium, style: .continuous)
+                .stroke(DS.Colors.borderSubtle, lineWidth: 0.5)
+        )
+    }
+
+    private var driveModeSection: some View {
+        let currentShortcut = driveShortcut
+        let shortcutConflicts = currentShortcut.conflicts(with: BuddyPushToTalkShortcut.currentShortcutOption)
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("DRIVE MODE")
+                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                .foregroundColor(DS.Colors.textTertiary)
+                .accessibilityAddTraits(.isHeader)
+
+            HStack {
+                Text("Drive model")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(DS.Colors.textSecondary)
+
+                Spacer()
+
+                Menu {
+                    ForEach(DriveModelGuard.choices, id: \.self) { choice in
+                        Button(action: { driveModel = choice }) {
+                            if choice == driveModel {
+                                Label(choice, systemImage: "checkmark")
+                            } else {
+                                Text(choice)
+                            }
+                        }
+                    }
+                } label: {
+                    MenuChip(text: driveModel)
+                }
+                .accessibilityLabel("Drive model")
+                .accessibilityValue(driveModel)
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .pointerCursor()
+            }
+            .padding(.vertical, 2)
+
+            if isDriveModelMissingInOllama {
+                Text("\(driveModel) isn't pulled in Ollama yet.")
+                    .font(.system(size: 10, weight: .regular))
+                    .foregroundColor(DS.Colors.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack {
+                Text("Drive shortcut")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(DS.Colors.textSecondary)
+
+                Spacer()
+
+                Menu {
+                    ForEach(BuddyPushToTalkShortcut.ShortcutOption.allCases, id: \.self) { option in
+                        let conflicts = option.conflicts(with: BuddyPushToTalkShortcut.currentShortcutOption)
+                        Button(action: {
+                            driveShortcutRaw = option.rawValue
+                            companionManager.reloadDriveShortcut()
+                        }) {
+                            if option == currentShortcut {
+                                Label(option.displayText, systemImage: "checkmark")
+                            } else if conflicts {
+                                Text("\(option.displayText)  ·  used by Talk")
+                            } else {
+                                Text(option.displayText)
+                            }
+                        }
+                        .disabled(conflicts)
+                    }
+                } label: {
+                    MenuChip(text: currentShortcut.displayText)
+                }
+                .accessibilityLabel("Drive shortcut")
+                .accessibilityValue(currentShortcut.displayText)
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .pointerCursor()
+            }
+            .padding(.vertical, 2)
+            .onChange(of: driveShortcutRaw) { _, _ in
+                companionManager.reloadDriveShortcut()
+            }
+
+            if shortcutConflicts {
+                Text("Same keys as Talk (\(BuddyPushToTalkShortcut.pushToTalkDisplayText)) — choose another shortcut.")
+                    .font(.system(size: 10, weight: .regular))
+                    .foregroundColor(DS.Colors.warningText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack {
+                Text("Card timeout")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(DS.Colors.textSecondary)
+
+                Spacer()
+
+                Menu {
+                    ForEach(DriveSettings.timeoutChoices, id: \.self) { choice in
+                        Button(action: { driveCardTimeout = choice }) {
+                            if choice == driveCardTimeout {
+                                Label(DriveSettings.timeoutLabel(choice), systemImage: "checkmark")
+                            } else {
+                                Text(DriveSettings.timeoutLabel(choice))
+                            }
+                        }
+                    }
+                } label: {
+                    MenuChip(text: DriveSettings.timeoutLabel(driveCardTimeout))
+                }
+                .accessibilityLabel("Card timeout")
+                .accessibilityValue(DriveSettings.timeoutLabel(driveCardTimeout))
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .pointerCursor()
+            }
+            .padding(.vertical, 2)
+
+            HStack {
+                Text("Speak each step")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(DS.Colors.textSecondary)
+
+                Spacer()
+
+                Toggle("", isOn: $driveSpeakEachStep)
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+                    .tint(DS.Colors.accent)
+                    .scaleEffect(0.8)
+                    .accessibilityLabel("Speak each step")
+            }
+            .padding(.vertical, 2)
         }
     }
 

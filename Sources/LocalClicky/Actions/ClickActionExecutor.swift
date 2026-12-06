@@ -35,6 +35,9 @@ enum ClickActionExecutor {
                            mouseCursorPosition: cgGlobalPoint, mouseButton: .left)
         let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp,
                          mouseCursorPosition: cgGlobalPoint, mouseButton: .left)
+        // Stamp the events directly too so the tag survives even if CGEventSource creation fails.
+        down?.setIntegerValueField(.eventSourceUserData, value: InputInterlock.agentEventTag)
+        up?.setIntegerValueField(.eventSourceUserData, value: InputInterlock.agentEventTag)
         down?.post(tap: .cghidEventTap)
         // A short gap so the target app registers a real (not zero-length) click.
         usleep(60_000)

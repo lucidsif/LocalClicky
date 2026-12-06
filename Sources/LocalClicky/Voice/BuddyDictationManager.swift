@@ -78,6 +78,19 @@ enum BuddyPushToTalkShortcut {
                 return [.shift, .control]
             }
         }
+
+        /// True when holding/pressing this shortcut would also trigger `other`
+        /// (same option, or a space shortcut whose modifiers trigger a modifier-only option first).
+        func conflicts(with other: ShortcutOption) -> Bool {
+            if self == other { return true }
+            if let mod = modifierOnlyFlags, let spaceMods = other.spaceShortcutModifierFlags {
+                return spaceMods.isSuperset(of: mod)
+            }
+            if let mod = other.modifierOnlyFlags, let spaceMods = spaceShortcutModifierFlags {
+                return spaceMods.isSuperset(of: mod)
+            }
+            return false
+        }
     }
 
     enum ShortcutTransition {

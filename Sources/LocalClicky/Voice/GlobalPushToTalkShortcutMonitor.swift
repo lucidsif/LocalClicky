@@ -20,7 +20,9 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
     let keyDownFlagsPublisher = PassthroughSubject<(userData: Int64, flags: UInt64), Never>()
     /// The drive turn's own key (ModelPreferences.driveShortcut), separate from the normal one.
     let driveShortcutTransitionPublisher = PassthroughSubject<BuddyPushToTalkShortcut.ShortcutTransition, Never>()
+    private var driveShortcutOption: BuddyPushToTalkShortcut.ShortcutOption = ModelPreferences.driveShortcut
     private var isDriveShortcutPressed = false
+    private var defaultsObserver: NSObjectProtocol?
 
     private var globalEventTap: CFMachPort?
     private var globalEventTapRunLoopSource: CFRunLoopSource?
@@ -40,6 +42,17 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
         // the waveform overlay mid-press when the permission poller calls
         // refreshAllPermissions → start() every few seconds.
         guard globalEventTap == nil else { return }
+
+        driveShortcutOption = ModelPreferences.driveShortcut
+        if defaultsObserver == nil {
+            defaultsObserver = NotificationCenter.default.addObserver(
+                forName: UserDefaults.didChangeNotification,
+                object: UserDefaults.standard,
+                queue: .main
+            ) { [weak self] _ in
+                self?.reloadDriveShortcut()
+            }
+        }
 
         let monitoredEventTypes: [CGEventType] = [.flagsChanged, .keyDown, .keyUp]
         let eventMask = monitoredEventTypes.reduce(CGEventMask(0)) { currentMask, eventType in
@@ -94,6 +107,11 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
         isShortcutCurrentlyPressed = false
         isDriveShortcutPressed = false
 
+        if let defaultsObserver {
+            NotificationCenter.default.removeObserver(defaultsObserver)
+            self.defaultsObserver = nil
+        }
+
         if let globalEventTapRunLoopSource {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), globalEventTapRunLoopSource, .commonModes)
             self.globalEventTapRunLoopSource = nil
@@ -102,6 +120,18 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
         if let globalEventTap {
             CFMachPortInvalidate(globalEventTap)
             self.globalEventTap = nil
+        }
+    }
+
+    /// Reloads the drive shortcut from preferences and releases any in-flight drive press
+    /// if the shortcut changed or now collides with the normal talk key.
+    func reloadDriveShortcut() {
+        let updated = ModelPreferences.driveShortcut
+        let changed = updated != driveShortcutOption
+        driveShortcutOption = updated
+        if isDriveShortcutPressed && (changed || updated.conflicts(with: BuddyPushToTalkShortcut.currentShortcutOption)) {
+            isDriveShortcutPressed = false
+            driveShortcutTransitionPublisher.send(.released)
         }
     }
 
@@ -138,16 +168,21 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
         }
 
         let eventKeyCode = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
-        let driveTransition = BuddyPushToTalkShortcut.shortcutTransition(
-            for: eventType,
-            keyCode: eventKeyCode,
-            modifierFlagsRawValue: event.flags.rawValue,
-            wasShortcutPreviouslyPressed: isDriveShortcutPressed,
-            option: ModelPreferences.driveShortcut
-        )
-        if driveTransition == .pressed || driveTransition == .released {
-            isDriveShortcutPressed = driveTransition == .pressed
-            driveShortcutTransitionPublisher.send(driveTransition)
+        if !driveShortcutOption.conflicts(with: BuddyPushToTalkShortcut.currentShortcutOption) {
+            let driveTransition = BuddyPushToTalkShortcut.shortcutTransition(
+                for: eventType,
+                keyCode: eventKeyCode,
+                modifierFlagsRawValue: event.flags.rawValue,
+                wasShortcutPreviouslyPressed: isDriveShortcutPressed,
+                option: driveShortcutOption
+            )
+            if driveTransition == .pressed || driveTransition == .released {
+                isDriveShortcutPressed = driveTransition == .pressed
+                driveShortcutTransitionPublisher.send(driveTransition)
+            }
+        } else if isDriveShortcutPressed {
+            isDriveShortcutPressed = false
+            driveShortcutTransitionPublisher.send(.released)
         }
 
         let shortcutTransition = BuddyPushToTalkShortcut.shortcutTransition(

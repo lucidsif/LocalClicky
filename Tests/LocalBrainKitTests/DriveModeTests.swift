@@ -16,6 +16,8 @@ final class DriveModeTests: XCTestCase {
         XCTAssertFalse(DriveModelGuard.allows(" drive:holo35"))
         XCTAssertTrue(DriveModelGuard.choices.allSatisfy(DriveModelGuard.allows))
         XCTAssertTrue(DriveModelGuard.allows(DriveModelGuard.defaultModel))
+        XCTAssertTrue(OllamaClient.modelInstalled("drive:holo35", among: ["drive:holo35", "llama3.2:3b"]))
+        XCTAssertFalse(OllamaClient.modelInstalled("drive:dirk", among: ["drive:holo35", "llama3.2:3b"]))
     }
 
     // MARK: - settings
@@ -23,8 +25,12 @@ final class DriveModeTests: XCTestCase {
     func testTimeoutChoicesAndTheirCaps() {
         XCTAssertEqual(DriveSettings.timeoutChoices, [0, 20, 60, 200])
         XCTAssertEqual(DriveSettings.timeoutLabel(0), "Off")
+        XCTAssertEqual(DriveSettings.timeoutLabel(20), "20 seconds")
         XCTAssertEqual(DriveSettings.timeoutLabel(60), "60 seconds")
+        XCTAssertEqual(DriveSettings.timeoutLabel(200), "200 seconds")
         XCTAssertEqual(DriveSettings.consentTimeout(choice: 0), .infinity)
+        XCTAssertEqual(DriveSettings.consentTimeout(choice: 20), 20)
+        XCTAssertEqual(DriveSettings.consentTimeout(choice: 60), 60)
         XCTAssertEqual(DriveSettings.consentTimeout(choice: 200), 200)
         XCTAssertEqual(DriveSettings.consentTimeout(choice: 7), 20)
         XCTAssertEqual(DriveSettings.caps(timeoutChoice: 60).consentTimeoutSeconds, 60)
