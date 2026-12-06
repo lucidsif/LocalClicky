@@ -260,6 +260,9 @@ struct DSPrimaryButtonStyle: ButtonStyle {
     // is softly glowing, not just statically lit.
     @State private var isGlowBreathingIn = false
 
+    // With Reduce Motion on, the hover scale and the breathing glow stay still.
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 16, weight: .medium))
@@ -281,7 +284,7 @@ struct DSPrimaryButtonStyle: ButtonStyle {
                 radius: isHoverGlowActive ? (isGlowBreathingIn ? 16 : 10) : 0
             )
             // Hover: gradually expand to 1.03. Press: snap down to 0.97.
-            .scaleEffect(configuration.isPressed ? 0.97 : (isHoverScaleExpanded ? 1.03 : 1.0))
+            .scaleEffect(configuration.isPressed ? 0.97 : (isHoverScaleExpanded && !reduceMotion ? 1.03 : 1.0))
             .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
             .onHover { hovering in
                 // Background color — fast snap so the button feels responsive
@@ -301,7 +304,7 @@ struct DSPrimaryButtonStyle: ButtonStyle {
 
                 // Breathing glow loop — gentle pulse while hovered.
                 // The 2.5s cycle keeps it feeling organic, not mechanical.
-                if hovering {
+                if hovering && !reduceMotion {
                     withAnimation(
                         .easeInOut(duration: 2.5)
                         .repeatForever(autoreverses: true)

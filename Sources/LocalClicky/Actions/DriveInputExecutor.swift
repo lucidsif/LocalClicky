@@ -1,0 +1,78 @@
+//
+//  DriveInputExecutor.swift
+//  LocalClicky
+//
+//  The real keyboard and scroll wheel for a drive step in the foreground (a click is
+//  ClickActionExecutor). Every event carries InputInterlock.agentEventTag in its source's user data, so
+//  the run does not take its own keys for the user taking over. Only the foreground path calls this: a
+//  background step uses Accessibility and posts nothing.
+//
+
+import AppKit
+import CoreGraphics
+import LocalBrainKit
+
+enum DriveInputExecutor {
+    /// Unicode units per keyboard event; longer text is sent in pieces.
+    private static let unitsPerEvent = 20
+
+    private static func source() -> CGEventSource? {
+        let source = CGEventSource(stateID: .combinedSessionState)
+        source?.userData = InputInterlock.agentEventTag
+        return source
+    }
+
+    /// Types the text into whatever has the keyboard focus, as unicode keystrokes.
+    static func type(_ text: String) {
+        let source = source()
+        let units = Array(text.utf16)
+        var start = 0
+        while start < units.count {
+            var end = min(start + unitsPerEvent, units.count)
+            // Do not cut a surrogate pair in two.
+            if end < units.count, UTF16.isLeadSurrogate(units[end - 1]) { end -= 1 }
+            let piece = Array(units[start..<end])
+            for keyDown in [true, false] {
+                let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: keyDown)
+                event?.keyboardSetUnicodeString(stringLength: piece.count, unicodeString: piece)
+                event?.post(tap: .cghidEventTap)
+            }
+            start = end
+            usleep(8_000)
+        }
+    }
+
+    /// Presses a key combination. False when its key is not in DriveKeyMap.
+    @discardableResult
+    static func press(_ combo: KeyCombo) -> Bool {
+        guard let code = DriveKeyMap.keyCode(for: combo.key) else { return false }
+        let source = source()
+        let flags = DriveKeyMap.flags(for: combo.modifiers)
+        for keyDown in [true, false] {
+            let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: keyDown)
+            event?.flags = flags
+            event?.post(tap: .cghidEventTap)
+            usleep(20_000)
+        }
+        return true
+    }
+
+    /// Scrolls by lines at the cursor, or at `cgGlobalPoint` when given (the cursor is moved there first).
+    static func scroll(_ direction: ScrollDirection, amount: Int, atCGGlobalPoint cgGlobalPoint: CGPoint?) {
+        if let cgGlobalPoint {
+            CGWarpMouseCursorPosition(cgGlobalPoint)
+            CGAssociateMouseAndMouseCursorPosition(boolean_t(1))
+        }
+        let lines = Int32(max(1, min(amount, 20)))
+        var vertical: Int32 = 0
+        var horizontal: Int32 = 0
+        switch direction {
+        case .up: vertical = lines
+        case .down: vertical = -lines
+        case .left: horizontal = lines
+        case .right: horizontal = -lines
+        }
+        CGEvent(scrollWheelEvent2Source: source(), units: .line, wheelCount: 2, wheel1: vertical, wheel2: horizontal,
+                wheel3: 0)?.post(tap: .cghidEventTap)
+    }
+}

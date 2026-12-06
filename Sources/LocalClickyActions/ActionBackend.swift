@@ -22,6 +22,18 @@ public struct WebElement: @unchecked Sendable {
     let handle: AXUIElement
 }
 
+/// An element of any app, found for a drive step. `frame` is in Core Graphics global points.
+/// `handle` is the live element, kept so the same element can be pressed, written and read back.
+public struct ScreenElement: @unchecked Sendable {
+    public let role: String
+    public let label: String
+    public let frame: CGRect
+    public let isSecure: Bool
+    /// True when its value can be set, and it is not a secure field.
+    public let canSetValue: Bool
+    let handle: AXUIElement
+}
+
 /// A text area of a mail page that a draft may write into (a compose body). `handle` is the live element.
 public struct ComposeField: @unchecked Sendable {
     /// True when it held no text (or no value) when it was read.
@@ -140,6 +152,21 @@ public protocol ActionBackend: Sendable {
     func pressControl(_ element: WebElement) async -> ActionEffect
     /// Reads the same element again, nil when it is gone.
     func readBack(_ element: WebElement) async -> WebElement?
+    // Drive mode. None of these raises a window, posts an event or moves the cursor.
+
+    /// The element a click at `point` lands on in the app `pid`: the one under the point, or the pressable
+    /// one just above it. Nil when there is none, or the point is not inside its frame (FrameGuard).
+    func element(at point: CGPoint, pid: pid_t) async -> ScreenElement?
+    /// The app's focused element.
+    func focusedElement(pid: pid_t) async -> ScreenElement?
+    /// The frame (Core Graphics global points) of the app's focused window, else its main window.
+    func focusedWindowFrame(pid: pid_t) async -> CGRect?
+    /// Presses the element (SendGuard applies), or focuses a text field that cannot be pressed.
+    func press(_ element: ScreenElement) async -> ActionEffect
+    /// Adds `text` to the end of the element's value and reads it back. Never on a secure field.
+    func type(_ text: String, into element: ScreenElement) async -> ActionEffect
+    /// The same element again, nil when it is gone or has become secure.
+    func readBack(_ element: ScreenElement) async -> ScreenElement?
     /// The raw AXError of the last "an assistive client is reading" call for this browser pid, nil when none was made. For the debug log.
     func lastManualAccessibilityResult(pid: pid_t) -> Int32?
     /// How the browser's web content was made readable in the current run (manual, enhanced or none). For the debug log.

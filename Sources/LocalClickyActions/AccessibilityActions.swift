@@ -121,6 +121,108 @@ public struct AXBackend: ActionBackend {
         }
     }
 
+    // MARK: - Drive mode
+
+    private static let textRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"]
+    private static let pressParentLevels = 3
+
+    public func element(at point: CGPoint, pid: pid_t) async -> ScreenElement? {
+        guard AXIsProcessTrusted() else { return nil }
+        return await Self.withinBudget(Self.singleCallBudgetSeconds, onTimeout: { nil }) {
+            let application = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(application, Self.perElementTimeoutSeconds)
+            var found: AXUIElement?
+            guard AXUIElementCopyElementAtPosition(application, Float(point.x), Float(point.y), &found) == .success,
+                  var node = found else { return nil }
+            // A label inside a button is hit; the button is what gets pressed.
+            for _ in 0...Self.pressParentLevels {
+                if let hit = Self.screenElement(node), FrameGuard.contains(point, in: hit.frame),
+                   hit.isSecure || Self.textRoles.contains(hit.role) || Self.canPress(node) { return hit }
+                guard let parent = Self.element(node, kAXParentAttribute) else { return nil }
+                node = parent
+            }
+            return nil
+        }
+    }
+
+    public func focusedElement(pid: pid_t) async -> ScreenElement? {
+        guard AXIsProcessTrusted() else { return nil }
+        return await Self.withinBudget(Self.singleCallBudgetSeconds, onTimeout: { nil }) {
+            let application = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(application, Self.perElementTimeoutSeconds)
+            return Self.element(application, kAXFocusedUIElementAttribute).flatMap { Self.screenElement($0) }
+        }
+    }
+
+    public func focusedWindowFrame(pid: pid_t) async -> CGRect? {
+        guard AXIsProcessTrusted() else { return nil }
+        return await Self.withinBudget(Self.singleCallBudgetSeconds, onTimeout: { nil }) {
+            let application = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(application, Self.perElementTimeoutSeconds)
+            guard let window = Self.element(application, kAXFocusedWindowAttribute)
+                    ?? Self.element(application, kAXMainWindowAttribute) else { return nil }
+            AXUIElementSetMessagingTimeout(window, Self.perElementTimeoutSeconds)
+            let frame = Self.frame(of: window)
+            return frame == .zero ? nil : frame
+        }
+    }
+
+    public func press(_ element: ScreenElement) async -> ActionEffect {
+        guard AXIsProcessTrusted(), !element.isSecure else { return .noop }
+        // The backstop, as for a page element: a control that sends or discards is never pressed.
+        guard SendGuard.mayPress(label: element.label) else { return .noop }
+        return await Self.withinBudget(Self.singleCallBudgetSeconds, onTimeout: { .unverifiable }) {
+            AXUIElementSetMessagingTimeout(element.handle, Self.perElementTimeoutSeconds)
+            if AXUIElementPerformAction(element.handle, kAXPressAction as CFString) == .success { return .unverifiable }
+            // A text field has no press; a click on it means "put the cursor here".
+            guard Self.textRoles.contains(element.role),
+                  AXUIElementSetAttributeValue(element.handle, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success
+            else { return .noop }
+            return .unverifiable
+        }
+    }
+
+    public func type(_ text: String, into element: ScreenElement) async -> ActionEffect {
+        guard AXIsProcessTrusted(), element.canSetValue, !element.isSecure, !text.isEmpty else { return .noop }
+        return await Self.withinBudget(Self.accessSetBudgetSeconds, onTimeout: { .unverifiable }) {
+            AXUIElementSetMessagingTimeout(element.handle, Self.accessSetTimeoutSeconds)
+            guard let old = Self.rawText(element.handle, kAXValueAttribute) else { return .noop }
+            let combined = old + text
+            guard AXUIElementSetAttributeValue(element.handle, kAXValueAttribute as CFString, combined as CFString) == .success
+            else { return .noop }
+            return Self.rawText(element.handle, kAXValueAttribute) == combined ? .confirmed : .partial
+        }
+    }
+
+    public func readBack(_ element: ScreenElement) async -> ScreenElement? {
+        guard AXIsProcessTrusted() else { return nil }
+        return await Self.withinBudget(Self.singleCallBudgetSeconds, onTimeout: { nil }) {
+            guard let now = Self.screenElement(element.handle), !now.isSecure else { return nil }
+            return now
+        }
+    }
+
+    /// Role, name, frame and secure flag of any element. A secure field is never read for its name.
+    private static func screenElement(_ node: AXUIElement) -> ScreenElement? {
+        AXUIElementSetMessagingTimeout(node, perElementTimeoutSeconds)
+        guard let role = string(node, kAXRoleAttribute) else { return nil }
+        let secure = isSecure(node, role: role)
+        let label = secure ? "" : WebPageReading.label(
+            title: string(node, kAXTitleAttribute), description: string(node, kAXDescriptionAttribute),
+            childTexts: staticTexts(of: node))
+        var settable: DarwinBoolean = false
+        let canSet = !secure && AXUIElementIsAttributeSettable(node, kAXValueAttribute as CFString, &settable) == .success
+            && settable.boolValue
+        return ScreenElement(role: role, label: label, frame: frame(of: node), isSecure: secure, canSetValue: canSet,
+                             handle: node)
+    }
+
+    private static func canPress(_ node: AXUIElement) -> Bool {
+        var names: CFArray?
+        guard AXUIElementCopyActionNames(node, &names) == .success, let list = names as? [String] else { return false }
+        return list.contains(kAXPressAction)
+    }
+
     public func lastManualAccessibilityResult(pid: pid_t) -> Int32? {
         Self.webContent.lastManualResult(for: pid)
     }

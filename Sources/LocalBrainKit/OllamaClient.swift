@@ -311,6 +311,8 @@ public final class OllamaClient: @unchecked Sendable {
     public static let inkDescribeTurn = "ink-describe"
     /// The user marked something and asks more than its name (the gateway sends it to Holo35).
     public static let inkExplainTurn = "ink-explain"
+    /// A drive-mode step (the gateway sends it to a `drive:` model and refuses any other).
+    public static let driveTurn = "drive"
 
     /// Builds the `/api/chat` request. `turn` is sent as `X-Clicky-Turn` when
     /// non-nil; every other turn sends no such header. Pure + static so a unit

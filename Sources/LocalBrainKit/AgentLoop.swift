@@ -59,11 +59,30 @@ public struct AgentTarget: Equatable, Sendable {
 }
 
 /// A question for the user. `text` may name the control, so it goes to the card, not into the log.
+/// `reason` is the gate's fixed phrase, empty for a foreground card. `timeoutSeconds` is the setting's
+/// value as it is, and infinite when the card waits until it is answered.
 public struct AgentCard: Equatable, Sendable {
     public enum Kind: Equatable, Sendable { case risk, foreground }
     public let kind: Kind
     public let text: String
     public let timeoutSeconds: Double
+    public let reason: String
+    public let action: AgentAction
+    public let appName: String
+    /// The label of the element the step lands on, when it has one.
+    public let targetLabel: String?
+}
+
+/// What a line given to `announce` is, so the world can pick its priority and its wording.
+public enum AnnouncementKind: Equatable, Sendable {
+    /// The line for a step about to run.
+    case step(AgentAction)
+    /// A step the gate refused; the line starts with `AgentLoop.refusalPrefix`.
+    case refusal
+    /// A step skipped or an event that is not a step.
+    case notice
+    /// The last line of the run.
+    case end(AgentRunEnd)
 }
 
 public enum AgentRunEnd: Equatable, Sendable {
@@ -96,7 +115,7 @@ public protocol AgentWorld: AnyObject {
     func needsForeground(_ action: AgentAction, target: AgentTarget?) -> Bool
     /// A line for the card and the voice. Step lines may name a control or the typed words, so the
     /// world keeps those on the card; the refusal and ending lines are fixed.
-    func announce(_ line: String) async
+    func announce(_ line: String, kind: AnnouncementKind) async
     /// True once since the last call if the user took over or pressed stop.
     func interrupted() -> Bool
     /// Seconds on a monotonic clock.
@@ -111,6 +130,8 @@ public final class AgentLoop {
     private let model: String
 
     private var startedAt = 0.0
+    /// Seconds spent waiting on cards; the wall clock does not count them.
+    private var pausedSeconds = 0.0
     private var stepsTaken = 0
     private var recordCount = 0
     private var history: [String] = []
@@ -126,6 +147,8 @@ public final class AgentLoop {
     /// How far a target may move between choosing it and acting on it, per edge, in points.
     static let frameToleranceInPoints: CGFloat = 8
     static let historySteps = 3
+    /// The start of a refusal line; the rest is the gate's reason.
+    public nonisolated static let refusalPrefix = "i won't do that: "
 
     public init(world: AgentWorld, caps: AgentCaps = .drive, model: String = "") {
         self.world = world
@@ -136,6 +159,7 @@ public final class AgentLoop {
     /// `foreground` is the task's own "do it in the foreground". `taskHost` is the site the task names.
     public func run(task: String, foreground: Bool = false, taskHost: String? = nil) async -> AgentRunEnd {
         startedAt = world.now()
+        pausedSeconds = 0
         let system = LocalPrompts.agentSystem + "\n\ntask: \(task)"
         while true {
             if let end = stopReason() { return await finish(end) }
@@ -182,14 +206,15 @@ public final class AgentLoop {
             switch verdict {
             case .refuse(let reason):
                 refusedInARow += 1
-                await world.announce("i won't do that: \(reason)")
+                await world.announce(Self.refusalPrefix + reason, kind: .refusal)
                 log(step: action.caseName, action: action, verdict: "refuse", outcome: "refused", modelMillis: modelMillis)
                 history.append("\(summary) -> refused. \(reason)")
                 if refusedInARow >= 2 { return await finish(.refused) }
                 continue
             case .ask(let reason):
                 refusedInARow = 0
-                let (answer, record) = await ask(.risk, "\(reason) \(summary). yes or no?")
+                let (answer, record) = await ask(.risk, "\(reason) \(summary). yes or no?", reason: reason, action: action,
+                                                 observation: observation, target: target)
                 consent = record
                 guard answer == .yes else {
                     log(step: action.caseName, action: action, verdict: "ask", consent: consent, outcome: "declined",
@@ -214,7 +239,8 @@ public final class AgentLoop {
             var useForeground = foreground
             if !foreground && world.needsForeground(action, target: target) {
                 let (answer, record) = await ask(.foreground,
-                    "this step needs the real keys or mouse in \(observation.frontAppName): \(summary). bring it to the front? yes or no.")
+                    "this step needs the real keys or mouse in \(observation.frontAppName): \(summary). bring it to the front? yes or no.",
+                    reason: "", action: action, observation: observation, target: target)
                 consent = record
                 guard answer == .yes else {
                     log(step: action.caseName, action: action, verdict: Self.name(verdict), consent: consent,
@@ -227,14 +253,15 @@ public final class AgentLoop {
             if let end = stopReason() { return await finish(end) }
 
             if let target, !(await targetUnchanged(target)) {
-                await world.announce("the screen changed before i acted, so i skipped that step. nothing was done.")
+                await world.announce("the screen changed before i acted, so i skipped that step. nothing was done.",
+                                     kind: .notice)
                 log(step: action.caseName, action: action, verdict: Self.name(verdict), consent: consent,
                     foreground: useForeground, outcome: "targetChanged", modelMillis: modelMillis)
                 history.append("\(summary) -> the target changed, nothing was done.")
                 continue
             }
 
-            await world.announce(summary)
+            await world.announce(summary, kind: .step(action))
             let effect = await world.execute(action, target: target, foreground: useForeground)
             switch action {
             case .openApp, .openURL: justOpened = true
@@ -250,11 +277,13 @@ public final class AgentLoop {
 
     // MARK: - Steps
 
-    private func ask(_ kind: AgentCard.Kind, _ text: String) async -> (ConsentAnswer?, ConsentRecord) {
+    private func ask(_ kind: AgentCard.Kind, _ text: String, reason: String, action: AgentAction,
+                     observation: Observation, target: AgentTarget?) async -> (ConsentAnswer?, ConsentRecord) {
         let askedAt = world.now()
-        let remaining = max(caps.wallClockSeconds - (askedAt - startedAt), 0)
-        let answer = await world.consent(card: AgentCard(kind: kind, text: text,
-                                                         timeoutSeconds: min(caps.consentTimeoutSeconds, remaining)))
+        let answer = await world.consent(card: AgentCard(
+            kind: kind, text: text, timeoutSeconds: caps.consentTimeoutSeconds, reason: reason, action: action,
+            appName: observation.frontAppName, targetLabel: target?.label))
+        pausedSeconds += world.now() - askedAt
         let name = answer == .yes ? "yes" : answer == .no ? "no" : "timeout"
         return (answer, ConsentRecord(shown: true, answer: name, millis: Int((world.now() - askedAt) * 1000)))
     }
@@ -269,7 +298,7 @@ public final class AgentLoop {
 
     private func stopReason() -> AgentRunEnd? {
         if world.interrupted() { return .interrupted }
-        return world.now() - startedAt >= caps.wallClockSeconds ? .capped(.time) : nil
+        return world.now() - startedAt - pausedSeconds >= caps.wallClockSeconds ? .capped(.time) : nil
     }
 
     /// The app an openApp/openURL led to becomes the task app, and counts as already acted in: the user
@@ -282,7 +311,7 @@ public final class AgentLoop {
     }
 
     private func finish(_ end: AgentRunEnd) async -> AgentRunEnd {
-        await world.announce(Self.line(for: end))
+        await world.announce(Self.line(for: end), kind: .end(end))
         log(step: "end", outcome: Self.name(end))
         return end
     }
@@ -323,7 +352,7 @@ public final class AgentLoop {
     }
 
     /// What is spoken when a run ends. Fixed lines, except the model's own summary or question.
-    static func line(for end: AgentRunEnd) -> String {
+    nonisolated static func line(for end: AgentRunEnd) -> String {
         switch end {
         case .done(let summary): return summary.isEmpty ? "done." : summary
         case .askedUser(let question): return question

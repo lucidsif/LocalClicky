@@ -36,6 +36,18 @@ enum CompanionScreenCaptureUtility {
         return cursorCapture
     }
 
+    /// Captures only the display that holds `point` (global AppKit coordinates), for a drive step that
+    /// looks at the front app's window wherever the cursor is. The capture's `isCursorScreen` is true
+    /// for that display. The app's own windows are left out, as for every capture here.
+    static func captureDisplayAsJPEG(containing point: CGPoint) async throws -> CompanionScreenCapture {
+        let captures = try await captureScreensAsJPEG(cursorScreenOnly: true, focusPoint: point)
+        guard let capture = captures.first else {
+            throw NSError(domain: "CompanionScreenCapture", code: -2,
+                          userInfo: [NSLocalizedDescriptionKey: "Failed to capture the display"])
+        }
+        return capture
+    }
+
     /// Captures all connected displays as JPEG data, labeling each with
     /// whether the user's cursor is on that screen. This gives the AI
     /// full context across multiple monitors.
@@ -43,7 +55,7 @@ enum CompanionScreenCaptureUtility {
         try await captureScreensAsJPEG(cursorScreenOnly: false)
     }
 
-    private static func captureScreensAsJPEG(cursorScreenOnly: Bool) async throws -> [CompanionScreenCapture] {
+    private static func captureScreensAsJPEG(cursorScreenOnly: Bool, focusPoint: CGPoint? = nil) async throws -> [CompanionScreenCapture] {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
 
         guard !content.displays.isEmpty else {
@@ -51,7 +63,7 @@ enum CompanionScreenCaptureUtility {
                           userInfo: [NSLocalizedDescriptionKey: "No display available for capture"])
         }
 
-        let mouseLocation = NSEvent.mouseLocation
+        let mouseLocation = focusPoint ?? NSEvent.mouseLocation
 
         // Exclude all windows belonging to this app so the AI sees
         // only the user's content, not our overlays or panels.

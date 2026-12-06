@@ -25,6 +25,11 @@ enum ModelPreferences {
     private static let gmailAccountKey = "localClicky.gmailAccountIndex"
     private static let userNameKey = "localClicky.userDisplayName"
     private static let customSitesKey = "localClicky.customSites"
+    // Drive mode. The panel's pickers use the same keys through @AppStorage.
+    static let driveModelKey = "localClicky.driveModelName"
+    static let driveCardTimeoutKey = "localClicky.driveCardTimeoutSeconds"
+    static let driveSpeakEachStepKey = "localClicky.driveSpeakEachStep"
+    static let driveShortcutKey = "localClicky.driveShortcut"
 
     static var chatModel: String {
         get { UserDefaults.standard.string(forKey: chatKey) ?? LocalModels.defaultChatModel }
@@ -71,6 +76,37 @@ enum ModelPreferences {
     static var userDisplayName: String {
         get { UserDefaults.standard.string(forKey: userNameKey) ?? "" }
         set { UserDefaults.standard.set(newValue, forKey: userNameKey) }
+    }
+
+    /// The model a drive turn uses. Anything not starting with `drive:` is refused by the app and the gateway.
+    static var driveModel: String {
+        get { UserDefaults.standard.string(forKey: driveModelKey) ?? DriveModelGuard.defaultModel }
+        set { UserDefaults.standard.set(newValue, forKey: driveModelKey) }
+    }
+
+    /// Seconds a drive card waits for an answer; 0 is Off (waits until answered).
+    static var driveCardTimeout: Int {
+        get {
+            UserDefaults.standard.object(forKey: driveCardTimeoutKey) == nil
+                ? DriveSettings.defaultTimeoutChoice : UserDefaults.standard.integer(forKey: driveCardTimeoutKey)
+        }
+        set { UserDefaults.standard.set(newValue, forKey: driveCardTimeoutKey) }
+    }
+
+    /// Whether each drive step is announced. Off keeps only the questions, refusals and end states.
+    static var driveSpeakEachStep: Bool {
+        get { UserDefaults.standard.object(forKey: driveSpeakEachStepKey) == nil ? true : UserDefaults.standard.bool(forKey: driveSpeakEachStepKey) }
+        set { UserDefaults.standard.set(newValue, forKey: driveSpeakEachStepKey) }
+    }
+
+    /// The talk key that starts a drive turn. Default shift + control + space: it needs the space bar, and
+    /// the normal ctrl + option key does not contain it, so neither starts the other.
+    static var driveShortcut: BuddyPushToTalkShortcut.ShortcutOption {
+        get {
+            UserDefaults.standard.string(forKey: driveShortcutKey).flatMap(BuddyPushToTalkShortcut.ShortcutOption.init(rawValue:))
+                ?? .shiftControlSpace
+        }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: driveShortcutKey) }
     }
 
     /// The user's own spoken site names, name -> address (http or https), empty by default. "open <name>" then opens

@@ -57,13 +57,14 @@ public enum AccessibilitySummary {
 
     /// A short block for the prompt, or "" when no usable element remains.
     public static func summarize(_ records: [AccessibilityElementRecord],
-                                 maxElements: Int = AccessibilitySummary.maxElements) -> String {
+                                 maxElements: Int = AccessibilitySummary.maxElements,
+                                 heading: String = "Elements inside the circled area, in reading order:") -> String {
         let usable = deduplicated(records.filter { !isSecure($0) && hasContent($0) })
         let ordered = readingOrder(usable)
         guard !ordered.isEmpty else { return "" }
 
         let shown = ordered.prefix(maxElements)
-        var lines = ["Elements inside the circled area, in reading order:"]
+        var lines = [heading]
         lines.append(contentsOf: shown.map { "- " + line(for: $0) })
         if ordered.count > shown.count {
             lines.append("(\(ordered.count - shown.count) more not listed)")

@@ -47,12 +47,13 @@ enum LocalAppLauncher {
     /// Launches the app that best matches `spokenName`. Returns the resolved
     /// app's display name on success, or nil if no installed app matched (so the
     /// caller can fall back, e.g. to a web search, or say it couldn't find it).
+    /// With `activates` false the app opens behind the one in front (a drive run in the background).
     @discardableResult
-    static func launchApp(named spokenName: String) -> String? {
+    static func launchApp(named spokenName: String, activates: Bool = true) -> String? {
         guard let url = resolveAppURL(for: spokenName) else { return nil }
         let displayName = url.deletingPathExtension().lastPathComponent
         let configuration = NSWorkspace.OpenConfiguration()
-        configuration.activates = true
+        configuration.activates = activates
         NSWorkspace.shared.openApplication(at: url, configuration: configuration) { _, error in
             if let error { print("⚠️ LocalAppLauncher: failed to open \(displayName): \(error)") }
         }

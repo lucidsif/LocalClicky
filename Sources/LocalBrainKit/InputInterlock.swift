@@ -7,6 +7,7 @@
 //  carry a tag in their event user data and are ignored.
 //
 
+import CoreGraphics
 import Foundation
 
 public enum InputInterlock {
@@ -21,5 +22,16 @@ public enum InputInterlock {
 
     public static func shouldStop(keyDownWithUserData userData: Int64) -> Bool {
         userData != agentEventTag
+    }
+
+    /// Owner decision: in the foreground a key pressed with Control and Option held (the VoiceOver
+    /// keys) does not stop a run. Set this to true and every user key stops it.
+    public static let voiceOverKeysStopForegroundRun = false
+
+    /// The same, for a key press that also tells which modifier keys were held (CGEventFlags raw value).
+    public static func shouldStop(keyDownWithUserData userData: Int64, modifierFlagsRawValue flags: UInt64) -> Bool {
+        guard shouldStop(keyDownWithUserData: userData) else { return false }
+        let voiceOverKeys = CGEventFlags.maskControl.rawValue | CGEventFlags.maskAlternate.rawValue
+        return voiceOverKeysStopForegroundRun || flags & voiceOverKeys != voiceOverKeys
     }
 }

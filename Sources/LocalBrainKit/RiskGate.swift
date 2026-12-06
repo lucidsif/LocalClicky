@@ -174,7 +174,7 @@ public enum RiskGate {
     }
 
     /// The host of a URL or a bare address, lowercase and without a leading "www.". Nil when there is none.
-    static func host(of address: String) -> String? {
+    public static func host(of address: String) -> String? {
         let text = address.trimmingCharacters(in: .whitespaces)
         let host = (URLComponents(string: text)?.host ?? URLComponents(string: "https://" + text)?.host)?.lowercased()
         guard let host, !host.isEmpty else { return nil }

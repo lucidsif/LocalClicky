@@ -8,6 +8,8 @@ private final class FakeWorld: AgentWorld {
     static let button = AgentTarget(role: "AXButton", label: "Add", frame: CGRect(x: 100, y: 100, width: 50, height: 20))
 
     var clock = 0.0
+    /// Seconds each card waits.
+    var consentSeconds = 1.0
     /// Seconds each model call takes.
     var modelSeconds = 1.0
     /// Replies in order; the last one repeats.
@@ -24,6 +26,7 @@ private final class FakeWorld: AgentWorld {
     var cards: [AgentCard] = []
     var executed: [(action: AgentAction, foreground: Bool)] = []
     var lines: [String] = []
+    var kinds: [AnnouncementKind] = []
     var records: [StepRecord] = []
 
     func observe() async -> Observation {
@@ -47,13 +50,16 @@ private final class FakeWorld: AgentWorld {
 
     func consent(card: AgentCard) async -> ConsentAnswer? {
         cards.append(card)
-        clock += 1
+        clock += consentSeconds
         guard !answers.isEmpty else { return .yes }
         return answers.removeFirst()
     }
 
     func needsForeground(_ action: AgentAction, target: AgentTarget?) -> Bool { foregroundNeeded(action) }
-    func announce(_ line: String) async { lines.append(line) }
+    func announce(_ line: String, kind: AnnouncementKind) async {
+        lines.append(line)
+        kinds.append(kind)
+    }
     func interrupted() -> Bool { interruptWhen(self) }
     func now() -> Double { clock }
     func record(_ record: StepRecord) { records.append(record) }
@@ -131,12 +137,57 @@ final class AgentLoopTests: XCTestCase {
         XCTAssertEqual(world.records.compactMap(\.consent).map(\.answer), ["timeout"])
     }
 
-    func testTheCardTimeoutNeverOutlastsTheWallClock() async {
+    func testTheCardTimeoutIsTheSettingEvenWhenLittleClockIsLeft() async {
         let world = FakeWorld()
         world.replies = [clickAdd]
         world.modelSeconds = 170
         _ = await run(world)
-        XCTAssertEqual(world.cards[0].timeoutSeconds, 10, accuracy: 0.001)
+        XCTAssertEqual(world.cards[0].timeoutSeconds, 20, accuracy: 0.001)
+        var caps = AgentCaps.drive
+        caps.consentTimeoutSeconds = .infinity
+        let patient = FakeWorld()
+        patient.replies = [clickAdd]
+        _ = await run(patient, caps: caps)
+        XCTAssertEqual(patient.cards[0].timeoutSeconds, .infinity)
+    }
+
+    func testTheWallClockStopsWhileACardWaits() async {
+        let world = FakeWorld()
+        world.replies = [clickAdd, scrollDown, done]
+        world.modelSeconds = 10
+        world.consentSeconds = 170
+        let end = await run(world)
+        XCTAssertEqual(end, .done("added milk"))
+        XCTAssertEqual(world.cards.count, 1)
+        // The record times are real time, so the card's wait shows in them.
+        XCTAssertGreaterThan(world.records.last?.millisSinceStart ?? 0, 170_000)
+    }
+
+    func testTimeOutsideTheCardStillCounts() async {
+        let world = FakeWorld()
+        world.replies = [clickAdd, scrollDown]
+        world.modelSeconds = 100
+        world.consentSeconds = 500
+        let end = await run(world)
+        XCTAssertEqual(end, .capped(.time))
+    }
+
+    func testTheCardCarriesTheActionTheAppAndTheTarget() async {
+        let world = FakeWorld()
+        world.replies = [clickAdd]
+        world.answers = [.no]
+        _ = await run(world)
+        XCTAssertEqual(world.cards[0].action, .click(x: 500, y: 300, label: "Add"))
+        XCTAssertEqual(world.cards[0].appName, "Notes")
+        XCTAssertEqual(world.cards[0].targetLabel, "Add")
+        XCTAssertEqual(world.cards[0].reason, "this is the first action in this app.")
+    }
+
+    func testAnnouncementsSayWhatKindOfLineTheyAre() async {
+        let world = FakeWorld()
+        world.replies = [#"{"action":"click","x":5,"y":5,"label":"Delete"}"#, scrollDown, done]
+        _ = await run(world)
+        XCTAssertEqual(world.kinds, [.refusal, .step(.scroll(direction: .down, amount: 3)), .end(.done("added milk"))])
     }
 
     func testARefusedStepIsSpokenSkippedAndTheRunGoesOn() async {

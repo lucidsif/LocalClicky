@@ -16,6 +16,11 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
     let shortcutTransitionPublisher = PassthroughSubject<BuddyPushToTalkShortcut.ShortcutTransition, Never>()
     /// The event user data of every key press, so an agent run can tell its own keys from the user's.
     let keyDownPublisher = PassthroughSubject<Int64, Never>()
+    /// The same with the modifier flags held (CGEventFlags raw value), for a drive run in the foreground.
+    let keyDownFlagsPublisher = PassthroughSubject<(userData: Int64, flags: UInt64), Never>()
+    /// The drive turn's own key (ModelPreferences.driveShortcut), separate from the normal one.
+    let driveShortcutTransitionPublisher = PassthroughSubject<BuddyPushToTalkShortcut.ShortcutTransition, Never>()
+    private var isDriveShortcutPressed = false
 
     private var globalEventTap: CFMachPort?
     private var globalEventTapRunLoopSource: CFRunLoopSource?
@@ -87,6 +92,7 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
 
     func stop() {
         isShortcutCurrentlyPressed = false
+        isDriveShortcutPressed = false
 
         if let globalEventTapRunLoopSource {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), globalEventTapRunLoopSource, .commonModes)
@@ -118,14 +124,32 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
                 isShortcutCurrentlyPressed = false
                 shortcutTransitionPublisher.send(.released)
             }
+            if isDriveShortcutPressed {
+                isDriveShortcutPressed = false
+                driveShortcutTransitionPublisher.send(.released)
+            }
             return Unmanaged.passUnretained(event)
         }
 
         if eventType == .keyDown {
-            keyDownPublisher.send(event.getIntegerValueField(.eventSourceUserData))
+            let userData = event.getIntegerValueField(.eventSourceUserData)
+            keyDownPublisher.send(userData)
+            keyDownFlagsPublisher.send((userData, event.flags.rawValue))
         }
 
         let eventKeyCode = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
+        let driveTransition = BuddyPushToTalkShortcut.shortcutTransition(
+            for: eventType,
+            keyCode: eventKeyCode,
+            modifierFlagsRawValue: event.flags.rawValue,
+            wasShortcutPreviouslyPressed: isDriveShortcutPressed,
+            option: ModelPreferences.driveShortcut
+        )
+        if driveTransition == .pressed || driveTransition == .released {
+            isDriveShortcutPressed = driveTransition == .pressed
+            driveShortcutTransitionPublisher.send(driveTransition)
+        }
+
         let shortcutTransition = BuddyPushToTalkShortcut.shortcutTransition(
             for: eventType,
             keyCode: eventKeyCode,
