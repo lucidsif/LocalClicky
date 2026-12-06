@@ -1,0 +1,498 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>T3 Pi and Maple Plan</title>
+<link rel="stylesheet" href="/Users/lucid_ego/.claude/plugins/marketplaces/claude-community/html-plan/skills/html-plan/runtime/htmlplan.css">
+<script src="/Users/lucid_ego/.claude/plugins/marketplaces/claude-community/html-plan/skills/html-plan/runtime/htmlplan.js" defer></script>
+<style data-mock-shared>
+  .lc-panel { font: 12px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #eceeed; background: #14171a; border: 1px solid #353b42; border-radius: 12px; padding: 14px; }
+  .lc-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+  .lc-cap { font: 600 10px/1 -apple-system, sans-serif; letter-spacing: .06em; color: #8c959e; text-transform: uppercase; }
+  .lc-row { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid #22272c; }
+  .lc-row:last-child { border-bottom: none; }
+  .lc-chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; background: #20262c; border: 1px solid #3c444d; border-radius: 7px; color: #eceeed; font-size: 11px; }
+  .lc-chip.pri { background: #1d4ed8; border-color: #3b82f6; color: #fff; font-weight: 600; }
+  .lc-chip.ok { border-color: #2f7d4c; color: #7ee787; }
+  .lc-chip.bad { border-color: #9e3535; color: #ffa198; }
+  .lc-banner { margin-top: 8px; padding: 8px 10px; background: #2b1818; border: 1px solid #7a2e2e; border-radius: 8px; color: #ffd0cc; font-size: 11px; }
+  .lc-box { margin-top: 8px; padding: 10px 12px; background: #1b2025; border: 1px solid #2d343b; border-radius: 8px; }
+  .lc-field { width: 100%; box-sizing: border-box; padding: 5px 8px; background: #0f1215; border: 1px solid #353b42; border-radius: 6px; color: #eceeed; font-size: 11px; }
+  .lc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+  .lc-stat { padding: 8px; background: #1b2025; border: 1px solid #2d343b; border-radius: 8px; }
+  .lc-stat b { display: block; font-size: 13px; color: #93c5fd; margin-top: 2px; }
+  .lc-state { font: 12px/1.4 -apple-system, sans-serif; color: #eceeed; background: #14171a; border: 1px solid #353b42; border-radius: 10px; padding: 10px 12px; }
+  .lc-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+  .lc-dot.g { background: #3fb950; }
+  .lc-dot.y { background: #d29922; }
+  .lc-dot.r { background: #f85149; }
+  .lc-dot.z { background: #6e7681; }
+</style>
+<body>
+
+<header>
+  <h1>T3 Pi and Maple in LocalClicky</h1>
+  <doc-changes new="11" changed="12"></doc-changes>
+  <details class="thread"><summary>Why · 2 requests</summary>
+    <doc-quote via="prompt" from="Tawsif">I want you to converge into a single code base. Feel free to create another branch if there's confusion, but there should be a single folder and a single Git repo. And if there's kind of very two different code bases or versions, just be two branches rather than two folders. And what I want you to focus on is to be able to add, say, T3 maple and T3 pie. These are the ones I want you to add. That way I can be able to use local clicky. So make it work, make it work well, and make it work fast and be able to create the models, whether I use T3Pi and T3 Maple. … design, architect, and plan first. write $html-plan before you start implementation</doc-quote>
+    <doc-quote via="prompt" from="Tawsif">and think about all the ways to improve the code, refactor, improve ui/ux, performance, add new features, test it</doc-quote>
+  </details>
+</header>
+
+<main>
+<doc-plan>
+
+<!-- ===================================================================== -->
+<!-- 1. REPOSITORY CONVERGENCE                                             -->
+<!-- ===================================================================== -->
+<doc-claim>
+  <p>One folder holds the repository, and branches separate each track.</p>
+  <doc-tree caption="Both checkouts sit at commit 238fe08 on computer-use-drive.">
+<script type="text/plain">
+/Users/lucid_ego/code/
+  LocalClicky/                      # keep this one checkout
+    main                            # stable base
+    computer-use-phase2             # prior phase branch
+    computer-use-drive              # active Drive Mode track (238fe08)
+    + t3-harnesses                  # new branch from computer-use-drive
+  - LocalClicky-drive/              # remove leftover worktree folder
+</script>
+  </doc-tree>
+  <doc-ask id="branch">
+    <p id="q-branch">Where must the new work start?</p>
+    <div role="radiogroup" aria-labelledby="q-branch">
+      <label><input type="radio" name="branch" value="t3-harnesses" checked> New branch t3-harnesses from computer-use-drive <small>Gains: keeps computer-use-drive clean if we revert. Costs: one branch merge later.</small></label>
+      <label><input type="radio" name="branch" value="direct"> Directly on computer-use-drive <small>Gains: no extra branch. Costs: mixes T3 harness code with Drive Mode commits.</small></label>
+    </div>
+    <dl class="why">
+      <dt>Why this default</dt><dd>Both folders point to commit 238fe08 on computer-use-drive. A new branch isolates T3 work.</dd>
+      <dt>How to decide</dt><dd>If you want one active feature branch, pick direct. To keep Drive Mode stable, keep t3-harnesses.</dd>
+    </dl>
+  </doc-ask>
+
+  <doc-claim>
+    <p>The user removes the old worktree folder in one command.</p>
+    <doc-mock frame="terminal" title="git worktree prune" w="460"><template><span class="dim">$</span> cd /Users/lucid_ego/code/LocalClicky
+<span class="dim">$</span> git worktree remove /Users/lucid_ego/code/LocalClicky-drive
+<span class="dim">$</span> git checkout -b t3-harnesses computer-use-drive
+<span class="g">✓</span> Switched to a new branch '<b>t3-harnesses</b>'</template></doc-mock>
+  </doc-claim>
+</doc-claim>
+
+<!-- ===================================================================== -->
+<!-- 2. T3 PI, T3 MAPLE, AND STUDIO BROKER                                 -->
+<!-- ===================================================================== -->
+<doc-claim>
+  <p>The user can run text, vision, and drive on T3 Pi and T3 Maple.</p>
+  <doc-mock frame="none" w="440" label="Provider picker and unified health bar in CompanionPanelView">
+    <template>
+      <div class="lc-panel">
+        <div class="lc-head">
+          <span class="lc-cap">Models &amp; Backends</span>
+          <span class="lc-chip" data-ref="refresh">Refresh</span>
+        </div>
+        <div class="lc-row" data-ref="backend">
+          <span>Backend</span>
+          <div style="display:flex;gap:4px">
+            <span class="lc-chip">Ollama</span>
+            <span class="lc-chip pri">T3 Pi</span>
+            <span class="lc-chip">T3 Maple</span>
+            <span class="lc-chip">Studio</span>
+          </div>
+        </div>
+        <div class="lc-row">
+          <span>Text</span>
+          <span class="lc-chip ok">claude-sonnet-4 · ready</span>
+        </div>
+        <div class="lc-row">
+          <span>Vision</span>
+          <span class="lc-chip ok">claude-sonnet-4 · image</span>
+        </div>
+        <div class="lc-row">
+          <span>Drive</span>
+          <span class="lc-chip ok">T3 Pi · Vision Profile</span>
+        </div>
+        <div class="lc-banner" data-ref="reason">
+          T3 Maple not ready: start the Maple desktop app, then tap Refresh. No silent fallback runs.
+        </div>
+      </div>
+    </template>
+    <doc-pin ref="backend" anchor="tl" title="Explicit backend choice">Each role picks a backend and model with no silent fallback.</doc-pin>
+    <doc-pin ref="refresh" anchor="tr" title="Manual cache reset">Refresh probes every backend at the same time.</doc-pin>
+    <doc-pin ref="reason" anchor="bl" title="Visible error reason">Mac menus hide option tooltips, so the bar prints why a backend fails.</doc-pin>
+  </doc-mock>
+
+  <doc-claim>
+    <p>Each T3 harness keeps one warm RPC worker for low latency.</p>
+    <doc-machine name="worker" caption="Warm worker avoids the 2 to 3 second srt startup on each turn.">
+<script type="text/plain">
+machine worker initial cold
+state cold     # No worker process runs yet.
+state starting # Spawns --mode rpc --no-session --no-tools --no-skills.
+state ready    # Idle worker waits for prompt or new_session.
+state busy     # Streams LF JSONL events until agent_settled.
+state crashed  # Worker exited with non-zero code or closed pipe.
+state stopped final # Clean shutdown via SIGTERM then SIGKILL.
+
+| cold     | starting | ready |
+| stopped  | crashed  | busy  |
+
+cold     -probe->   starting : boot
+starting -ready->   ready    : get_available_models
+starting -fail->    crashed  : exit error
+ready    -prompt->  busy     : prompt + images
+busy     -settled-> ready    : agent_settled
+busy     -abort->   ready    : abort
+busy     -drop->    crashed  : EOF
+crashed  -retry->   starting : respawn
+ready    -quit->    stopped  : SIGTERM
+crashed  -quit->    stopped  : clear
+</script>
+      <div data-state="cold"><doc-mock frame="none" w="360"><template><div class="lc-state"><span class="lc-dot z"></span><b>Cold:</b> No T3 child process runs until the user selects the backend.</div></template></doc-mock></div>
+      <div data-state="starting"><doc-mock frame="none" w="360"><template><div class="lc-state"><span class="lc-dot y"></span><b>Starting:</b> Runs <code>--mode rpc --no-session --no-tools --no-skills</code> and loads models.</div></template></doc-mock></div>
+      <div data-state="ready"><doc-mock frame="none" w="360"><template><div class="lc-state"><span class="lc-dot g"></span><b>Ready:</b> Warm worker waits. Discovery uses <code>--offline</code>. Turns reset with <code>new_session</code>.</div></template></doc-mock></div>
+      <div data-state="busy"><doc-mock frame="none" w="360"><template><div class="lc-state"><span class="lc-dot g"></span><b>Busy:</b> Splits stdout on LF only, cancels <code>extension_ui_request</code>, waits for <code>agent_settled</code>.</div></template></doc-mock></div>
+      <div data-state="crashed"><doc-mock frame="none" w="360"><template><div class="lc-state"><span class="lc-dot r"></span><b>Crashed:</b> Captures bounded stderr, marks backend unready, and stops silent fallback.</div></template></doc-mock></div>
+      <div data-state="stopped"><doc-mock frame="none" w="360"><template><div class="lc-state"><span class="lc-dot z"></span><b>Stopped:</b> Sends SIGTERM, waits 500 ms, then sends SIGKILL on quit or switch.</div></template></doc-mock></div>
+    </doc-machine>
+
+    <doc-claim>
+      <p><b>PiHarnessClient.swift</b> · sketch</p>
+      <doc-code title="PiHarnessClient.swift · sketch" lang="swift">
+<script type="text/plain">
+func streamTurn(
+    model: String, provider: String, prompt: String,
+    images: [Data], thinking: String
+) async throws -> InferenceResult {
+    try await send(["type": "set_model", "provider": provider, "modelId": model])
+    try await send(["type": "set_thinking_level", "level": thinking])
+    let encoded = images.map {
+        ["type": "image", "data": $0.base64EncodedString(), "mimeType": "image/jpeg"]
+    }
+    try await send(["type": "prompt", "message": prompt, "images": encoded])
+    for try await event in transport.stdoutEvents() { // LF only, not U+2028
+        if event.type == "extension_ui_request", event.needsReply {
+            let cancel: [String: Any] = [
+                "type": "extension_ui_response", "id": event.id, "cancelled": true
+            ]
+            try await send(cancel)
+        }
+        if event.type == "agent_settled" { break }
+    }
+    try? await send(["type": "new_session"]) // drop prior screenshot context
+    return result
+}
+</script>
+        <doc-pin line="6" title="Disable thinking">Vision and pointing turns pass "off" to cut first-token latency.</doc-pin>
+        <doc-pin line="11" title="Strict LF framing">Reads raw bytes until 0x0A so Unicode line separators inside JSON stay intact.</doc-pin>
+        <doc-pin line="12" title="Auto-cancel prompts">Cancels extension UI prompts so a headless worker never blocks.</doc-pin>
+      </doc-code>
+    </doc-claim>
+
+    <doc-claim>
+      <p><b>PiProcessTransport.swift</b> · sketch</p>
+      <doc-code title="PiProcessTransport.swift · sketch" lang="swift">
+<script type="text/plain">
+enum PiHarnessBinary: String {
+    case piT3    = "~/.local/bin/pi-t3"
+    case piMaple = "~/.local/bin/pi-maple"
+}
+func sanitizedEnvironment() -> [String: String] {
+    let blockedPrefixes = ["NODE_OPTIONS", "PYTHON", "PI_SRT_", "T3_MCP_"]
+    let blockedKeys: Set<String> = ["MAPLE_LOCAL_KEY", "STUDIO_BROKER_TOKEN"]
+    return ProcessInfo.processInfo.environment.filter { key, _ in
+        !blockedKeys.contains(key) && !blockedPrefixes.contains { key.hasPrefix($0) }
+    }
+}
+// Launch pi-maple with currentDirectoryURL = repoRoot (~/code/LocalClicky).
+// Terminate with SIGTERM, then SIGKILL after 500 ms if still alive.
+</script>
+        <doc-pin line="6" title="Clean child env">Strips Node, Python, MCP, and token keys before spawn.</doc-pin>
+        <doc-pin line="12" title="Maple cwd rule">Sets repoRoot as cwd so pi-maple Seatbelt checks pass.</doc-pin>
+      </doc-code>
+    </doc-claim>
+  </doc-claim>
+
+  <doc-claim>
+    <p>A local HTTP client talks to the Studio broker for fast vision.</p>
+    <doc-calls title="Studio Broker inference path" caption="OpenAICompatClient queries /v1/models (keeps llm and vlm) and streams SSE from 127.0.0.1:8895 with a 32 MiB body cap.">
+<script type="text/plain">
+~ CompanionManager.sendTranscriptToLocalModel() @ Sources/LocalClicky/App/CompanionManager.swift:1298
++   **InferenceProvider**.streamChat()                                                               -- shared protocol in LocalBrainKit
++     **OpenAICompatClient**.streamChat()                                                            -- GET /health, /v1/models, POST /v1/chat/completions
+</script>
+    </doc-calls>
+    <doc-ask id="broker">
+      <p id="q-broker">Must LocalClicky also include the Studio broker on port 8895?</p>
+      <div role="radiogroup" aria-labelledby="q-broker">
+        <label><input type="radio" name="broker" value="yes" checked> Yes, add Studio Broker alongside Ollama, T3 Pi, and T3 Maple <small>Gains: sub-100 ms vision and chat without extra keys. Costs: one small HTTP client.</small></label>
+        <label><input type="radio" name="broker" value="no"> No, T3 Pi, T3 Maple, and Ollama only <small>Gains: one less backend in the menu. Costs: misses fast Studio models.</small></label>
+      </div>
+      <dl class="why">
+        <dt>Why this default</dt><dd>The Studio broker serves local llm and vlm models on loopback with sub-100 ms first-token latency.</dd>
+        <dt>How to decide</dt><dd>If you only want T3 harnesses and Ollama, pick no. Keep yes for fast local vision.</dd>
+      </dl>
+    </doc-ask>
+  </doc-claim>
+
+  <doc-claim>
+    <p>Drive mode can use approved T3 Pi or T3 Maple vision profiles.</p>
+    <doc-code src="Sources/LocalBrainKit/DriveMode.swift" lines="16-27" hl="24-26">
+      <doc-pin line="24" tone="warn" title="Prefix lock today">Only drive: models pass the guard today.</doc-pin>
+    </doc-code>
+    <doc-ask id="drive-models">
+      <p id="q-drive-models">Which models can Drive mode use?</p>
+      <div role="radiogroup" aria-labelledby="q-drive-models">
+        <label><input type="radio" name="drive-models" value="allow-t3" checked> Allow drive: plus explicit T3 Pi, T3 Maple, or Studio vision profiles <small>Gains: users can drive with T3 Pi or T3 Maple. Costs: guard checks vision flag.</small></label>
+        <label><input type="radio" name="drive-models" value="drive-only"> Keep drive: local prefix only <small>Gains: strict local-only drive lock. Costs: Drive mode stays blocked on T3 backends.</small></label>
+      </div>
+      <dl class="why">
+        <dt>Why this default</dt><dd>Drive mode turns rely on vision models, and the user asked to run LocalClicky on T3 Pi and T3 Maple.</dd>
+        <dt>How to decide</dt><dd>Pick drive-only if Drive mode must never send screenshots through T3 wrappers.</dd>
+      </dl>
+    </doc-ask>
+  </doc-claim>
+
+  <doc-claim>
+    <p>Strict security rules block T3 internals and secret files.</p>
+    <doc-code title="Security boundaries · sketch" lang="text">
+<script type="text/plain">
+Blocked ports and folders (never connect, read, or spawn):
+  - http://127.0.0.1:3773 and 3774   (T3 Code control plane)
+  - ~/.t3/userdata                   (T3 thread and auth store)
+  - ~/.pi* and ~/.pi-maple           (harness state and local keys)
+  - ~/.local/share/agent-hardening   (srt and guard policy files)
+  - private-pi, pi-t3 update, pi-maple update
+  - --no-extensions flag             (must stay absent so guards load)
+</script>
+      <doc-pin line="2" tone="risk" title="Control plane lock">App never calls T3 MCP ports or reads user thread files.</doc-pin>
+      <doc-pin line="7" tone="warn" title="Keep extensions on">Workers pass --no-tools --no-skills, never --no-extensions.</doc-pin>
+    </doc-code>
+  </doc-claim>
+</doc-claim>
+
+<!-- ===================================================================== -->
+<!-- 3. MODEL CREATION                                                     -->
+<!-- ===================================================================== -->
+<doc-claim>
+  <p>The user can create custom models across T3 Pi, T3 Maple, and Ollama.</p>
+  <doc-mock frame="none" w="440" label="Create Model sheet in CompanionPanelView">
+    <template>
+      <div class="lc-panel">
+        <div class="lc-head">
+          <span class="lc-cap">Create Model</span>
+          <span class="lc-chip pri" data-ref="save-btn">Save Profile</span>
+        </div>
+        <div class="lc-box" style="margin-top:0">
+          <div class="lc-row"><span>Name</span><input class="lc-field" style="width:220px" value="Fast Screen Helper"></div>
+          <div class="lc-row" data-ref="creator-backend"><span>Backend</span><span class="lc-chip">T3 Pi</span></div>
+          <div class="lc-row"><span>Base model</span><span class="lc-chip">claude-sonnet-4</span></div>
+          <div class="lc-row"><span>Role</span><span class="lc-chip">Vision</span></div>
+          <div class="lc-row" data-ref="thinking"><span>Thinking</span><span class="lc-chip">off · minimal · medium</span></div>
+          <div class="lc-row"><span>Max screenshot edge</span><span class="lc-chip">1024 px</span></div>
+          <div style="margin-top:8px">
+            <div class="lc-cap" style="margin-bottom:4px">System prompt</div>
+            <div class="lc-field">Answer in one short sentence.</div>
+          </div>
+        </div>
+      </div>
+    </template>
+    <doc-pin ref="creator-backend" anchor="r" title="Per-backend builder">Saves local JSON profiles for T3 and calls Ollama for local builds.</doc-pin>
+    <doc-pin ref="thinking" anchor="l" title="Thinking preset">Stored per profile and sent at turn start.</doc-pin>
+    <doc-pin ref="save-btn" anchor="tr" title="Immediate use">Saved profiles appear at once in Text, Vision, and Drive menus.</doc-pin>
+  </doc-mock>
+
+  <doc-claim>
+    <p>T3 Pi, T3 Maple, and Studio save local role profiles.</p>
+    <doc-schema id="profile" lang="swift" title="ModelProfile · sketch">
+<script type="text/plain">
+struct ModelProfile: Codable, Equatable, Identifiable, Sendable {
+    let id: UUID
+    var name: String              // shown in picker menus
+    var backend: BackendKind      // .ollama | .piT3 | .piMaple | .studioBroker
+    var providerID: String        // e.g. "anthropic" or "local"
+    var baseModelID: String       // discovered model id on that backend
+    var role: ModelRole           // .chat | .vision | .grounding | .drive
+    var thinkingLevel: String     // "off" | "minimal" | "medium"
+    var systemPrompt: String      // role instruction sent per turn
+    var imageMaxEdge: Int         // 768 | 1024 | 1152 pixels
+}
+</script>
+    </doc-schema>
+    <doc-ask id="create-mode">
+      <p id="q-create-mode">How must Create Model work across backends?</p>
+      <div role="radiogroup" aria-labelledby="q-create-mode">
+        <label><input type="radio" name="create-mode" value="profiles-and-ollama" checked> Role profiles for T3 or Studio, plus Ollama POST /api/create <small>Gains: builds real Ollama weights and fast T3 presets. Costs: two save paths in sheet.</small></label>
+        <label><input type="radio" name="create-mode" value="profiles-only"> Role profiles for every backend <small>Gains: one save path in JSON. Costs: no real custom Modelfile in Ollama.</small></label>
+      </div>
+      <dl class="why">
+        <dt>Why this default</dt><dd>T3 Pi and T3 Maple wrap upstream APIs, while Ollama supports native model creation on disk.</dd>
+        <dt>How to decide</dt><dd>Pick profiles-only if you never want to write Ollama Modelfiles from the app.</dd>
+      </dl>
+    </doc-ask>
+  </doc-claim>
+
+  <doc-claim>
+    <p>Ollama builds real local models through POST /api/create.</p>
+    <doc-calls title="Ollama custom model creation" caption="ModelCreatorSheet streams build progress from OllamaClient.createModel().">
+<script type="text/plain">
++ <**ModelCreatorSheet**/>                                                                           -- new sheet in Panel
++   **OllamaClient**.createModel()             @ Sources/LocalBrainKit/OllamaClient.swift:234        -- POST /api/create after capabilities()
+~   CompanionManager.refreshInstalledModels()  @ Sources/LocalClicky/App/CompanionManager.swift:497
+</script>
+    </doc-calls>
+  </doc-claim>
+</doc-claim>
+
+<!-- ===================================================================== -->
+<!-- 4. REFACTORING, CAPTURE LATENCY, AND UI/UX                            -->
+<!-- ===================================================================== -->
+<doc-claim>
+  <p>Code cleanup and capture tuning cut latency and duplication.</p>
+  <doc-flow caption="CompanionManager splits into three coordinators and one inference interface.">
+<script type="text/plain">
+~ cm = CompanionManager (3,011 lines)
++ vs = VoiceSessionController [green]
++ ov = OverlaySceneCoordinator [green]
++ ag = AgentSessionSupport [green]
++ ip = InferenceProvider [blue]
+
+| cm | vs |
+| ag | ov |
+| .  | ip |
+
+cm -> vs : voice turns
+cm -> ov : marks + pointer
+cm -> ag : shared agent lifecycle
+ag -> ip : model calls
+</script>
+  </doc-flow>
+
+  <doc-claim>
+    <p>CompanionManager moves voice, overlay, and shared agent code into small modules.</p>
+    <doc-calls title="Modular extraction and shared agent lifecycle" caption="Voice, overlay, and repeated agent interlock code move out of the 3,011-line manager and three runners.">
+<script type="text/plain">
+~ CompanionManager                             @ Sources/LocalClicky/App/CompanionManager.swift:33    -- trims from 3,011 lines
++   **VoiceSessionController**                                                                       -- dictation + TTS stream
++   **OverlaySceneCoordinator**                                                                      -- cursor + marks + ink
+
+~ MediaAgentRun.start()                        @ Sources/LocalClicky/Agent/MediaAgentRun.swift:101   -- uses AgentSessionSupport
+~ DraftAgentRun.start()                        @ Sources/LocalClicky/Agent/DraftAgentRun.swift:57    -- uses AgentSessionSupport
+~ DriveAgentRun.start()                        @ Sources/LocalClicky/Agent/DriveAgentRun.swift:100   -- uses AgentSessionSupport
+</script>
+    </doc-calls>
+  </doc-claim>
+
+  <doc-claim>
+    <p>Vision turns cap screenshot size and turn thinking off for speed.</p>
+    <doc-code src="Sources/LocalClicky/Capture/CompanionScreenCaptureUtility.swift" lines="113-133" hl="114,129-130">
+      <doc-pin line="114" tone="info" title="Dynamic edge cap">Uses profile imageMaxEdge (1024 px default) instead of fixed 1152 px.</doc-pin>
+      <doc-pin line="129" tone="ok" title="Lower JPEG size">Cuts base64 payload bytes for faster RPC and HTTP upload.</doc-pin>
+    </doc-code>
+  </doc-claim>
+
+  <doc-claim>
+    <p>The menu bar shows live health, latency metrics, and 16pt card margins.</p>
+    <doc-mock frame="none" w="440" label="Expandable Diagnostics drawer and unified run history">
+      <template>
+        <div class="lc-panel">
+          <div class="lc-head">
+            <span class="lc-cap">Diagnostics</span>
+            <span class="lc-chip ok">Piper TTS · ready</span>
+          </div>
+          <div class="lc-grid" data-ref="metrics">
+            <div class="lc-stat"><span>First token</span><b>84 ms</b></div>
+            <div class="lc-stat"><span>Throughput</span><b>62 tok/s</b></div>
+            <div class="lc-stat"><span>AX tree walk</span><b>41 ms</b></div>
+            <div class="lc-stat"><span>Worker state</span><b>warm · T3 Pi</b></div>
+          </div>
+          <div class="lc-box" data-ref="history">
+            <div class="lc-cap" style="margin-bottom:4px">Recent Runs</div>
+            <div class="lc-row"><span>Drive · Open Notes</span><span class="lc-chip">done · 2 steps</span></div>
+            <div class="lc-row"><span>Screen · Find Export</span><span class="lc-chip">pointed · 0.6 s</span></div>
+          </div>
+        </div>
+      </template>
+      <doc-pin ref="metrics" anchor="tl" title="Live latency numbers">Shows TTFT, throughput, AX walk time, and worker state.</doc-pin>
+      <doc-pin ref="history" anchor="bl" title="Unified run log">Tracks media, draft, drive, and voice runs with 16 pt card padding.</doc-pin>
+    </doc-mock>
+  </doc-claim>
+</doc-claim>
+
+<!-- ===================================================================== -->
+<!-- 5. VERIFICATION                                                       -->
+<!-- ===================================================================== -->
+<doc-claim>
+  <p>Unit tests and the CLI harness test each backend without live sandboxes.</p>
+  <doc-mock frame="terminal" title="swift test + localbrain-harness" w="470"><template><span class="dim">$</span> swift test --filter PiHarnessClientTests
+<span class="g">✓</span> Test Suite 'PiHarnessClientTests' passed (12 tests)
+<span class="dim">$</span> swift run localbrain-harness --selftest
+<span class="g">✓</span> 260 checks passed (parsers, profiles, shortcut conflicts)
+<span class="dim">$</span> swift run localbrain-harness --providers
+<span class="g">✓</span> ollama (ready) · studio (ready) · pi-t3 (ready)</template></doc-mock>
+
+  <doc-claim>
+    <p>Mocked RPC tests test LF framing, image capability, and dialog cancel.</p>
+    <doc-code title="PiHarnessClientTests.swift · sketch" lang="swift">
+<script type="text/plain">
+func testStrictLFFramingPreservesUnicodeLineSeparators() async throws {
+    let line = "{\"type\":\"message_update\",\"assistantMessageEvent\":{\"delta\":\"a\u{2028}b\"}}\n"
+    let events = try LFJSONLineReader.decode(Data(line.utf8))
+    XCTAssertEqual(events.first?.delta, "a\u{2028}b")
+}
+func testExtensionUIRequestAutoCancelsWithoutBlocking() async throws {
+    let reply = PiHarnessClient.replyForUIRequest(id: "req-1", method: "confirm")
+    XCTAssertEqual(reply?["cancelled"] as? Bool, true)
+}
+</script>
+    </doc-code>
+  </doc-claim>
+
+  <doc-claim>
+    <p>The CLI harness probes live backends and simulates drive loops.</p>
+    <doc-calls title="New --providers and --drive-sim flags in localbrain-harness" caption="Adds live provider health checks and offline Drive Mode loop simulation to main.swift.">
+<script type="text/plain">
+~ runHarness()                                 @ Sources/localbrain-harness/main.swift:1212
++   **runProviderProbe()**                                                                           -- checks Ollama, Studio, T3 Pi, T3 Maple
++   **runDriveSim()**                                                                                -- runs AgentLoop over mocked world
+</script>
+    </doc-calls>
+  </doc-claim>
+</doc-claim>
+
+<!-- ===================================================================== -->
+<!-- SHARED & SCOPE                                                        -->
+<!-- ===================================================================== -->
+<doc-claim aux="shared">
+  <p>Shared: one InferenceProvider protocol and one ProviderCatalog record.</p>
+  <doc-schema id="provider" lang="swift" title="InferenceProvider · sketch">
+<script type="text/plain">
+protocol InferenceProvider: Sendable {
+    var kind: BackendKind { get }
+    func probeHealth() async -> ProviderHealth
+    func listModels(refresh: Bool) async throws -> [ProviderModel]
+    func streamChat(model: String, messages: [ChatMessage], images: [Data],
+                    options: InferenceOptions, onDelta: @Sendable (String) -> Void) async throws -> InferenceResult
+}
+struct ProviderCatalog: Codable, Equatable, Sendable {
+    var providers: [ProviderEntry] // id, label, ready, reason, defaultModel, models
+    var selectedBackendByRole: [ModelRole: BackendKind]
+}
+</script>
+  </doc-schema>
+</doc-claim>
+
+<doc-claim aux="scope">
+  <p>Not changing: Apple Speech STT, Piper TTS runtime, T3 Code control plane, or pi-maple config.</p>
+  <ul>
+    <li>Apple Speech recognition and Piper neural speech stay local on the Mac.</li>
+    <li>T3 Code control plane ports 3773 and 3774 stay untouched.</li>
+    <li>The pi-maple launcher and its profile JSON stay untouched because ~/code/LocalClicky passes today.</li>
+    <li>Deterministic browser, app launch, and SendGuard rules stay as they are.</li>
+  </ul>
+</doc-claim>
+
+</doc-plan>
+</main>
+</body>
+</html>
