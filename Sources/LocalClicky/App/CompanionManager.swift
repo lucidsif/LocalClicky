@@ -29,6 +29,40 @@ enum CompanionVoiceState {
     case responding
 }
 
+struct RecentTurnSummary: Identifiable, Equatable {
+    let id: UUID
+    let timestamp: Date
+    let label: String
+    let backend: InferenceBackend
+    let modelId: String
+    let ttftMs: Double?
+    let totalMs: Double
+    let tokensPerSecond: Double?
+    let succeeded: Bool
+
+    init(
+        id: UUID = UUID(),
+        timestamp: Date = Date(),
+        label: String,
+        backend: InferenceBackend,
+        modelId: String,
+        ttftMs: Double?,
+        totalMs: Double,
+        tokensPerSecond: Double?,
+        succeeded: Bool
+    ) {
+        self.id = id
+        self.timestamp = timestamp
+        self.label = label
+        self.backend = backend
+        self.modelId = modelId
+        self.ttftMs = ttftMs
+        self.totalMs = totalMs
+        self.tokensPerSecond = tokensPerSecond
+        self.succeeded = succeeded
+    }
+}
+
 @MainActor
 final class CompanionManager: ObservableObject {
     @Published private(set) var voiceState: CompanionVoiceState = .idle
@@ -107,6 +141,23 @@ final class CompanionManager: ObservableObject {
     /// text-role picker never offers something that can't hold a conversation.
     @Published private(set) var chatCapableModelNames: Set<String> = []
 
+    /// Active inference backend and multi-backend catalog/diagnostics.
+    @Published private(set) var activeBackend: InferenceBackend = ModelPreferences.activeBackend
+    @Published private(set) var providerCatalog: ProviderCatalog = ProviderCatalog()
+    @Published private(set) var customProfiles: [ModelProfile] = []
+    @Published private(set) var selectionRevision: Int = 0
+    @Published private(set) var isProbingProviders = false
+    @Published private(set) var lastTurnMetrics: InferenceTurnMetrics?
+    @Published private(set) var recentTurns: [RecentTurnSummary] = []
+    @Published private(set) var isRunningLatencyPing = false
+    @Published private(set) var lastPingStatus: String?
+    @Published private(set) var lastAXWalkMs: Double?
+    @Published private(set) var piT3WorkerState: PiWorkerState = .cold
+    @Published private(set) var piMapleWorkerState: PiWorkerState = .cold
+    @Published private(set) var profileStoreError: String?
+
+    private var providerProbeGeneration: Int = 0
+
     /// The companion's most recent real spoken answer, for the "copy your answer"
     /// clipboard action. Set only by the text/vision answer path (not by browser
     /// or app-launch actions), so "copy that" always grabs the actual answer.
@@ -124,6 +175,17 @@ final class CompanionManager: ObservableObject {
     /// `assistantMarks` and leaves these; "clear" clears both.
     let keptMarks = AssistantMarksModel()
     private let keptSketchWindows = KeptSketchWindowManager()
+    private lazy var voiceSessionController = VoiceSessionController(
+        dictationManager: buddyDictationManager,
+        shortcutMonitor: globalPushToTalkShortcutMonitor
+    )
+    private lazy var overlaySceneCoordinator = OverlaySceneCoordinator(
+        overlayWindowManager: overlayWindowManager,
+        keptSketchWindows: keptSketchWindows,
+        inkTrail: inkTrail,
+        assistantMarks: assistantMarks,
+        keptMarks: keptMarks
+    )
     /// The record behind the sketch on the screen (or just taken off it by a key press), and the screen it
     /// was drawn for. The marks are only a drawing of it (SketchCanvas). Not saved to disk.
     private var sketchCanvas = SketchCanvas()
@@ -133,14 +195,20 @@ final class CompanionManager: ObservableObject {
 
     // MARK: - Local inference
 
-    /// The single client for the local Ollama server. All chat and vision
+    /// The single client for the local Ollama server. All Ollama chat and vision
     /// requests go here — there is no cloud client anywhere in this app.
     private let ollamaClient = OllamaClient()
+    private let piHarnessRuntime = PiHarnessRuntime()
+    var piT3Client: PiHarnessClient { piHarnessRuntime.piT3Client }
+    var piMapleClient: PiHarnessClient { piHarnessRuntime.piMapleClient }
+    private(set) var studioBrokerClient = OpenAICompatClient(baseURL: ModelPreferences.resolvedStudioBrokerURL)
+    let profileStore = ModelProfileStore()
 
     /// On-device voice. Prefers the natural-sounding neural Piper voice and
     /// falls back to Apple's synthesizer if it's unavailable. Replaces the cloud
     /// TTS; works with the network off.
     private let speechSynthesizer = SpeechSynthesisCoordinator()
+    var isUsingNeuralVoice: Bool { speechSynthesizer.isUsingNeuralVoice }
 
     /// In-app countdown timers ("set a timer for 4 minutes"). Announces out loud
     /// when each one finishes.
@@ -254,20 +322,7 @@ final class CompanionManager: ObservableObject {
     private var markDriverTask: Task<Void, Never>?
     private var nextClipIDBase = 1
 
-    private var marksClearTask: Task<Void, Never>?
-    /// How long the next marks hold after the speech ends; nil is the palette's own hold. A sketch sets it.
-    private var marksHoldSeconds: Double?
-
-    private var shortcutTransitionCancellable: AnyCancellable?
-    private var driveShortcutTransitionCancellable: AnyCancellable?
-    private var activeShortcutIsDrive = false
-    private var voiceStateCancellable: AnyCancellable?
-    private var audioPowerCancellable: AnyCancellable?
     private var accessibilityCheckTimer: Timer?
-    private var pendingKeyboardShortcutStartTask: Task<Void, Never>?
-    /// Scheduled hide for transient cursor mode — cancelled if the user speaks
-    /// again before the delay elapses.
-    private var transientHideTask: Task<Void, Never>?
 
     /// True when all required permissions are granted.
     var allPermissionsGranted: Bool {
@@ -308,13 +363,12 @@ final class CompanionManager: ObservableObject {
     func setClickyCursorEnabled(_ enabled: Bool) {
         isClickyCursorEnabled = enabled
         UserDefaults.standard.set(enabled, forKey: "isClickyCursorEnabled")
-        transientHideTask?.cancel()
-        transientHideTask = nil
+        overlaySceneCoordinator.cancelTransientHide()
 
         if enabled {
             presentOverlayAndIntroIfNeeded()
         } else {
-            overlayWindowManager.hideOverlay()
+            overlaySceneCoordinator.hideOverlayNow()
             isOverlayVisible = false
         }
     }
@@ -328,6 +382,7 @@ final class CompanionManager: ObservableObject {
     }
 
     func start() {
+        customProfiles = profileStore.load()
         timerService.onTimerFinished = { [weak self] spokenDuration in
             guard let self else { return }
             let message = "time's up — your \(spokenDuration) timer is done."
@@ -338,11 +393,9 @@ final class CompanionManager: ObservableObject {
         refreshAllPermissions()
         print("🔑 LocalClicky start — accessibility: \(hasAccessibilityPermission), screen: \(hasScreenRecordingPermission), mic: \(hasMicrophonePermission), introSeen: \(hasSeenIntro)")
         startPermissionPolling()
-        bindVoiceStateObservation()
-        bindAudioPowerLevel()
-        bindShortcutTransitions()
-        buddyDictationManager.onListeningStarted = { [weak self] in self?.turnTimer?.mark(.listeningStarted) }
+        bindVoiceAndShortcutControllers()
         refreshLocalEngineStatus()
+        refreshProviders()
 
         // Pay one-time warm-up costs now, in the background, so the user's first
         // interaction is snappy: the neural voice's inference graph, and both
@@ -350,7 +403,9 @@ final class CompanionManager: ObservableObject {
         refreshHardwareRecommendation()
         refreshOllamaInstalled()
         speechSynthesizer.warmUp()
-        warmUpLocalModels()
+        if activeBackend == .ollama {
+            warmUpLocalModels()
+        }
         refreshInstalledModels()
 
         // Permissions granted → show the cursor now (and, on first launch, play
@@ -399,8 +454,7 @@ final class CompanionManager: ObservableObject {
     /// reveals the cursor (launch, cursor toggle, permission grant) plays the
     /// intro exactly once.
     private func presentOverlayAndIntroIfNeeded() {
-        overlayWindowManager.hasShownOverlayBefore = true
-        overlayWindowManager.showOverlay(onScreens: NSScreen.screens, companionManager: self)
+        overlaySceneCoordinator.showOverlay(companionManager: self)
         isOverlayVisible = true
         guard !hasSeenIntro else { return }
         // Mark it seen now so the greeting + joke play exactly once, ever — not on
@@ -519,27 +573,305 @@ final class CompanionManager: ObservableObject {
     /// warms the new model so the next answer is snappy. The picker only offers
     /// valid models per role, so no extra validation is needed here.
     func setModel(_ name: String, for role: ModelRole) {
-        switch role {
-        case .chat:
-            guard name != chatModelName else { return }
-            chatModelName = name
-        case .vision:
-            guard name != visionModelName else { return }
-            visionModelName = name
-        case .grounding:
-            guard name != groundingModelName else { return }
-            groundingModelName = name
+        if ModelPreferences.isProfileIdentifier(name) {
+            ModelPreferences.setSelectedProfileID(name, for: role, backend: activeBackend)
+            selectionRevision &+= 1
+            return
         }
-        ModelPreferences.setModel(name, for: role)
-        warmUpLocalModels()
+        ModelPreferences.setSelectedProfileID(nil, for: role, backend: activeBackend)
+        ModelPreferences.setSelectedModel(name, for: activeBackend, role: role)
+        selectionRevision &+= 1
+        if activeBackend == .ollama {
+            switch role {
+            case .chat:
+                guard name != chatModelName else { return }
+                chatModelName = name
+            case .vision:
+                guard name != visionModelName else { return }
+                visionModelName = name
+            case .grounding:
+                guard name != groundingModelName else { return }
+                groundingModelName = name
+            }
+            warmUpLocalModels()
+            refreshLocalEngineStatus()
+        }
+    }
+
+    func setActiveBackend(_ backend: InferenceBackend) {
+        guard backend != activeBackend else { return }
+        activeBackend = backend
+        ModelPreferences.activeBackend = backend
+        selectionRevision &+= 1
+        if backend == .ollama {
+            warmUpLocalModels()
+            refreshLocalEngineStatus()
+        }
+        refreshProviders()
+    }
+
+    func setStudioBrokerURL(_ urlString: String) {
+        ModelPreferences.studioBrokerURL = urlString
+        studioBrokerClient = OpenAICompatClient(baseURL: ModelPreferences.resolvedStudioBrokerURL)
+        selectionRevision &+= 1
+        refreshProviders()
+    }
+
+    func setMapleWorkingDirectory(_ path: String) {
+        ModelPreferences.mapleWorkingDirectory = path
+        piHarnessRuntime.syncMapleWorkingDirectoryIfNeeded()
+        selectionRevision &+= 1
+        refreshProviders()
+    }
+
+    func setMaxScreenshotEdge(_ edge: Int) {
+        ModelPreferences.maxScreenshotEdge = edge
+        selectionRevision &+= 1
+    }
+
+    func setSelection(_ identifier: String, for role: ModelRole, backend: InferenceBackend? = nil) {
+        let targetBackend = backend ?? activeBackend
+        if ModelPreferences.isProfileIdentifier(identifier) {
+            ModelPreferences.setSelectedProfileID(identifier, for: role, backend: targetBackend)
+        } else {
+            ModelPreferences.setSelectedProfileID(nil, for: role, backend: targetBackend)
+            ModelPreferences.setSelectedModel(identifier, for: targetBackend, role: role)
+            if targetBackend == .ollama {
+                switch role {
+                case .chat: chatModelName = identifier
+                case .vision: visionModelName = identifier
+                case .grounding: groundingModelName = identifier
+                }
+                warmUpLocalModels()
+                refreshLocalEngineStatus()
+            }
+        }
+        selectionRevision &+= 1
+    }
+
+    func selectedIdentifier(for role: ModelRole, backend: InferenceBackend? = nil) -> String? {
+        let targetBackend = backend ?? activeBackend
+        if let profileID = ModelPreferences.selectedProfileID(for: role, backend: targetBackend),
+           customProfiles.contains(where: { $0.id == profileID && $0.backend == targetBackend }) {
+            return profileID
+        }
+        return ModelPreferences.selectedModel(for: targetBackend, role: role)
+            ?? providerCatalog.models(for: targetBackend, role: role).first?.id
+            ?? providerCatalog.status(for: targetBackend)?.defaultModel
+    }
+
+    func provider(for backend: InferenceBackend) -> any InferenceProvider {
+        switch backend {
+        case .ollama:
+            return ollamaClient
+        case .piT3:
+            return piHarnessRuntime.piT3Client
+        case .piMaple:
+            piHarnessRuntime.syncMapleWorkingDirectoryIfNeeded()
+            return piHarnessRuntime.piMapleClient
+        case .studioBroker:
+            let desiredURL = ModelPreferences.resolvedStudioBrokerURL
+            if studioBrokerClient.baseURL != desiredURL {
+                studioBrokerClient = OpenAICompatClient(baseURL: desiredURL)
+            }
+            return studioBrokerClient
+        }
+    }
+
+    /// Probes Ollama, T3 Pi, T3 Maple, and Studio Broker concurrently and publishes
+    /// the resulting `ProviderCatalog` and Pi worker states.
+    func refreshProviders() {
+        providerProbeGeneration &+= 1
+        let generation = providerProbeGeneration
+        isProbingProviders = true
+        piHarnessRuntime.syncMapleWorkingDirectoryIfNeeded()
+        let desiredURL = ModelPreferences.resolvedStudioBrokerURL
+        if studioBrokerClient.baseURL != desiredURL {
+            studioBrokerClient = OpenAICompatClient(baseURL: desiredURL)
+        }
+
+        let providers: [any InferenceProvider] = [
+            ollamaClient,
+            piHarnessRuntime.piT3Client,
+            piHarnessRuntime.piMapleClient,
+            studioBrokerClient,
+        ]
+
+        Task { [weak self] in
+            var statuses: [InferenceBackend: ProviderStatus] = [:]
+            await withTaskGroup(of: (InferenceBackend, ProviderStatus).self) { group in
+                for provider in providers {
+                    group.addTask {
+                        let status = await provider.probe()
+                        return (provider.backend, status)
+                    }
+                }
+                for await (backend, status) in group {
+                    statuses[backend] = status
+                }
+            }
+            let states = await self?.piHarnessRuntime.workerStates()
+            await MainActor.run {
+                guard let self, self.providerProbeGeneration == generation else { return }
+                self.providerCatalog = ProviderCatalog(statuses: statuses)
+                if let states {
+                    self.piT3WorkerState = states.piT3
+                    self.piMapleWorkerState = states.piMaple
+                }
+                if let ollamaStatus = statuses[.ollama] {
+                    self.isLocalEngineReachable = ollamaStatus.ready
+                }
+                self.isProbingProviders = false
+            }
+        }
+    }
+
+    func refreshWorkerStates() {
+        Task { [weak self] in
+            guard let self else { return }
+            let states = await self.piHarnessRuntime.workerStates()
+            await MainActor.run {
+                self.piT3WorkerState = states.piT3
+                self.piMapleWorkerState = states.piMaple
+            }
+        }
+    }
+
+    func restartPiWorker(for backend: InferenceBackend) {
+        guard backend == .piT3 || backend == .piMaple else { return }
+        if backend == .piT3 {
+            piT3WorkerState = .starting
+        } else {
+            piMapleWorkerState = .starting
+        }
+        Task { [weak self] in
+            guard let self else { return }
+            await self.piHarnessRuntime.restartWorker(for: backend)
+            self.refreshWorkerStates()
+            self.refreshProviders()
+        }
+    }
+
+    func runQuickLatencyPing() {
+        guard !isRunningLatencyPing else { return }
+        let pingBackend = activeBackend
+        isRunningLatencyPing = true
+        lastPingStatus = "Pinging \(pingBackend.shortName)…"
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.isRunningLatencyPing = false }
+            let startedAt = Date()
+            var targetBackend = pingBackend
+            var targetModelId = self.selectedIdentifier(for: .chat, backend: pingBackend)
+                ?? (pingBackend == .ollama ? self.chatModelName : pingBackend.shortName)
+
+            do {
+                let target = try await self.resolveTargetForTurn(role: .chat, requiresVision: false)
+                targetBackend = target.backend
+                targetModelId = target.modelId
+                let (_, metrics) = try await self.streamInferenceTurn(
+                    target: target,
+                    messages: [.user("Reply with the single word: pong.")],
+                    temperature: 0.0,
+                    maxTokens: 16,
+                    thinkingLevel: .off,
+                    resetSession: true,
+                    turnHeader: nil,
+                    onAccumulated: { _ in }
+                )
+                self.recordRecentTurn(label: "Ping", metrics: metrics, succeeded: true)
+                let latencyText = metrics.ttftMs.map { String(format: "TTFT %.0f ms", $0) }
+                    ?? String(format: "%.0f ms", metrics.totalMs)
+                let tpsText = metrics.tokensPerSecond.map { String(format: " · %.1f tok/s", $0) } ?? ""
+                self.lastPingStatus = "OK · \(latencyText)\(tpsText)"
+            } catch InferenceError.cancelled, is CancellationError {
+                self.lastPingStatus = "Cancelled"
+            } catch let error as InferenceError {
+                self.recordFailedTurn(
+                    label: "Ping",
+                    backend: targetBackend,
+                    modelId: targetModelId,
+                    startedAt: startedAt
+                )
+                self.lastPingStatus = "Error: \(error.localizedDescription)"
+                if error.isProviderOrModelIssue { self.refreshProviders() }
+            } catch let error as OllamaError {
+                self.recordFailedTurn(
+                    label: "Ping",
+                    backend: .ollama,
+                    modelId: self.chatModelName,
+                    startedAt: startedAt
+                )
+                self.lastPingStatus = "Error: \(error.speakableReason ?? error.localizedDescription)"
+                self.refreshLocalEngineStatus()
+            } catch {
+                self.recordFailedTurn(
+                    label: "Ping",
+                    backend: targetBackend,
+                    modelId: targetModelId,
+                    startedAt: startedAt
+                )
+                self.lastPingStatus = "Error: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    func saveCustomProfile(_ profile: ModelProfile) {
+        do {
+            try profileStore.upsert(profile)
+            profileStoreError = nil
+            customProfiles = profileStore.load()
+            selectionRevision &+= 1
+        } catch {
+            profileStoreError = error.localizedDescription
+            print("⚠️ Failed to save custom profile: \(error)")
+        }
+    }
+
+    func deleteCustomProfile(id: String) {
+        do {
+            try profileStore.delete(id: id)
+            profileStoreError = nil
+            for backend in InferenceBackend.allCases {
+                for role in ModelRole.allCases where ModelPreferences.selectedProfileID(for: role, backend: backend) == id {
+                    ModelPreferences.setSelectedProfileID(nil, for: role, backend: backend)
+                }
+                if ModelPreferences.selectedDriveProfileID(backend: backend) == id {
+                    ModelPreferences.setSelectedDriveProfileID(nil, backend: backend)
+                }
+            }
+            customProfiles = profileStore.load()
+            selectionRevision &+= 1
+        } catch {
+            profileStoreError = error.localizedDescription
+            print("⚠️ Failed to delete custom profile: \(error)")
+        }
+    }
+
+    func createOllamaModel(
+        name: String,
+        from baseModel: String,
+        system: String?,
+        onProgress: @escaping @Sendable (String) -> Void
+    ) async throws {
+        try await ollamaClient.createModel(
+            name: name,
+            from: baseModel,
+            system: system,
+            parameters: nil,
+            onProgress: onProgress
+        )
+        refreshInstalledModels()
         refreshLocalEngineStatus()
+        refreshProviders()
     }
 
     func setDrawingEnabled(_ enabled: Bool) {
         guard enabled != drawingEnabled else { return }
         drawingEnabled = enabled
         ModelPreferences.drawingEnabled = enabled
-        if !enabled { assistantMarks.clearNow() }
+        if !enabled { overlaySceneCoordinator.clearAssistantMarksNow() }
     }
 
     /// The model to use for a pointing turn: the dedicated grounding model when
@@ -698,6 +1030,7 @@ final class CompanionManager: ObservableObject {
         chatModelName = ModelPreferences.chatModel
         visionModelName = ModelPreferences.visionModel
         groundingModelName = ModelPreferences.groundingModel
+        selectionRevision &+= 1
         warmUpLocalModels()
         refreshLocalEngineStatus()
     }
@@ -757,22 +1090,18 @@ final class CompanionManager: ObservableObject {
     }
 
     func stop() {
-        globalPushToTalkShortcutMonitor.stop()
-        buddyDictationManager.cancelCurrentDictation()
-        overlayWindowManager.hideOverlay()
-        transientHideTask?.cancel()
+        voiceSessionController.stopAll()
+        overlaySceneCoordinator.stopAll()
         currentResponseTask?.cancel()
         currentResponseTask = nil
         driveAgentRun?.stop()
         driveAgentRun?.dismiss()
         isDriving = false
         cancelPendingMarks()
-        shortcutTransitionCancellable?.cancel()
-        driveShortcutTransitionCancellable?.cancel()
-        voiceStateCancellable?.cancel()
-        audioPowerCancellable?.cancel()
         accessibilityCheckTimer?.invalidate()
         accessibilityCheckTimer = nil
+        let runtime = piHarnessRuntime
+        Task { await runtime.shutdownAll() }
     }
 
     func requestAccessibilityPermission() {
@@ -800,11 +1129,7 @@ final class CompanionManager: ObservableObject {
         let currentlyHasAccessibility = WindowPositionManager.hasAccessibilityPermission()
         hasAccessibilityPermission = currentlyHasAccessibility
 
-        if currentlyHasAccessibility {
-            globalPushToTalkShortcutMonitor.start()
-        } else {
-            globalPushToTalkShortcutMonitor.stop()
-        }
+        voiceSessionController.setShortcutMonitoringActive(currentlyHasAccessibility)
 
         let currentlyHasScreenRecording = WindowPositionManager.hasScreenRecordingPermission()
         let hadPreviouslyConfirmedScreenRecording = WindowPositionManager.hasPreviouslyConfirmedScreenRecordingPermission()
@@ -967,204 +1292,135 @@ final class CompanionManager: ObservableObject {
         }
     }
 
-    private func bindAudioPowerLevel() {
-        audioPowerCancellable = buddyDictationManager.$currentAudioPowerLevel
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] powerLevel in self?.currentAudioPowerLevel = powerLevel }
+    private func bindVoiceAndShortcutControllers() {
+        voiceSessionController.bind(
+            onAudioPower: { [weak self] powerLevel in
+                self?.currentAudioPowerLevel = powerLevel
+            },
+            onVoiceActivity: { [weak self] isRecording, isFinalizing, isPreparing in
+                self?.handleVoiceActivity(isRecording: isRecording, isFinalizing: isFinalizing, isPreparing: isPreparing)
+            },
+            onListeningStarted: { [weak self] in
+                self?.turnTimer?.mark(.listeningStarted)
+            },
+            onTalkPressed: { [weak self] in
+                self?.handleTalkShortcutPressed()
+            },
+            onTalkReleased: { [weak self] in
+                self?.handleTalkShortcutReleased()
+            },
+            onDrivePressed: { [weak self] in
+                self?.handleDriveShortcutPressed()
+            },
+            onDriveReleased: { [weak self] in
+                self?.handleDriveShortcutReleased()
+            }
+        )
     }
 
-    private func bindVoiceStateObservation() {
-        voiceStateCancellable = buddyDictationManager.$isRecordingFromKeyboardShortcut
-            .combineLatest(
-                buddyDictationManager.$isFinalizingTranscript,
-                buddyDictationManager.$isPreparingToRecord
-            )
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] isRecording, isFinalizing, isPreparing in
-                guard let self else { return }
-                // While speaking an answer we keep showing "responding" so an idle
-                // dictation state doesn't stomp it — but the instant the user
-                // starts a new turn (records/finalizes/prepares), we switch to that
-                // state. Without this, a turn that began while still speaking could
-                // leave the UI wedged on "responding".
-                let userIsInteracting = isRecording || isFinalizing || isPreparing
-                // Dictation ended. At key up the recording flag falls before the
-                // finalizing flag rises, so this callback sees an all-idle
-                // snapshot while the transcript is still coming; discarding on
-                // it would drop the capture and ink before the turn claims them.
-                // The lifetime acts only if the live state is still idle after
-                // the main-queue turn. A transcript is claimed synchronously as
-                // the session ends, ahead of that check, so what remains is from
-                // an empty or cancelled press and is dropped.
-                self.pressCaptureLifetime.voiceActivityEmitted(isIdle: !userIsInteracting)
-                if self.voiceState == .responding && !userIsInteracting { return }
-                if isFinalizing {
-                    self.voiceState = .processing
-                } else if isRecording {
-                    self.voiceState = .listening
-                } else if isPreparing {
-                    self.voiceState = .processing
-                } else {
-                    self.voiceState = .idle
-                    if self.currentResponseTask == nil {
-                        self.scheduleTransientHideIfNeeded()
-                    }
-                }
+    private func handleVoiceActivity(isRecording: Bool, isFinalizing: Bool, isPreparing: Bool) {
+        let userIsInteracting = isRecording || isFinalizing || isPreparing
+        pressCaptureLifetime.voiceActivityEmitted(isIdle: !userIsInteracting)
+        if voiceState == .responding && !userIsInteracting { return }
+        if isFinalizing {
+            voiceState = .processing
+        } else if isRecording {
+            voiceState = .listening
+        } else if isPreparing {
+            voiceState = .processing
+        } else {
+            voiceState = .idle
+            if currentResponseTask == nil {
+                scheduleTransientHideIfNeeded()
             }
+        }
     }
 
-    private func bindShortcutTransitions() {
-        shortcutTransitionCancellable = globalPushToTalkShortcutMonitor
-            .shortcutTransitionPublisher
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] transition in self?.handleShortcutTransition(transition) }
-        driveShortcutTransitionCancellable = globalPushToTalkShortcutMonitor
-            .driveShortcutTransitionPublisher
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] transition in self?.handleDriveShortcutTransition(transition) }
-    }
+    private func prepareForShortcutPress(recordMarksAtPress: Bool) {
+        // A press during a run is the user taking over, except while it asks: then the press
+        // starts the spoken answer (the run ignores the interrupt in that state).
+        mediaAgentRun?.interrupt(.pushToTalk)
+        draftAgentRun?.interrupt()
+        if let driveAgentRun, !driveAgentRun.isAwaitingConsent {
+            driveAgentRun.stop(byTalkPress: true)
+        }
 
-    private func handleShortcutTransition(_ transition: BuddyPushToTalkShortcut.ShortcutTransition) {
-        switch transition {
-        case .pressed:
-            guard !buddyDictationManager.isDictationInProgress else { return }
-            activeShortcutIsDrive = false
+        if overlaySceneCoordinator.showTransientOverlayIfNeeded(
+            isClickyCursorEnabled: isClickyCursorEnabled,
+            isOverlayVisible: isOverlayVisible,
+            companionManager: self
+        ) {
+            isOverlayVisible = true
+        }
 
-            // A press during a run is the user taking over, except while it asks: then the press
-            // starts the spoken answer (the run ignores the interrupt in that state).
-            mediaAgentRun?.interrupt(.pushToTalk)
-            draftAgentRun?.interrupt()
-            if let driveAgentRun, !driveAgentRun.isAwaitingConsent {
-                driveAgentRun.stop(byTalkPress: true)
-            }
+        NotificationCenter.default.post(name: .clickyDismissPanel, object: nil)
 
-            transientHideTask?.cancel()
-            transientHideTask = nil
-
-            if !isClickyCursorEnabled && !isOverlayVisible {
-                overlayWindowManager.hasShownOverlayBefore = true
-                overlayWindowManager.showOverlay(onScreens: NSScreen.screens, companionManager: self)
-                isOverlayVisible = true
-            }
-
-            NotificationCenter.default.post(name: .clickyDismissPanel, object: nil)
-
-            currentResponseTask?.cancel()
-            currentResponseTask = nil
-            currentResponseIdentifier = nil
-            speechSynthesizer.stopPlayback()
+        currentResponseTask?.cancel()
+        currentResponseTask = nil
+        currentResponseIdentifier = nil
+        speechSynthesizer.stopPlayback()
+        if recordMarksAtPress {
             marksShownAtPress = assistantMarks.isShowing || markScheduler?.hasPending == true
-            // The next press clears the assistant's marks at once, and drops
-            // any still waiting for their sentence.
-            cancelPendingMarks()
-            marksClearTask?.cancel()
-            marksClearTask = nil
-            // The press takes an unkept sketch off the screen but not its record: if the words are "keep it", it
-            // is redrawn; any other turn forgets it (discardUnkeptSketch). A kept sketch is untouched.
-            sketchExpiryTask?.cancel()
-            sketchExpiryTask = nil
-            assistantMarks.clearNow()
-            clearDetectedElementLocation()
-            dismissSideText()
-            lastResponseLatencyDescription = nil
+        }
+        cancelPendingMarks()
+        overlaySceneCoordinator.cancelScheduledMarksClear()
+        sketchExpiryTask?.cancel()
+        sketchExpiryTask = nil
+        overlaySceneCoordinator.clearAssistantMarksNow()
+        clearDetectedElementLocation()
+        dismissSideText()
+        lastResponseLatencyDescription = nil
+        cancelPendingClick()
+    }
 
-            cancelPendingClick()
-            beginTurnTimer()
-            startPressCapture(timer: turnTimer)
+    private func handleTalkShortcutPressed() {
+        prepareForShortcutPress(recordMarksAtPress: true)
+        beginTurnTimer()
+        startPressCapture(timer: turnTimer)
 
-            pendingKeyboardShortcutStartTask?.cancel()
-            pendingKeyboardShortcutStartTask = Task {
-                await buddyDictationManager.startPushToTalkFromKeyboardShortcut(
-                    currentDraftText: "",
-                    updateDraftText: { _ in },
-                    submitDraftText: { [weak self] finalTranscript in
-                        guard let self else { return }
-                        self.lastTranscript = finalTranscript
-                        self.turnTimer?.mark(.transcriptFinal)
-                        print("🗣️ LocalClicky received transcript: \(finalTranscript)")
-                        self.sendTranscriptToLocalModel(transcript: finalTranscript)
-                    }
-                )
-            }
-        case .released:
-            guard !activeShortcutIsDrive else { return }
-            turnTimer?.mark(.keyUp)
-            // End the ink now rather than on the poll's next tick, so the hold
-            // and fade start at the release.
-            let inkSamples = inkTrail.endStroke(finalPoint: NSEvent.mouseLocation)
-            startInkPreparation(samples: inkSamples)
-            pendingKeyboardShortcutStartTask?.cancel()
-            pendingKeyboardShortcutStartTask = nil
-            buddyDictationManager.stopPushToTalkFromKeyboardShortcut()
-        case .none:
-            break
+        voiceSessionController.beginDictation { [weak self] finalTranscript in
+            guard let self else { return }
+            self.lastTranscript = finalTranscript
+            self.turnTimer?.mark(.transcriptFinal)
+            print("🗣️ LocalClicky received transcript: \(finalTranscript)")
+            self.sendTranscriptToLocalModel(transcript: finalTranscript)
         }
     }
 
-    private func handleDriveShortcutTransition(_ transition: BuddyPushToTalkShortcut.ShortcutTransition) {
-        switch transition {
-        case .pressed:
-            guard !buddyDictationManager.isDictationInProgress else { return }
-            activeShortcutIsDrive = true
+    private func handleTalkShortcutReleased() {
+        turnTimer?.mark(.keyUp)
+        // End the ink now rather than on the poll's next tick, so the hold
+        // and fade start at the release.
+        let inkSamples = inkTrail.endStroke(finalPoint: NSEvent.mouseLocation)
+        startInkPreparation(samples: inkSamples)
+        voiceSessionController.endDictation()
+    }
 
-            // Pressing the drive key while a drive card is asking starts the spoken yes/no answer.
-            mediaAgentRun?.interrupt(.pushToTalk)
-            draftAgentRun?.interrupt()
-            if let driveAgentRun, !driveAgentRun.isAwaitingConsent {
-                driveAgentRun.stop(byTalkPress: true)
-            }
-
-            transientHideTask?.cancel()
-            transientHideTask = nil
-
-            if !isClickyCursorEnabled && !isOverlayVisible {
-                overlayWindowManager.hasShownOverlayBefore = true
-                overlayWindowManager.showOverlay(onScreens: NSScreen.screens, companionManager: self)
-                isOverlayVisible = true
-            }
-
-            NotificationCenter.default.post(name: .clickyDismissPanel, object: nil)
-
-            currentResponseTask?.cancel()
-            currentResponseTask = nil
-            currentResponseIdentifier = nil
-            speechSynthesizer.stopPlayback()
-            cancelPendingMarks()
-            marksClearTask?.cancel()
-            marksClearTask = nil
-            sketchExpiryTask?.cancel()
-            sketchExpiryTask = nil
-            assistantMarks.clearNow()
-            clearDetectedElementLocation()
-            dismissSideText()
-            lastResponseLatencyDescription = nil
-            cancelPendingClick()
-
-            pendingKeyboardShortcutStartTask?.cancel()
-            pendingKeyboardShortcutStartTask = Task {
-                await buddyDictationManager.startPushToTalkFromKeyboardShortcut(
-                    currentDraftText: "",
-                    updateDraftText: { _ in },
-                    submitDraftText: { [weak self] finalTranscript in
-                        guard let self else { return }
-                        self.lastTranscript = finalTranscript
-                        print("🚗 LocalClicky received drive transcript: \(finalTranscript)")
-                        self.handleDriveTranscript(finalTranscript)
-                    }
-                )
-            }
-        case .released:
-            guard activeShortcutIsDrive else { return }
-            activeShortcutIsDrive = false
-            pendingKeyboardShortcutStartTask?.cancel()
-            pendingKeyboardShortcutStartTask = nil
-            buddyDictationManager.stopPushToTalkFromKeyboardShortcut()
-        case .none:
-            break
+    private func handleDriveShortcutPressed() {
+        prepareForShortcutPress(recordMarksAtPress: false)
+        voiceSessionController.beginDictation { [weak self] finalTranscript in
+            guard let self else { return }
+            self.lastTranscript = finalTranscript
+            print("🚗 LocalClicky received drive transcript: \(finalTranscript)")
+            self.handleDriveTranscript(finalTranscript)
         }
+    }
+
+    private func handleDriveShortcutReleased() {
+        voiceSessionController.endDictation()
     }
 
     // MARK: - Screenshot at key press
+
+    private func effectiveCaptureMaxLongEdge(profile: ModelProfile? = nil) -> Int? {
+        if let profileEdge = profile?.maxScreenshotEdge {
+            return profileEdge
+        }
+        if activeBackend != .ollama || UserDefaults.standard.object(forKey: ModelPreferences.maxScreenshotEdgeKey) != nil {
+            return ModelPreferences.maxScreenshotEdge
+        }
+        return nil
+    }
 
     /// Starts the capture the instant the key goes down so it overlaps the
     /// speaking time instead of adding to the wait after release. Only runs
@@ -1178,8 +1434,9 @@ final class CompanionManager: ObservableObject {
             screenPermissionGranted: hasScreenRecordingPermission
         ) else { return }
 
+        let maxLongEdge = effectiveCaptureMaxLongEdge()
         let task = Task { () -> CompanionScreenCapture? in
-            guard let capture = try? await CompanionScreenCaptureUtility.captureCursorScreenAsJPEG(),
+            guard let capture = try? await CompanionScreenCaptureUtility.captureCursorScreenAsJPEG(maxLongEdge: maxLongEdge),
                   !Task.isCancelled else { return nil }
             timer?.mark(.screenshotReady)
             return capture
@@ -1219,18 +1476,25 @@ final class CompanionManager: ObservableObject {
     /// there and fresh enough, else a new capture now (the old timing path).
     private func screenCaptureForTurn(
         claimed: PressCapture?,
-        timer: TurnTimer?
+        timer: TurnTimer?,
+        maxLongEdge: Int? = nil
     ) async -> CompanionScreenCapture? {
         if let claimed {
             let ageSeconds = Double(DispatchTime.now().uptimeNanoseconds - claimed.startedAtNanoseconds) / 1_000_000_000
             if PressCapturePolicy.shouldReuse(ageSeconds: ageSeconds),
                let capture = await claimed.task.value {
                 timer?.setScreenshotCapturedAtPress(true)
+                if let maxLongEdge {
+                    return CompanionScreenCaptureUtility.capped(capture, maxLongEdge: maxLongEdge)
+                }
                 return capture
             }
         }
         timer?.setScreenshotCapturedAtPress(false)
-        guard let capture = try? await CompanionScreenCaptureUtility.captureCursorScreenAsJPEG() else { return nil }
+        let resolvedEdge = maxLongEdge ?? effectiveCaptureMaxLongEdge()
+        guard let capture = try? await CompanionScreenCaptureUtility.captureCursorScreenAsJPEG(maxLongEdge: resolvedEdge) else {
+            return nil
+        }
         timer?.mark(.screenshotReady)
         return capture
     }
@@ -1347,6 +1611,10 @@ final class CompanionManager: ObservableObject {
         currentResponseTask = Task {
             voiceState = .processing
             var turnOutcome = "completed"
+            let inferenceStartedAt = Date()
+            var inferenceTurnBackend = activeBackend
+            var inferenceTurnModelId = selectedIdentifier(for: .chat, backend: activeBackend) ?? chatModelName
+            var inferenceTurnLabel = "Chat"
             defer {
                 // Marks the turn drew clear 1.5 s after the speech ends.
                 if !Task.isCancelled { scheduleMarksClearAfterSpeech() }
@@ -1367,6 +1635,9 @@ final class CompanionManager: ObservableObject {
                 // this a screen turn whatever the words say (see InkRouting). The
                 // package was started at key up, so this usually returns at once.
                 let inkPackage = await claimedInk?.value
+                if let inkPackage {
+                    lastAXWalkMs = inkPackage.axWalkMs
+                }
                 let route = DrawingRouting.route(
                     transcript: transcript,
                     context: ConversationRouter.Context(
@@ -1498,8 +1769,9 @@ final class CompanionManager: ObservableObject {
 
                 var cursorScreenCapture: CompanionScreenCapture?
                 let systemPrompt: String
-                var userImagesBase64: [String] = []
-                let model: String
+                var userImages: [Data] = []
+                let roleForTurn: ModelRole
+                let resolvedTarget: ResolvedRoleTarget
 
                 if !useScreen { claimedPressCapture?.task.cancel() }
                 // With ink, the turn's screenshot is the press-time capture with
@@ -1512,12 +1784,39 @@ final class CompanionManager: ObservableObject {
                 let inkPlan = InkTurnPolicy.plan(transcript: transcript, hasUsableInk: usableInk != nil,
                                                  wantsGrounding: wantsGrounding)
                 if let inkPlan { timer?.setRoute(String(describing: route) + "+ink-\(inkPlan.kind)") }
+
+                // Determine the role early so any profile-specific screenshot cap applies.
+                if useScreen {
+                    if wantsPointing || wantsSketch || wantsDrawing {
+                        roleForTurn = .grounding
+                    } else {
+                        roleForTurn = .vision
+                    }
+                } else {
+                    roleForTurn = .chat
+                }
+                inferenceTurnLabel = Self.recentTurnLabel(
+                    wantsPointing: wantsPointing,
+                    performClick: performClick,
+                    wantsDrawing: wantsDrawing,
+                    wantsSketch: wantsSketch,
+                    useScreen: useScreen
+                )
+                resolvedTarget = try await resolveTargetForTurn(role: roleForTurn, requiresVision: useScreen)
+                inferenceTurnBackend = resolvedTarget.backend
+                inferenceTurnModelId = resolvedTarget.modelId
+                let captureEdgeCap = effectiveCaptureMaxLongEdge(profile: resolvedTarget.profile)
+
                 let screenCapture: CompanionScreenCapture?
                 if let usableInk {
                     timer?.setScreenshotCapturedAtPress(true)
                     screenCapture = usableInk.capture
                 } else if useScreen {
-                    screenCapture = await screenCaptureForTurn(claimed: claimedPressCapture, timer: timer)
+                    screenCapture = await screenCaptureForTurn(
+                        claimed: claimedPressCapture,
+                        timer: timer,
+                        maxLongEdge: captureEdgeCap
+                    )
                 } else {
                     screenCapture = nil
                 }
@@ -1531,16 +1830,16 @@ final class CompanionManager: ObservableObject {
                         settleAfterAction()
                         return
                     }
-                    if wantsExtend, !(SketchLimits.freeformEnabled && LocalModels.isLikelyGroundingCapable(resolvedGroundingModelName())) {
+                    if wantsExtend, !(SketchLimits.freeformEnabled && LocalModels.isLikelyGroundingCapable(resolvedTarget.modelId)) {
                         await speakOnly(SketchLimits.cannotExtendSentence)
                         settleAfterAction()
                         return
                     }
-                    userImagesBase64 = [capture.imageData.base64EncodedString()]
+                    userImages = [capture.imageData]
                     // Describe turns also get the close-up. Pointing, clicking and
                     // drawing turns must not: their coordinates refer to the full image.
                     if let usableInk, !wantsGrounding, let closeUp = usableInk.cropImageData {
-                        userImagesBase64.append(closeUp.base64EncodedString())
+                        userImages.append(closeUp)
                         inkCloseUpAttached = true
                     }
                     if let usableInk {
@@ -1548,10 +1847,9 @@ final class CompanionManager: ObservableObject {
                     }
                     if wantsPointing {
                         // Pointing turn: use the grounding model + the pointing
-                        // prompt. If the resolved model can't ground (grounding
-                        // model not installed and the vision model is Moondream),
+                        // prompt. If the resolved model can't ground (e.g. Moondream),
                         // describe instead of asking it for empty coordinates.
-                        let pointingModel = resolvedGroundingModelName()
+                        let pointingModel = resolvedTarget.modelId
                         if LocalModels.isLikelyGroundingCapable(pointingModel) {
                             systemPrompt = performClick
                                 ? LocalPrompts.screenClickResponse(
@@ -1565,17 +1863,15 @@ final class CompanionManager: ObservableObject {
                                 imageWidthInPixels: capture.screenshotWidthInPixels,
                                 imageHeightInPixels: capture.screenshotHeightInPixels)
                         }
-                        model = pointingModel
                     } else if wantsSketch {
                         // Freeform sketch (sketchPlan returned nil, so the grounding
                         // model can draw): its own step prompt, in the gateway's 0 to 1000 frame.
                         systemPrompt = wantsExtend ? SketchPrompts.extend : SketchPrompts.stepSketch
-                        model = resolvedGroundingModelName()
                     } else if wantsDrawing {
                         // Drawing turn: the grounding model with the shape
                         // prompt. If the resolved model cannot ground, describe
                         // instead, the same fallback a pointing turn has.
-                        let drawingModel = resolvedGroundingModelName()
+                        let drawingModel = resolvedTarget.modelId
                         if LocalModels.isLikelyGroundingCapable(drawingModel) {
                             systemPrompt = pointThenDrawKind != nil
                                 ? LocalPrompts.screenPointResponse(
@@ -1590,10 +1886,8 @@ final class CompanionManager: ObservableObject {
                                 imageWidthInPixels: capture.screenshotWidthInPixels,
                                 imageHeightInPixels: capture.screenshotHeightInPixels)
                         }
-                        model = drawingModel
                     } else {
-                        // Describe/answer turn: the default vision model (Moondream),
-                        // which is strong at description but doesn't emit coordinates.
+                        // Describe/answer turn: the vision model.
                         switch inkPlan?.kind {
                         case .naming: systemPrompt = LocalPrompts.inkDescribe
                         case .explain: systemPrompt = LocalPrompts.inkExplain
@@ -1602,12 +1896,11 @@ final class CompanionManager: ObservableObject {
                                 imageWidthInPixels: capture.screenshotWidthInPixels,
                                 imageHeightInPixels: capture.screenshotHeightInPixels)
                         }
-                        model = visionModelName
                     }
                 } else {
                     systemPrompt = LocalPrompts.textVoiceResponse
-                    model = chatModelName
                 }
+                let model = resolvedTarget.modelId
 
                 guard !Task.isCancelled else { return }
 
@@ -1622,19 +1915,24 @@ final class CompanionManager: ObservableObject {
                 // the model has no clock of its own. Pointing/click turns get the
                 // tight grounding prompt untouched (time is irrelevant + would only
                 // distract the tag output).
-                let systemWithContext = wantsGrounding || wantsSketch || inkPlan != nil
+                var systemWithContext = wantsGrounding || wantsSketch || inkPlan != nil
                     ? systemPrompt
                     : systemPrompt + "\n\n" + Self.currentEnvironmentContext()
+                if !(wantsGrounding || wantsSketch || inkPlan?.kind == .naming),
+                   let customSystem = resolvedTarget.profile?.systemPrompt?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !customSystem.isEmpty {
+                    systemWithContext += "\n\n" + customSystem
+                }
 
-                var messages: [OllamaChatMessage] = [.system(systemWithContext)]
+                var chatMessages: [InferenceChatMessage] = [.system(systemWithContext)]
                 // A grounding turn sends no history: the measured pointing request
                 // has none, and after one "i don't see it" every retry was primed
                 // to say it again. A naming turn sends none either, so it is the
                 // measured request on every turn of a session.
                 if InkTurnPolicy.sendsHistory(wantsGrounding: wantsGrounding || wantsSketch, plan: inkPlan) {
                     for exchange in conversationHistory {
-                        messages.append(.user(exchange.userTranscript))
-                        messages.append(.assistant(exchange.assistantResponse))
+                        chatMessages.append(.user(exchange.userTranscript))
+                        chatMessages.append(.assistant(exchange.assistantResponse))
                     }
                 }
                 // The ink text rides after the user's words, so every system
@@ -1661,7 +1959,7 @@ final class CompanionManager: ObservableObject {
                         accessibilityBlock: (inkPlan?.sendsAccessibilityBlock ?? true) ? usableInk.accessibilityBlock : "",
                         markKind: inkPlan != nil ? usableInk.markKind : nil)
                 }
-                messages.append(.user(userText, imagesBase64: userImagesBase64))
+                chatMessages.append(.user(userText, images: userImages))
 
                 // Stream the answer and speak it sentence-by-sentence as it
                 // arrives, so the companion starts talking before the whole
@@ -1723,7 +2021,7 @@ final class CompanionManager: ObservableObject {
                     // An extend draws on the screen the kept sketch was drawn for.
                     startMarkDriver(scheduler, mapping: wantsExtend ? (sketchMapping ?? screenMapping(for: capture)) : screenMapping(for: capture),
                                     timer: timer, showsLabels: wantsSketch, toKeptLayer: sketchKeptFromStart)
-                    if wantsSketch, !sketchKeptFromStart { marksHoldSeconds = SketchTiming.holdSeconds }
+                    if wantsSketch, !sketchKeptFromStart { overlaySceneCoordinator.marksHoldSeconds = SketchTiming.holdSeconds }
                 }
 
                 // A step sketch streams: each step is closed and queued the moment it is complete (the next
@@ -1752,15 +2050,17 @@ final class CompanionManager: ObservableObject {
                 }
 
                 timer?.mark(.requestSent)
-                let result = try await ollamaClient.streamChat(
-                    model: model,
-                    messages: messages,
+                let isVisualStructuredTurn = useScreen || wantsSketch || wantsGrounding
+                let turnThinkingLevel: ThinkingLevel = isVisualStructuredTurn ? .off : (resolvedTarget.profile?.thinkingLevel ?? .off)
+                let (responseText, turnMetrics) = try await streamInferenceTurn(
+                    target: resolvedTarget,
+                    messages: chatMessages,
                     temperature: cursorScreenCapture == nil ? 0.7 : 0.3,
                     maxTokens: answerMaxTokens,
-                    keepAlive: hardwareRecommendation.keepAlive,
-                    contextWindow: contextWindow(forModel: model),
-                    turn: inkPlan?.turnHeader,
-                    onText: { accumulated in
+                    thinkingLevel: turnThinkingLevel,
+                    resetSession: isVisualStructuredTurn,
+                    turnHeader: inkPlan?.turnHeader,
+                    onAccumulated: { accumulated in
                         timer?.mark(.firstToken)
                         // Tags first, then sentences: a tag-first beat line
                         // delivered in one chunk must close its mark before its
@@ -1809,6 +2109,7 @@ final class CompanionManager: ObservableObject {
                     }
                 )
                 pointingState.isFinalized = true
+                recordRecentTurn(label: inferenceTurnLabel, metrics: turnMetrics, succeeded: true)
 
                 // Circle or arrow request: build the mark from the point reply. The
                 // mark closes before its sentence is queued, so it binds to it and
@@ -1816,7 +2117,7 @@ final class CompanionManager: ObservableObject {
                 // model's own sentence is spoken and nothing is drawn.
                 var drawnFromPointSentence: String?
                 if let kind = drawFromPointKind, let scheduler, let capture = cursorScreenCapture, !Task.isCancelled {
-                    let reply = PointingTagParser.parse(from: result.text)
+                    let reply = PointingTagParser.parse(from: responseText)
                     if let centre = reply.centerInImagePixels {
                         let plan = PointThenDraw.plan(
                             kind: kind,
@@ -1833,15 +2134,15 @@ final class CompanionManager: ObservableObject {
                 // returns a tag twice, so this only adds what the stream missed.
                 var sketchReply: SketchReply?
                 if let scheduler, !Task.isCancelled {
-                    for drawing in drawFromPointKind == nil && !wantsSketch ? shapeDetector.feed(accumulated: result.text) : [] {
+                    for drawing in drawFromPointKind == nil && !wantsSketch ? shapeDetector.feed(accumulated: responseText) : [] {
                         scheduler.markClosed(drawing)
                     }
                     // A step sketch: each step's marks close, then its sentence is queued, so the marks bind to
                     // it and (hold mode) show when that sentence starts. A reply with no valid tag says so.
                     if wantsSketch {
                         // The open step is complete now. The reply read whole is the same steps the stream gave.
-                        for step in sketchStream.finish(accumulated: result.text) { emitSketchStep(step) }
-                        let reply = SketchStepParser.parse(result.text)
+                        for step in sketchStream.finish(accumulated: responseText) { emitSketchStep(step) }
+                        let reply = SketchStepParser.parse(responseText)
                         sketchReply = reply
                         if reply.isEmpty { drawnFromPointSentence = SketchLimits.failureSentence }
                     }
@@ -1856,11 +2157,11 @@ final class CompanionManager: ObservableObject {
                     return
                 }
 
-                let pointing = PointingTagParser.parse(from: result.text)
+                let pointing = PointingTagParser.parse(from: responseText)
                 // A drawing turn's words carry SHAPE and HIGHLIGHT tags too; none goes into the history.
                 let spokenText = drawnFromPointSentence
                     ?? (sketchReply.map { $0.steps.map(\.sentence).filter { !$0.isEmpty }.joined(separator: " ") })
-                    ?? (drawingCapture != nil ? ShapeTagParser.parse(from: result.text).spokenText : pointing.spokenText)
+                    ?? (drawingCapture != nil ? ShapeTagParser.parse(from: responseText).spokenText : pointing.spokenText)
                 if pointing.hasPoint {
                     timer?.mark(.tagParsed)
                     timer?.setPointParsed(true)
@@ -1869,7 +2170,7 @@ final class CompanionManager: ObservableObject {
                 // Flush the final sentence (no trailing space, so not emitted
                 // during streaming), then close the stream so the speaker drains.
                 let remainder = speechProgress.remainder(
-                    speakable: SpokenTextSegmenter.speakablePrefix(result.text))
+                    speakable: SpokenTextSegmenter.speakablePrefix(responseText))
                 if let drawnFromPointSentence {
                     sentenceContinuation.yield((clipID: scheduler?.sentenceQueued(), text: drawnFromPointSentence))
                 } else if let scheduler, let sketchReply, let capture = cursorScreenCapture {
@@ -1953,7 +2254,7 @@ final class CompanionManager: ObservableObject {
                 // turn's router can read pronouns correctly.
                 previousTurnUsedScreen = (cursorScreenCapture != nil)
 
-                lastResponseLatencyDescription = formatLatencyBadge(result)
+                lastResponseLatencyDescription = formatLatencyBadge(metrics: turnMetrics)
 
                 // Wait until every sentence has been synthesized and queued, then
                 // reflect that we're speaking.
@@ -1972,19 +2273,44 @@ final class CompanionManager: ObservableObject {
                 if !spokenText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     voiceState = .responding
                 }
-            } catch is CancellationError {
+            } catch InferenceError.cancelled, is CancellationError {
                 // User spoke again — response was interrupted.
                 if !buddyDictationManager.isDictationInProgress {
                     voiceState = .idle
                     scheduleTransientHideIfNeeded()
                 }
+            } catch let error as InferenceError {
+                turnOutcome = "error"
+                recordFailedTurn(
+                    label: inferenceTurnLabel,
+                    backend: inferenceTurnBackend,
+                    modelId: inferenceTurnModelId,
+                    startedAt: inferenceStartedAt
+                )
+                print("⚠️ Inference error: \(error.localizedDescription)")
+                if error.isProviderOrModelIssue { refreshProviders() }
+                let reason = speakableInferenceError(error)
+                streamSideText(reason, holdSeconds: 6, autoDismiss: true)
+                speakErrorFallback(reason: reason)
             } catch let error as OllamaError {
                 turnOutcome = "error"
+                recordFailedTurn(
+                    label: inferenceTurnLabel,
+                    backend: .ollama,
+                    modelId: inferenceTurnModelId,
+                    startedAt: inferenceStartedAt
+                )
                 print("⚠️ Local model error: \(error.localizedDescription)")
                 refreshLocalEngineStatus()
                 speakErrorFallback(reason: error.speakableReason)
             } catch {
                 turnOutcome = "error"
+                recordFailedTurn(
+                    label: inferenceTurnLabel,
+                    backend: inferenceTurnBackend,
+                    modelId: inferenceTurnModelId,
+                    startedAt: inferenceStartedAt
+                )
                 print("⚠️ Companion response error: \(error)")
                 speakErrorFallback()
             }
@@ -2029,7 +2355,8 @@ final class CompanionManager: ObservableObject {
                                                        anchor: request.anchor, size: request.size, board: request.board) {
             return plan
         }
-        if SketchLimits.freeformEnabled, LocalModels.isLikelyGroundingCapable(resolvedGroundingModelName()) { return nil }
+        let groundingId = (try? resolvedStaticGroundingModelId()) ?? resolvedGroundingModelName()
+        if SketchLimits.freeformEnabled, LocalModels.isLikelyGroundingCapable(groundingId) { return nil }
         return SketchPlan(drawings: [], spokenSentence: SketchTemplate.unsupportedSentence)
     }
 
@@ -2055,7 +2382,7 @@ final class CompanionManager: ObservableObject {
             sketchMapping = screenMapping(for: capture)
         }
         startMarkDriver(scheduler, mapping: screenMapping(for: capture), timer: timer, showsLabels: false, toKeptLayer: keep)
-        if !keep { marksHoldSeconds = SketchTiming.holdSeconds }
+        if !keep { overlaySceneCoordinator.marksHoldSeconds = SketchTiming.holdSeconds }
         for drawing in plan.drawings { scheduler.markClosed(drawing) }
         let clipID = scheduler.sentenceQueued()
         scheduler.finishInput()
@@ -2097,8 +2424,7 @@ final class CompanionManager: ObservableObject {
 
     /// The kept marks and their windows go; the record stays (the caller decides about it).
     private func clearKeptLayer() {
-        keptMarks.clearNow()
-        keptSketchWindows.hide()
+        overlaySceneCoordinator.clearKeptLayer()
     }
 
     /// Everything about the sketch is gone: kept marks, record, pending fade.
@@ -2157,10 +2483,9 @@ final class CompanionManager: ObservableObject {
                 sketchCanvas.keep()
                 sketchExpiryTask?.cancel()
                 sketchExpiryTask = nil
-                marksClearTask?.cancel()
-                marksClearTask = nil
+                overlaySceneCoordinator.cancelScheduledMarksClear()
                 cancelPendingMarks()
-                assistantMarks.clearNow()
+                overlaySceneCoordinator.clearAssistantMarksNow()
                 redrawKeptLayer()
                 sentence = "kept. say clear to remove it."
             }
@@ -2205,10 +2530,9 @@ final class CompanionManager: ObservableObject {
     private func handleClearMarks(transcript: String, drawnAtPress: Bool) async {
         let cleared = drawnAtPress || assistantMarks.isShowing || markScheduler?.hasPending == true
             || keptMarks.isShowing || !sketchCanvas.isEmpty
-        marksClearTask?.cancel()
-        marksClearTask = nil
+        overlaySceneCoordinator.cancelScheduledMarksClear()
         cancelPendingMarks()
-        assistantMarks.clearNow()
+        overlaySceneCoordinator.clearAssistantMarksNow()
         clearSketchCanvas()
         // TEMP debug logger (remove at project end)
         TempAppDebugLog.append("clear", ["transcript": transcript, "cleared": cleared])
@@ -2291,19 +2615,35 @@ final class CompanionManager: ObservableObject {
     private func handleShowTextCommand(transcript: String) async {
         voiceState = .processing
         var answer = ""
+        var failureMessage: String?
+        let startedAt = Date()
+        var turnBackend = activeBackend
+        var turnModelId = selectedIdentifier(for: .chat, backend: activeBackend) ?? chatModelName
         do {
-            let result = try await ollamaClient.streamChat(
-                model: chatModelName,
+            let target = try await resolveTargetForTurn(role: .chat, requiresVision: false)
+            turnBackend = target.backend
+            turnModelId = target.modelId
+            let (text, metrics) = try await streamInferenceTurn(
+                target: target,
                 messages: [.system(LocalPrompts.conciseText), .user(transcript)],
                 temperature: 0.2,
                 maxTokens: 64,
-                keepAlive: hardwareRecommendation.keepAlive,
-                contextWindow: contextWindow(forModel: chatModelName),
-                onText: { _ in })
-            answer = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        } catch is CancellationError {
+                thinkingLevel: target.profile?.thinkingLevel ?? .off,
+                resetSession: false,
+                turnHeader: nil,
+                onAccumulated: { _ in }
+            )
+            recordRecentTurn(label: "Text", metrics: metrics, succeeded: true)
+            answer = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        } catch InferenceError.cancelled, is CancellationError {
             return
+        } catch let error as InferenceError {
+            recordFailedTurn(label: "Text", backend: turnBackend, modelId: turnModelId, startedAt: startedAt)
+            print("⚠️ give-text error: \(error.localizedDescription)")
+            if error.isProviderOrModelIssue { refreshProviders() }
+            failureMessage = speakableInferenceError(error)
         } catch {
+            recordFailedTurn(label: "Text", backend: turnBackend, modelId: turnModelId, startedAt: startedAt)
             print("⚠️ give-text error: \(error)")
             refreshLocalEngineStatus()
         }
@@ -2313,7 +2653,7 @@ final class CompanionManager: ObservableObject {
         previousTurnUsedScreen = false
 
         guard !answer.isEmpty else {
-            streamSideText("hmm, i couldn't get that one. try asking again.", holdSeconds: 5, autoDismiss: true)
+            streamSideText(failureMessage ?? "hmm, i couldn't get that one. try asking again.", holdSeconds: 5, autoDismiss: true)
             return
         }
         lastSpokenAnswer = answer
@@ -2370,20 +2710,36 @@ final class CompanionManager: ObservableObject {
     /// general-search paths.
     private func synthesizeAndSpeakWebAnswer(transcript: String, results: String) async {
         var answer = ""
+        var failureMessage: String?
+        let startedAt = Date()
+        var turnBackend = activeBackend
+        var turnModelId = selectedIdentifier(for: .chat, backend: activeBackend) ?? chatModelName
         do {
-            let synthesis = try await ollamaClient.streamChat(
-                model: chatModelName,
+            let target = try await resolveTargetForTurn(role: .chat, requiresVision: false)
+            turnBackend = target.backend
+            turnModelId = target.modelId
+            let (text, metrics) = try await streamInferenceTurn(
+                target: target,
                 messages: [.system(LocalPrompts.webAnswer),
                            .user("question: \(transcript)\n\nfetched web content (source of truth):\n\(results)")],
                 temperature: 0.0,
                 maxTokens: 200,
-                keepAlive: hardwareRecommendation.keepAlive,
-                contextWindow: contextWindow(forModel: chatModelName),
-                onText: { _ in })
-            answer = synthesis.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        } catch is CancellationError {
+                thinkingLevel: .off,
+                resetSession: false,
+                turnHeader: nil,
+                onAccumulated: { _ in }
+            )
+            recordRecentTurn(label: "Web", metrics: metrics, succeeded: true)
+            answer = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        } catch InferenceError.cancelled, is CancellationError {
             dismissSideText(); return
+        } catch let error as InferenceError {
+            recordFailedTurn(label: "Web", backend: turnBackend, modelId: turnModelId, startedAt: startedAt)
+            print("⚠️ web-reach synthesis error: \(error.localizedDescription)")
+            if error.isProviderOrModelIssue { refreshProviders() }
+            failureMessage = speakableInferenceError(error)
         } catch {
+            recordFailedTurn(label: "Web", backend: turnBackend, modelId: turnModelId, startedAt: startedAt)
             print("⚠️ web-reach synthesis error: \(error)")
             refreshLocalEngineStatus()
         }
@@ -2394,7 +2750,7 @@ final class CompanionManager: ObservableObject {
         previousTurnUsedScreen = false
 
         guard !answer.isEmpty else {
-            let message = "i found some pages but couldn't pull an answer out of them."
+            let message = failureMessage ?? "i found some pages but couldn't pull an answer out of them."
             voiceState = .responding
             do { try await speechSynthesizer.speakText(message) }
             catch { print("⚠️ TTS error during web-reach: \(error)") }
@@ -2445,7 +2801,7 @@ final class CompanionManager: ObservableObject {
             mediaAgentRun?.dismiss()
             let run = MediaAgentRun(
                 request: request,
-                keyDowns: globalPushToTalkShortcutMonitor.keyDownPublisher.eraseToAnyPublisher(),
+                keyDowns: voiceSessionController.keyDownPublisher,
                 speak: { [weak self] line in
                     do { try await self?.speechSynthesizer.speakText(line) }
                     catch { print("⚠️ TTS error during play-media run: \(error)") }
@@ -2491,13 +2847,28 @@ final class CompanionManager: ObservableObject {
         previousTurnUsedScreen = false
         draftAgentRun?.interrupt()
         draftAgentRun?.dismiss()
-        let ctx = contextWindow(forModel: ModelPreferences.draftModel)
+
+        let draftBackend = activeBackend
+        let draftTarget = try? resolvedStaticTarget(for: .chat, backend: draftBackend)
+        let draftModelId = draftBackend == .ollama
+            ? ModelPreferences.draftModel
+            : (draftTarget?.modelId ?? ModelPreferences.selectedModel(for: draftBackend, role: .chat) ?? "")
+        let ctx = contextWindow(forModel: draftModelId)
         let run = DraftAgentRun(
-            request: request, client: ollamaClient, model: ModelPreferences.draftModel,
-            keepAlive: hardwareRecommendation.keepAlive, contextWindow: ctx,
+            request: request,
+            client: ollamaClient,
+            inferenceProvider: draftBackend == .ollama ? nil : provider(for: draftBackend),
+            backend: draftBackend,
+            providerName: draftTarget?.providerName,
+            model: draftModelId,
+            keepAlive: hardwareRecommendation.keepAlive,
+            contextWindow: ctx,
             speak: { [weak self] line in
                 do { try await self?.speechSynthesizer.speakText(line) }
                 catch { print("⚠️ TTS error during draft run: \(error)") }
+            },
+            onTurnMetrics: { [weak self] metrics in
+                self?.recordRecentTurn(label: "Draft", metrics: metrics, succeeded: true)
             })
         draftAgentRun = run
         run.start { [weak self] finalState in
@@ -2512,7 +2883,7 @@ final class CompanionManager: ObservableObject {
     // MARK: - Drive mode
 
     func reloadDriveShortcut() {
-        globalPushToTalkShortcutMonitor.reloadDriveShortcut()
+        voiceSessionController.reloadDriveShortcut()
     }
 
     func stopDriveRun() {
@@ -2532,15 +2903,7 @@ final class CompanionManager: ObservableObject {
             settleAfterAction()
             return
         }
-        guard DriveModelGuard.allows(ModelPreferences.driveModel) else {
-            currentResponseTask?.cancel()
-            currentResponseTask = Task { [weak self] in
-                guard let self else { return }
-                await self.speakReply(DriveModelGuard.refusalLine, for: trimmed)
-                self.settleAfterAction()
-            }
-            return
-        }
+
         let task: String
         if let pending = pendingDriveFollowUp {
             pendingDriveFollowUp = nil
@@ -2548,10 +2911,81 @@ final class CompanionManager: ObservableObject {
         } else {
             task = trimmed
         }
-        startDriveRun(task: task, originalTranscript: trimmed)
+
+        currentResponseTask?.cancel()
+        currentResponseTask = Task { [weak self] in
+            guard let self else { return }
+            let startedAt = Date()
+            let driveBackend = ModelPreferences.driveBackend
+            let driveProfile = ModelPreferences.selectedDriveProfileID(backend: driveBackend)
+                .flatMap { id in self.customProfiles.first(where: { $0.id == id && $0.backend == driveBackend }) }
+
+            if driveBackend != .ollama {
+                let status = await self.ensureProviderStatus(for: driveBackend)
+                if !status.ready {
+                    self.recordFailedTurn(
+                        label: "Drive",
+                        backend: driveBackend,
+                        modelId: driveProfile?.baseModelId ?? driveBackend.shortName,
+                        startedAt: startedAt
+                    )
+                    let msg = "\(driveBackend.displayName) isn't ready: \(status.reason ?? "unavailable")"
+                    self.streamSideText(msg, holdSeconds: 6, autoDismiss: true)
+                    await self.speakReply(msg, for: trimmed)
+                    self.settleAfterAction()
+                    return
+                }
+            }
+
+            let resolvedDriveModel = self.resolvedDriveModelId(backend: driveBackend, profile: driveProfile)
+            let isVisionCapable = self.isDriveModelVisionCapable(
+                modelId: resolvedDriveModel,
+                backend: driveBackend,
+                profile: driveProfile
+            )
+
+            guard DriveModelGuard.allows(
+                model: resolvedDriveModel,
+                backend: driveBackend,
+                profile: driveProfile,
+                isVisionCapable: isVisionCapable
+            ) else {
+                self.recordFailedTurn(
+                    label: "Drive",
+                    backend: driveBackend,
+                    modelId: resolvedDriveModel.isEmpty ? driveBackend.shortName : resolvedDriveModel,
+                    startedAt: startedAt
+                )
+                let reason = DriveModelGuard.refusalReason(
+                    model: resolvedDriveModel,
+                    backend: driveBackend,
+                    isVisionCapable: isVisionCapable
+                ) ?? DriveModelGuard.refusalLine
+                self.streamSideText(reason, holdSeconds: 6, autoDismiss: true)
+                await self.speakReply(reason, for: trimmed)
+                self.settleAfterAction()
+                return
+            }
+
+            self.startDriveRun(
+                task: task,
+                originalTranscript: trimmed,
+                backend: driveBackend,
+                profile: driveProfile,
+                model: resolvedDriveModel,
+                isVisionCapable: isVisionCapable
+            )
+        }
     }
 
-    private func startDriveRun(task: String, originalTranscript: String) {
+    private func startDriveRun(
+        task: String,
+        originalTranscript: String,
+        backend driveBackend: InferenceBackend,
+        profile driveProfile: ModelProfile?,
+        model: String,
+        isVisionCapable: Bool
+    ) {
         previousTurnUsedScreen = false
         mediaAgentRun?.interrupt(.pushToTalk)
         mediaAgentRun?.dismiss()
@@ -2559,17 +2993,36 @@ final class CompanionManager: ObservableObject {
         draftAgentRun?.dismiss()
         driveAgentRun?.dismiss()
 
-        let model = ModelPreferences.driveModel
+        let edgeCap = driveProfile?.maxScreenshotEdge
+            ?? ((driveBackend != .ollama || UserDefaults.standard.object(forKey: ModelPreferences.maxScreenshotEdgeKey) != nil)
+                ? ModelPreferences.maxScreenshotEdge
+                : nil)
+
+        let driveStartedAt = Date()
+        var recordedDriveStepMetrics = false
+
         let run = DriveAgentRun(
             client: ollamaClient,
+            inferenceProvider: driveBackend == .ollama ? nil : provider(for: driveBackend),
+            backend: driveBackend,
+            profile: driveProfile,
             model: model,
+            isVisionCapable: isVisionCapable,
+            maxScreenshotEdge: edgeCap,
             keepAlive: hardwareRecommendation.keepAlive,
             contextWindow: LocalModels.visionContextWindow,
             timeoutChoice: ModelPreferences.driveCardTimeout,
-            keyDowns: globalPushToTalkShortcutMonitor.keyDownFlagsPublisher.eraseToAnyPublisher(),
+            keyDowns: voiceSessionController.keyDownFlagsPublisher,
             speak: { [weak self] line in
                 do { try await self?.speechSynthesizer.speakText(line) }
                 catch { print("⚠️ TTS error during drive run: \(error)") }
+            },
+            onAXWalkMeasured: { [weak self] ms in
+                self?.lastAXWalkMs = ms
+            },
+            onTurnMetrics: { [weak self] metrics in
+                recordedDriveStepMetrics = true
+                self?.recordRecentTurn(label: "Drive", metrics: metrics, succeeded: true)
             }
         )
         driveAgentRun = run
@@ -2579,6 +3032,14 @@ final class CompanionManager: ObservableObject {
         run.start(task: task, foreground: foreground, taskHost: taskHost) { [weak self] end in
             guard let self, self.driveAgentRun === run else { return }
             self.isDriving = false
+            switch end {
+            case .unreadable, .refused:
+                self.recordFailedTurn(label: "Drive", backend: driveBackend, modelId: model, startedAt: driveStartedAt)
+            case .capped where !recordedDriveStepMetrics:
+                self.recordFailedTurn(label: "Drive", backend: driveBackend, modelId: model, startedAt: driveStartedAt)
+            default:
+                break
+            }
             if case .askedUser(let question) = end {
                 self.pendingDriveFollowUp = (task: task, question: question)
             } else {
@@ -2590,6 +3051,7 @@ final class CompanionManager: ObservableObject {
                 self.conversationHistory.removeFirst(self.conversationHistory.count - 10)
             }
             self.lastSpokenAnswer = endBody
+            self.refreshWorkerStates()
             self.settleAfterAction()
         }
     }
@@ -2678,34 +3140,47 @@ final class CompanionManager: ObservableObject {
     /// Returns nil if the screen isn't available or both steps fail.
     private func generateScreenJoke() async -> String? {
         guard hasScreenRecordingPermission else { return nil }
-        guard let capture = try? await CompanionScreenCaptureUtility.captureCursorScreenAsJPEG() else { return nil }
+        guard let visionTarget = try? await resolveTargetForTurn(role: .vision, requiresVision: true),
+              let chatTarget = try? await resolveTargetForTurn(role: .chat, requiresVision: false),
+              let capture = try? await CompanionScreenCaptureUtility.captureCursorScreenAsJPEG(
+                maxLongEdge: effectiveCaptureMaxLongEdge(profile: visionTarget.profile)
+              ) else {
+            return nil
+        }
 
-        // Step 1 — vision model glance (simple imperative; reliable on Moondream).
-        let glance = try? await ollamaClient.streamChat(
-            model: visionModelName,
-            messages: [.system(LocalPrompts.screenGlanceSystem),
-                       .user(LocalPrompts.screenGlanceUser,
-                             imagesBase64: [capture.imageData.base64EncodedString()])],
+        // Step 1 — vision model glance.
+        let glance = try? await streamInferenceTurn(
+            target: visionTarget,
+            messages: [
+                .system(LocalPrompts.screenGlanceSystem),
+                .user(LocalPrompts.screenGlanceUser, images: [capture.imageData]),
+            ],
             temperature: 0.3,
             maxTokens: 60,
-            keepAlive: hardwareRecommendation.keepAlive,
-            contextWindow: contextWindow(forModel: visionModelName),
-            onText: { _ in })
+            thinkingLevel: .off,
+            resetSession: true,
+            turnHeader: nil,
+            onAccumulated: { _ in }
+        )
         var description = glance?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         // The small vision model occasionally returns empty/garbage; fall back to
         // a generic-but-still-screen-aware description so the joke still lands.
         if description.count < 8 { description = "their computer screen with a few things open" }
 
         // Step 2 — text model turns the description into a witty one-liner.
-        let joke = try? await ollamaClient.streamChat(
-            model: chatModelName,
-            messages: [.system(LocalPrompts.screenJokeFromDescription),
-                       .user("the user is looking at: \(description). make the joke.")],
+        let joke = try? await streamInferenceTurn(
+            target: chatTarget,
+            messages: [
+                .system(LocalPrompts.screenJokeFromDescription),
+                .user("the user is looking at: \(description). make the joke."),
+            ],
             temperature: 0.9,
             maxTokens: 50,
-            keepAlive: hardwareRecommendation.keepAlive,
-            contextWindow: contextWindow(forModel: chatModelName),
-            onText: { _ in })
+            thinkingLevel: chatTarget.profile?.thinkingLevel ?? .off,
+            resetSession: false,
+            turnHeader: nil,
+            onAccumulated: { _ in }
+        )
         return joke?.text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
@@ -2772,7 +3247,7 @@ final class CompanionManager: ObservableObject {
     /// Barge-in or a new press: marks still waiting for their sentence are
     /// dropped and never shown.
     private func cancelPendingMarks() {
-        marksHoldSeconds = nil
+        overlaySceneCoordinator.marksHoldSeconds = nil
         markDriverTask?.cancel()
         markDriverTask = nil
         markScheduler?.cancel()
@@ -2816,42 +3291,25 @@ final class CompanionManager: ObservableObject {
     @discardableResult
     private func addMark(_ drawing: InkDrawing, mapping: ScreenMapping, showsLabels: Bool, toKeptLayer: Bool,
                          reduceMotion: Bool) -> Bool {
-        let overlayDrawing = MarkGeometryBuilder.overlayDrawing(from: drawing, mapping: mapping)
-        let geometry = MarkGeometryBuilder.geometry(for: overlayDrawing)
-        guard geometry.passes.contains(where: { !$0.isEmpty }) else { return false }
-        // Only a freeform sketch labels its shapes; a circle drawn at a button has no caption.
-        var label: MarkLabel?
-        if showsLabels, case .shape(let tag) = drawing {
-            label = SketchLabelPlacement.label(for: overlayDrawing, text: tag.label, bounds: mapping.displaySizeInPoints)
-        }
-        if toKeptLayer {
-            keptSketchWindows.show(marks: keptMarks, inkTrail: inkTrail)
-            keptMarks.add(geometry: geometry, displayFrame: mapping.displayFrame, reduceMotion: reduceMotion, label: label)
-        } else {
-            assistantMarks.add(geometry: geometry, displayFrame: mapping.displayFrame, reduceMotion: reduceMotion, label: label)
-        }
-        return true
+        overlaySceneCoordinator.addMark(
+            drawing,
+            mapping: mapping,
+            showsLabels: showsLabels,
+            toKeptLayer: toKeptLayer,
+            reduceMotion: reduceMotion
+        )
     }
 
     /// Waits for the speech to finish, then starts the marks' hold and fade.
     /// A new key press cancels it and clears the marks at once.
     private func scheduleMarksClearAfterSpeech() {
-        guard assistantMarks.isShowing || markScheduler?.hasPending == true else { return }
-        marksClearTask?.cancel()
-        marksClearTask = Task { [weak self] in
-            // Marks still waiting for their sentence count: they show, then fade.
-            while let self, self.speechSynthesizer.isPlaying || self.markScheduler?.hasPending == true {
-                try? await Task.sleep(nanoseconds: 100_000_000)
-                if Task.isCancelled { return }
+        overlaySceneCoordinator.scheduleMarksClearAfterSpeech(
+            hasPendingMarks: { [weak self] in self?.markScheduler?.hasPending == true },
+            isSpeaking: { [weak self] in self?.speechSynthesizer.isPlaying == true },
+            onScheduleFade: { [weak self] totalDelay in
+                self?.scheduleSketchExpiry(after: totalDelay)
             }
-            guard let self, !Task.isCancelled else { return }
-            let fade = self.inkTrail.style.fade
-            let hold = self.marksHoldSeconds ?? fade.hold
-            self.marksHoldSeconds = nil
-            self.assistantMarks.scheduleClear(hold: hold, fade: fade.fade)
-            // An unkept sketch's record goes with its marks; "keep it" until then redraws it.
-            self.scheduleSketchExpiry(after: hold + fade.fade + 0.5)
-        }
+        )
     }
 
     /// The model's point moved onto the window (a window request) or the control (anything else) it named, in
@@ -2861,8 +3319,12 @@ final class CompanionManager: ObservableObject {
                                    in capture: CompanionScreenCapture) async -> CGPoint {
         // Read here, on the main actor; the snap itself runs off it.
         let primaryHeight = NSScreen.screens.first?.frame.height ?? NSScreen.main?.frame.height ?? 0
+        let snapStart = ProcessInfo.processInfo.systemUptime
         let outcome = await PointSnapper.snap(imagePoint: point, label: label, object: info.object, namesWindow: info.namesWindow,
                                               mapping: screenMapping(for: capture), primaryHeight: primaryHeight)
+        if !info.namesWindow {
+            lastAXWalkMs = (ProcessInfo.processInfo.systemUptime - snapStart) * 1000
+        }
         print("📍 Snap: \(outcome.result.kind.rawValue) (\(Int(point.x)), \(Int(point.y))) px → (\(Int(outcome.imagePoint.x)), \(Int(outcome.imagePoint.y))) px")
         // TEMP debug logger (remove at project end)
         TempAppDebugLog.append("point", ["transcript": info.transcript,
@@ -2948,10 +3410,18 @@ final class CompanionManager: ObservableObject {
         clickGate.reset()
     }
 
-    private func formatLatencyBadge(_ result: OllamaChatResult) -> String? {
-        guard let firstToken = result.firstTokenLatencySeconds else { return nil }
-        var description = String(format: "local · %.1fs", firstToken)
-        if let tokensPerSecond = result.tokensPerSecond {
+    private func formatLatencyBadge(metrics: InferenceTurnMetrics) -> String? {
+        let label = metrics.backend == .ollama ? "local" : metrics.backend.shortName.lowercased()
+        let seconds: Double
+        if let ttftMs = metrics.ttftMs {
+            seconds = ttftMs / 1000.0
+        } else if metrics.totalMs > 0 {
+            seconds = metrics.totalMs / 1000.0
+        } else {
+            return nil
+        }
+        var description = String(format: "%@ · %.1fs", label, seconds)
+        if let tokensPerSecond = metrics.tokensPerSecond {
             description += String(format: " · %.0f tok/s", tokensPerSecond)
         }
         return description
@@ -2960,28 +3430,20 @@ final class CompanionManager: ObservableObject {
     /// If the cursor is in transient mode, waits for TTS + any pointing
     /// animation to finish, then fades the overlay out after a 1s pause.
     private func scheduleTransientHideIfNeeded() {
-        guard !isClickyCursorEnabled && isOverlayVisible else { return }
-        transientHideTask?.cancel()
-        transientHideTask = Task {
-            while speechSynthesizer.isPlaying {
-                try? await Task.sleep(nanoseconds: 200_000_000)
-                guard !Task.isCancelled else { return }
+        overlaySceneCoordinator.scheduleTransientHideIfNeeded(
+            isClickyCursorEnabled: isClickyCursorEnabled,
+            isOverlayVisible: isOverlayVisible,
+            shouldKeepVisible: { [weak self] in
+                guard let self else { return false }
+                return self.speechSynthesizer.isPlaying
+                    || self.detectedElementScreenLocation != nil
+                    || self.assistantMarks.isShowing
+                    || self.markScheduler?.hasPending == true
+            },
+            onHidden: { [weak self] in
+                self?.isOverlayVisible = false
             }
-            while detectedElementScreenLocation != nil {
-                try? await Task.sleep(nanoseconds: 200_000_000)
-                guard !Task.isCancelled else { return }
-            }
-            // Keep the overlay until the assistant's marks have faded out (and
-            // any still waiting for their sentence have appeared).
-            while assistantMarks.isShowing || markScheduler?.hasPending == true {
-                try? await Task.sleep(nanoseconds: 200_000_000)
-                guard !Task.isCancelled else { return }
-            }
-            try? await Task.sleep(nanoseconds: 1_000_000_000)
-            guard !Task.isCancelled else { return }
-            overlayWindowManager.fadeOutAndHideOverlay()
-            isOverlayVisible = false
-        }
+        )
     }
 
     /// Speaks a short on-device error line when the local model can't answer
@@ -2995,6 +3457,310 @@ final class CompanionManager: ObservableObject {
         Task { try? await speechSynthesizer.speakText(utterance) }
     }
 
+    // MARK: - Multi-backend resolution & streaming dispatch
+
+    private struct ResolvedRoleTarget {
+        let backend: InferenceBackend
+        let modelId: String
+        let providerName: String?
+        let profile: ModelProfile?
+        let supportsVision: Bool
+    }
+
+    private func resolvedStaticGroundingModelId() throws -> String {
+        if activeBackend == .ollama {
+            if let profile = resolvedProfile(for: .grounding, backend: .ollama) {
+                return profile.baseModelId
+            }
+            return resolvedGroundingModelName()
+        }
+        return try resolvedStaticTarget(for: .grounding, backend: activeBackend).modelId
+    }
+
+    private func resolvedProfile(for role: ModelRole, backend: InferenceBackend) -> ModelProfile? {
+        guard let profileID = ModelPreferences.selectedProfileID(for: role, backend: backend) else { return nil }
+        return customProfiles.first { $0.id == profileID && $0.backend == backend }
+    }
+
+    private func ensureProviderStatus(for backend: InferenceBackend) async -> ProviderStatus {
+        if let existing = providerCatalog.status(for: backend), existing.ready {
+            return existing
+        }
+        let probed = await provider(for: backend).probe()
+        providerCatalog.statuses[backend] = probed
+        if backend == .piT3 || backend == .piMaple {
+            refreshWorkerStates()
+        } else if backend == .ollama {
+            isLocalEngineReachable = probed.ready
+        }
+        return probed
+    }
+
+    private func resolvedStaticTarget(for role: ModelRole, backend: InferenceBackend) throws -> ResolvedRoleTarget {
+        let profile = resolvedProfile(for: role, backend: backend)
+        if backend == .ollama {
+            let modelId: String
+            if let profile {
+                modelId = profile.baseModelId
+            } else {
+                switch role {
+                case .chat: modelId = chatModelName
+                case .vision: modelId = visionModelName
+                case .grounding: modelId = resolvedGroundingModelName()
+                }
+            }
+            let visionCapable = profile?.supportsVision ?? (role != .chat || visionCapableModelNames.contains(modelId))
+            return ResolvedRoleTarget(
+                backend: .ollama,
+                modelId: modelId,
+                providerName: "ollama",
+                profile: profile,
+                supportsVision: visionCapable
+            )
+        }
+
+        guard let status = providerCatalog.status(for: backend), status.ready else {
+            let reason = providerCatalog.status(for: backend)?.reason ?? "Provider has not been probed yet"
+            throw InferenceError.providerNotReady(backend, reason)
+        }
+
+        let explicitId = profile?.baseModelId ?? ModelPreferences.selectedModel(for: backend, role: role)
+        let candidateDescriptor: InferenceModelDescriptor? = {
+            if let explicitId, !explicitId.isEmpty {
+                return status.models.first { $0.id == explicitId || $0.name == explicitId }
+            }
+            let roleMatches = providerCatalog.models(for: backend, role: role)
+            if let first = roleMatches.first { return first }
+            if role == .grounding {
+                return providerCatalog.models(for: backend, role: .vision).first
+            }
+            return status.models.first
+        }()
+
+        guard let modelId = (explicitId?.isEmpty == false ? explicitId : nil) ?? candidateDescriptor?.id ?? status.defaultModel,
+              !modelId.isEmpty else {
+            throw InferenceError.modelNotFound(backend, "no model available for \(role.displayName)")
+        }
+
+        let supportsVision = profile?.supportsVision ?? candidateDescriptor?.supportsVision ?? false
+        return ResolvedRoleTarget(
+            backend: backend,
+            modelId: modelId,
+            providerName: profile?.provider ?? candidateDescriptor?.provider,
+            profile: profile,
+            supportsVision: supportsVision
+        )
+    }
+
+    private func resolveTargetForTurn(role: ModelRole, requiresVision: Bool) async throws -> ResolvedRoleTarget {
+        let backend = activeBackend
+        if backend != .ollama {
+            let status = await ensureProviderStatus(for: backend)
+            guard status.ready else {
+                throw InferenceError.providerNotReady(backend, status.reason ?? "Provider is not ready")
+            }
+        }
+        let target = try resolvedStaticTarget(for: role, backend: backend)
+        if requiresVision && backend != .ollama {
+            if let profile = target.profile, !profile.supportsVision {
+                throw InferenceError.visionUnsupported("\(profile.name) does not support vision.")
+            }
+            if !target.supportsVision {
+                throw InferenceError.visionUnsupported("\(target.modelId) on \(backend.displayName) does not support vision.")
+            }
+        }
+        return target
+    }
+
+    private func resolvedDriveModelId(backend: InferenceBackend, profile: ModelProfile?) -> String {
+        if let profile { return profile.baseModelId }
+        if let stored = ModelPreferences.selectedDriveModel(for: backend), !stored.isEmpty {
+            return stored
+        }
+        if backend == .ollama {
+            return ModelPreferences.driveModel
+        }
+        return providerCatalog.models(for: backend, role: .vision).first?.id
+            ?? providerCatalog.status(for: backend)?.defaultModel
+            ?? ""
+    }
+
+    private func isDriveModelVisionCapable(
+        modelId: String,
+        backend: InferenceBackend,
+        profile: ModelProfile?
+    ) -> Bool {
+        if let profile { return profile.backend == backend && profile.supportsVision }
+        if backend == .ollama { return DriveModelGuard.allows(modelId) }
+        return providerCatalog.status(for: backend)?
+            .models
+            .first(where: { $0.id == modelId || $0.name == modelId })?
+            .supportsVision ?? false
+    }
+
+    private func streamInferenceTurn(
+        target: ResolvedRoleTarget,
+        messages: [InferenceChatMessage],
+        temperature: Double,
+        maxTokens: Int,
+        thinkingLevel: ThinkingLevel,
+        resetSession: Bool,
+        turnHeader: String?,
+        onAccumulated: @escaping @Sendable (String) -> Void
+    ) async throws -> (text: String, metrics: InferenceTurnMetrics) {
+        if target.backend == .ollama {
+            let ollamaMessages = messages.map { message in
+                OllamaChatMessage(
+                    role: message.role,
+                    content: message.content,
+                    imagesBase64: message.images.map { $0.base64EncodedString() }
+                )
+            }
+            let result = try await ollamaClient.streamChat(
+                model: target.modelId,
+                messages: ollamaMessages,
+                temperature: temperature,
+                maxTokens: maxTokens,
+                keepAlive: hardwareRecommendation.keepAlive,
+                contextWindow: contextWindow(forModel: target.modelId),
+                turn: turnHeader,
+                onText: onAccumulated
+            )
+            let metrics = InferenceTurnMetrics(
+                backend: .ollama,
+                modelId: target.modelId,
+                ttftMs: result.firstTokenLatencySeconds.map { $0 * 1000 },
+                totalMs: result.totalDurationSeconds * 1000,
+                tokensPerSecond: result.tokensPerSecond,
+                outputCharacters: result.text.count
+            )
+            return (result.text, metrics)
+        }
+
+        let activeProvider = provider(for: target.backend)
+        let request = InferenceChatRequest(
+            backend: target.backend,
+            provider: target.providerName,
+            modelId: target.modelId,
+            messages: messages,
+            thinkingLevel: thinkingLevel,
+            numCtx: contextWindow(forModel: target.modelId),
+            temperature: temperature,
+            resetSession: resetSession,
+            turn: turnHeader
+        )
+        let accumulator = AccumulatedTextBox()
+        defer {
+            if target.backend == .piT3 || target.backend == .piMaple {
+                refreshWorkerStates()
+            }
+        }
+        return try await activeProvider.streamChat(request) { delta in
+            let accumulated = accumulator.append(delta)
+            onAccumulated(accumulated)
+        }
+    }
+
+    private func recordRecentTurn(
+        label: String,
+        metrics: InferenceTurnMetrics,
+        succeeded: Bool = true
+    ) {
+        lastTurnMetrics = metrics
+        appendRecentTurn(
+            RecentTurnSummary(
+                label: label,
+                backend: metrics.backend,
+                modelId: metrics.modelId,
+                ttftMs: metrics.ttftMs,
+                totalMs: metrics.totalMs,
+                tokensPerSecond: metrics.tokensPerSecond,
+                succeeded: succeeded
+            )
+        )
+    }
+
+    private func recordFailedTurn(
+        label: String,
+        backend: InferenceBackend,
+        modelId: String,
+        startedAt: Date
+    ) {
+        appendRecentTurn(
+            RecentTurnSummary(
+                label: label,
+                backend: backend,
+                modelId: modelId,
+                ttftMs: nil,
+                totalMs: max(0, Date().timeIntervalSince(startedAt) * 1000),
+                tokensPerSecond: nil,
+                succeeded: false
+            )
+        )
+    }
+
+    private func appendRecentTurn(_ summary: RecentTurnSummary) {
+        recentTurns.insert(summary, at: 0)
+        if recentTurns.count > 6 {
+            recentTurns.removeLast(recentTurns.count - 6)
+        }
+    }
+
+    private static func recentTurnLabel(
+        wantsPointing: Bool,
+        performClick: Bool,
+        wantsDrawing: Bool,
+        wantsSketch: Bool,
+        useScreen: Bool
+    ) -> String {
+        if performClick { return "Click" }
+        if wantsPointing { return "Point" }
+        if wantsSketch { return "Sketch" }
+        if wantsDrawing { return "Draw" }
+        if useScreen { return "Screen" }
+        return "Chat"
+    }
+
+    private func speakableInferenceError(_ error: InferenceError) -> String {
+        switch error {
+        case .providerNotReady(let backend, let reason):
+            return "\(backend.displayName) isn't ready: \(reason)"
+        case .modelNotFound(let backend, let modelId):
+            return "model \(modelId) wasn't found on \(backend.displayName)."
+        case .visionUnsupported(let detail):
+            return "vision isn't supported: \(detail)"
+        case .transportFailure(let detail):
+            return "\(activeBackend.displayName) failed: \(detail)"
+        case .securityViolation(let detail):
+            return "blocked by security policy: \(detail)"
+        case .cancelled:
+            return ""
+        }
+    }
+
+}
+
+private final class AccumulatedTextBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var text = ""
+
+    func append(_ delta: String) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        text += delta
+        return text
+    }
+}
+
+private extension InferenceError {
+    var isProviderOrModelIssue: Bool {
+        switch self {
+        case .providerNotReady, .modelNotFound:
+            return true
+        case .visionUnsupported, .transportFailure, .cancelled, .securityViolation:
+            return false
+        }
+    }
 }
 
 /// True once, for the first caller: "is this the first step of the stream".

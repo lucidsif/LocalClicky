@@ -91,15 +91,52 @@ public enum OllamaError: Error, LocalizedError {
     }
 }
 
+/// Request payload for `POST /api/create` in Ollama.
+public struct OllamaCreateRequest: Codable, Equatable, Sendable {
+    public let model: String
+    public let from: String
+    public let system: String?
+    public let parameters: [String: Double]?
+    public let stream: Bool
+
+    public init(
+        model: String,
+        from: String,
+        system: String? = nil,
+        parameters: [String: Double]? = nil,
+        stream: Bool = true
+    ) {
+        self.model = model
+        self.from = from
+        self.system = system
+        self.parameters = parameters
+        self.stream = stream
+    }
+}
+
+/// Progress update emitted while streaming `POST /api/create`.
+public struct OllamaCreateProgress: Equatable, Sendable {
+    public let status: String
+    public var isComplete: Bool { status.lowercased().contains("success") }
+
+    public init(status: String) {
+        self.status = status
+    }
+}
+
 /// Async client for a local Ollama instance. Thread-safe and cheap to hold for
 /// the lifetime of the app — it owns a single long-lived URLSession.
-public final class OllamaClient: @unchecked Sendable {
+public final class OllamaClient: InferenceProvider, @unchecked Sendable {
+    public let backend: InferenceBackend = .ollama
     public let baseURL: URL
     private let session: URLSession
     /// A separate session for model downloads (`/api/pull`), which can stream for
     /// many minutes on a multi-GB model. The default session's resource timeout
     /// would abort such a download, so pulls get very generous timeouts instead.
     private let pullSession: URLSession
+    private let abortLock = NSLock()
+    private var activeAbortToken: UUID?
+    private var activeAbortHandler: (@Sendable () -> Void)?
 
     public init(baseURL: URL = LocalModels.defaultOllamaBaseURL) {
         self.baseURL = baseURL
@@ -383,6 +420,263 @@ public final class OllamaClient: @unchecked Sendable {
         turn: String? = nil,
         onText: @escaping @Sendable (String) -> Void
     ) async throws -> OllamaChatResult {
+        try await performStreamChat(
+            model: model,
+            messages: messages,
+            temperature: temperature,
+            maxTokens: maxTokens,
+            keepAlive: keepAlive,
+            contextWindow: contextWindow,
+            turn: turn,
+            onDelta: nil,
+            onAccumulated: onText
+        )
+    }
+
+    // MARK: - InferenceProvider
+
+    public func probe() async -> ProviderStatus {
+        guard await isServerReachable() else {
+            return ProviderStatus(
+                backend: .ollama,
+                ready: false,
+                reason: "Ollama is not reachable on \(baseURL.absoluteString)"
+            )
+        }
+
+        do {
+            let installed = try await listInstalledModels()
+            let descriptors: [InferenceModelDescriptor] = await withTaskGroup(of: InferenceModelDescriptor.self) { group in
+                for model in installed {
+                    group.addTask {
+                        let caps = await self.capabilities(of: model.name)
+                        let supportsVision = caps.contains("vision")
+                        let supportsReasoning = caps.contains("thinking") || caps.contains("reasoning")
+                        return InferenceModelDescriptor(
+                            id: model.name,
+                            name: model.name,
+                            backend: .ollama,
+                            provider: "ollama",
+                            supportsVision: supportsVision,
+                            supportsReasoning: supportsReasoning,
+                            contextWindow: nil,
+                            modelType: supportsVision ? "vlm" : "llm"
+                        )
+                    }
+                }
+                var results: [InferenceModelDescriptor] = []
+                for await descriptor in group {
+                    results.append(descriptor)
+                }
+                return results.sorted { $0.id.localizedCaseInsensitiveCompare($1.id) == .orderedAscending }
+            }
+            return ProviderStatus(
+                backend: .ollama,
+                ready: true,
+                models: descriptors,
+                defaultModel: descriptors.first?.id
+            )
+        } catch {
+            return ProviderStatus(
+                backend: .ollama,
+                ready: false,
+                reason: error.localizedDescription
+            )
+        }
+    }
+
+    public func streamChat(
+        _ request: InferenceChatRequest,
+        onToken: @escaping @Sendable (String) -> Void
+    ) async throws -> (text: String, metrics: InferenceTurnMetrics) {
+        guard request.backend == .ollama else {
+            throw InferenceError.securityViolation("Backend mismatch: expected ollama, got \(request.backend.rawValue)")
+        }
+
+        let ollamaMessages = request.messages.map { message in
+            OllamaChatMessage(
+                role: message.role,
+                content: message.content,
+                imagesBase64: message.images.map { $0.base64EncodedString() }
+            )
+        }
+
+        let token = UUID()
+        let task = Task<(String, InferenceTurnMetrics), Error> {
+            do {
+                let result = try await performStreamChat(
+                    model: request.modelId,
+                    messages: ollamaMessages,
+                    temperature: request.temperature ?? 0.7,
+                    maxTokens: nil,
+                    keepAlive: "10m",
+                    contextWindow: request.numCtx,
+                    turn: request.turn,
+                    onDelta: onToken,
+                    onAccumulated: nil
+                )
+                let metrics = InferenceTurnMetrics(
+                    backend: .ollama,
+                    modelId: request.modelId,
+                    ttftMs: result.firstTokenLatencySeconds.map { $0 * 1000 },
+                    totalMs: result.totalDurationSeconds * 1000,
+                    tokensPerSecond: result.tokensPerSecond,
+                    outputCharacters: result.text.count
+                )
+                return (result.text, metrics)
+            } catch is CancellationError {
+                throw InferenceError.cancelled
+            } catch let error as OllamaError {
+                switch error {
+                case .serverUnreachable:
+                    throw InferenceError.providerNotReady(.ollama, error.localizedDescription)
+                case .modelNotInstalled(let model):
+                    throw InferenceError.modelNotFound(.ollama, model)
+                case .httpStatus(_, let body):
+                    if body.lowercased().contains("does not support") || body.lowercased().contains("vision") {
+                        throw InferenceError.visionUnsupported(body)
+                    }
+                    throw InferenceError.transportFailure(error.localizedDescription)
+                case .malformedResponse(let detail):
+                    throw InferenceError.transportFailure(detail)
+                }
+            }
+        }
+
+        setActiveAbort(token: token) { task.cancel() }
+        defer { clearActiveAbort(token: token) }
+
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    public func abortActiveRequest() async {
+        takeActiveAbortHandler()?()
+    }
+
+    private func takeActiveAbortHandler() -> (@Sendable () -> Void)? {
+        abortLock.lock()
+        defer { abortLock.unlock() }
+        let handler = activeAbortHandler
+        activeAbortHandler = nil
+        activeAbortToken = nil
+        return handler
+    }
+
+    private func setActiveAbort(token: UUID, handler: @escaping @Sendable () -> Void) {
+        abortLock.lock()
+        let previous = activeAbortHandler
+        activeAbortToken = token
+        activeAbortHandler = handler
+        abortLock.unlock()
+        previous?()
+    }
+
+    private func clearActiveAbort(token: UUID) {
+        abortLock.lock()
+        if activeAbortToken == token {
+            activeAbortToken = nil
+            activeAbortHandler = nil
+        }
+        abortLock.unlock()
+    }
+
+    // MARK: - Model creation (/api/create)
+
+    public static func buildCreatePayload(
+        name: String,
+        from baseModel: String,
+        system: String?,
+        parameters: [String: Double]?
+    ) throws -> Data {
+        let trimmedSystem = system?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let request = OllamaCreateRequest(
+            model: name,
+            from: baseModel,
+            system: (trimmedSystem?.isEmpty == false) ? trimmedSystem : nil,
+            parameters: (parameters?.isEmpty == false) ? parameters : nil,
+            stream: true
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return try encoder.encode(request)
+    }
+
+    public static func parseCreateLine(_ line: String) -> (progress: OllamaCreateProgress?, error: String?) {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let data = trimmed.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return (nil, nil)
+        }
+        if let error = obj["error"] as? String { return (nil, error) }
+        guard let status = obj["status"] as? String else { return (nil, nil) }
+        return (OllamaCreateProgress(status: status), nil)
+    }
+
+    public func createModel(
+        name: String,
+        from baseModel: String,
+        system: String? = nil,
+        parameters: [String: Double]? = nil,
+        onProgress: @escaping @Sendable (String) -> Void
+    ) async throws {
+        var request = URLRequest(url: baseURL.appendingPathComponent("api/create"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try Self.buildCreatePayload(
+            name: name,
+            from: baseModel,
+            system: system,
+            parameters: parameters
+        )
+
+        let (bytes, response): (URLSession.AsyncBytes, URLResponse)
+        do {
+            (bytes, response) = try await pullSession.bytes(for: request)
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
+        } catch {
+            if Task.isCancelled { throw CancellationError() }
+            throw OllamaError.serverUnreachable
+        }
+
+        guard let http = response as? HTTPURLResponse else {
+            throw OllamaError.malformedResponse("no HTTP response")
+        }
+        guard http.statusCode == 200 else {
+            var errorChunks: [String] = []
+            for try await line in bytes.lines { errorChunks.append(line) }
+            throw OllamaError.httpStatus(http.statusCode, errorChunks.joined(separator: "\n"))
+        }
+
+        for try await line in bytes.lines {
+            try Task.checkCancellation()
+            let parsed = Self.parseCreateLine(line)
+            if let error = parsed.error {
+                throw OllamaError.httpStatus(500, error)
+            }
+            if let progress = parsed.progress {
+                onProgress(progress.status)
+            }
+        }
+    }
+
+    // MARK: - Shared streaming chat implementation
+
+    private func performStreamChat(
+        model: String,
+        messages: [OllamaChatMessage],
+        temperature: Double,
+        maxTokens: Int?,
+        keepAlive: String,
+        contextWindow: Int,
+        turn: String?,
+        onDelta: (@Sendable (String) -> Void)?,
+        onAccumulated: (@Sendable (String) -> Void)?
+    ) async throws -> OllamaChatResult {
         let request = try Self.chatRequest(
             baseURL: baseURL, model: model, messages: messages, temperature: temperature,
             maxTokens: maxTokens, keepAlive: keepAlive, contextWindow: contextWindow, turn: turn)
@@ -440,7 +734,8 @@ public final class OllamaClient: @unchecked Sendable {
                     firstTokenLatencySeconds = Date().timeIntervalSince(requestStartDate)
                 }
                 accumulatedText += contentDelta
-                onText(accumulatedText)
+                onDelta?(contentDelta)
+                onAccumulated?(accumulatedText)
             }
 
             // The final chunk carries timing/eval counters.

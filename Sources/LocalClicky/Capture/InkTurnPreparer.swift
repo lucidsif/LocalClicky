@@ -30,6 +30,8 @@ struct InkTurnPackage {
     let markKind: InkMarkKind?
     /// "yellow", "red" and so on, for the prompt.
     let markerColourName: String
+    /// Elapsed milliseconds for the Accessibility harvest in this ink turn.
+    let axWalkMs: Double
 }
 
 @MainActor
@@ -63,6 +65,7 @@ enum InkTurnPreparer {
             return CGRect(x: min(corners[0].x, corners[1].x), y: min(corners[0].y, corners[1].y),
                           width: abs(corners[1].x - corners[0].x), height: abs(corners[1].y - corners[0].y))
         }
+        let axStart = ProcessInfo.processInfo.systemUptime
         async let harvested = AccessibilityHarvester.harvest(atCGPoints: cgPoints, inkRect: inkRect)
 
         let jpeg = capture.imageData
@@ -74,6 +77,7 @@ enum InkTurnPreparer {
         timer?.mark(.inkReady)
 
         let records = await harvested
+        let axWalkMs = (ProcessInfo.processInfo.systemUptime - axStart) * 1000
         timer?.mark(.axReady)
 
         let composited = CompanionScreenCapture(
@@ -91,6 +95,7 @@ enum InkTurnPreparer {
                               accessibilityBlock: AccessibilitySummary.summarize(records),
                               markCount: analysis.markCount,
                               markKind: analysis.singleMarkKind,
-                              markerColourName: style.userColourName)
+                              markerColourName: style.userColourName,
+                              axWalkMs: axWalkMs)
     }
 }

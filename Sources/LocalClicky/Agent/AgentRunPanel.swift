@@ -116,7 +116,7 @@ final class AgentRunPanelModel: ObservableObject {
 @MainActor
 final class AgentRunPanel {
     private static let width: CGFloat = 340
-    private static let screenMargin: CGFloat = 16
+    private static let screenMargin: CGFloat = AgentCardMargins.edgeMargin
 
     private let model: AgentRunPanelModel
     private let onAnswer: (ConsentAnswer) -> Void
@@ -209,11 +209,10 @@ final class AgentRunPanel {
     private func fitToContent() {
         DispatchQueue.main.async { [weak self] in
             guard let self, let panel = self.cardPanel, let hosting = self.hostingView else { return }
-            let height = hosting.fittingSize.height
-            let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? .zero
-            panel.setFrame(NSRect(x: visible.maxX - Self.width - Self.screenMargin,
-                                  y: visible.maxY - height - Self.screenMargin,
-                                  width: Self.width, height: height), display: true)
+            let size = CGSize(width: Self.width, height: hosting.fittingSize.height)
+            let visible = AgentCardMargins.visibleFrame(for: nil)
+            let frame = AgentCardMargins.safeFrame(size: size, in: visible, margin: Self.screenMargin)
+            panel.setFrame(frame, display: true)
         }
     }
 }

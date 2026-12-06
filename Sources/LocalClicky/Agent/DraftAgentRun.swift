@@ -25,9 +25,13 @@ final class DraftAgentRun: DraftRunWorld {
     private let request: EmailDraftRequest
     private let speak: (String) async -> Void
     private let client: OllamaClient
+    private let inferenceProvider: (any InferenceProvider)?
+    private let inferenceBackend: InferenceBackend
+    private let modelProviderName: String?
     private let model: String
     private let keepAlive: String
     private let contextWindow: Int
+    private let onTurnMetrics: (@MainActor (InferenceTurnMetrics) -> Void)?
     private let backend = ActionBackends.current()
     private lazy var panel = DraftRunPanel(request: request, onAnswer: { [weak self] in self?.answer($0) },
                                            onStop: { [weak self] in self?.stopPressed() })
@@ -44,14 +48,26 @@ final class DraftAgentRun: DraftRunWorld {
     private var rows: [WebElement] = []
     private var replyButton: WebElement?
 
-    init(request: EmailDraftRequest, client: OllamaClient, model: String, keepAlive: String, contextWindow: Int,
-         speak: @escaping (String) async -> Void) {
+    init(request: EmailDraftRequest,
+         client: OllamaClient,
+         inferenceProvider: (any InferenceProvider)? = nil,
+         backend: InferenceBackend = .ollama,
+         providerName: String? = nil,
+         model: String,
+         keepAlive: String,
+         contextWindow: Int,
+         speak: @escaping (String) async -> Void,
+         onTurnMetrics: (@MainActor (InferenceTurnMetrics) -> Void)? = nil) {
         self.request = request
         self.client = client
+        self.inferenceProvider = inferenceProvider
+        self.inferenceBackend = backend
+        self.modelProviderName = providerName
         self.model = model
         self.keepAlive = keepAlive
         self.contextWindow = contextWindow
         self.speak = speak
+        self.onTurnMetrics = onTurnMetrics
     }
 
     func start(onFinish: @escaping @MainActor (DraftRunState) -> Void) {
@@ -121,12 +137,49 @@ final class DraftAgentRun: DraftRunWorld {
     }
 
     func makeGenerator() -> DraftWriter.Generate {
-        let client = client, model = model, keepAlive = keepAlive, contextWindow = contextWindow
+        let client = client
+        let inferenceProvider = inferenceProvider
+        let inferenceBackend = inferenceBackend
+        let modelProviderName = modelProviderName
+        let model = model
+        let keepAlive = keepAlive
+        let contextWindow = contextWindow
+        let onTurnMetrics = onTurnMetrics
         return { system, user in
-            let result = try await client.streamChat(
-                model: model, messages: [.system(system), .user(user)], temperature: 0.4, maxTokens: 600,
-                keepAlive: keepAlive, contextWindow: contextWindow, onText: { _ in })
-            return result.text
+            if inferenceBackend == .ollama {
+                let result = try await client.streamChat(
+                    model: model, messages: [.system(system), .user(user)], temperature: 0.4, maxTokens: 600,
+                    keepAlive: keepAlive, contextWindow: contextWindow, onText: { _ in })
+                await MainActor.run {
+                    onTurnMetrics?(InferenceTurnMetrics(
+                        backend: .ollama,
+                        modelId: model,
+                        ttftMs: result.firstTokenLatencySeconds.map { $0 * 1000 },
+                        totalMs: result.totalDurationSeconds * 1000,
+                        tokensPerSecond: result.tokensPerSecond,
+                        outputCharacters: result.text.count
+                    ))
+                }
+                return result.text
+            }
+            guard let provider = inferenceProvider else {
+                throw InferenceError.providerNotReady(inferenceBackend, "Provider is not configured")
+            }
+            let request = InferenceChatRequest(
+                backend: inferenceBackend,
+                provider: modelProviderName,
+                modelId: model,
+                messages: [.system(system), .user(user)],
+                thinkingLevel: .off,
+                numCtx: contextWindow,
+                temperature: 0.4,
+                resetSession: true
+            )
+            let (text, metrics) = try await provider.streamChat(request, onToken: { _ in })
+            await MainActor.run {
+                onTurnMetrics?(metrics)
+            }
+            return text
         }
     }
 

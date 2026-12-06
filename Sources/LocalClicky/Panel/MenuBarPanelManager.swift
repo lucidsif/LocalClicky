@@ -45,7 +45,9 @@ final class MenuBarPanelManager: NSObject {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            self?.hidePanel()
+            Task { @MainActor [weak self] in
+                self?.hidePanel()
+            }
         }
     }
 
@@ -211,10 +213,11 @@ final class MenuBarPanelManager: NSObject {
         ) { [weak self] event in
             guard let self, let panel = self.panel else { return }
 
-            // Check if the click is inside the status item button — if so, the
-            // statusItemClicked handler will toggle the panel, so don't also hide.
+            // Check if the click is inside the panel or an attached sheet — if so,
+            // do not auto-dismiss.
             let clickLocation = NSEvent.mouseLocation
-            if panel.frame.contains(clickLocation) {
+            if panel.frame.contains(clickLocation)
+                || panel.sheets.contains(where: { $0.frame.contains(clickLocation) }) {
                 return
             }
 

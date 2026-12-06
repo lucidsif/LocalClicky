@@ -125,7 +125,7 @@ public enum LocalModels {
 /// model picker to refuse a nonsensical choice (e.g. a text-only model for the
 /// vision role) and to explain why. The capability strings match Ollama's
 /// `/api/show` `capabilities` array.
-public enum ModelRole: String, CaseIterable, Sendable {
+public enum ModelRole: String, CaseIterable, Codable, Sendable {
     /// The text reasoning model (no screen). Needs ordinary text completion.
     case chat
     /// The screen vision + pointing model. Needs image input ("vision").

@@ -86,7 +86,7 @@ final class DriveCardModel: ObservableObject {
 @MainActor
 final class DriveRunPanel {
     private static let width: CGFloat = 340
-    private static let screenMargin: CGFloat = 16
+    private static let screenMargin: CGFloat = AgentCardMargins.edgeMargin
 
     private let model = DriveCardModel()
     private let onAnswer: (ConsentAnswer) -> Void
@@ -197,10 +197,9 @@ final class DriveRunPanel {
         DispatchQueue.main.async { [weak self] in
             guard let self, let panel = self.cardPanel, let hosting = self.hostingView else { return }
             let size = CGSize(width: Self.width, height: hosting.fittingSize.height)
-            let screen = self.anchorScreen ?? NSScreen.main ?? NSScreen.screens.first
-            let visible = screen?.visibleFrame ?? .zero
+            let visible = AgentCardMargins.visibleFrame(for: self.anchorScreen)
             let corner = CardPlacement.corner(cardSize: size, in: visible, margin: Self.screenMargin, avoiding: self.avoiding)
-            let frame = CardPlacement.rect(for: corner, cardSize: size, in: visible, margin: Self.screenMargin)
+            let frame = AgentCardMargins.safeFrame(for: corner, cardSize: size, in: visible, margin: Self.screenMargin)
             panel.setFrame(frame, display: true)
         }
     }

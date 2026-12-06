@@ -27,9 +27,17 @@ enum ModelPreferences {
     private static let customSitesKey = "localClicky.customSites"
     // Drive mode. The panel's pickers use the same keys through @AppStorage.
     static let driveModelKey = "localClicky.driveModelName"
+    static let driveBackendKey = "localClicky.driveBackend"
     static let driveCardTimeoutKey = "localClicky.driveCardTimeoutSeconds"
     static let driveSpeakEachStepKey = "localClicky.driveSpeakEachStep"
     static let driveShortcutKey = "localClicky.driveShortcut"
+    // Multi-backend & capture settings. The panel's pickers use the same keys through @AppStorage.
+    static let activeBackendKey = "localClicky.activeBackend"
+    static let studioBrokerURLKey = "localClicky.studioBrokerURL"
+    static let mapleWorkingDirectoryKey = "localClicky.mapleWorkingDirectory"
+    static let maxScreenshotEdgeKey = "localClicky.maxScreenshotEdge"
+    static let defaultMapleWorkingDirectory = "/Users/lucid_ego/code/LocalClicky"
+    static let defaultMaxScreenshotEdge = 1440
 
     static var chatModel: String {
         get { UserDefaults.standard.string(forKey: chatKey) ?? LocalModels.defaultChatModel }
@@ -109,6 +117,69 @@ enum ModelPreferences {
         set { UserDefaults.standard.set(newValue.rawValue, forKey: driveShortcutKey) }
     }
 
+    static var activeBackend: InferenceBackend {
+        get {
+            UserDefaults.standard.string(forKey: activeBackendKey)
+                .flatMap(InferenceBackend.init(rawValue:)) ?? .ollama
+        }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: activeBackendKey) }
+    }
+
+    static var studioBrokerURL: String {
+        get {
+            let stored = UserDefaults.standard.string(forKey: studioBrokerURLKey)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if let stored, !stored.isEmpty { return stored }
+            return OpenAICompatClient.defaultBaseURL.absoluteString
+        }
+        set {
+            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                UserDefaults.standard.removeObject(forKey: studioBrokerURLKey)
+            } else {
+                UserDefaults.standard.set(trimmed, forKey: studioBrokerURLKey)
+            }
+        }
+    }
+
+    static var resolvedStudioBrokerURL: URL {
+        URL(string: studioBrokerURL) ?? OpenAICompatClient.defaultBaseURL
+    }
+
+    static var mapleWorkingDirectory: String {
+        get {
+            let stored = UserDefaults.standard.string(forKey: mapleWorkingDirectoryKey)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if let stored, !stored.isEmpty { return stored }
+            return defaultMapleWorkingDirectory
+        }
+        set {
+            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                UserDefaults.standard.removeObject(forKey: mapleWorkingDirectoryKey)
+            } else {
+                UserDefaults.standard.set(trimmed, forKey: mapleWorkingDirectoryKey)
+            }
+        }
+    }
+
+    /// Maximum long-edge pixels for screenshots (`0` = unscaled). Defaults to `1440`.
+    static var maxScreenshotEdge: Int {
+        get {
+            UserDefaults.standard.object(forKey: maxScreenshotEdgeKey) == nil
+                ? defaultMaxScreenshotEdge : max(0, UserDefaults.standard.integer(forKey: maxScreenshotEdgeKey))
+        }
+        set { UserDefaults.standard.set(max(0, newValue), forKey: maxScreenshotEdgeKey) }
+    }
+
+    static var driveBackend: InferenceBackend {
+        get {
+            UserDefaults.standard.string(forKey: driveBackendKey)
+                .flatMap(InferenceBackend.init(rawValue:)) ?? .ollama
+        }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: driveBackendKey) }
+    }
+
     /// The user's own spoken site names, name -> address (http or https), empty by default. "open <name>" then opens
     /// the address in the browser. Set with `defaults write com.localclicky.LocalClicky localClicky.customSites -dict
     /// "my dashboard" "http://127.0.0.1:9999/"`; a speech-to-text spelling of a name is just another key.
@@ -133,10 +204,112 @@ enum ModelPreferences {
         }
     }
 
+    private static func backendModelKey(for backend: InferenceBackend, role: ModelRole) -> String {
+        "localClicky.model.\(backend.rawValue).\(role.rawValue)"
+    }
+
+    private static func profileIDKey(for backend: InferenceBackend, role: ModelRole) -> String {
+        "localClicky.profileID.\(backend.rawValue).\(role.rawValue)"
+    }
+
+    private static func driveModelKey(for backend: InferenceBackend) -> String {
+        backend == .ollama ? driveModelKey : "localClicky.driveModel.\(backend.rawValue)"
+    }
+
+    private static func driveProfileIDKey(for backend: InferenceBackend) -> String {
+        "localClicky.driveProfileID.\(backend.rawValue)"
+    }
+
+    static func isProfileIdentifier(_ identifier: String) -> Bool {
+        identifier.hasPrefix("profile:")
+    }
+
+    static func selectedModel(for backend: InferenceBackend, role: ModelRole) -> String? {
+        if let stored = UserDefaults.standard.string(forKey: backendModelKey(for: backend, role: role)),
+           !stored.isEmpty {
+            return stored
+        }
+        if backend == .ollama {
+            return model(for: role)
+        }
+        return nil
+    }
+
+    static func setSelectedModel(_ name: String?, for backend: InferenceBackend, role: ModelRole) {
+        let key = backendModelKey(for: backend, role: role)
+        if let name, !name.isEmpty {
+            if isProfileIdentifier(name) {
+                setSelectedProfileID(name, for: role, backend: backend)
+                return
+            }
+            UserDefaults.standard.set(name, forKey: key)
+            if backend == .ollama {
+                setModel(name, for: role)
+            }
+        } else {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+    }
+
+    static func selectedProfileID(for role: ModelRole, backend: InferenceBackend = activeBackend) -> String? {
+        guard let stored = UserDefaults.standard.string(forKey: profileIDKey(for: backend, role: role)),
+              !stored.isEmpty else {
+            return nil
+        }
+        return stored
+    }
+
+    static func setSelectedProfileID(_ profileID: String?, for role: ModelRole, backend: InferenceBackend = activeBackend) {
+        let key = profileIDKey(for: backend, role: role)
+        if let profileID, !profileID.isEmpty {
+            UserDefaults.standard.set(profileID, forKey: key)
+        } else {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+    }
+
+    static func selectedDriveModel(for backend: InferenceBackend) -> String? {
+        if backend == .ollama {
+            return driveModel
+        }
+        let stored = UserDefaults.standard.string(forKey: driveModelKey(for: backend))
+        return (stored?.isEmpty == false) ? stored : nil
+    }
+
+    static func setSelectedDriveModel(_ model: String?, for backend: InferenceBackend) {
+        if let model, !model.isEmpty {
+            if isProfileIdentifier(model) {
+                setSelectedDriveProfileID(model, backend: backend)
+                return
+            }
+            UserDefaults.standard.set(model, forKey: driveModelKey(for: backend))
+        } else {
+            UserDefaults.standard.removeObject(forKey: driveModelKey(for: backend))
+        }
+    }
+
+    static func selectedDriveProfileID(backend: InferenceBackend = driveBackend) -> String? {
+        let stored = UserDefaults.standard.string(forKey: driveProfileIDKey(for: backend))
+        return (stored?.isEmpty == false) ? stored : nil
+    }
+
+    static func setSelectedDriveProfileID(_ profileID: String?, backend: InferenceBackend = driveBackend) {
+        let key = driveProfileIDKey(for: backend)
+        if let profileID, !profileID.isEmpty {
+            UserDefaults.standard.set(profileID, forKey: key)
+        } else {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+    }
+
     /// Restore all roles to LocalClicky's defaults.
     static func resetToDefaults() {
         UserDefaults.standard.removeObject(forKey: chatKey)
         UserDefaults.standard.removeObject(forKey: visionKey)
         UserDefaults.standard.removeObject(forKey: groundingKey)
+        for role in ModelRole.allCases {
+            UserDefaults.standard.removeObject(forKey: backendModelKey(for: .ollama, role: role))
+            UserDefaults.standard.removeObject(forKey: profileIDKey(for: .ollama, role: role))
+        }
     }
 }

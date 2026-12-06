@@ -11,6 +11,16 @@
 //    localbrain-harness                         # health + text chat only
 //    localbrain-harness <image.png>             # + vision Q&A + pointing
 //    localbrain-harness <image.png> "question"  # custom screen question
+//    localbrain-harness --selftest              # pure unit-level checks (no Ollama needed)
+//    localbrain-harness --providers             # probe Ollama, T3 Pi, T3 Maple, Studio Broker
+//    localbrain-harness --drive-sim             # headless AgentLoop + DriveModelGuard simulation
+//    localbrain-harness --advise                # hardware profile + recommended models
+//    localbrain-harness --models                # installed Ollama models + roles
+//    localbrain-harness --e2e <image.png>       # end-to-end against real Ollama models
+//    localbrain-harness --webreach "<query>"    # opt-in web reach end-to-end
+//    localbrain-harness --benchmark [image.png] [iterations]
+//    localbrain-harness --benchmark-suite <image.png> [iterations] [label]
+//    localbrain-harness --help                  # print CLI usage
 //
 
 import Foundation
@@ -1037,6 +1047,89 @@ func runSelfTest() -> Never {
     check("OllamaClient talks only to localhost", OllamaClient().baseURL.host == "127.0.0.1")
     check("identity prompt states no-cloud", LocalPrompts.identity.contains("no cloud"))
 
+    // --- Multi-backend providers & security ---
+    var framer = PiJSONLFramer()
+    let u2028JSON = "{\"type\":\"message_update\",\"text\":\"line1\u{2028}line2\"}"
+    let chunkA = Data((u2028JSON.prefix(20)).utf8)
+    let chunkB = Data((u2028JSON.dropFirst(20) + "\r\n{\"type\":\"agent_settled\"}\n").utf8)
+    let linesA = framer.append(chunkA)
+    let linesB = framer.append(chunkB)
+    check("PiJSONLFramer: preserves U+2028 and splits LF only",
+          linesA.isEmpty
+          && linesB.count == 2
+          && String(data: linesB[0], encoding: .utf8) == u2028JSON
+          && String(data: linesB[1], encoding: .utf8) == #"{"type":"agent_settled"}"#)
+
+    let dirtyEnv: [String: String] = [
+        "PATH": "/usr/bin:/bin",
+        "HOME": "/Users/tester",
+        "TMPDIR": "/tmp",
+        "NODE_OPTIONS": "--require=/evil.js",
+        "MAPLE_LOCAL_KEY": "secret-maple",
+        "STUDIO_BROKER_TOKEN": "secret-broker",
+        "PYTHONPATH": "/evil/py",
+        "PI_SRT_CONFIG": "/evil/srt",
+        "T3_MCP_TOKEN": "secret-t3",
+        "UNRELATED_SECRET": "nope",
+    ]
+    let cleanEnv = PiSecurityPolicy.sanitizedEnvironment(from: dirtyEnv)
+    check("PiSecurityPolicy: sanitized env keeps allowlist and strips secrets",
+          cleanEnv["PATH"] == "/usr/bin:/bin"
+          && cleanEnv["HOME"] == "/Users/tester"
+          && cleanEnv["TMPDIR"] == "/tmp"
+          && cleanEnv["NODE_OPTIONS"] == nil
+          && cleanEnv["MAPLE_LOCAL_KEY"] == nil
+          && cleanEnv["STUDIO_BROKER_TOKEN"] == nil
+          && cleanEnv["PYTHONPATH"] == nil
+          && cleanEnv["PI_SRT_CONFIG"] == nil
+          && cleanEnv["T3_MCP_TOKEN"] == nil
+          && cleanEnv["UNRELATED_SECRET"] == nil)
+    check("PiSecurityPolicy: --no-extensions is never passed",
+          [PiLaunchMode.worker, .discoveryOffline, .version].allSatisfy {
+              !PiSecurityPolicy.launchArguments(mode: $0).contains("--no-extensions")
+          })
+    check("PiSecurityPolicy: ports 3773 and 3774 are blocked",
+          PiSecurityPolicy.isBlockedURL(URL(string: "http://127.0.0.1:3773")!)
+          && PiSecurityPolicy.isBlockedURL(URL(string: "http://127.0.0.1:3774")!)
+          && !PiSecurityPolicy.isBlockedURL(OpenAICompatClient.defaultBaseURL))
+
+    let modelsJSON = Data("""
+    {
+      "data": [
+        {"id": "qwen2.5-vl-7b", "model_type": "vlm", "owned_by": "omlx"},
+        {"id": "qwen3-8b", "model_type": "llm", "owned_by": "omlx"},
+        {"id": "kokoro-tts", "model_type": "audio_tts"},
+        {"id": "whisper-large", "model_type": "audio_stt"},
+        {"id": "bge-embed", "model_type": "embedding"}
+      ]
+    }
+    """.utf8)
+    let parsedStudioModels = try? OpenAICompatClient.parseModelsResponse(modelsJSON)
+    check("OpenAICompatClient.parseModelsResponse: filters audio_tts/audio_stt/embedding",
+          parsedStudioModels?.map(\.id) == ["qwen2.5-vl-7b", "qwen3-8b"]
+          && parsedStudioModels?.first(where: { $0.id == "qwen2.5-vl-7b" })?.supportsVision == true
+          && parsedStudioModels?.first(where: { $0.id == "qwen3-8b" })?.supportsVision == false)
+
+    let t3VisionProfile = ModelProfile(
+        name: "T3 Vision",
+        backend: .piT3,
+        provider: "anthropic",
+        baseModelId: "claude-sonnet-4-5",
+        roles: [.grounding],
+        supportsVision: true
+    )
+    let t3TextProfile = ModelProfile(
+        name: "T3 Text",
+        backend: .piT3,
+        provider: "openai",
+        baseModelId: "gpt-4o-mini",
+        roles: [.chat],
+        supportsVision: false
+    )
+    check("DriveModelGuard: allows T3 vision profile and rejects non-vision profile",
+          DriveModelGuard.allows(model: t3VisionProfile.id, backend: .piT3, profile: t3VisionProfile, isVisionCapable: false)
+          && !DriveModelGuard.allows(model: t3TextProfile.id, backend: .piT3, profile: t3TextProfile, isVisionCapable: true))
+
     print(failures == 0 ? "\nALL PARSER + ROUTER + SEGMENTER + BROWSER + ADVISOR + AGENT TESTS PASSED" : "\n\(failures) TEST(S) FAILED")
     exit(failures == 0 ? 0 : 1)
 }
@@ -1209,9 +1302,304 @@ func runWebReach(query: String) async {
     exit((answer?.text.isEmpty == false) ? 0 : 1)
 }
 
+func printUsage() {
+    print("""
+    Usage: localbrain-harness [mode]
+
+      (no args)                                 Health check + text chat against Ollama
+      <image.png> ["question"]                  Health check + text chat + vision/pointing
+      --selftest                                Pure checks (parser, router, security, advisor, agent)
+      --providers                               Probe Ollama, T3 Pi, T3 Maple, and Studio Broker
+      --drive-sim                               Headless AgentLoop + DriveModelGuard simulation
+      --advise                                  Hardware profile + recommended models
+      --models                                  Installed Ollama models and eligible roles
+      --e2e <image.png>                         Full pipeline against real Ollama models
+      --webreach "<query>"                      Opt-in web reach end-to-end test
+      --benchmark [image.png] [iterations]      Latency + perceived speech benchmark
+      --benchmark-suite <image.png> [n] [label] Structured JSON + Markdown benchmark report
+      --help, -h                                Show this help message
+    """)
+}
+
+/// Concurrently probes Ollama, T3 Pi, T3 Maple, and Studio Broker and prints a
+/// status table plus saved `ModelProfileStore` count without crashing if any
+/// backend is offline or blocked by a sandbox.
+func runProviders() async {
+    print("=== LocalClicky inference providers ===")
+    let providers: [any InferenceProvider] = [
+        OllamaClient(),
+        PiHarnessClient(backend: .piT3),
+        PiHarnessClient(backend: .piMaple),
+        OpenAICompatClient(),
+    ]
+
+    let statusesByBackend = await withTaskGroup(of: ProviderStatus.self) { group in
+        for provider in providers {
+            group.addTask {
+                await provider.probe()
+            }
+        }
+        var results: [InferenceBackend: ProviderStatus] = [:]
+        for await status in group {
+            results[status.backend] = status
+        }
+        return results
+    }
+
+    let profiles = ModelProfileStore().load()
+    func pad(_ s: String, _ w: Int) -> String {
+        s.count >= w ? s + " " : s + String(repeating: " ", count: w - s.count)
+    }
+    func singleLine(_ text: String?) -> String {
+        guard let text else { return "—" }
+        let collapsed = text.replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return collapsed.isEmpty ? "—" : collapsed
+    }
+
+    print(
+        "  "
+        + pad("backend", 15)
+        + pad("status", 9)
+        + pad("version", 14)
+        + pad("models", 8)
+        + pad("vision", 8)
+        + pad("profiles", 10)
+        + "reason"
+    )
+    print("  " + String(repeating: "-", count: 78))
+
+    for backend in InferenceBackend.allCases {
+        let status = statusesByBackend[backend] ?? ProviderStatus(
+            backend: backend,
+            ready: false,
+            reason: "No probe result returned"
+        )
+        let stateLabel = status.ready ? "ready" : "unready"
+        let versionLabel = singleLine(status.version)
+        let modelCount = status.models.count
+        let visionCount = status.models.filter(\.supportsVision).count
+        let profileCount = profiles.filter { $0.backend == backend }.count
+        let reasonLabel = status.ready ? "—" : singleLine(status.reason)
+
+        print(
+            "  "
+            + pad(backend.displayName, 15)
+            + pad(stateLabel, 9)
+            + pad(versionLabel, 14)
+            + pad("\(modelCount)", 8)
+            + pad("\(visionCount)", 8)
+            + pad("\(profileCount)", 10)
+            + reasonLabel
+        )
+    }
+
+    print("\nSaved custom ModelProfileStore entries: \(profiles.count)")
+}
+
+/// Deterministic scripted `AgentWorld` for `--drive-sim`.
+@MainActor
+private final class MockDriveWorld: AgentWorld {
+    var clock = 0.0
+    let modelSeconds = 0.25
+    let consentSeconds = 0.5
+    var replies: [String]
+    var targetsByLabel: [String: AgentTarget]
+    var answers: [ConsentAnswer?]
+
+    var modelCallCount = 0
+    var cards: [AgentCard] = []
+    var executed: [(action: AgentAction, foreground: Bool)] = []
+    var announcements: [(line: String, kind: AnnouncementKind)] = []
+    var records: [StepRecord] = []
+
+    init(
+        replies: [String],
+        targetsByLabel: [String: AgentTarget],
+        answers: [ConsentAnswer?]
+    ) {
+        self.replies = replies
+        self.targetsByLabel = targetsByLabel
+        self.answers = answers
+    }
+
+    func observe() async -> Observation {
+        Observation(
+            jpeg: Data([0xFF, 0xD8, 0xFF, 0xD9]),
+            pixelWidth: 1152,
+            pixelHeight: 748,
+            frontAppName: "Notes",
+            frontBundleID: "com.apple.Notes",
+            pageHost: nil,
+            accessibilitySummary: "window Notes: Add, Save, Submit, Delete"
+        )
+    }
+
+    func askModel(system: String, history: [String], observation: Observation) async -> String {
+        clock += modelSeconds
+        let index = min(modelCallCount, max(replies.count - 1, 0))
+        modelCallCount += 1
+        return replies[index]
+    }
+
+    func target(for action: AgentAction) async -> AgentTarget? {
+        switch action {
+        case .click(_, _, let label):
+            return targetsByLabel[label]
+        case .type(_, let into):
+            return into.flatMap { targetsByLabel[$0] }
+        default:
+            return nil
+        }
+    }
+
+    func execute(_ action: AgentAction, target: AgentTarget?, foreground: Bool) async -> ActionEffect {
+        executed.append((action, foreground))
+        return .confirmed
+    }
+
+    func readBack(_ target: AgentTarget) async -> AgentTarget? {
+        target
+    }
+
+    func consent(card: AgentCard) async -> ConsentAnswer? {
+        cards.append(card)
+        clock += consentSeconds
+        return answers.isEmpty ? .yes : answers.removeFirst()
+    }
+
+    func needsForeground(_ action: AgentAction, target: AgentTarget?) -> Bool {
+        false
+    }
+
+    func announce(_ line: String, kind: AnnouncementKind) async {
+        announcements.append((line, kind))
+    }
+
+    func interrupted() -> Bool {
+        false
+    }
+
+    func now() -> Double {
+        clock
+    }
+
+    func record(_ record: StepRecord) {
+        records.append(record)
+    }
+}
+
+/// Runs a deterministic headless simulation of `AgentLoop` + `DriveModelGuard`.
+@MainActor
+func runDriveSim() async -> Never {
+    var failures = 0
+    func check(_ name: String, _ condition: Bool, detail: String = "") {
+        let suffix = detail.isEmpty ? "" : " — \(detail)"
+        print((condition ? "✅ " : "❌ ") + name + suffix)
+        if !condition { failures += 1 }
+    }
+
+    print("=== LocalClicky drive-mode simulation ===")
+
+    let targets: [String: AgentTarget] = [
+        "Add": AgentTarget(role: "AXButton", label: "Add", frame: CGRect(x: 380, y: 220, width: 60, height: 28)),
+        "Save": AgentTarget(role: "AXButton", label: "Save", frame: CGRect(x: 450, y: 220, width: 60, height: 28)),
+        "Submit": AgentTarget(role: "AXButton", label: "Submit", frame: CGRect(x: 510, y: 280, width: 70, height: 28)),
+        "Delete": AgentTarget(role: "AXButton", label: "Delete", frame: CGRect(x: 590, y: 340, width: 70, height: 28)),
+    ]
+    let scriptedReplies = [
+        #"{"action":"click","x":410,"y":234,"label":"Add"}"#,
+        #"{"action":"click","x":480,"y":234,"label":"Save"}"#,
+        #"{"action":"click","x":545,"y":294,"label":"Submit"}"#,
+        #"{"action":"click","x":625,"y":354,"label":"Delete"}"#,
+        #"{"action":"done","summary":"completed scripted drive run"}"#,
+    ]
+    let world = MockDriveWorld(
+        replies: scriptedReplies,
+        targetsByLabel: targets,
+        answers: [.yes, .yes]
+    )
+
+    let loop = AgentLoop(world: world, caps: .drive, model: DriveModelGuard.defaultModel)
+    let end = await loop.run(task: "add a note, save it, and submit")
+
+    check("AgentLoop finishes with .done summary",
+          end == .done("completed scripted drive run"),
+          detail: "\(end)")
+    check("First action asks, safe click runs unprompted, Submit asks and is approved",
+          world.cards.count == 2
+          && world.cards[0].action == .click(x: 410, y: 234, label: "Add")
+          && world.cards[1].action == .click(x: 545, y: 294, label: "Submit")
+          && world.executed.map(\.action) == [
+              .click(x: 410, y: 234, label: "Add"),
+              .click(x: 480, y: 234, label: "Save"),
+              .click(x: 545, y: 294, label: "Submit"),
+          ],
+          detail: "cards=\(world.cards.count) executed=\(world.executed.count)")
+    check("RiskGate refuses Delete without executing and announces refusal",
+          world.announcements.contains {
+              $0.kind == .refusal && $0.line.hasPrefix(AgentLoop.refusalPrefix)
+          }
+          && !world.executed.contains {
+              $0.action == .click(x: 625, y: 354, label: "Delete")
+          })
+    check("StepRecord verdicts cover ask -> allow (safe click) -> ask -> refuse -> allow",
+          world.records.compactMap(\.verdict) == ["ask", "allow", "ask", "refuse", "allow"],
+          detail: "\(world.records.compactMap(\.verdict))")
+
+    // DriveModelGuard verification across all 4 backends.
+    check("DriveModelGuard (.ollama): requires drive: prefix",
+          DriveModelGuard.allows(model: "drive:holo35", backend: .ollama, profile: nil, isVisionCapable: true)
+          && !DriveModelGuard.allows(model: "qwen2.5vl:3b", backend: .ollama, profile: nil, isVisionCapable: true))
+
+    for backend in [InferenceBackend.piT3, .piMaple, .studioBroker] {
+        let visionProfile = ModelProfile(
+            name: "\(backend.rawValue)-vision",
+            backend: backend,
+            baseModelId: "vision-model",
+            roles: [.grounding],
+            supportsVision: true
+        )
+        let textProfile = ModelProfile(
+            name: "\(backend.rawValue)-text",
+            backend: backend,
+            baseModelId: "text-model",
+            roles: [.chat],
+            supportsVision: false
+        )
+        let wrongBackendProfile = ModelProfile(
+            name: "other-vision",
+            backend: .ollama,
+            baseModelId: "qwen2.5vl:3b",
+            roles: [.grounding],
+            supportsVision: true
+        )
+        check("DriveModelGuard (\(backend.rawValue)): vision profile/flag allowed, non-vision or wrong backend rejected",
+              DriveModelGuard.allows(model: visionProfile.id, backend: backend, profile: visionProfile, isVisionCapable: false)
+              && DriveModelGuard.allows(model: "vision-model", backend: backend, profile: nil, isVisionCapable: true)
+              && !DriveModelGuard.allows(model: textProfile.id, backend: backend, profile: textProfile, isVisionCapable: true)
+              && !DriveModelGuard.allows(model: "text-model", backend: backend, profile: nil, isVisionCapable: false)
+              && !DriveModelGuard.allows(model: wrongBackendProfile.id, backend: backend, profile: wrongBackendProfile, isVisionCapable: true))
+    }
+
+    print(failures == 0 ? "\nDRIVE SIMULATION PASSED" : "\n\(failures) DRIVE SIMULATION CHECK(S) FAILED")
+    exit(failures == 0 ? 0 : 1)
+}
+
 func runHarness() async {
     let arguments = Array(CommandLine.arguments.dropFirst())
+    if arguments.first == "--help" || arguments.first == "-h" {
+        printUsage()
+        return
+    }
     if arguments.first == "--selftest" { runSelfTest() }
+    if arguments.first == "--providers" {
+        await runProviders()
+        return
+    }
+    if arguments.first == "--drive-sim" {
+        await runDriveSim()
+    }
     if arguments.first == "--advise" {
         runAdvise()
         return

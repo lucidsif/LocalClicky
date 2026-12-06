@@ -18,7 +18,6 @@ import LocalClickyActions
 
 @MainActor
 final class DriveAgentRun: AgentWorld {
-    private static let mousePollSeconds = 0.05
     private static let appLaunchSettleSeconds = 0.4
     private static let urlOpenSettleSeconds = 0.5
     private static let browserBundlePrefixes = [
@@ -32,15 +31,23 @@ final class DriveAgentRun: AgentWorld {
     ]
 
     private let client: OllamaClient
+    private let inferenceProvider: (any InferenceProvider)?
+    private let inferenceBackend: InferenceBackend
+    private let modelProfile: ModelProfile?
     private let model: String
+    private let isVisionCapable: Bool
+    private let maxScreenshotEdge: Int?
     private let keepAlive: String
     private let contextWindow: Int
     private let caps: AgentCaps
     private let keyDowns: AnyPublisher<(userData: Int64, flags: UInt64), Never>
     private let speak: (String) async -> Void
+    private let onAXWalkMeasured: (@MainActor (Double) -> Void)?
+    private let onTurnMetrics: (@MainActor (InferenceTurnMetrics) -> Void)?
 
     private let backend: ActionBackend = ActionBackends.current()
     private let ghost = GhostPointerWindow()
+    private let interlockMonitor = AgentInterlockMonitor()
     private lazy var panel = DriveRunPanel(
         onAnswer: { [weak self] in self?.resolveConsent($0) },
         onStop: { [weak self] in self?.stopPressed() },
@@ -52,12 +59,9 @@ final class DriveAgentRun: AgentWorld {
     private var runTask: Task<Void, Never>?
     private var stopFlag = false
     private var interruptedByTalkPress = false
-    private var foregroundInterlocksActive = false
-    private var isExecutingForegroundMouseAction = false
-
-    private var mouseTimer: Timer?
-    private var mouseBaseline: CGPoint?
-    private var keyDownCancellable: AnyCancellable?
+    private var isExecutingForegroundMouseAction = false {
+        didSet { updateInterlockPauseState() }
+    }
 
     private var consentContinuation: CheckedContinuation<ConsentAnswer?, Never>?
     private var earlyConsent: ConsentAnswer?
@@ -73,26 +77,42 @@ final class DriveAgentRun: AgentWorld {
     private var accessBegunPids: Set<pid_t> = []
 
     private(set) var isActive = false
-    private(set) var isAsking = false
+    private(set) var isAsking = false {
+        didSet { updateInterlockPauseState() }
+    }
 
     var isAwaitingConsent: Bool { isAsking }
 
     init(
         client: OllamaClient,
+        inferenceProvider: (any InferenceProvider)? = nil,
+        backend: InferenceBackend = .ollama,
+        profile: ModelProfile? = nil,
         model: String,
+        isVisionCapable: Bool = false,
+        maxScreenshotEdge: Int? = nil,
         keepAlive: String,
         contextWindow: Int,
         timeoutChoice: Int,
         keyDowns: AnyPublisher<(userData: Int64, flags: UInt64), Never>,
-        speak: @escaping (String) async -> Void
+        speak: @escaping (String) async -> Void,
+        onAXWalkMeasured: (@MainActor (Double) -> Void)? = nil,
+        onTurnMetrics: (@MainActor (InferenceTurnMetrics) -> Void)? = nil
     ) {
         self.client = client
+        self.inferenceProvider = inferenceProvider
+        self.inferenceBackend = backend
+        self.modelProfile = profile
         self.model = model
+        self.isVisionCapable = isVisionCapable
+        self.maxScreenshotEdge = maxScreenshotEdge
         self.keepAlive = keepAlive
         self.contextWindow = contextWindow
         self.caps = DriveSettings.caps(timeoutChoice: timeoutChoice)
         self.keyDowns = keyDowns
         self.speak = speak
+        self.onAXWalkMeasured = onAXWalkMeasured
+        self.onTurnMetrics = onTurnMetrics
     }
 
     // MARK: - Lifecycle
@@ -139,6 +159,7 @@ final class DriveAgentRun: AgentWorld {
         if byTalkPress { interruptedByTalkPress = true }
         stopFlag = true
         if isAsking { resolveConsent(nil) }
+        abortInFlightModelRequest()
     }
 
     /// Delivers a spoken yes/no answer while a consent card is waiting.
@@ -174,7 +195,7 @@ final class DriveAgentRun: AgentWorld {
     private func resolveConsent(_ answer: ConsentAnswer?) {
         guard isAsking else { return }
         isAsking = false
-        mouseBaseline = nil
+        interlockMonitor.resetMouseBaseline()
         panel.endAsking(restoring: consentPreviousApp)
         consentPreviousApp = nil
         if let continuation = consentContinuation {
@@ -187,47 +208,28 @@ final class DriveAgentRun: AgentWorld {
 
     // MARK: - Foreground interlocks
 
+    private func updateInterlockPauseState() {
+        interlockMonitor.isPaused = !isActive || isAsking || isExecutingForegroundMouseAction
+    }
+
     private func startForegroundInterlocks() {
-        guard !foregroundInterlocksActive else { return }
-        foregroundInterlocksActive = true
-        mouseBaseline = nil
-        let timer = Timer(timeInterval: Self.mousePollSeconds, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.checkMouse() }
+        updateInterlockPauseState()
+        interlockMonitor.start(keyDowns: keyDowns) { [weak self] in
+            self?.stopFlag = true
+            self?.abortInFlightModelRequest()
         }
-        RunLoop.main.add(timer, forMode: .common)
-        mouseTimer = timer
-        keyDownCancellable = keyDowns
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] event in
-                guard let self, self.isActive, !self.isAsking else { return }
-                if InputInterlock.shouldStop(
-                    keyDownWithUserData: event.userData,
-                    modifierFlagsRawValue: event.flags
-                ) {
-                    self.stopFlag = true
-                }
-            }
+    }
+
+    private func abortInFlightModelRequest() {
+        let provider = inferenceProvider
+        let ollamaClient = inferenceBackend == .ollama ? client : nil
+        Task {
+            await (provider ?? ollamaClient)?.abortActiveRequest()
+        }
     }
 
     private func stopForegroundInterlocks() {
-        foregroundInterlocksActive = false
-        mouseTimer?.invalidate()
-        mouseTimer = nil
-        mouseBaseline = nil
-        keyDownCancellable = nil
-    }
-
-    private func checkMouse() {
-        guard isActive, !isAsking, !isExecutingForegroundMouseAction else { return }
-        let location = NSEvent.mouseLocation
-        guard let baseline = mouseBaseline else {
-            mouseBaseline = location
-            return
-        }
-        let travel = hypot(location.x - baseline.x, location.y - baseline.y)
-        if InputInterlock.shouldStop(mouseTravel: travel) {
-            stopFlag = true
-        }
+        interlockMonitor.stop()
     }
 
     // MARK: - AgentWorld
@@ -253,9 +255,14 @@ final class DriveAgentRun: AgentWorld {
         let capture: CompanionScreenCapture?
         if let windowFrame {
             let focusAppKitPoint = CGPoint(x: windowFrame.midX, y: primaryHeight - windowFrame.midY)
-            capture = try? await CompanionScreenCaptureUtility.captureDisplayAsJPEG(containing: focusAppKitPoint)
+            capture = try? await CompanionScreenCaptureUtility.captureDisplayAsJPEG(
+                containing: focusAppKitPoint,
+                maxLongEdge: maxScreenshotEdge
+            )
         } else {
-            capture = try? await CompanionScreenCaptureUtility.captureCursorScreenAsJPEG()
+            capture = try? await CompanionScreenCaptureUtility.captureCursorScreenAsJPEG(
+                maxLongEdge: maxScreenshotEdge
+            )
         }
 
         var pageHost: String?
@@ -291,7 +298,10 @@ final class DriveAgentRun: AgentWorld {
 
         let probeRect = windowFrame ?? Self.cgRect(forAppKitRect: capture.displayFrame, primaryHeight: primaryHeight)
         let cgPoints = InkAccessibilityGrid.probePoints(in: probeRect, columns: 6, rows: 6)
+        let axStart = ProcessInfo.processInfo.systemUptime
         let records = await AccessibilityHarvester.harvest(atCGPoints: cgPoints, inkRect: probeRect)
+        let axMs = (ProcessInfo.processInfo.systemUptime - axStart) * 1000
+        onAXWalkMeasured?(axMs)
         let rawSummary = AccessibilitySummary.summarize(
             records,
             heading: "Elements in the front window, in reading order:"
@@ -310,32 +320,81 @@ final class DriveAgentRun: AgentWorld {
     }
 
     func askModel(system: String, history: [String], observation: Observation) async -> String {
-        guard DriveModelGuard.allows(model) else { return "" }
+        guard DriveModelGuard.allows(
+            model: model,
+            backend: inferenceBackend,
+            profile: modelProfile,
+            isVisionCapable: isVisionCapable
+        ) else { return "" }
         guard !interrupted() else { return "" }
 
+        let effectiveSystem: String = {
+            if let custom = modelProfile?.systemPrompt?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !custom.isEmpty {
+                return system + "\n\n" + custom
+            }
+            return system
+        }()
         let userText = DriveModelInput.userText(history: history, observation: observation)
-        let images = observation.jpeg.isEmpty ? [] : [observation.jpeg.base64EncodedString()]
-        let messages: [OllamaChatMessage] = [
-            .system(system),
-            .user(userText, imagesBase64: images),
-        ]
 
+        if inferenceBackend == .ollama {
+            let images = observation.jpeg.isEmpty ? [] : [observation.jpeg.base64EncodedString()]
+            let messages: [OllamaChatMessage] = [
+                .system(effectiveSystem),
+                .user(userText, imagesBase64: images),
+            ]
+            do {
+                let result = try await client.streamChat(
+                    model: model,
+                    messages: messages,
+                    temperature: 0.1,
+                    maxTokens: 256,
+                    keepAlive: keepAlive,
+                    contextWindow: contextWindow,
+                    turn: OllamaClient.driveTurn,
+                    onText: { _ in }
+                )
+                onTurnMetrics?(InferenceTurnMetrics(
+                    backend: .ollama,
+                    modelId: model,
+                    ttftMs: result.firstTokenLatencySeconds.map { $0 * 1000 },
+                    totalMs: result.totalDurationSeconds * 1000,
+                    tokensPerSecond: result.tokensPerSecond,
+                    outputCharacters: result.text.count
+                ))
+                return result.text
+            } catch is CancellationError {
+                return ""
+            } catch {
+                print("⚠️ Drive model call error: \(error)")
+                return ""
+            }
+        }
+
+        guard let provider = inferenceProvider else { return "" }
+        let imageData: [Data] = observation.jpeg.isEmpty ? [] : [observation.jpeg]
+        let request = InferenceChatRequest(
+            backend: inferenceBackend,
+            provider: modelProfile?.provider,
+            modelId: model,
+            messages: [
+                .system(effectiveSystem),
+                .user(userText, images: imageData),
+            ],
+            thinkingLevel: .off,
+            numCtx: contextWindow,
+            temperature: 0.1,
+            resetSession: true,
+            turn: OllamaClient.driveTurn
+        )
         do {
-            let result = try await client.streamChat(
-                model: model,
-                messages: messages,
-                temperature: 0.1,
-                maxTokens: 256,
-                keepAlive: keepAlive,
-                contextWindow: contextWindow,
-                turn: OllamaClient.driveTurn,
-                onText: { _ in }
-            )
-            return result.text
-        } catch is CancellationError {
+            let (text, metrics) = try await provider.streamChat(request, onToken: { _ in })
+            onTurnMetrics?(metrics)
+            return text
+        } catch InferenceError.cancelled, is CancellationError {
             return ""
         } catch {
-            print("⚠️ Drive model call error: \(error)")
+            print("⚠️ Drive model call error (\(inferenceBackend.rawValue)): \(error)")
             return ""
         }
     }
@@ -416,7 +475,7 @@ final class DriveAgentRun: AgentWorld {
             await activateTargetAppIfNeeded()
             isExecutingForegroundMouseAction = true
             defer {
-                mouseBaseline = nil
+                interlockMonitor.resetMouseBaseline()
                 isExecutingForegroundMouseAction = false
             }
             await Task.detached(priority: .userInitiated) {
@@ -447,7 +506,7 @@ final class DriveAgentRun: AgentWorld {
             let scrollPoint = lastWindowFrame.map { CGPoint(x: $0.midX, y: $0.midY) }
             isExecutingForegroundMouseAction = true
             defer {
-                mouseBaseline = nil
+                interlockMonitor.resetMouseBaseline()
                 isExecutingForegroundMouseAction = false
             }
             await Task.detached(priority: .userInitiated) {
@@ -495,14 +554,7 @@ final class DriveAgentRun: AgentWorld {
         let keyboardAnswers = await panel.confirmKeyboardAnswers()
         let spoken = DriveNarration.spokenQuestion(card, keyboardAnswers: keyboardAnswers)
         if NSWorkspace.shared.isVoiceOverEnabled {
-            NSAccessibility.post(
-                element: NSApp as Any,
-                notification: .announcementRequested,
-                userInfo: [
-                    .announcement: DriveNarration.voiceOverLabel(card),
-                    .priority: NSAccessibilityPriorityLevel.high.rawValue,
-                ]
-            )
+            AgentAccessibilityAnnouncement.post(DriveNarration.voiceOverLabel(card), priority: .high)
         } else {
             await speak(spoken)
         }
@@ -565,7 +617,7 @@ final class DriveAgentRun: AgentWorld {
                 task: taskText,
                 steps: steps,
                 stopNote: DriveNarration.stopNote(
-                    foreground: foregroundInterlocksActive,
+                    foreground: interlockMonitor.isActive,
                     talkKey: talkKey,
                     driveKey: driveKey
                 ),
@@ -579,14 +631,7 @@ final class DriveAgentRun: AgentWorld {
         if NSWorkspace.shared.isVoiceOverEnabled {
             let voLine = DriveNarration.voiceOverLine(line, kind: kind)
             let priority: NSAccessibilityPriorityLevel = DriveNarration.priority(of: kind) == .high ? .high : .medium
-            NSAccessibility.post(
-                element: NSApp as Any,
-                notification: .announcementRequested,
-                userInfo: [
-                    .announcement: voLine,
-                    .priority: priority.rawValue,
-                ]
-            )
+            AgentAccessibilityAnnouncement.post(voLine, priority: priority)
         } else {
             if case .end(.interrupted) = kind, interruptedByTalkPress { return }
             let spoken = DriveNarration.spoken(line, kind: kind)

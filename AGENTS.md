@@ -30,17 +30,34 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   verification CLI), `LocalBrainKitTests`.
 - **App type**: menu‑bar only (`LSUIElement=true`), not sandboxed (needs
   Accessibility + Screen Recording).
-- **Inference**: local Ollama over HTTP (`Sources/LocalBrainKit/OllamaClient.swift`),
-  a single consistent `num_ctx` (`LocalModels.defaultContextWindow`, 8192) on **every**
-  call — text, vision, and warm‑up — so a screenshot + history can't overrun context
-  *and* a model is never reloaded for a different context size (which matters when one
-  model fills both roles). No MLX, no bundled LLM weights. (The neural TTS model/runtime
-  *are* vendored in `vendor/sherpa/`.)
-- **Models are user‑selectable**: the defaults (`llama3.2:3b` text, `qwen2.5vl:3b`
+- **Inference**: four local backends behind `InferenceProvider`
+  (`Sources/LocalBrainKit/InferenceProvider.swift`):
+  - **Ollama** over HTTP on `127.0.0.1:11434` (`OllamaClient.swift`), with consistent
+    `num_ctx` (`LocalModels.defaultContextWindow`, 8192) on **every** call — text, vision,
+    and warm‑up — so a screenshot + history can't overrun context *and* a model is never
+    reloaded for a different context size. No MLX, no bundled LLM weights. (The neural
+    TTS model/runtime *are* vendored in `vendor/sherpa/`.)
+  - **T3 Pi** via a warm `~/.local/bin/pi-t3 --mode rpc --no-session --no-tools --no-skills`
+    JSON‑RPC worker (`PiHarnessClient.swift`, `PiProcessTransport.swift`).
+  - **T3 Maple** via a warm `~/.local/bin/pi-maple --mode rpc --no-session --no-tools --no-skills`
+    JSON‑RPC worker constrained to an allowed project `cwd`
+    (`~/code/*` except `~/code/agent-guards`, `~/maple-projects/*`, `~/wiki/*`,
+    `~/mirat/*`, never `/tmp`).
+  - **Studio Broker** over loopback OpenAI‑compatible HTTP at `http://127.0.0.1:8895/v1`
+    (`OpenAICompatClient.swift`, filtering `audio_tts`/`audio_stt`/`embedding` models).
+- **Security boundaries (multi‑backend)**: LocalClicky never reads `~/.pi*`,
+  `~/.pi-maple`, or `~/.t3/userdata`, never connects to T3 Code control‑plane ports
+  `3773` / `3774`, spawns Pi workers with a stripped allowlist environment
+  (`PiSecurityPolicy.sanitizedEnvironment` removes `NODE_OPTIONS`, `MAPLE_LOCAL_KEY`,
+  `STUDIO_BROKER_TOKEN`, `PYTHON*`, `PI_SRT_*`, `T3_MCP_*`), and **never** passes
+  `--no-extensions` so harness guard extensions stay active.
+- **Models & profiles**: the defaults (`llama3.2:3b` text, `qwen2.5vl:3b`
   vision) are tuned for 16 GB, but `ModelPreferences` + the panel's Models picker let a
-  user point either role at any installed Ollama model. The vision role is validated via
-  Ollama `/api/show` `capabilities` (must include `vision`); the text role must include
-  `completion`. `OllamaClient` exposes `listInstalledModels()` + `capabilities(of:)`.
+  user point each role (`chat` / `vision` / `grounding` / `drive`) at any available model
+  or `ModelProfile` (`ModelProfileStore`). `ModelCreatorSheet` creates native Ollama models
+  via `POST /api/create` and saves local role profiles (system prompt, thinking level,
+  screenshot edge cap) for T3 Pi, T3 Maple, and Studio Broker. Ollama vision models are
+  validated via `/api/show` `capabilities` (`vision`), and text models via `completion`.
 - **Routing**: `ConversationRouter` picks, per turn, among: `copyLastAnswer` /
   `showText` ("give me X in text" → concise blue side‑text) / `webReach` (opt‑in
   internet) / `openApp` / `browserCommand` (deterministic actions) vs `screen`
@@ -140,6 +157,14 @@ See `docs/ARCHITECTURE.md` for the full pipeline.
 | File | Purpose |
 |---|---|
 | `Sources/LocalBrainKit/OllamaClient.swift` | Async client for local Ollama (`/api/chat` streaming + images, health checks, `num_ctx`, installed‑model listing + `/api/show` capabilities, tag‑normalized install matching). |
+| `Sources/LocalBrainKit/InferenceProvider.swift` | Shared `InferenceProvider` protocol, `InferenceBackend` enum, `ProviderCatalog`, `ModelProfile`, and `ModelProfileStore`. |
+| `Sources/LocalBrainKit/PiHarnessClient.swift` | JSON‑RPC client (`PiJSONLFramer`, `PiSecurityPolicy`) for warm `pi-t3` and `pi-maple` subprocesses. |
+| `Sources/LocalBrainKit/OpenAICompatClient.swift` | Loopback OpenAI‑compatible streaming client for Studio Broker (`127.0.0.1:8895/v1`) with `/v1/models` filtering. |
+| `Sources/LocalClicky/Local/PiProcessTransport.swift` | App-layer lifecycle manager (`PiHarnessRuntime`) for warm `pi-t3` / `pi-maple` workers and quit-time shutdown. |
+| `Sources/LocalClicky/Panel/ModelCreatorSheet.swift` | UI sheet for creating native Ollama models (`POST /api/create`) and local `ModelProfile` entries for T3/Studio. |
+| `Sources/LocalClicky/Agent/AgentSessionSupport.swift` | Shared UI positioning (`AgentCardMargins`), VoiceOver, and foreground-interlock helpers across agent runs. |
+| `Sources/LocalClicky/App/VoiceSessionController.swift` | Coordinates push-to-talk and drive shortcut transitions, audio power updates, and dictation lifecycle for `CompanionManager`. |
+| `Sources/LocalClicky/App/OverlaySceneCoordinator.swift` | Manages multi-monitor cursor overlay windows, transient fade-out, assistant marks, and kept-sketch windows for `CompanionManager`. |
 | `Sources/LocalBrainKit/PointingTag.swift` | Parses `[POINT:…]` / bounding boxes → a single center point. |
 | `Sources/LocalBrainKit/LocalPrompts.swift` | System prompts (with LocalClicky identity) for screen / text / onboarding. |
 | `Sources/LocalBrainKit/ConversationRouter.swift` | Per‑turn routing: clipboard / app‑launch / browser command vs screen vs text. |
@@ -182,7 +207,9 @@ See `docs/ARCHITECTURE.md` for the full pipeline.
 scripts/bootstrap-ollama.sh        # ensure Ollama + models
 scripts/fetch-tts.sh               # vendor the neural TTS runtime + Piper voice (once)
 swift build                        # compile everything
-swift run localbrain-harness --selftest          # 230 checks: parser + router + advisor + prompts + safety
+swift run localbrain-harness --selftest          # 230+ checks: parser + router + advisor + prompts + safety
+swift run localbrain-harness --providers         # probe Ollama, T3 Pi, T3 Maple, and Studio Broker
+swift run localbrain-harness --drive-sim         # deterministic headless AgentLoop + DriveModelGuard simulation
 swift run localbrain-harness --advise            # hardware profile + recommended models (+ autotune if present)
 swift run localbrain-harness --models            # installed Ollama models + which role each can fill
 swift run localbrain-harness --e2e shot.png      # full pipeline vs real models (text/describe/point/joke)

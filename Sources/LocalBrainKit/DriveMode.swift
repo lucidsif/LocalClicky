@@ -24,6 +24,41 @@ public enum DriveModelGuard {
     public static func allows(_ model: String) -> Bool {
         model.hasPrefix(prefix) && model.count > prefix.count
     }
+
+    /// Evaluates drive-mode eligibility across backends:
+    /// - `.ollama` keeps the strict `drive:` prefix requirement.
+    /// - `.piT3`, `.piMaple`, and `.studioBroker` are allowed when an explicit
+    ///   vision-capable model or vision `ModelProfile` is selected.
+    public static func allows(
+        model: String,
+        backend: InferenceBackend,
+        profile: ModelProfile?,
+        isVisionCapable: Bool = false
+    ) -> Bool {
+        switch backend {
+        case .ollama:
+            return allows(model)
+        case .piT3, .piMaple, .studioBroker:
+            let trimmed = model.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return false }
+            if let profile {
+                return profile.backend == backend && profile.supportsVision
+            }
+            return isVisionCapable
+        }
+    }
+
+    public static func refusalReason(model: String, backend: InferenceBackend, isVisionCapable: Bool) -> String? {
+        if allows(model: model, backend: backend, profile: nil, isVisionCapable: isVisionCapable) {
+            return nil
+        }
+        switch backend {
+        case .ollama:
+            return refusalLine
+        case .piT3, .piMaple, .studioBroker:
+            return "driving on \(backend.displayName) requires a vision-capable model or vision profile, so i did not send anything."
+        }
+    }
 }
 
 public enum DriveSettings {

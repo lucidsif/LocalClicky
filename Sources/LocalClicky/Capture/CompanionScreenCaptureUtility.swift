@@ -8,7 +8,9 @@
 //
 
 import AppKit
+import ImageIO
 import ScreenCaptureKit
+import UniformTypeIdentifiers
 
 struct CompanionScreenCapture {
     let imageData: Data
@@ -27,8 +29,8 @@ enum CompanionScreenCaptureUtility {
     /// Captures only the display under the cursor. The response pipeline sends a
     /// single image to the vision model, so avoiding secondary-display captures
     /// removes unnecessary ScreenCaptureKit and JPEG work on multi-monitor Macs.
-    static func captureCursorScreenAsJPEG() async throws -> CompanionScreenCapture {
-        let captures = try await captureScreensAsJPEG(cursorScreenOnly: true)
+    static func captureCursorScreenAsJPEG(maxLongEdge: Int? = nil) async throws -> CompanionScreenCapture {
+        let captures = try await captureScreensAsJPEG(cursorScreenOnly: true, maxLongEdge: maxLongEdge)
         guard let cursorCapture = captures.first(where: { $0.isCursorScreen }) ?? captures.first else {
             throw NSError(domain: "CompanionScreenCapture", code: -2,
                           userInfo: [NSLocalizedDescriptionKey: "Failed to capture the cursor screen"])
@@ -39,8 +41,8 @@ enum CompanionScreenCaptureUtility {
     /// Captures only the display that holds `point` (global AppKit coordinates), for a drive step that
     /// looks at the front app's window wherever the cursor is. The capture's `isCursorScreen` is true
     /// for that display. The app's own windows are left out, as for every capture here.
-    static func captureDisplayAsJPEG(containing point: CGPoint) async throws -> CompanionScreenCapture {
-        let captures = try await captureScreensAsJPEG(cursorScreenOnly: true, focusPoint: point)
+    static func captureDisplayAsJPEG(containing point: CGPoint, maxLongEdge: Int? = nil) async throws -> CompanionScreenCapture {
+        let captures = try await captureScreensAsJPEG(cursorScreenOnly: true, focusPoint: point, maxLongEdge: maxLongEdge)
         guard let capture = captures.first else {
             throw NSError(domain: "CompanionScreenCapture", code: -2,
                           userInfo: [NSLocalizedDescriptionKey: "Failed to capture the display"])
@@ -51,11 +53,87 @@ enum CompanionScreenCaptureUtility {
     /// Captures all connected displays as JPEG data, labeling each with
     /// whether the user's cursor is on that screen. This gives the AI
     /// full context across multiple monitors.
-    static func captureAllScreensAsJPEG() async throws -> [CompanionScreenCapture] {
-        try await captureScreensAsJPEG(cursorScreenOnly: false)
+    static func captureAllScreensAsJPEG(maxLongEdge: Int? = nil) async throws -> [CompanionScreenCapture] {
+        try await captureScreensAsJPEG(cursorScreenOnly: false, maxLongEdge: maxLongEdge)
     }
 
-    private static func captureScreensAsJPEG(cursorScreenOnly: Bool, focusPoint: CGPoint? = nil) async throws -> [CompanionScreenCapture] {
+    /// Downscales an already-captured `CompanionScreenCapture` if `maxLongEdge > 0`
+    /// and its pixel dimensions exceed `maxLongEdge`, updating pixel dimensions to
+    /// match the encoded JPEG while preserving `displayFrame` and point dimensions.
+    static func capped(_ capture: CompanionScreenCapture, maxLongEdge: Int) -> CompanionScreenCapture {
+        guard maxLongEdge > 0,
+              max(capture.screenshotWidthInPixels, capture.screenshotHeightInPixels) > maxLongEdge,
+              let source = CGImageSourceCreateWithData(capture.imageData as CFData, nil),
+              let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            return capture
+        }
+        let downscaled = downscaleCGImage(cgImage, maxLongEdge: maxLongEdge)
+        guard let jpegData = encodeJPEG(downscaled, compressionQuality: 0.8) else {
+            return capture
+        }
+        return CompanionScreenCapture(
+            imageData: jpegData,
+            label: capture.label,
+            isCursorScreen: capture.isCursorScreen,
+            displayWidthInPoints: capture.displayWidthInPoints,
+            displayHeightInPoints: capture.displayHeightInPoints,
+            displayFrame: capture.displayFrame,
+            screenshotWidthInPixels: downscaled.width,
+            screenshotHeightInPixels: downscaled.height
+        )
+    }
+
+    nonisolated static func downscaleCGImage(_ image: CGImage, maxLongEdge: Int) -> CGImage {
+        guard maxLongEdge > 0 else { return image }
+        let width = image.width
+        let height = image.height
+        let longEdge = max(width, height)
+        guard longEdge > maxLongEdge, width > 0, height > 0 else { return image }
+
+        let scale = CGFloat(maxLongEdge) / CGFloat(longEdge)
+        let targetWidth = max(1, Int((CGFloat(width) * scale).rounded()))
+        let targetHeight = max(1, Int((CGFloat(height) * scale).rounded()))
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+
+        guard let context = CGContext(
+            data: nil,
+            width: targetWidth,
+            height: targetHeight,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return image
+        }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: targetWidth, height: targetHeight))
+        return context.makeImage() ?? image
+    }
+
+    nonisolated static func encodeJPEG(_ image: CGImage, compressionQuality: CGFloat = 0.8) -> Data? {
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(
+            data,
+            UTType.jpeg.identifier as CFString,
+            1,
+            nil
+        ) else {
+            return nil
+        }
+        let options = [kCGImageDestinationLossyCompressionQuality: compressionQuality] as CFDictionary
+        CGImageDestinationAddImage(destination, image, options)
+        guard CGImageDestinationFinalize(destination) else {
+            return nil
+        }
+        return data as Data
+    }
+
+    private static func captureScreensAsJPEG(
+        cursorScreenOnly: Bool,
+        focusPoint: CGPoint? = nil,
+        maxLongEdge: Int? = nil
+    ) async throws -> [CompanionScreenCapture] {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
 
         guard !content.displays.isEmpty else {
@@ -111,23 +189,42 @@ enum CompanionScreenCaptureUtility {
             let filter = SCContentFilter(display: display, excludingWindows: ownAppWindows)
 
             let configuration = SCStreamConfiguration()
-            let maxDimension = 1152
+            let scaleFactor = nsScreenByDisplayID[display.displayID]?.backingScaleFactor ?? 1.0
+            let nativeLongEdge = max(Int(CGFloat(display.width) * scaleFactor),
+                                     Int(CGFloat(display.height) * scaleFactor))
+            let targetLongEdge: Int = {
+                guard let maxLongEdge else { return 1152 }
+                if maxLongEdge == 0 { return max(1, nativeLongEdge) }
+                return min(max(1, nativeLongEdge), maxLongEdge)
+            }()
+
             let aspectRatio = CGFloat(display.width) / CGFloat(display.height)
             if display.width >= display.height {
-                configuration.width = maxDimension
-                configuration.height = Int(CGFloat(maxDimension) / aspectRatio)
+                configuration.width = targetLongEdge
+                configuration.height = max(1, Int((CGFloat(targetLongEdge) / aspectRatio).rounded()))
             } else {
-                configuration.height = maxDimension
-                configuration.width = Int(CGFloat(maxDimension) * aspectRatio)
+                configuration.height = targetLongEdge
+                configuration.width = max(1, Int((CGFloat(targetLongEdge) * aspectRatio).rounded()))
             }
 
-            let cgImage = try await SCScreenshotManager.captureImage(
+            let rawImage = try await SCScreenshotManager.captureImage(
                 contentFilter: filter,
                 configuration: configuration
             )
+            let encoded = await Task.detached(priority: .userInitiated) { () -> (data: Data, width: Int, height: Int)? in
+                let cgImage: CGImage
+                if let maxLongEdge, maxLongEdge > 0 {
+                    cgImage = CompanionScreenCaptureUtility.downscaleCGImage(rawImage, maxLongEdge: maxLongEdge)
+                } else {
+                    cgImage = rawImage
+                }
+                guard let jpegData = CompanionScreenCaptureUtility.encodeJPEG(cgImage, compressionQuality: 0.8) else {
+                    return nil
+                }
+                return (jpegData, cgImage.width, cgImage.height)
+            }.value
 
-            guard let jpegData = NSBitmapImageRep(cgImage: cgImage)
-                    .representation(using: .jpeg, properties: [.compressionFactor: 0.8]) else {
+            guard let encoded else {
                 continue
             }
 
@@ -141,14 +238,14 @@ enum CompanionScreenCaptureUtility {
             }
 
             capturedScreens.append(CompanionScreenCapture(
-                imageData: jpegData,
+                imageData: encoded.data,
                 label: screenLabel,
                 isCursorScreen: isCursorScreen,
                 displayWidthInPoints: Int(displayFrame.width),
                 displayHeightInPoints: Int(displayFrame.height),
                 displayFrame: displayFrame,
-                screenshotWidthInPixels: configuration.width,
-                screenshotHeightInPixels: configuration.height
+                screenshotWidthInPixels: encoded.width,
+                screenshotHeightInPixels: encoded.height
             ))
         }
 
