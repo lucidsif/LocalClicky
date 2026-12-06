@@ -39,6 +39,20 @@ curl -fsSL https://raw.githubusercontent.com/tanavc1/LocalClicky/main/scripts/we
 
 ---
 
+## Documentation Hub & Interactive Course
+
+**No server required** — open the offline visual hub or 5-module codebase course directly from disk, or refresh the 0-token LLM repo map:
+
+```bash
+open docs/index.html                    # Visual Docs Hub (no server required)
+open docs/course.html                   # Interactive 5-module Codebase Course + 15 quizzes
+node scripts/repo-map/build-graph.mjs   # Refresh 0-token LLM repo map (<100ms)
+```
+
+See [`docs/UNDERSTAND-FOR-BOTH.md`](docs/UNDERSTAND-FOR-BOTH.md) for the full guide, vertical-slice overview, and optional Understand-Anything dashboard setup.
+
+---
+
 | Capability | Original Clicky | LocalClicky |
 |---|---|---|
 | Speech-to-text (push-to-talk) | AssemblyAI (cloud) | **Apple Speech, on-device** |
