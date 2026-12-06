@@ -1036,7 +1036,11 @@ struct CompanionPanelView: View {
 
                 Menu {
                     if driveBackend == .ollama {
-                        ForEach(DriveModelGuard.choices, id: \.self) { choice in
+                        let installedDriveModels = companionManager.installedModels
+                            .map(\.name)
+                            .filter { DriveModelGuard.allows($0) }
+                        let ollamaDriveChoices = Array(NSOrderedSet(array: DriveModelGuard.choices + installedDriveModels)) as? [String] ?? DriveModelGuard.choices
+                        ForEach(ollamaDriveChoices, id: \.self) { choice in
                             Button(action: {
                                 ModelPreferences.setSelectedDriveProfileID(nil, backend: .ollama)
                                 driveModel = choice

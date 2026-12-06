@@ -36,7 +36,8 @@ enum ModelPreferences {
     static let studioBrokerURLKey = "localClicky.studioBrokerURL"
     static let mapleWorkingDirectoryKey = "localClicky.mapleWorkingDirectory"
     static let maxScreenshotEdgeKey = "localClicky.maxScreenshotEdge"
-    static let defaultMapleWorkingDirectory = "/Users/lucid_ego/code/LocalClicky"
+    static let defaultMapleWorkingDirectory = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+        .appendingPathComponent("code/LocalClicky", isDirectory: true).path
     static let defaultMaxScreenshotEdge = 1440
 
     static var chatModel: String {
@@ -242,6 +243,7 @@ enum ModelPreferences {
                 setSelectedProfileID(name, for: role, backend: backend)
                 return
             }
+            setSelectedProfileID(nil, for: role, backend: backend)
             UserDefaults.standard.set(name, forKey: key)
             if backend == .ollama {
                 setModel(name, for: role)
@@ -282,6 +284,7 @@ enum ModelPreferences {
                 setSelectedDriveProfileID(model, backend: backend)
                 return
             }
+            setSelectedDriveProfileID(nil, backend: backend)
             UserDefaults.standard.set(model, forKey: driveModelKey(for: backend))
         } else {
             UserDefaults.standard.removeObject(forKey: driveModelKey(for: backend))
