@@ -103,7 +103,8 @@ public enum LocalModels {
         let fallback = URL(string: "http://127.0.0.1:11434")!
         let raw = env ?? standard ?? suite
         guard let raw, let url = URL(string: raw), url.scheme == "http",
-              let host = url.host, host == "127.0.0.1" || host == "localhost" || host == "::1" else {
+              let host = url.host, host == "127.0.0.1" || host == "localhost" || host == "::1",
+              !PiSecurityPolicy.isBlockedURL(url) else {
             return fallback
         }
         return url

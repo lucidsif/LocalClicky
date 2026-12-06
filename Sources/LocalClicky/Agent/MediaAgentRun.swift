@@ -37,7 +37,6 @@ final class MediaAgentRun: MediaRunWorld {
     private static let chromeBundleIdentifier = "com.google.Chrome"
     private static let linkWalkBudgetSeconds = 1.5
     private static let buttonWalkBudgetSeconds = 1.0
-    private static let mousePollSeconds = 0.05
     private static let finalCardSeconds = 4.0
     private static let consentLabelMaxCharacters = 120
     private static let loggedLinkCount = 40
@@ -53,6 +52,7 @@ final class MediaAgentRun: MediaRunWorld {
     private let keyDowns: AnyPublisher<Int64, Never>
     private let backend = ActionBackends.current()
     private let ghost = GhostPointerWindow()
+    private let interlockMonitor = AgentInterlockMonitor()
     private lazy var panel = AgentRunPanel(
         query: request.query,
         consentSeconds: Int(AgentCaps().consentTimeoutSeconds),
@@ -61,9 +61,7 @@ final class MediaAgentRun: MediaRunWorld {
 
     private var task: Task<Void, Never>?
     private var queuedInterrupt: MediaRunEvent?
-    private var mouseTimer: Timer?
-    private var mouseBaseline: CGPoint?
-    private var keyDownCancellable: AnyCancellable?
+    private var isDismissed = false
 
     /// The first live element for each link of the last walk, so a press reaches the same element.
     private var linkElements: [LinkKey: WebElement] = [:]
@@ -88,7 +86,9 @@ final class MediaAgentRun: MediaRunWorld {
 
     private(set) var isActive = false
     /// True from the moment the question is put up until it is answered or times out.
-    private(set) var isAsking = false
+    private(set) var isAsking = false {
+        didSet { updateInterlockPauseState() }
+    }
 
     init(request: MediaRequest, keyDowns: AnyPublisher<Int64, Never>, speak: @escaping (String) async -> Void) {
         self.request = request
@@ -99,14 +99,19 @@ final class MediaAgentRun: MediaRunWorld {
     // MARK: - Lifecycle
 
     func start(onFinish: @escaping @MainActor (MediaRunState) -> Void) {
+        isDismissed = false
         isActive = true
         if request.foreground { startInterlocks() }
         task = Task {
             let finalState = await MediaRunDriver(request: request, world: self).run()
+            isActive = false
+            stopInterlocks()
+            ghost.hide()
             endWebContentAccess(finalState: nil)
             onFinish(finalState)
+            guard !isDismissed, !Task.isCancelled else { return }
             try? await Task.sleep(nanoseconds: UInt64(Self.finalCardSeconds * 1_000_000_000))
-            if !Task.isCancelled { panel.hide() }
+            if !Task.isCancelled && !isDismissed { panel.hide() }
         }
     }
 
@@ -117,10 +122,19 @@ final class MediaAgentRun: MediaRunWorld {
         queuedInterrupt = event
     }
 
-    /// Closes the card of a finished run at once, so a new run does not draw over it.
+    /// Closes the card at once, stopping any active run cleanly and restoring Chrome's AX access.
     func dismiss() {
-        guard !isActive else { return }
+        isDismissed = true
+        if isAsking { resolveConsent(.consentNo) }
+        if isActive {
+            if queuedInterrupt == nil { queuedInterrupt = .pushToTalk }
+            isActive = false
+        }
+        stopInterlocks()
+        ghost.hide()
         task?.cancel()
+        task = nil
+        endWebContentAccess(finalState: nil)
         panel.hide()
     }
 
@@ -138,7 +152,7 @@ final class MediaAgentRun: MediaRunWorld {
         guard isAsking else { return }
         isAsking = false
         // The user may have moved the mouse to click Yes; the run's baseline starts over here.
-        mouseBaseline = nil
+        interlockMonitor.resetMouseBaseline()
         panel.endAsking()
         if let continuation = consentContinuation {
             consentContinuation = nil
@@ -150,33 +164,22 @@ final class MediaAgentRun: MediaRunWorld {
 
     // MARK: - Interlocks
 
+    private func updateInterlockPauseState() {
+        interlockMonitor.isPaused = !isActive || isAsking
+    }
+
     private func startInterlocks() {
-        mouseBaseline = nil
-        let timer = Timer(timeInterval: Self.mousePollSeconds, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.checkMouse() }
+        updateInterlockPauseState()
+        let adaptedKeyDowns = keyDowns
+            .map { (userData: $0, flags: CGEventSource.flagsState(.combinedSessionState).rawValue) }
+            .eraseToAnyPublisher()
+        interlockMonitor.start(keyDowns: adaptedKeyDowns) { [weak self] in
+            self?.interrupt(.userInput)
         }
-        RunLoop.main.add(timer, forMode: .common)
-        mouseTimer = timer
-        keyDownCancellable = keyDowns
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] userData in
-                if InputInterlock.shouldStop(keyDownWithUserData: userData) { self?.interrupt(.userInput) }
-            }
     }
 
     private func stopInterlocks() {
-        mouseTimer?.invalidate()
-        mouseTimer = nil
-        keyDownCancellable = nil
-    }
-
-    private func checkMouse() {
-        guard !isAsking else { return }
-        let location = NSEvent.mouseLocation
-        guard let baseline = mouseBaseline else { mouseBaseline = location; return }
-        if InputInterlock.shouldStop(mouseTravel: hypot(location.x - baseline.x, location.y - baseline.y)) {
-            interrupt(.userInput)
-        }
+        interlockMonitor.stop()
     }
 
     // MARK: - MediaRunWorld
@@ -330,6 +333,7 @@ final class MediaAgentRun: MediaRunWorld {
     }
 
     func show(_ state: MediaRunState, line: String) async {
+        guard !isDismissed else { return }
         var line = line
         panel.show(state, line: line)
         var consentLink: LinkCandidate?
@@ -347,6 +351,10 @@ final class MediaAgentRun: MediaRunWorld {
             panel.beginAsking(label: String(consentText.prefix(Self.consentLabelMaxCharacters)))
             // Decide whether the card has the keyboard before the question is spoken.
             let keyboardAnswers = await panel.confirmKeyboardAnswers()
+            guard !isDismissed else {
+                resolveConsent(.consentNo)
+                return
+            }
             print("🧭 consent panel key: \(keyboardAnswers)")
             line = AgentNarration.line(for: state, query: request.query, foreground: request.foreground,
                                        keyboardAnswers: keyboardAnswers)
@@ -363,11 +371,9 @@ final class MediaAgentRun: MediaRunWorld {
             ghost.hide()
             endWebContentAccess(finalState: state)
         }
+        guard !isDismissed else { return }
         if NSWorkspace.shared.isVoiceOverEnabled {
-            NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
-                .announcement: line,
-                .priority: NSAccessibilityPriorityLevel.high.rawValue,
-            ])
+            AgentAccessibilityAnnouncement.post(line, priority: .high)
         } else if Self.isSpoken(state) {
             await speak(line)
         }
@@ -408,9 +414,10 @@ final class MediaAgentRun: MediaRunWorld {
 
     /// Gives Chrome its AXEnhancedUserInterface back (a no-op unless this run changed it). With a
     /// `finalState` it also writes the TEMP agent-end event: which attribute worked and whether
-    /// something was restored.
+    /// something was restored. Guarded by `accessBegunPid` so each run restores at most once.
     private func endWebContentAccess(finalState: MediaRunState?) {
-        guard let pid = chromeProcessIdentifier() else { return }
+        guard let pid = accessBegunPid else { return }
+        accessBegunPid = nil
         let mode = backend.webContentMode(pid: pid)
         let restore = backend.endWebContentAccess(pid: pid)
         guard let finalState else { return }

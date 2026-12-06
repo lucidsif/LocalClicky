@@ -92,7 +92,7 @@ public enum AutotuneBridge {
         if matches.isEmpty { return nil }
         // Prefer a recommendation that's actually installed; else the first.
         if !installed.isEmpty, let installedMatch = matches.first(where: { wanted in
-            installed.contains { $0 == wanted || $0.hasPrefix(wanted.components(separatedBy: ":")[0]) }
+            OllamaClient.modelInstalled(wanted, among: installed)
         }) {
             return installedMatch
         }
@@ -113,24 +113,41 @@ public enum AutotuneBridge {
             process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
             process.arguments = [launchPath] + arguments
         }
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = Pipe()
+        let stdoutPipe = Pipe()
+        let stderrPipe = Pipe()
+        process.standardOutput = stdoutPipe
+        process.standardError = stderrPipe
         do { try process.run() } catch { return nil }
 
-        // Enforce the timeout on a background queue.
-        let deadline = DispatchTime.now() + timeout
+        final class OutputBox: @unchecked Sendable {
+            var data = Data()
+        }
+        let outBox = OutputBox()
         let group = DispatchGroup()
+
         group.enter()
-        DispatchQueue.global().async {
+        DispatchQueue.global(qos: .utility).async {
+            outBox.data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+            group.leave()
+        }
+
+        group.enter()
+        DispatchQueue.global(qos: .utility).async {
+            _ = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+            group.leave()
+        }
+
+        group.enter()
+        DispatchQueue.global(qos: .utility).async {
             process.waitUntilExit()
             group.leave()
         }
-        if group.wait(timeout: deadline) == .timedOut {
+
+        if group.wait(timeout: .now() + timeout) == .timedOut {
             process.terminate()
+            _ = group.wait(timeout: .now() + 0.5)
             return nil
         }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        return String(data: data, encoding: .utf8)
+        return String(data: outBox.data, encoding: .utf8)
     }
 }

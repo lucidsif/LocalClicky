@@ -77,6 +77,19 @@ public enum DraftWriter {
     static func classify(_ error: Error) -> DraftFallbackReason {
         if error is TimedOut { return .timedOut }
         if error is CancellationError { return .cancelled }
+        if let inference = error as? InferenceError {
+            switch inference {
+            case .cancelled:
+                return .cancelled
+            case .providerNotReady(.studioBroker, _):
+                return .studioOff
+            case .providerNotReady(_, let reason), .transportFailure(let reason):
+                if reason.lowercased().contains("studio connection is off") { return .studioOff }
+                return .failed
+            default:
+                return .failed
+            }
+        }
         if let ollama = error as? OllamaError, case .httpStatus(let code, let body) = ollama {
             if code == 503 || body.lowercased().contains("studio connection is off") { return .studioOff }
         }
@@ -110,8 +123,19 @@ public enum DraftWriter {
     static func clean(modelOutput: String) -> String {
         var text = modelOutput.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.hasPrefix("```") {
-            text = text.drop(while: { $0 == "`" }).drop(while: { !$0.isNewline }).trimmingCharacters(in: .whitespacesAndNewlines)
+            let afterTicks = String(text.drop(while: { $0 == "`" }))
+            if let newline = afterTicks.firstIndex(where: \.isNewline) {
+                let firstLine = afterTicks[..<newline].trimmingCharacters(in: .whitespaces)
+                if firstLine.isEmpty || !firstLine.contains(where: \.isWhitespace) {
+                    text = String(afterTicks[afterTicks.index(after: newline)...])
+                } else {
+                    text = afterTicks
+                }
+            } else {
+                text = afterTicks
+            }
             if let fence = text.range(of: "```") { text = String(text[..<fence.lowerBound]) }
+            text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         var lines = text.components(separatedBy: "\n")
         if let first = lines.first, first.lowercased().hasPrefix("subject:") { lines.removeFirst() }

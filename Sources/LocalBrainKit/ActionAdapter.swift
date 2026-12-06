@@ -34,6 +34,7 @@ public enum ActionAdapter {
     static let refusedChannelWords = ["bash", "shell", "terminal", "applescript", "osascript"]
     static let maxWaitSeconds = 30.0
     static let defaultScrollAmount = 3
+    static let maxScrollAmount = 50
     /// Qwen scrolls in pixels; one of our steps is about this many.
     static let pixelsPerScrollStep = 100.0
 
@@ -54,14 +55,21 @@ public enum ActionAdapter {
 
     // MARK: - Finding the objects
 
-    /// Drops a leading <think> block; one with no end, or a reply that only closes one, has its thinking cut off.
+    /// Drops <think>...</think> blocks anywhere in the reply, unclosed trailing <think>, or a stray leading </think>.
     static func withoutThinking(_ reply: String) -> String {
-        let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.hasPrefix("<think>") || !text.contains("<think>") {
-            guard let close = text.range(of: "</think>") else { return text.hasPrefix("<think>") ? "" : text }
-            return String(text[close.upperBound...])
+        var text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+        while let open = text.range(of: "<think>") {
+            if let close = text.range(of: "</think>", range: open.upperBound..<text.endIndex) {
+                text.removeSubrange(open.lowerBound..<close.upperBound)
+            } else {
+                text.removeSubrange(open.lowerBound..<text.endIndex)
+                break
+            }
         }
-        return text
+        if let strayClose = text.range(of: "</think>") {
+            text = String(text[strayClose.upperBound...])
+        }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Every top-level {...} that parses as a JSON object, in order. Fences, tags, arrays and prose
@@ -174,15 +182,28 @@ public enum ActionAdapter {
 
     /// Our form is direction and amount; Qwen's is pixels, positive up and negative down.
     private static func scroll(_ fields: [String: Any]) -> Result<AgentAction, ParseError> {
-        if let pixels = number(fields["pixels"]), pixels != 0 {
-            let steps = max(1, Int((abs(pixels) / pixelsPerScrollStep).rounded()))
-            return .success(.scroll(direction: pixels > 0 ? .up : .down, amount: steps))
+        if let rawPixels = fields["pixels"] {
+            guard let pixels = number(rawPixels), pixels.isFinite else {
+                return .failure(.malformed("pixels"))
+            }
+            if pixels != 0 {
+                let rawSteps = (abs(pixels) / pixelsPerScrollStep).rounded()
+                let steps = rawSteps >= Double(maxScrollAmount) ? maxScrollAmount : max(1, Int(rawSteps))
+                return .success(.scroll(direction: pixels > 0 ? .up : .down, amount: steps))
+            }
         }
         guard let word = fields["direction"] as? String, let direction = ScrollDirection(rawValue: word.lowercased())
         else { return .failure(.malformed("direction")) }
-        let amount = number(fields["amount"]).map { Int($0.rounded()) } ?? defaultScrollAmount
-        guard amount > 0 else { return .failure(.malformed("amount")) }
-        return .success(.scroll(direction: direction, amount: amount))
+        if let rawAmount = fields["amount"] {
+            guard let parsedAmount = number(rawAmount), parsedAmount.isFinite else {
+                return .failure(.malformed("amount"))
+            }
+            let rounded = parsedAmount.rounded()
+            guard rounded > 0 else { return .failure(.malformed("amount")) }
+            let clamped = rounded >= Double(maxScrollAmount) ? maxScrollAmount : Int(rounded)
+            return .success(.scroll(direction: direction, amount: clamped))
+        }
+        return .success(.scroll(direction: direction, amount: defaultScrollAmount))
     }
 
     private static func number(_ value: Any?) -> Double? {

@@ -84,14 +84,37 @@ struct KeptSketchView: View {
 @MainActor
 final class KeptSketchWindowManager {
     private var windows: [KeptSketchWindow] = []
+    private weak var lastMarks: AssistantMarksModel?
+    private weak var lastInkTrail: InkTrailModel?
+    private var screenParametersObserver: NSObjectProtocol?
+
+    init() {
+        screenParametersObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.handleScreenParametersChanged()
+            }
+        }
+    }
+
+    deinit {
+        if let screenParametersObserver {
+            NotificationCenter.default.removeObserver(screenParametersObserver)
+        }
+    }
 
     /// Opens a window on every screen if none is open. Safe to call repeatedly.
     func show(marks: AssistantMarksModel, inkTrail: InkTrailModel) {
+        lastMarks = marks
+        lastInkTrail = inkTrail
         guard windows.isEmpty else { return }
         for screen in NSScreen.screens {
             let window = KeptSketchWindow(screen: screen)
             let hosting = NSHostingView(rootView: KeptSketchView(marks: marks, inkTrail: inkTrail, screenFrame: screen.frame))
-            hosting.frame = screen.frame
+            hosting.frame = CGRect(origin: .zero, size: screen.frame.size)
             window.contentView = hosting
             windows.append(window)
             window.orderFrontRegardless()
@@ -99,6 +122,18 @@ final class KeptSketchWindowManager {
     }
 
     func hide() {
+        lastMarks = nil
+        lastInkTrail = nil
+        teardownWindows()
+    }
+
+    private func handleScreenParametersChanged() {
+        guard !windows.isEmpty, let marks = lastMarks, let inkTrail = lastInkTrail else { return }
+        teardownWindows()
+        show(marks: marks, inkTrail: inkTrail)
+    }
+
+    private func teardownWindows() {
         for window in windows {
             window.orderOut(nil)
             window.contentView = nil

@@ -99,7 +99,7 @@ public enum BrowserCommandPlanner {
         // results page (opened in Chrome if present by the executor). Handled
         // here so the "on my computer / in google" phrasing is cleaned correctly.
         if let computerQuery = ComputerActionPlanner.computerSearchQuery(from: text) {
-            let encoded = computerQuery.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? computerQuery
+            let encoded = encodedQuery(computerQuery)
             return BrowserPlan(
                 actions: [BrowserAction(url: "https://www.google.com/search?q=\(encoded)",
                                         label: "search for \(computerQuery)")],
@@ -111,7 +111,7 @@ public enum BrowserCommandPlanner {
 
         // 2) An explicit web search.
         if let query = searchQuery(in: text) {
-            let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? query
+            let encoded = encodedQuery(query)
             actions.append(BrowserAction(url: "https://www.google.com/search?q=\(encoded)",
                                          label: "search for \(query)"))
             labels.append("searching for \(query)")
@@ -324,7 +324,7 @@ public enum BrowserCommandPlanner {
     ]
 
     static func encodedQuery(_ query: String) -> String {
-        query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? query
+        StrictURLEncoder.encode(query)
     }
 
     static func youtubeSearchURL(query: String) -> String {
@@ -356,8 +356,9 @@ public enum BrowserCommandPlanner {
     }
 
     static func explicitURL(in text: String) -> String? {
+        let trimChars = CharacterSet(charactersIn: ".,!?;:\"'()[]<>")
         for token in text.split(whereSeparator: { $0 == " " || $0 == "," }) {
-            let word = String(token)
+            let word = String(token).trimmingCharacters(in: trimChars)
             if word.hasPrefix("http://") || word.hasPrefix("https://") { return word }
             // A bare domain like "example.com" or "docs.rs".
             let tlds = [".com", ".org", ".net", ".io", ".dev", ".gov", ".edu", ".co"]

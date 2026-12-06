@@ -284,6 +284,7 @@ final class CompanionManager: ObservableObject {
     /// Pointing state for one response, touched only on the main actor. It lets
     /// the stream-end path know whether the cursor already left early, and stops
     /// a late early-dispatch from running after the final parse took over.
+    @MainActor
     private final class TurnPointingState {
         var earlyDispatchedImagePoint: CGPoint?
         /// Where the early flight went (global AppKit points, after the snap): a click turn clicks there.
@@ -431,7 +432,10 @@ final class CompanionManager: ObservableObject {
     /// never while other side-text is up, and it auto-dismisses — it can't block
     /// anything. Credits `autotune` when the CLI is installed.
     func maybeShowModelRecommendation() {
-        guard isOverlayVisible, companionSideText == nil, !hasShownRecommendationThisLaunch else { return }
+        guard activeBackend == .ollama,
+              isOverlayVisible,
+              companionSideText == nil,
+              !hasShownRecommendationThisLaunch else { return }
         let rec = hardwareRecommendation
         let differs = (chatModelName != rec.chatModel) || (visionModelName != rec.visionModel)
         guard differs else { return }
@@ -881,7 +885,10 @@ final class CompanionManager: ObservableObject {
     /// True when the chosen pointing model is not installed, so pointing and
     /// drawing turns fall back to the Vision model. The panel shows a note.
     var groundingFallsBackToVision: Bool {
-        !installedModels.isEmpty && resolvedGroundingModelName() != groundingModelName
+        if resolvedProfile(for: .grounding, backend: .ollama) != nil {
+            return false
+        }
+        return !installedModels.isEmpty && resolvedGroundingModelName() != groundingModelName
     }
 
     private func resolvedGroundingModelName() -> String {
@@ -1094,6 +1101,21 @@ final class CompanionManager: ObservableObject {
         overlaySceneCoordinator.stopAll()
         currentResponseTask?.cancel()
         currentResponseTask = nil
+        currentResponseIdentifier = nil
+        downloadTask?.cancel()
+        downloadTask = nil
+        turnRecordFlushTask?.cancel()
+        turnRecordFlushTask = nil
+        clickFallbackTask?.cancel()
+        clickFallbackTask = nil
+        sketchExpiryTask?.cancel()
+        sketchExpiryTask = nil
+        sideTextStreamTask?.cancel()
+        sideTextStreamTask = nil
+        mediaAgentRun?.interrupt(.pushToTalk)
+        mediaAgentRun?.dismiss()
+        draftAgentRun?.interrupt()
+        draftAgentRun?.dismiss()
         driveAgentRun?.stop()
         driveAgentRun?.dismiss()
         isDriving = false
@@ -1221,14 +1243,33 @@ final class CompanionManager: ObservableObject {
     }
 
     private func relaunchInstalledAppAndTerminate() {
-        let script = "sleep 0.5; open /Applications/LocalClicky.app"
+        let systemAppURL = URL(fileURLWithPath: "/Applications/LocalClicky.app").standardizedFileURL
+        let userAppURL = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Applications/LocalClicky.app", isDirectory: true)
+            .standardizedFileURL
+        let currentAppURL = Bundle.main.bundleURL.standardizedFileURL
+
+        let targetURL: URL
+        if currentAppURL.pathExtension == "app",
+           (currentAppURL.path == systemAppURL.path || currentAppURL.path == userAppURL.path) {
+            targetURL = currentAppURL
+        } else if FileManager.default.fileExists(atPath: systemAppURL.path) {
+            targetURL = systemAppURL
+        } else if FileManager.default.fileExists(atPath: userAppURL.path) {
+            targetURL = userAppURL
+        } else if currentAppURL.pathExtension == "app" {
+            targetURL = currentAppURL
+        } else {
+            targetURL = systemAppURL
+        }
+
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", script]
+        process.arguments = ["-c", "sleep 0.5; open \"$1\"", "sh", targetURL.path]
         do {
             try process.run()
         } catch {
-            NSWorkspace.shared.open(URL(fileURLWithPath: "/Applications/LocalClicky.app"))
+            NSWorkspace.shared.open(targetURL)
         }
         NSApp.terminate(nil)
     }
@@ -1574,8 +1615,20 @@ final class CompanionManager: ObservableObject {
             if let service = EmailDraftPlanner.serviceAnswer(from: transcript) {
                 discardPressCapture()
                 if let timer = turnTimer { finishTurnTimer(timer, outcome: "draft") }
-                startDraftRun(pending.withService(service), transcript: transcript)
-                settleAfterAction()
+                currentResponseTask?.cancel()
+                let responseIdentifier = UUID()
+                currentResponseIdentifier = responseIdentifier
+                currentResponseTask = Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    defer {
+                        if self.currentResponseIdentifier == responseIdentifier {
+                            self.currentResponseTask = nil
+                            self.currentResponseIdentifier = nil
+                        }
+                    }
+                    await self.startDraftRun(pending.withService(service), transcript: transcript)
+                    self.settleAfterAction()
+                }
                 return
             }
         }
@@ -2642,10 +2695,19 @@ final class CompanionManager: ObservableObject {
             print("⚠️ give-text error: \(error.localizedDescription)")
             if error.isProviderOrModelIssue { refreshProviders() }
             failureMessage = speakableInferenceError(error)
+        } catch let error as OllamaError {
+            recordFailedTurn(label: "Text", backend: .ollama, modelId: turnModelId, startedAt: startedAt)
+            print("⚠️ give-text error: \(error.localizedDescription)")
+            refreshLocalEngineStatus()
+            failureMessage = error.speakableReason
         } catch {
             recordFailedTurn(label: "Text", backend: turnBackend, modelId: turnModelId, startedAt: startedAt)
             print("⚠️ give-text error: \(error)")
-            refreshLocalEngineStatus()
+            if turnBackend == .ollama {
+                refreshLocalEngineStatus()
+            } else {
+                refreshProviders()
+            }
         }
 
         conversationHistory.append((userTranscript: transcript, assistantResponse: answer))
@@ -2738,10 +2800,19 @@ final class CompanionManager: ObservableObject {
             print("⚠️ web-reach synthesis error: \(error.localizedDescription)")
             if error.isProviderOrModelIssue { refreshProviders() }
             failureMessage = speakableInferenceError(error)
+        } catch let error as OllamaError {
+            recordFailedTurn(label: "Web", backend: .ollama, modelId: turnModelId, startedAt: startedAt)
+            print("⚠️ web-reach synthesis error: \(error.localizedDescription)")
+            refreshLocalEngineStatus()
+            failureMessage = error.speakableReason
         } catch {
             recordFailedTurn(label: "Web", backend: turnBackend, modelId: turnModelId, startedAt: startedAt)
             print("⚠️ web-reach synthesis error: \(error)")
-            refreshLocalEngineStatus()
+            if turnBackend == .ollama {
+                refreshLocalEngineStatus()
+            } else {
+                refreshProviders()
+            }
         }
 
         dismissSideText()
@@ -2840,15 +2911,19 @@ final class CompanionManager: ObservableObject {
             await speakReply(DraftNarration.line(for: .handoff(.needsService)), for: transcript)
             return
         }
-        startDraftRun(request, transcript: transcript)
+        await startDraftRun(request, transcript: transcript)
     }
 
-    private func startDraftRun(_ request: EmailDraftRequest, transcript: String) {
+    private func startDraftRun(_ request: EmailDraftRequest, transcript: String) async {
         previousTurnUsedScreen = false
         draftAgentRun?.interrupt()
         draftAgentRun?.dismiss()
 
         let draftBackend = activeBackend
+        if draftBackend != .ollama {
+            _ = await ensureProviderStatus(for: draftBackend)
+        }
+        guard !Task.isCancelled else { return }
         let draftTarget = try? resolvedStaticTarget(for: .chat, backend: draftBackend)
         let draftModelId = draftBackend == .ollama
             ? ModelPreferences.draftModel
@@ -3450,9 +3525,28 @@ final class CompanionManager: ObservableObject {
     /// (Ollama not running, model missing, etc.). `reason` is the real cause
     /// when the Studio gateway reported one (studio off, busy, model not loaded).
     private func speakErrorFallback(reason: String? = nil) {
-        let utterance = reason ?? (isLocalEngineReachable
-            ? "hmm, my local brain hiccuped. give it another try."
-            : "my local engine isn't running. start ollama and i'll be right back.")
+        let utterance: String
+        if let reason {
+            utterance = reason
+        } else {
+            switch activeBackend {
+            case .ollama:
+                utterance = isLocalEngineReachable
+                    ? "hmm, my local brain hiccuped. give it another try."
+                    : "my local engine isn't running. start ollama and i'll be right back."
+            case .piT3, .piMaple, .studioBroker:
+                if let status = providerCatalog.status(for: activeBackend), !status.ready {
+                    let detail = status.reason?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if let detail, !detail.isEmpty {
+                        utterance = "\(activeBackend.displayName) isn't ready: \(detail)"
+                    } else {
+                        utterance = "\(activeBackend.displayName) isn't ready right now."
+                    }
+                } else {
+                    utterance = "\(activeBackend.displayName) hiccuped. give it another try."
+                }
+            }
+        }
         voiceState = .responding
         Task { try? await speechSynthesizer.speakText(utterance) }
     }
@@ -3755,9 +3849,9 @@ private final class AccumulatedTextBox: @unchecked Sendable {
 private extension InferenceError {
     var isProviderOrModelIssue: Bool {
         switch self {
-        case .providerNotReady, .modelNotFound:
+        case .providerNotReady, .modelNotFound, .transportFailure:
             return true
-        case .visionUnsupported, .transportFailure, .cancelled, .securityViolation:
+        case .visionUnsupported, .cancelled, .securityViolation:
             return false
         }
     }

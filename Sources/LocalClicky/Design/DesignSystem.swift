@@ -286,6 +286,7 @@ struct DSPrimaryButtonStyle: ButtonStyle {
             // Hover: gradually expand to 1.03. Press: snap down to 0.97.
             .scaleEffect(configuration.isPressed ? 0.97 : (isHoverScaleExpanded && !reduceMotion ? 1.03 : 1.0))
             .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
+            .overlay(PointerCursorView())
             .onHover { hovering in
                 // Background color — fast snap so the button feels responsive
                 withAnimation(.easeOut(duration: 0.15)) {
@@ -317,8 +318,6 @@ struct DSPrimaryButtonStyle: ButtonStyle {
                         isGlowBreathingIn = false
                     }
                 }
-
-                if hovering { NSCursor.pointingHand.push() } else { NSCursor.pop() }
             }
     }
 
@@ -356,9 +355,9 @@ struct DSSecondaryButtonStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
             .animation(.easeOut(duration: DS.Animation.fast), value: configuration.isPressed)
             .animation(.easeOut(duration: DS.Animation.fast), value: isHovered)
+            .overlay(PointerCursorView())
             .onHover { hovering in
                 isHovered = hovering
-                if hovering { NSCursor.pointingHand.push() } else { NSCursor.pop() }
             }
     }
 
@@ -398,9 +397,9 @@ struct DSTertiaryButtonStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
             .animation(.easeOut(duration: DS.Animation.fast), value: configuration.isPressed)
             .animation(.easeOut(duration: DS.Animation.fast), value: isHovered)
+            .overlay(PointerCursorView())
             .onHover { hovering in
                 isHovered = hovering
-                if hovering { NSCursor.pointingHand.push() } else { NSCursor.pop() }
             }
     }
 
@@ -436,9 +435,9 @@ struct DSTextButtonStyle: ButtonStyle {
             )
             .animation(.easeOut(duration: DS.Animation.fast), value: configuration.isPressed)
             .animation(.easeOut(duration: DS.Animation.fast), value: isHovered)
+            .overlay(PointerCursorView())
             .onHover { hovering in
                 isHovered = hovering
-                if hovering { NSCursor.pointingHand.push() } else { NSCursor.pop() }
             }
     }
 }
@@ -471,9 +470,9 @@ struct DSOutlinedButtonStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
             .animation(.easeOut(duration: DS.Animation.fast), value: configuration.isPressed)
             .animation(.easeOut(duration: DS.Animation.fast), value: isHovered)
+            .overlay(PointerCursorView())
             .onHover { hovering in
                 isHovered = hovering
-                if hovering { NSCursor.pointingHand.push() } else { NSCursor.pop() }
             }
     }
 
@@ -525,9 +524,9 @@ struct DSDestructiveButtonStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
             .animation(.easeOut(duration: DS.Animation.fast), value: configuration.isPressed)
             .animation(.easeOut(duration: DS.Animation.fast), value: isHovered)
+            .overlay(PointerCursorView())
             .onHover { hovering in
                 isHovered = hovering
-                if hovering { NSCursor.pointingHand.push() } else { NSCursor.pop() }
             }
     }
 
@@ -605,6 +604,12 @@ struct DSIconButtonStyle: ButtonStyle {
                         isTooltipVisible = false
                     }
                 }
+            }
+            .onDisappear {
+                tooltipShowWorkItem?.cancel()
+                tooltipShowWorkItem = nil
+                isTooltipVisible = false
+                isHovered = false
             }
             // Custom styled tooltip — positioned above the button with enough gap
             // to not overlap the button. Horizontally aligned based on tooltipAlignment

@@ -24,16 +24,36 @@ private class KeyablePanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
 
+private final class PanelHostingView<Content: View>: NSHostingView<Content> {
+    var onIntrinsicSizeChange: (() -> Void)?
+    private var lastReportedSize: CGSize = .zero
+
+    override func layout() {
+        super.layout()
+        let fitting = fittingSize
+        if abs(fitting.height - lastReportedSize.height) > 0.5 || abs(fitting.width - lastReportedSize.width) > 0.5 {
+            lastReportedSize = fitting
+            onIntrinsicSizeChange?()
+        }
+    }
+}
+
 @MainActor
 final class MenuBarPanelManager: NSObject {
+    private static let maxPanelHeightCap: CGFloat = 680
+    private static let verticalScreenPadding: CGFloat = 24
+    private static let horizontalScreenMargin: CGFloat = 8
+
     private var statusItem: NSStatusItem?
     private var panel: NSPanel?
-    private var clickOutsideMonitor: Any?
-    private var dismissPanelObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var clickOutsideMonitor: Any?
+    nonisolated(unsafe) private var dismissPanelObserver: NSObjectProtocol?
 
     private let companionManager: CompanionManager
+    private let layoutMetrics = PanelLayoutMetrics()
     private let panelWidth: CGFloat = 320
     private let panelHeight: CGFloat = 380
+    private var isResizingPanel = false
 
     init(companionManager: CompanionManager) {
         self.companionManager = companionManager
@@ -53,7 +73,13 @@ final class MenuBarPanelManager: NSObject {
 
     deinit {
         if let monitor = clickOutsideMonitor {
-            NSEvent.removeMonitor(monitor)
+            if Thread.isMainThread {
+                NSEvent.removeMonitor(monitor)
+            } else {
+                DispatchQueue.main.async {
+                    NSEvent.removeMonitor(monitor)
+                }
+            }
         }
         if let observer = dismissPanelObserver {
             NotificationCenter.default.removeObserver(observer)
@@ -113,8 +139,10 @@ final class MenuBarPanelManager: NSObject {
     /// permissions and the start button right away.
     func showPanelOnLaunch() {
         // Small delay so the status item has time to appear in the menu bar
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-            self.showPanel()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.showPanel()
+            }
         }
     }
 
@@ -133,7 +161,7 @@ final class MenuBarPanelManager: NSObject {
             createPanel()
         }
 
-        positionPanelBelowStatusItem()
+        positionPanelBelowStatusItem(animated: false)
 
         panel?.makeKeyAndOrderFront(nil)
         panel?.orderFrontRegardless()
@@ -146,13 +174,22 @@ final class MenuBarPanelManager: NSObject {
     }
 
     private func createPanel() {
-        let companionPanelView = CompanionPanelView(companionManager: companionManager)
-            .frame(width: panelWidth)
+        let companionPanelView = CompanionPanelView(
+            companionManager: companionManager,
+            layoutMetrics: layoutMetrics
+        )
+        .frame(width: panelWidth)
 
-        let hostingView = NSHostingView(rootView: companionPanelView)
+        let hostingView = PanelHostingView(rootView: companionPanelView)
         hostingView.frame = NSRect(x: 0, y: 0, width: panelWidth, height: panelHeight)
         hostingView.wantsLayer = true
         hostingView.layer?.backgroundColor = .clear
+        hostingView.onIntrinsicSizeChange = { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, let panel = self.panel, panel.isVisible else { return }
+                self.positionPanelBelowStatusItem(animated: true)
+            }
+        }
 
         let menuBarPanel = KeyablePanel(
             contentRect: NSRect(x: 0, y: 0, width: panelWidth, height: panelHeight),
@@ -177,26 +214,53 @@ final class MenuBarPanelManager: NSObject {
         panel = menuBarPanel
     }
 
-    private func positionPanelBelowStatusItem() {
-        guard let panel else { return }
+    private func positionPanelBelowStatusItem(animated: Bool = false) {
+        guard !isResizingPanel, let panel else { return }
         guard let buttonWindow = statusItem?.button?.window else { return }
 
         let statusItemFrame = buttonWindow.frame
+        let screen = buttonWindow.screen ?? NSScreen.main ?? NSScreen.screens.first
+        let visibleFrame = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let gapBelowMenuBar: CGFloat = 4
+        let maxHeight = max(240, min(visibleFrame.height - Self.verticalScreenPadding, Self.maxPanelHeightCap))
+        if abs(layoutMetrics.maxPanelHeight - maxHeight) > 0.5 {
+            layoutMetrics.maxPanelHeight = maxHeight
+        }
 
-        // Calculate the panel's content height from the hosting view's fitting size
-        // so the panel snugly wraps the SwiftUI content instead of using a fixed height.
+        panel.contentView?.layoutSubtreeIfNeeded()
         let fittingSize = panel.contentView?.fittingSize ?? CGSize(width: panelWidth, height: panelHeight)
-        let actualPanelHeight = fittingSize.height
+        let actualPanelHeight = min(max(fittingSize.height, 120), maxHeight)
 
-        // Horizontally center the panel beneath the status item icon
-        let panelOriginX = statusItemFrame.midX - (panelWidth / 2)
-        let panelOriginY = statusItemFrame.minY - actualPanelHeight - gapBelowMenuBar
+        // Horizontally center the panel beneath the status item icon, clamped to screen.visibleFrame
+        let desiredX = statusItemFrame.midX - (panelWidth / 2)
+        let minX = visibleFrame.minX + Self.horizontalScreenMargin
+        let maxX = max(minX, visibleFrame.maxX - panelWidth - Self.horizontalScreenMargin)
+        let clampedX = min(max(desiredX, minX), maxX)
 
-        panel.setFrame(
-            NSRect(x: panelOriginX, y: panelOriginY, width: panelWidth, height: actualPanelHeight),
-            display: true
-        )
+        let desiredY = statusItemFrame.minY - actualPanelHeight - gapBelowMenuBar
+        let minY = visibleFrame.minY + Self.horizontalScreenMargin
+        let maxY = max(minY, visibleFrame.maxY - actualPanelHeight - gapBelowMenuBar)
+        let clampedY = min(max(desiredY, minY), maxY)
+
+        let targetFrame = NSRect(x: clampedX, y: clampedY, width: panelWidth, height: actualPanelHeight)
+        let currentFrame = panel.frame
+        let needsUpdate = abs(currentFrame.origin.x - targetFrame.origin.x) > 0.5
+            || abs(currentFrame.origin.y - targetFrame.origin.y) > 0.5
+            || abs(currentFrame.size.width - targetFrame.size.width) > 0.5
+            || abs(currentFrame.size.height - targetFrame.size.height) > 0.5
+        guard needsUpdate else { return }
+
+        isResizingPanel = true
+        defer { isResizingPanel = false }
+        if animated && panel.isVisible {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.16
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                panel.animator().setFrame(targetFrame, display: true)
+            }
+        } else {
+            panel.setFrame(targetFrame, display: true)
+        }
     }
 
     // MARK: - Click Outside Dismissal
@@ -210,21 +274,27 @@ final class MenuBarPanelManager: NSObject {
 
         clickOutsideMonitor = NSEvent.addGlobalMonitorForEvents(
             matching: [.leftMouseDown, .rightMouseDown]
-        ) { [weak self] event in
-            guard let self, let panel = self.panel else { return }
-
-            // Check if the click is inside the panel or an attached sheet — if so,
-            // do not auto-dismiss.
-            let clickLocation = NSEvent.mouseLocation
-            if panel.frame.contains(clickLocation)
-                || panel.sheets.contains(where: { $0.frame.contains(clickLocation) }) {
-                return
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleClickOutside()
             }
+        }
+    }
 
-            // Delay dismissal slightly to avoid closing the panel when
-            // a system permission dialog appears (e.g. microphone access).
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                guard panel.isVisible else { return }
+    private func handleClickOutside() {
+        guard let panel, panel.isVisible, panel.sheets.isEmpty else { return }
+
+        // Check if the click is inside the panel — if so, do not auto-dismiss.
+        let clickLocation = NSEvent.mouseLocation
+        if panel.frame.contains(clickLocation) {
+            return
+        }
+
+        // Delay dismissal slightly to avoid closing the panel when
+        // a system permission dialog appears (e.g. microphone access).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, let panel = self.panel, panel.isVisible, panel.sheets.isEmpty else { return }
 
                 // If permissions aren't all granted yet, a system dialog
                 // may have focus — don't dismiss during onboarding.

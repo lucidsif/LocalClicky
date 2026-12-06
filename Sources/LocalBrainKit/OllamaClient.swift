@@ -315,7 +315,12 @@ public final class OllamaClient: InferenceProvider, @unchecked Sendable {
                     let (bytes, response): (URLSession.AsyncBytes, URLResponse)
                     do {
                         (bytes, response) = try await pullSession.bytes(for: request)
+                    } catch let error as URLError where error.code == .cancelled {
+                        throw CancellationError()
+                    } catch is CancellationError {
+                        throw CancellationError()
                     } catch {
+                        if Task.isCancelled { throw CancellationError() }
                         throw OllamaError.serverUnreachable
                     }
                     guard let http = response as? HTTPURLResponse else {
@@ -324,11 +329,15 @@ public final class OllamaClient: InferenceProvider, @unchecked Sendable {
                     guard http.statusCode == 200 else {
                         throw OllamaError.httpStatus(http.statusCode, "pull failed")
                     }
-                    for try await line in bytes.lines {
-                        try Task.checkCancellation()
-                        let parsed = Self.parsePullLine(line)
-                        if let error = parsed.error { throw OllamaError.httpStatus(500, error) }
-                        if let progress = parsed.progress { continuation.yield(progress) }
+                    do {
+                        for try await line in bytes.lines {
+                            try Task.checkCancellation()
+                            let parsed = Self.parsePullLine(line)
+                            if let error = parsed.error { throw OllamaError.httpStatus(500, error) }
+                            if let progress = parsed.progress { continuation.yield(progress) }
+                        }
+                    } catch let error as URLError where error.code == .cancelled {
+                        throw CancellationError()
                     }
                     continuation.finish()
                 } catch {
@@ -420,17 +429,29 @@ public final class OllamaClient: InferenceProvider, @unchecked Sendable {
         turn: String? = nil,
         onText: @escaping @Sendable (String) -> Void
     ) async throws -> OllamaChatResult {
-        try await performStreamChat(
-            model: model,
-            messages: messages,
-            temperature: temperature,
-            maxTokens: maxTokens,
-            keepAlive: keepAlive,
-            contextWindow: contextWindow,
-            turn: turn,
-            onDelta: nil,
-            onAccumulated: onText
-        )
+        let token = UUID()
+        let task = Task<OllamaChatResult, Error> {
+            try await performStreamChat(
+                model: model,
+                messages: messages,
+                temperature: temperature,
+                maxTokens: maxTokens,
+                keepAlive: keepAlive,
+                contextWindow: contextWindow,
+                turn: turn,
+                onDelta: nil,
+                onAccumulated: onText
+            )
+        }
+
+        setActiveAbort(token: token) { task.cancel() }
+        defer { clearActiveAbort(token: token) }
+
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
     }
 
     // MARK: - InferenceProvider
@@ -533,7 +554,7 @@ public final class OllamaClient: InferenceProvider, @unchecked Sendable {
                 case .modelNotInstalled(let model):
                     throw InferenceError.modelNotFound(.ollama, model)
                 case .httpStatus(_, let body):
-                    if body.lowercased().contains("does not support") || body.lowercased().contains("vision") {
+                    if Self.isVisionUnsupportedErrorBody(body) {
                         throw InferenceError.visionUnsupported(body)
                     }
                     throw InferenceError.transportFailure(error.localizedDescription)
@@ -555,6 +576,16 @@ public final class OllamaClient: InferenceProvider, @unchecked Sendable {
 
     public func abortActiveRequest() async {
         takeActiveAbortHandler()?()
+    }
+
+    static func isVisionUnsupportedErrorBody(_ body: String) -> Bool {
+        let lower = body.lowercased()
+        let mentionsUnsupported = lower.contains("does not support")
+            || lower.contains("doesn't support")
+            || lower.contains("not support")
+            || lower.contains("unsupported")
+        let mentionsVisionOrImage = lower.contains("vision") || lower.contains("image")
+        return (mentionsUnsupported && mentionsVisionOrImage) || lower.contains("missing vision")
     }
 
     private func takeActiveAbortHandler() -> (@Sendable () -> Void)? {
@@ -718,34 +749,38 @@ public final class OllamaClient: InferenceProvider, @unchecked Sendable {
         var firstTokenLatencySeconds: TimeInterval?
         var reportedTokensPerSecond: Double?
 
-        for try await line in byteStream.lines {
-            try Task.checkCancellation()
-            let trimmedLine = line.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmedLine.isEmpty,
-                  let lineData = trimmedLine.data(using: .utf8),
-                  let chunk = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any] else {
-                continue
-            }
-
-            if let message = chunk["message"] as? [String: Any],
-               let contentDelta = message["content"] as? String,
-               !contentDelta.isEmpty {
-                if firstTokenLatencySeconds == nil {
-                    firstTokenLatencySeconds = Date().timeIntervalSince(requestStartDate)
+        do {
+            for try await line in byteStream.lines {
+                try Task.checkCancellation()
+                let trimmedLine = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmedLine.isEmpty,
+                      let lineData = trimmedLine.data(using: .utf8),
+                      let chunk = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any] else {
+                    continue
                 }
-                accumulatedText += contentDelta
-                onDelta?(contentDelta)
-                onAccumulated?(accumulatedText)
-            }
 
-            // The final chunk carries timing/eval counters.
-            if let isDone = chunk["done"] as? Bool, isDone {
-                if let evalCount = chunk["eval_count"] as? Double,
-                   let evalDurationNanos = chunk["eval_duration"] as? Double,
-                   evalDurationNanos > 0 {
-                    reportedTokensPerSecond = evalCount / (evalDurationNanos / 1_000_000_000)
+                if let message = chunk["message"] as? [String: Any],
+                   let contentDelta = message["content"] as? String,
+                   !contentDelta.isEmpty {
+                    if firstTokenLatencySeconds == nil {
+                        firstTokenLatencySeconds = Date().timeIntervalSince(requestStartDate)
+                    }
+                    accumulatedText += contentDelta
+                    onDelta?(contentDelta)
+                    onAccumulated?(accumulatedText)
+                }
+
+                // The final chunk carries timing/eval counters.
+                if let isDone = chunk["done"] as? Bool, isDone {
+                    if let evalCount = chunk["eval_count"] as? Double,
+                       let evalDurationNanos = chunk["eval_duration"] as? Double,
+                       evalDurationNanos > 0 {
+                        reportedTokensPerSecond = evalCount / (evalDurationNanos / 1_000_000_000)
+                    }
                 }
             }
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
         }
 
         try Task.checkCancellation()

@@ -24,6 +24,13 @@ public enum WebReachTool {
     public static let jinaReaderBase = "https://r.jina.ai/"
     public static var endpointHost: String { "r.jina.ai" }
 
+    private static let sharedSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 25
+        config.waitsForConnectivity = false
+        return URLSession(configuration: config)
+    }()
+
     /// Builds the read URL for a page: `https://r.jina.ai/<original-url>`.
     public static func readURL(for pageURL: String) -> URL? {
         let normalized = pageURL.hasPrefix("http") ? pageURL : "https://\(pageURL)"
@@ -37,7 +44,7 @@ public enum WebReachTool {
     /// decade-old page — the difference between a right and a stale answer.
     public static func searchURL(for query: String) -> URL? {
         let augmented = freshnessBiasedQuery(query)
-        let encoded = augmented.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? augmented
+        let encoded = StrictURLEncoder.encode(augmented)
         return URL(string: "\(jinaReaderBase)https://duckduckgo.com/html/?q=\(encoded)&df=y")
     }
 
@@ -61,12 +68,8 @@ public enum WebReachTool {
         request.timeoutInterval = timeout
         // Ask Jina to drop images so the markdown is lean + model-friendly.
         request.setValue("none", forHTTPHeaderField: "X-Retain-Images")
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = timeout
-        config.waitsForConnectivity = false
-        let session = URLSession(configuration: config)
         do {
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await sharedSession.data(for: request)
             guard (response as? HTTPURLResponse)?.statusCode == 200,
                   let text = String(data: data, encoding: .utf8), !text.isEmpty else { return nil }
             return text.count > maxCharacters ? String(text.prefix(maxCharacters)) : text
@@ -80,7 +83,7 @@ public enum WebReachTool {
     /// transient hiccup doesn't turn into "i couldn't reach the web".
     public static func fallbackSearchURL(for query: String) -> URL? {
         let augmented = freshnessBiasedQuery(query)
-        let encoded = augmented.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? augmented
+        let encoded = StrictURLEncoder.encode(augmented)
         return URL(string: "\(jinaReaderBase)https://lite.duckduckgo.com/lite/?q=\(encoded)")
     }
 
@@ -181,14 +184,21 @@ public enum WebReachTool {
     /// or nil to use the user's IP-based location.
     public static func weatherLocation(in text: String) -> String? {
         let lowered = text.lowercased()
+        let trailingPunctuation = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "?!.,;:"))
         for marker in [" in ", " for ", " at "] {
             guard let range = lowered.range(of: marker) else { continue }
-            var place = String(lowered[range.upperBound...])
-            for suffix in [" right now", " today", " tonight", " tomorrow", " online",
-                           " currently", " like", "?", "."] {
-                if place.hasSuffix(suffix) { place = String(place.dropLast(suffix.count)) }
+            var place = String(lowered[range.upperBound...]).trimmingCharacters(in: trailingPunctuation)
+            var changed = true
+            while changed {
+                changed = false
+                for suffix in [" right now", " today", " tonight", " tomorrow", " online",
+                               " currently", " like"] {
+                    if place.hasSuffix(suffix) {
+                        place = String(place.dropLast(suffix.count)).trimmingCharacters(in: trailingPunctuation)
+                        changed = true
+                    }
+                }
             }
-            place = place.trimmingCharacters(in: .whitespacesAndNewlines)
             if !place.isEmpty && place.count < 60 { return place }
         }
         return nil
@@ -199,19 +209,16 @@ public enum WebReachTool {
     /// like "San Francisco: Partly cloudy, +61°F (feels like +60°F), humidity 72%".
     public static func weatherReport(forQuery query: String, timeout: TimeInterval = 12) async -> String? {
         let location = weatherLocation(in: query)
-        let path = location?.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ""
+        let path = location.map { StrictURLEncoder.encode($0) } ?? ""
         let format = "%l: %C, %t (feels like %f), humidity %h, wind %w"
-        let encodedFormat = format.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? format
+        let encodedFormat = StrictURLEncoder.encode(format)
         guard let url = URL(string: "https://wttr.in/\(path)?format=\(encodedFormat)") else { return nil }
 
         var request = URLRequest(url: url)
         request.timeoutInterval = timeout
         request.setValue("curl/8", forHTTPHeaderField: "User-Agent") // wttr.in returns plain text to curl-like agents
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = timeout
-        config.waitsForConnectivity = false
         do {
-            let (data, response) = try await URLSession(configuration: config).data(for: request)
+            let (data, response) = try await sharedSession.data(for: request)
             guard (response as? HTTPURLResponse)?.statusCode == 200,
                   let text = String(data: data, encoding: .utf8) else { return nil }
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)

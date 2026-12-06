@@ -407,11 +407,30 @@ public enum ConversationRouter {
             || text.contains(".io") || text.contains(".dev") || text.contains(".gov") {
             return true
         }
-        let webNouns = ["website", "web site", "web page", "webpage", "browser", " tab",
+        let webNouns = ["website", "web site", "web page", "webpage", "browser", "tab",
                         "my email", "my inbox", "my mail", "the internet"]
-        if webNouns.contains(where: text.contains) { return true }
-        if CustomSites.entries(from: customSites).contains(where: { text.contains($0.keyword) }) { return true }
-        return knownSites.contains { text.contains($0) }
+        if webNouns.contains(where: { containsWholePhrase($0, in: text) }) { return true }
+        if CustomSites.entries(from: customSites).contains(where: { containsWholePhrase($0.keyword, in: text) }) { return true }
+        return knownSites.contains { containsWholePhrase($0, in: text) }
+    }
+
+    private static func containsWholePhrase(_ phrase: String, in text: String) -> Bool {
+        let target = phrase.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty else { return false }
+        var searchStart = text.startIndex
+        while let range = text.range(of: target, range: searchStart..<text.endIndex) {
+            let leftOK = range.lowerBound == text.startIndex || {
+                let ch = text[text.index(before: range.lowerBound)]
+                return !ch.isLetter && !ch.isNumber
+            }()
+            let rightOK = range.upperBound == text.endIndex || {
+                let ch = text[range.upperBound]
+                return !ch.isLetter && !ch.isNumber
+            }()
+            if leftOK && rightOK { return true }
+            searchStart = range.upperBound
+        }
+        return false
     }
 
     /// Site keywords the planner also knows how to turn into URLs. Kept in sync

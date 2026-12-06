@@ -74,6 +74,7 @@ public final class MediaRunDriver {
     private var recordCount = 0
     private var startedAt = 0.0
     private var resultsPageSeen = false
+    private var domainSeen = false
     private let runId = UUID().uuidString
 
     static let pollIntervalSeconds = 0.25
@@ -159,7 +160,10 @@ public final class MediaRunDriver {
             // Before the results page has loaded, whatever Chrome shows is the page it is leaving.
             return nil
         } ?? .pageTimeout
-        if event == .pageLoaded { resultsPageSeen = true }
+        if event == .pageLoaded {
+            resultsPageSeen = true
+            domainSeen = true
+        }
         if event == .pageTimeout { world.openFailed(waitedSeconds: world.now() - openedAt) }
         return event
     }
@@ -211,6 +215,9 @@ public final class MediaRunDriver {
         let event = await poll(seconds: browserWasRunning ? caps.verifySeconds : caps.pageLoadColdSeconds) {
             let url = await self.world.pageURL()
             if let off = self.offDomainEvent(url: url) { return off }
+            if let url, MediaPlaybackCheck.isOnDomain(url: url, domainLock: self.request.domainLock) {
+                self.domainSeen = true
+            }
             guard MediaPlaybackCheck.isWatchPage(url: url) else { return nil }
             // After a direct open only that video's page counts, not another watch tab.
             if let direct, MediaPlaybackCheck.videoID(inWatchURL: url) != direct.videoID { return nil }
@@ -284,7 +291,7 @@ public final class MediaRunDriver {
     /// Once the results page has loaded, an http(s) page off the domain lock ends the run.
     /// A page that cannot be read, or is not a web page, is not evidence of leaving.
     private func offDomainEvent(url: String?) -> MediaRunEvent? {
-        guard resultsPageSeen, let url, let scheme = URLComponents(string: url)?.scheme?.lowercased(),
+        guard resultsPageSeen || domainSeen, let url, let scheme = URLComponents(string: url)?.scheme?.lowercased(),
               scheme == "http" || scheme == "https",
               !MediaPlaybackCheck.isOnDomain(url: url, domainLock: request.domainLock) else { return nil }
         return .offDomain

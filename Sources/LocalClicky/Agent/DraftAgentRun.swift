@@ -38,6 +38,7 @@ final class DraftAgentRun: DraftRunWorld {
 
     private var task: Task<Void, Never>?
     private var stopFlag = false
+    private var isDismissed = false
     private(set) var isActive = false
     /// True from the moment the question is put up until it is answered or times out.
     private(set) var isAsking = false
@@ -71,6 +72,8 @@ final class DraftAgentRun: DraftRunWorld {
     }
 
     func start(onFinish: @escaping @MainActor (DraftRunState) -> Void) {
+        isDismissed = false
+        stopFlag = false
         isActive = true
         task = Task {
             let final = await DraftRunDriver(request: request, gmailAccountIndex: ModelPreferences.gmailAccountIndex,
@@ -79,8 +82,9 @@ final class DraftAgentRun: DraftRunWorld {
             // The driver already put the app back; this does nothing twice.
             if let service = request.service { endPageAccess(service: service) }
             onFinish(final)
+            guard !isDismissed, !Task.isCancelled else { return }
             try? await Task.sleep(nanoseconds: UInt64(Self.finalCardSeconds * 1_000_000_000))
-            if !Task.isCancelled { panel.hide() }
+            if !Task.isCancelled && !isDismissed { panel.hide() }
         }
     }
 
@@ -102,22 +106,34 @@ final class DraftAgentRun: DraftRunWorld {
         givenAnswer = answer
     }
 
-    /// Closes the card of a finished run at once, so a new run does not draw over it.
+    /// Closes the card at once, stopping any active run cleanly and restoring page AX access.
     func dismiss() {
-        guard !isActive else { return }
+        isDismissed = true
+        stopFlag = true
+        if isAsking {
+            if givenAnswer == nil { givenAnswer = .no }
+            isAsking = false
+            panel.endAsking()
+        }
+        isActive = false
         task?.cancel()
+        task = nil
+        if let service = request.service {
+            endPageAccess(service: service)
+        } else if let pid = accessPid {
+            accessPid = nil
+            _ = backend.endWebContentAccess(pid: pid)
+        }
         panel.hide()
     }
 
     // MARK: - DraftRunWorld
 
     func show(_ state: DraftRunState, line: String) async {
+        guard !isDismissed else { return }
         panel.show(state, line: line)
         if NSWorkspace.shared.isVoiceOverEnabled {
-            NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
-                .announcement: line,
-                .priority: NSAccessibilityPriorityLevel.high.rawValue,
-            ])
+            AgentAccessibilityAnnouncement.post(line, priority: .high)
         } else if DraftNarration.isSpoken(state, request: request) {
             // The user is already talking to Clicky after a talk press; speech now would reach the microphone.
             if state == .stopped { return }
@@ -126,11 +142,9 @@ final class DraftAgentRun: DraftRunWorld {
     }
 
     func say(_ line: String) async {
+        guard !isDismissed else { return }
         if NSWorkspace.shared.isVoiceOverEnabled {
-            NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
-                .announcement: line,
-                .priority: NSAccessibilityPriorityLevel.high.rawValue,
-            ])
+            AgentAccessibilityAnnouncement.post(line, priority: .high)
         } else {
             await speak(line)
         }

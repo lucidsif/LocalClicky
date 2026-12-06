@@ -96,8 +96,9 @@ final class PiHarnessRuntime {
     }
 
     func shutdownAll() async {
-        await piT3Client.shutdown()
-        await piMapleClient.shutdown()
+        async let t3Done: Void = piT3Client.shutdown()
+        async let mapleDone: Void = piMapleClient.shutdown()
+        _ = await (t3Done, mapleDone)
     }
 
     /// Bounded synchronous drain during `NSApplication.willTerminateNotification` so
@@ -110,15 +111,50 @@ final class PiHarnessRuntime {
         let maple = piMapleClient
         let semaphore = DispatchSemaphore(value: 0)
         Task.detached(priority: .userInitiated) {
-            await t3.shutdown()
-            await maple.shutdown()
+            async let t3Done: Void = t3.shutdown()
+            async let mapleDone: Void = maple.shutdown()
+            _ = await (t3Done, mapleDone)
             semaphore.signal()
         }
         _ = semaphore.wait(timeout: .now() + 1.2)
     }
 
     private static func resolvedMapleDirectory(_ raw: String) -> String {
+        let fileManager = FileManager.default
+        let home = NSHomeDirectory()
+
+        func isExistingDirectory(_ path: String) -> Bool {
+            var isDirectory: ObjCBool = false
+            return fileManager.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
+        }
+
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? ModelPreferences.defaultMapleWorkingDirectory : trimmed
+        if !trimmed.isEmpty, isExistingDirectory(trimmed) {
+            return trimmed
+        }
+
+        let defaultDir = ModelPreferences.defaultMapleWorkingDirectory
+        if isExistingDirectory(defaultDir) {
+            return defaultDir
+        }
+
+        for rootName in ["code", "maple-projects", "wiki", "mirat"] {
+            let rootURL = URL(fileURLWithPath: home, isDirectory: true)
+                .appendingPathComponent(rootName, isDirectory: true)
+            guard let children = try? fileManager.contentsOfDirectory(
+                at: rootURL,
+                includingPropertiesForKeys: [.isDirectoryKey],
+                options: [.skipsHiddenFiles]
+            ) else { continue }
+            for child in children.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+                let path = child.path
+                if isExistingDirectory(path),
+                   PiSecurityPolicy.isAllowedMapleWorkingDirectory(path, homeDirectory: home) {
+                    return path
+                }
+            }
+        }
+
+        return trimmed.isEmpty ? defaultDir : trimmed
     }
 }

@@ -50,6 +50,11 @@ final class PageProbeRunner {
         self.timer = timer
     }
 
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+    }
+
     private func checkForRequest() {
         guard !isRunning, TempAppDebugLog.isOn, FileManager.default.fileExists(atPath: Self.requestPath) else { return }
         let contents = (try? String(contentsOfFile: Self.requestPath, encoding: .utf8)) ?? ""
@@ -214,8 +219,33 @@ final class PageProbeRunner {
     }
 
     private func writePrivately(_ data: Data, to url: URL) {
-        try? data.write(to: url, options: .atomic)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        let directory = url.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                 attributes: [.posixPermissions: 0o700])
+        let tempURL = directory.appendingPathComponent(".\(url.lastPathComponent).tmp.\(UUID().uuidString)")
+        let fd = Darwin.open(tempURL.path, O_WRONLY | O_CREAT | O_EXCL, S_IRUSR | S_IWUSR)
+        guard fd >= 0 else { return }
+        _ = Darwin.fchmod(fd, S_IRUSR | S_IWUSR)
+        let wroteAll: Bool = data.withUnsafeBytes { rawBuffer in
+            guard let base = rawBuffer.baseAddress else { return true }
+            var remaining = rawBuffer.count
+            var offset = 0
+            while remaining > 0 {
+                let written = Darwin.write(fd, base.advanced(by: offset), remaining)
+                if written <= 0 { return false }
+                offset += written
+                remaining -= written
+            }
+            return true
+        }
+        Darwin.close(fd)
+        guard wroteAll else {
+            try? FileManager.default.removeItem(at: tempURL)
+            return
+        }
+        if Darwin.rename(tempURL.path, url.path) != 0 {
+            try? FileManager.default.removeItem(at: tempURL)
+        }
     }
 
     private static func processIdentifier(_ bundleIdentifier: String) -> pid_t? {

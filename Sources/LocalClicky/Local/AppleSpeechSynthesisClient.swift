@@ -26,6 +26,8 @@ final class AppleSpeechSynthesisClient: NSObject, SpeechSynthesizing {
     var onClipStart: (@MainActor (SpeechClipStart) -> Void)?
     /// Clip ids of utterances that have not started yet, keyed by the utterance.
     private var pendingClipIDs: [ObjectIdentifier: Int] = [:]
+    /// All utterances queued on `speechSynthesizer` that have neither finished nor been cancelled.
+    private var activeUtterances: Set<ObjectIdentifier> = []
 
     override init() {
         super.init()
@@ -46,14 +48,17 @@ final class AppleSpeechSynthesisClient: NSObject, SpeechSynthesizing {
         let utterance = AVSpeechUtterance(string: trimmed)
         utterance.voice = Self.bestAvailableEnglishVoice()
 
-        if let clipID { pendingClipIDs[ObjectIdentifier(utterance)] = clipID }
-        isPlaying = true
+        let key = ObjectIdentifier(utterance)
+        activeUtterances.insert(key)
+        if let clipID { pendingClipIDs[key] = clipID }
+        isPlaying = !activeUtterances.isEmpty
         speechSynthesizer.speak(utterance)
     }
 
     func stopPlayback() {
         speechSynthesizer.stopSpeaking(at: .immediate)
         pendingClipIDs.removeAll()
+        activeUtterances.removeAll()
         isPlaying = false
     }
 
@@ -83,11 +88,19 @@ extension AppleSpeechSynthesisClient: AVSpeechSynthesizerDelegate {
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         let key = ObjectIdentifier(utterance)
-        Task { @MainActor in self.pendingClipIDs.removeValue(forKey: key); self.isPlaying = false }
+        Task { @MainActor in
+            self.pendingClipIDs.removeValue(forKey: key)
+            self.activeUtterances.remove(key)
+            self.isPlaying = !self.activeUtterances.isEmpty
+        }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
         let key = ObjectIdentifier(utterance)
-        Task { @MainActor in self.pendingClipIDs.removeValue(forKey: key); self.isPlaying = false }
+        Task { @MainActor in
+            self.pendingClipIDs.removeValue(forKey: key)
+            self.activeUtterances.remove(key)
+            self.isPlaying = !self.activeUtterances.isEmpty
+        }
     }
 }

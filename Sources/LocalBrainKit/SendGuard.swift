@@ -53,11 +53,11 @@ public enum SendGuard {
     }
 
     private static let sendTarget = try! NSRegularExpression(
-        pattern: #"\b(?:click|press|tap|hit|select|choose|double[- ]click)\s+(?:on\s+)?(?:the\s+|that\s+|this\s+|my\s+)?(?:big\s+|blue\s+|green\s+)?send\b"#)
+        pattern: #"\b(?:click|press|tap|hit|select|choose|double[- ]click)\s+(?:on\s+)?(?:(?:the|that|this|my|a|an)\s+)?(?:(?!(?:and|or|then|to|for|from|before|after|while|saying|button|link|tab)\b)[a-z0-9'-]+\s+){0,4}send\b(?!-)"#)
 
     /// True when the words tell the companion to click or press Send. Used with the router's click detection.
     public static func clickTargetsSend(_ transcript: String) -> Bool {
-        let text = transcript.lowercased().replacingOccurrences(of: "-", with: " ")
+        let text = transcript.lowercased()
         return sendTarget.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
     }
 }

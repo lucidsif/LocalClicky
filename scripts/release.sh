@@ -15,7 +15,28 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-REPO="tanavc1/LocalClicky"
+if [ -n "${LOCALCLICKY_REPO:-}" ]; then
+  REPO="$LOCALCLICKY_REPO"
+else
+  REMOTE_URL=""
+  if git remote get-url lucidsif >/dev/null 2>&1; then
+    REMOTE_URL="$(git remote get-url lucidsif)"
+  elif git remote get-url origin >/dev/null 2>&1; then
+    REMOTE_URL="$(git remote get-url origin)"
+  fi
+  
+  if [ -n "$REMOTE_URL" ]; then
+    DERIVED_REPO="$(echo "$REMOTE_URL" | sed -E 's#.*github\.com[:/]([^/]+/[^/.]+)(\.git)?#\1#'I)"
+    if [[ "$DERIVED_REPO" =~ ^[^/]+/[^/]+$ ]]; then
+      REPO="$DERIVED_REPO"
+    else
+      REPO="lucidsif/LocalClicky"
+    fi
+  else
+    REPO="lucidsif/LocalClicky"
+  fi
+fi
+
 APP_NAME="LocalClicky"
 DMG="$ROOT/dist/$APP_NAME.dmg"
 
@@ -23,19 +44,19 @@ VERSION="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' \
   "$ROOT/Sources/LocalClicky/Resources/Info.plist" 2>/dev/null || echo 1.0.0)"
 TAG="${1:-v$VERSION}"
 
-echo "==> Building app + DMG for ${TAG}…"
+echo "==> Building app + DMG for ${TAG} (${REPO})…"
 "$ROOT/scripts/build-app.sh"
 "$ROOT/scripts/package-dmg.sh"
 [ -f "$DMG" ] || { echo "DMG not found at $DMG"; exit 1; }
 
 NOTES_FILE="$ROOT/dist/release-notes.md"
-cat > "$NOTES_FILE" <<'EOF'
-**One-click download:** grab `LocalClicky.dmg` below, open it, and drag LocalClicky to Applications.
+cat > "$NOTES_FILE" <<EOF
+**One-click download:** grab \`LocalClicky.dmg\` below, open it, and drag LocalClicky to Applications.
 
 Even easier (no Gatekeeper prompt):
-```
-curl -fsSL https://raw.githubusercontent.com/tanavc1/LocalClicky/main/scripts/web-install.sh | bash
-```
+\`\`\`
+curl -fsSL https://raw.githubusercontent.com/$REPO/main/scripts/web-install.sh | bash
+\`\`\`
 
 LocalClicky lives in the menu bar. Grant the 3 permissions, then hold **Control + Option** to talk. Needs an Apple-silicon Mac on macOS 14.2+; the app's panel installs Ollama + the local models for you.
 EOF

@@ -10,6 +10,12 @@
 #
 set -euo pipefail
 
+# Prefer Xcode's Swift toolchain if Xcode is installed
+XCODE_TOOLCHAIN="/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin"
+if [ -d "$XCODE_TOOLCHAIN" ]; then
+  export PATH="$XCODE_TOOLCHAIN:$PATH"
+fi
+
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 

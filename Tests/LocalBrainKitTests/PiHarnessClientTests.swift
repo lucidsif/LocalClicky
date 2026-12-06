@@ -88,6 +88,12 @@ private final class MockPiRPCSession: PiRPCSession, @unchecked Sendable {
         continuation.finish()
     }
 
+    func setAlive(_ alive: Bool) {
+        lock.lock()
+        _alive = alive
+        lock.unlock()
+    }
+
     func terminate() async {
         lock.lock()
         _alive = false
@@ -1108,5 +1114,194 @@ final class PiHarnessClientTests: XCTestCase {
         XCTAssertEqual(result.text, "continued ok")
 
         await client.shutdown()
+    }
+
+    func testAbortDrainPreventsTrailingFramesFromBleedingIntoNextTurn() async throws {
+        let prompt1Sent = expectation(description: "prompt 1 sent")
+        let session = MockPiRPCSession { cmd, session in
+            let type = cmd["type"] as? String
+            let id = cmd["id"] as? String
+            switch type {
+            case "set_model", "set_thinking_level":
+                session.emitJSON(["type": "response", "id": id as Any, "command": type as Any, "success": true])
+            case "prompt":
+                let message = cmd["message"] as? String ?? ""
+                session.emitJSON(["type": "response", "id": id as Any, "command": "prompt", "success": true])
+                if message.contains("turn-1") {
+                    session.emitJSON([
+                        "type": "message_update",
+                        "assistantMessageEvent": ["type": "text_delta", "delta": "partial-1"],
+                    ])
+                    prompt1Sent.fulfill()
+                } else {
+                    session.emitJSON([
+                        "type": "message_update",
+                        "assistantMessageEvent": ["type": "text_delta", "delta": "clean-2"],
+                    ])
+                    session.emitJSON([
+                        "type": "message_end",
+                        "message": ["role": "assistant", "content": "clean-2", "stopReason": "stop"],
+                    ])
+                    session.emitJSON(["type": "agent_settled"])
+                }
+            case "abort":
+                // Simulate trailing frames arriving from the aborted turn before agent_settled.
+                DispatchQueue.global().asyncAfter(deadline: .now() + 0.03) {
+                    session.emitJSON([
+                        "type": "message_update",
+                        "assistantMessageEvent": ["type": "text_delta", "delta": "STRAY-TRAILING"],
+                    ])
+                    session.emitJSON([
+                        "type": "message_end",
+                        "message": ["role": "assistant", "content": "STRAY-TRAILING", "stopReason": "aborted"],
+                    ])
+                    session.emitJSON(["type": "agent_settled"])
+                }
+            default:
+                break
+            }
+        }
+
+        let transport = MockPiRPCTransport { _ in session }
+        let client = PiHarnessClient(
+            backend: .piT3,
+            transport: transport,
+            workingDirectory: "/Users/tester/code/LocalClicky",
+            homeDirectory: "/Users/tester"
+        )
+
+        let turn1 = Task<String, Error> {
+            try await client.streamChat(
+                InferenceChatRequest(backend: .piT3, modelId: "claude-sonnet-4", messages: [.user("turn-1")])
+            ) { _ in }.text
+        }
+
+        await fulfillment(of: [prompt1Sent], timeout: 2.0)
+
+        let turn2Collector = TokenCollector()
+        let turn2 = Task<String, Error> {
+            try await client.streamChat(
+                InferenceChatRequest(backend: .piT3, modelId: "claude-sonnet-4", messages: [.user("turn-2")])
+            ) { token in
+                turn2Collector.append(token)
+            }.text
+        }
+
+        // Let turn2 queue on the turn slot, then abort turn1.
+        try await Task.sleep(nanoseconds: 20_000_000)
+        await client.abortActiveRequest()
+
+        do {
+            _ = try await turn1.value
+            XCTFail("Expected turn1 to be cancelled")
+        } catch let error as InferenceError {
+            XCTAssertEqual(error, .cancelled)
+        }
+
+        let res2 = try await turn2.value
+        XCTAssertEqual(res2, "clean-2")
+        XCTAssertFalse(turn2Collector.snapshot.joined().contains("STRAY"), "Trailing frames bled into turn2: \(turn2Collector.snapshot)")
+
+        await client.shutdown()
+    }
+
+    func testStaleSessionEOFDoesNotKillNewerWarmSession() async throws {
+        let session1 = MockPiRPCSession { cmd, session in
+            let type = cmd["type"] as? String
+            let id = cmd["id"] as? String
+            switch type {
+            case "set_model", "set_thinking_level":
+                session.emitJSON(["type": "response", "id": id as Any, "command": type as Any, "success": true])
+            case "prompt":
+                session.emitJSON(["type": "response", "id": id as Any, "command": "prompt", "success": true])
+                session.emitJSON([
+                    "type": "message_end",
+                    "message": ["role": "assistant", "content": "from-session-1", "stopReason": "stop"],
+                ])
+                session.emitJSON(["type": "agent_settled"])
+            default:
+                break
+            }
+        }
+        let session2 = MockPiRPCSession { cmd, session in
+            let type = cmd["type"] as? String
+            let id = cmd["id"] as? String
+            switch type {
+            case "set_model", "set_thinking_level":
+                session.emitJSON(["type": "response", "id": id as Any, "command": type as Any, "success": true])
+            case "prompt":
+                session.emitJSON(["type": "response", "id": id as Any, "command": "prompt", "success": true])
+                DispatchQueue.global().asyncAfter(deadline: .now() + 0.05) {
+                    session.emitJSON([
+                        "type": "message_end",
+                        "message": ["role": "assistant", "content": "from-session-2", "stopReason": "stop"],
+                    ])
+                    session.emitJSON(["type": "agent_settled"])
+                }
+            default:
+                break
+            }
+        }
+
+        let lock = NSLock()
+        var sessions = [session1, session2]
+        let transport = MockPiRPCTransport { _ in
+            lock.lock(); defer { lock.unlock() }
+            return sessions.removeFirst()
+        }
+        let client = PiHarnessClient(
+            backend: .piT3,
+            transport: transport,
+            workingDirectory: "/Users/tester/code/LocalClicky",
+            homeDirectory: "/Users/tester"
+        )
+
+        let r1 = try await client.streamChat(
+            InferenceChatRequest(backend: .piT3, modelId: "claude-sonnet-4", messages: [.user("one")])
+        ) { _ in }
+        XCTAssertEqual(r1.text, "from-session-1")
+
+        // Simulate session1 dying before its reader EOF arrives, so turn 2 spawns session2.
+        session1.setAlive(false)
+        let turn2Task = Task {
+            try await client.streamChat(
+                InferenceChatRequest(backend: .piT3, modelId: "claude-sonnet-4", messages: [.user("two")])
+            ) { _ in }
+        }
+        try await Task.sleep(nanoseconds: 20_000_000)
+        // Now session1's stale EOF arrives while session2 is active.
+        session1.finishStream()
+
+        let r2 = try await turn2Task.value
+        XCTAssertEqual(r2.text, "from-session-2")
+        let finalState = await client.state
+        XCTAssertEqual(finalState, .ready)
+
+        await client.shutdown()
+    }
+
+    func testShutdownTerminatesActiveDiscoverySessions() async {
+        let spawned = expectation(description: "discovery session spawned")
+        let discoverySession = MockPiRPCSession { cmd, _ in
+            if (cmd["type"] as? String) == "get_available_models" {
+                spawned.fulfill()
+            }
+        }
+        let transport = MockPiRPCTransport { _ in discoverySession }
+        let client = PiHarnessClient(
+            backend: .piT3,
+            transport: transport,
+            workingDirectory: "/Users/tester/code/LocalClicky",
+            homeDirectory: "/Users/tester",
+            commandTimeoutSeconds: 5.0
+        )
+
+        let probeTask = Task { await client.probe() }
+        await fulfillment(of: [spawned], timeout: 2.0)
+
+        await client.shutdown()
+        let status = await probeTask.value
+        XCTAssertFalse(status.ready)
+        XCTAssertGreaterThanOrEqual(discoverySession.terminateCount, 1)
     }
 }

@@ -72,14 +72,14 @@ struct Triangle: Shape {
 
 // PreferenceKey for tracking bubble size
 struct SizePreferenceKey: PreferenceKey {
-    static var defaultValue: CGSize = .zero
+    static let defaultValue: CGSize = .zero
     static func reduce(value: inout CGSize, nextValue: () -> CGSize) {
         value = nextValue()
     }
 }
 
 struct NavigationBubbleSizePreferenceKey: PreferenceKey {
-    static var defaultValue: CGSize = .zero
+    static let defaultValue: CGSize = .zero
     static func reduce(value: inout CGSize, nextValue: () -> CGSize) {
         value = nextValue()
     }
@@ -131,9 +131,11 @@ struct BlueCursorView: View {
         _isCursorOnThisScreen = State(initialValue: screenFrame.contains(mouseLocation))
     }
     @State private var timer: Timer?
+    @State private var welcomeTimer: Timer?
     @State private var welcomeText: String = ""
     @State private var showWelcome: Bool = true
     @State private var bubbleSize: CGSize = .zero
+    @State private var sideTextBubbleSize: CGSize = .zero
     @State private var bubbleOpacity: Double = 1.0
     @State private var cursorOpacity: Double = 0.0
 
@@ -216,7 +218,7 @@ struct BlueCursorView: View {
             AssistantMarksLayer(marks: assistantMarks, style: inkTrail.style, screenFrame: screenFrame)
 
             // Welcome speech bubble (first launch only)
-            if isCursorOnThisScreen && showWelcome && !welcomeText.isEmpty {
+            if isCursorOnThisScreen && showWelcome && !welcomeText.isEmpty && companionManager.companionSideText == nil {
                 Text(welcomeText)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundColor(.white)
@@ -235,7 +237,10 @@ struct BlueCursorView: View {
                         }
                     )
                     .opacity(bubbleOpacity)
-                    .position(x: cursorPosition.x + 10 + (bubbleSize.width / 2), y: cursorPosition.y + 18)
+                    .position(clampedBubbleCenter(
+                        rawCenter: CGPoint(x: cursorPosition.x + 10 + (bubbleSize.width / 2), y: cursorPosition.y + 18),
+                        bubbleSize: bubbleSize
+                    ))
                     .animation(.spring(response: 0.2, dampingFraction: 0.6, blendDuration: 0), value: cursorPosition)
                     .animation(.easeOut(duration: 0.5), value: bubbleOpacity)
                     .onPreferenceChange(SizePreferenceKey.self) { newSize in
@@ -267,14 +272,17 @@ struct BlueCursorView: View {
                         }
                     )
                     .opacity(companionManager.companionSideTextOpacity)
-                    .position(
-                        x: cursorPosition.x + 14 + (bubbleSize.width / 2),
-                        y: cursorPosition.y + 18 + (bubbleSize.height / 2)
-                    )
+                    .position(clampedBubbleCenter(
+                        rawCenter: CGPoint(
+                            x: cursorPosition.x + 14 + (sideTextBubbleSize.width / 2),
+                            y: cursorPosition.y + 18 + (sideTextBubbleSize.height / 2)
+                        ),
+                        bubbleSize: sideTextBubbleSize
+                    ))
                     .animation(.spring(response: 0.2, dampingFraction: 0.6, blendDuration: 0), value: cursorPosition)
                     .animation(.easeOut(duration: 0.3), value: companionManager.companionSideTextOpacity)
                     .onPreferenceChange(SizePreferenceKey.self) { newSize in
-                        bubbleSize = newSize
+                        sideTextBubbleSize = newSize
                     }
             }
 
@@ -305,7 +313,10 @@ struct BlueCursorView: View {
                     )
                     .scaleEffect(navigationBubbleScale)
                     .opacity(navigationBubbleOpacity)
-                    .position(x: cursorPosition.x + 10 + (navigationBubbleSize.width / 2), y: cursorPosition.y + 18)
+                    .position(clampedBubbleCenter(
+                        rawCenter: CGPoint(x: cursorPosition.x + 10 + (navigationBubbleSize.width / 2), y: cursorPosition.y + 18),
+                        bubbleSize: navigationBubbleSize
+                    ))
                     .animation(.spring(response: 0.2, dampingFraction: 0.6, blendDuration: 0), value: cursorPosition)
                     .animation(.spring(response: 0.4, dampingFraction: 0.6), value: navigationBubbleScale)
                     .animation(.easeOut(duration: 0.5), value: navigationBubbleOpacity)
@@ -370,23 +381,34 @@ struct BlueCursorView: View {
 
             // Only show welcome message on first appearance (app start)
             // and only if the cursor starts on this screen
-            if isFirstAppearance && isCursorOnThisScreen {
+            if isFirstAppearance && isCursorOnThisScreen && companionManager.companionSideText == nil {
                 withAnimation(.easeIn(duration: 2.0)) {
                     self.cursorOpacity = 1.0
                 }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
-                    self.bubbleOpacity = 0.0
-                    startWelcomeAnimation()
+                    MainActor.assumeIsolated {
+                        guard self.companionManager.companionSideText == nil else {
+                            self.showWelcome = false
+                            return
+                        }
+                        self.bubbleOpacity = 0.0
+                        startWelcomeAnimation()
+                    }
                 }
             } else {
+                self.showWelcome = false
                 self.cursorOpacity = 1.0
             }
         }
         .onDisappear {
             timer?.invalidate()
+            timer = nil
             navigationAnimationTimer?.invalidate()
+            navigationAnimationTimer = nil
+            welcomeTimer?.invalidate()
+            welcomeTimer = nil
         }
-        .onChange(of: companionManager.detectedElementScreenLocation) { newLocation in
+        .onChange(of: companionManager.detectedElementScreenLocation) { _, newLocation in
             // When a UI element location is detected, navigate the buddy to
             // that position so it points at the element.
             guard let screenLocation = newLocation,
@@ -427,45 +449,62 @@ struct BlueCursorView: View {
     // MARK: - Cursor Tracking
 
     private func startTrackingCursor() {
+        timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 0.016, repeats: true) { _ in
-            let mouseLocation = NSEvent.mouseLocation
-            self.isCursorOnThisScreen = self.screenFrame.contains(mouseLocation)
+            MainActor.assumeIsolated {
+                let mouseLocation = NSEvent.mouseLocation
+                self.isCursorOnThisScreen = self.screenFrame.contains(mouseLocation)
 
-            // Ink rides this poll: no event tap, no mouse monitor. Edges can be
-            // seen by any screen; only the screen holding the pointer samples.
-            self.inkTrail.tick(
-                isShortcutPressed: self.companionManager.globalPushToTalkShortcutMonitor.isShortcutCurrentlyPressed,
-                mouse: mouseLocation,
-                sampleHere: self.isCursorOnThisScreen
-            )
-
-            // During forward flight or pointing, the buddy is NOT interrupted by
-            // mouse movement — it completes its full animation and return flight.
-            // Only during the RETURN flight do we allow cursor movement to cancel
-            // (so the buddy snaps to following if the user moves while it's flying back).
-            if self.buddyNavigationMode == .navigatingToTarget && self.isReturningToCursor {
-                let currentMouseInSwiftUI = self.convertScreenPointToSwiftUICoordinates(mouseLocation)
-                let distanceFromNavigationStart = hypot(
-                    currentMouseInSwiftUI.x - self.cursorPositionWhenNavigationStarted.x,
-                    currentMouseInSwiftUI.y - self.cursorPositionWhenNavigationStarted.y
+                // Ink rides this poll: no event tap, no mouse monitor. Edges can be
+                // seen by any screen; only the screen holding the pointer samples.
+                self.inkTrail.tick(
+                    isShortcutPressed: self.companionManager.globalPushToTalkShortcutMonitor.isShortcutCurrentlyPressed,
+                    mouse: mouseLocation,
+                    sampleHere: self.isCursorOnThisScreen
                 )
-                if distanceFromNavigationStart > 100 {
-                    cancelNavigationAndResumeFollowing()
+
+                // During forward flight or pointing, the buddy is NOT interrupted by
+                // mouse movement — it completes its full animation and return flight.
+                // Only during the RETURN flight do we allow cursor movement to cancel
+                // (so the buddy snaps to following if the user moves while it's flying back).
+                if self.buddyNavigationMode == .navigatingToTarget && self.isReturningToCursor {
+                    let currentMouseInSwiftUI = self.convertScreenPointToSwiftUICoordinates(mouseLocation)
+                    let distanceFromNavigationStart = hypot(
+                        currentMouseInSwiftUI.x - self.cursorPositionWhenNavigationStarted.x,
+                        currentMouseInSwiftUI.y - self.cursorPositionWhenNavigationStarted.y
+                    )
+                    if distanceFromNavigationStart > 100 {
+                        cancelNavigationAndResumeFollowing()
+                    }
+                    return
                 }
-                return
-            }
 
-            // During forward navigation or pointing, just skip cursor tracking
-            if self.buddyNavigationMode != .followingCursor {
-                return
-            }
+                // During forward navigation or pointing, just skip cursor tracking
+                if self.buddyNavigationMode != .followingCursor {
+                    return
+                }
 
-            // Normal cursor following
-            let swiftUIPosition = self.convertScreenPointToSwiftUICoordinates(mouseLocation)
-            let buddyX = swiftUIPosition.x + 35
-            let buddyY = swiftUIPosition.y + 25
-            self.cursorPosition = CGPoint(x: buddyX, y: buddyY)
+                // Normal cursor following
+                let swiftUIPosition = self.convertScreenPointToSwiftUICoordinates(mouseLocation)
+                let buddyX = swiftUIPosition.x + 35
+                let buddyY = swiftUIPosition.y + 25
+                self.cursorPosition = CGPoint(x: buddyX, y: buddyY)
+            }
         }
+    }
+
+    private func clampedBubbleCenter(rawCenter: CGPoint, bubbleSize: CGSize) -> CGPoint {
+        let margin: CGFloat = 8
+        let halfWidth = bubbleSize.width / 2
+        let halfHeight = bubbleSize.height / 2
+        let minX = min(halfWidth + margin, screenFrame.width / 2)
+        let maxX = max(minX, screenFrame.width - halfWidth - margin)
+        let minY = min(halfHeight + margin, screenFrame.height / 2)
+        let maxY = max(minY, screenFrame.height - halfHeight - margin)
+        return CGPoint(
+            x: min(max(rawCenter.x, minX), maxX),
+            y: min(max(rawCenter.y, minY), maxY)
+        )
     }
 
     /// Converts a macOS screen point (AppKit, bottom-left origin) to SwiftUI
@@ -520,7 +559,7 @@ struct BlueCursorView: View {
     /// for a "swooping" feel, and the glow intensifies during flight.
     private func animateBezierFlightArc(
         to destination: CGPoint,
-        onComplete: @escaping () -> Void
+        onComplete: @escaping @MainActor () -> Void
     ) {
         navigationAnimationTimer?.invalidate()
 
@@ -548,48 +587,50 @@ struct BlueCursorView: View {
         let controlPoint = CGPoint(x: midPoint.x, y: midPoint.y - arcHeight)
 
         navigationAnimationTimer = Timer.scheduledTimer(withTimeInterval: frameInterval, repeats: true) { _ in
-            currentFrame += 1
+            MainActor.assumeIsolated {
+                currentFrame += 1
 
-            if currentFrame > totalFrames {
-                self.navigationAnimationTimer?.invalidate()
-                self.navigationAnimationTimer = nil
-                self.cursorPosition = endPosition
-                self.buddyFlightScale = 1.0
-                onComplete()
-                return
+                if currentFrame > totalFrames {
+                    self.navigationAnimationTimer?.invalidate()
+                    self.navigationAnimationTimer = nil
+                    self.cursorPosition = endPosition
+                    self.buddyFlightScale = 1.0
+                    onComplete()
+                    return
+                }
+
+                // Linear progress 0→1 over the flight duration
+                let linearProgress = Double(currentFrame) / Double(totalFrames)
+
+                // Smoothstep easeInOut: 3t² - 2t³ (Hermite interpolation)
+                let t = linearProgress * linearProgress * (3.0 - 2.0 * linearProgress)
+
+                // Quadratic bezier: B(t) = (1-t)²·P0 + 2(1-t)t·P1 + t²·P2
+                let oneMinusT = 1.0 - t
+                let bezierX = oneMinusT * oneMinusT * startPosition.x
+                            + 2.0 * oneMinusT * t * controlPoint.x
+                            + t * t * endPosition.x
+                let bezierY = oneMinusT * oneMinusT * startPosition.y
+                            + 2.0 * oneMinusT * t * controlPoint.y
+                            + t * t * endPosition.y
+
+                self.cursorPosition = CGPoint(x: bezierX, y: bezierY)
+
+                // Rotation: face the direction of travel by computing the tangent
+                // to the bezier curve. B'(t) = 2(1-t)(P1-P0) + 2t(P2-P1)
+                let tangentX = 2.0 * oneMinusT * (controlPoint.x - startPosition.x)
+                             + 2.0 * t * (endPosition.x - controlPoint.x)
+                let tangentY = 2.0 * oneMinusT * (controlPoint.y - startPosition.y)
+                             + 2.0 * t * (endPosition.y - controlPoint.y)
+                // +90° offset because the triangle's "tip" points up at 0° rotation,
+                // and atan2 returns 0° for rightward movement
+                self.triangleRotationDegrees = atan2(tangentY, tangentX) * (180.0 / .pi) + 90.0
+
+                // Scale pulse: sin curve peaks at midpoint of the flight.
+                // Buddy grows to ~1.3x at the apex, then shrinks back to 1.0x on landing.
+                let scalePulse = sin(linearProgress * .pi)
+                self.buddyFlightScale = 1.0 + scalePulse * 0.3
             }
-
-            // Linear progress 0→1 over the flight duration
-            let linearProgress = Double(currentFrame) / Double(totalFrames)
-
-            // Smoothstep easeInOut: 3t² - 2t³ (Hermite interpolation)
-            let t = linearProgress * linearProgress * (3.0 - 2.0 * linearProgress)
-
-            // Quadratic bezier: B(t) = (1-t)²·P0 + 2(1-t)t·P1 + t²·P2
-            let oneMinusT = 1.0 - t
-            let bezierX = oneMinusT * oneMinusT * startPosition.x
-                        + 2.0 * oneMinusT * t * controlPoint.x
-                        + t * t * endPosition.x
-            let bezierY = oneMinusT * oneMinusT * startPosition.y
-                        + 2.0 * oneMinusT * t * controlPoint.y
-                        + t * t * endPosition.y
-
-            self.cursorPosition = CGPoint(x: bezierX, y: bezierY)
-
-            // Rotation: face the direction of travel by computing the tangent
-            // to the bezier curve. B'(t) = 2(1-t)(P1-P0) + 2t(P2-P1)
-            let tangentX = 2.0 * oneMinusT * (controlPoint.x - startPosition.x)
-                         + 2.0 * t * (endPosition.x - controlPoint.x)
-            let tangentY = 2.0 * oneMinusT * (controlPoint.y - startPosition.y)
-                         + 2.0 * t * (endPosition.y - controlPoint.y)
-            // +90° offset because the triangle's "tip" points up at 0° rotation,
-            // and atan2 returns 0° for rightward movement
-            self.triangleRotationDegrees = atan2(tangentY, tangentX) * (180.0 / .pi) + 90.0
-
-            // Scale pulse: sin curve peaks at midpoint of the flight.
-            // Buddy grows to ~1.3x at the apex, then shrinks back to 1.0x on landing.
-            let scalePulse = sin(linearProgress * .pi)
-            self.buddyFlightScale = 1.0 + scalePulse * 0.3
         }
     }
 
@@ -617,11 +658,15 @@ struct BlueCursorView: View {
         streamNavigationBubbleCharacter(phrase: pointerPhrase, characterIndex: 0) {
             // All characters streamed — hold for 3 seconds, then fly back
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
-                guard self.buddyNavigationMode == .pointingAtTarget else { return }
-                self.navigationBubbleOpacity = 0.0
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                MainActor.assumeIsolated {
                     guard self.buddyNavigationMode == .pointingAtTarget else { return }
-                    self.startFlyingBackToCursor()
+                    self.navigationBubbleOpacity = 0.0
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                        MainActor.assumeIsolated {
+                            guard self.buddyNavigationMode == .pointingAtTarget else { return }
+                            self.startFlyingBackToCursor()
+                        }
+                    }
                 }
             }
         }
@@ -632,7 +677,7 @@ struct BlueCursorView: View {
     private func streamNavigationBubbleCharacter(
         phrase: String,
         characterIndex: Int,
-        onComplete: @escaping () -> Void
+        onComplete: @escaping @MainActor () -> Void
     ) {
         guard buddyNavigationMode == .pointingAtTarget else { return }
         guard characterIndex < phrase.count else {
@@ -650,11 +695,13 @@ struct BlueCursorView: View {
 
         let characterDelay = Double.random(in: 0.03...0.06)
         DispatchQueue.main.asyncAfter(deadline: .now() + characterDelay) {
-            self.streamNavigationBubbleCharacter(
-                phrase: phrase,
-                characterIndex: characterIndex + 1,
-                onComplete: onComplete
-            )
+            MainActor.assumeIsolated {
+                self.streamNavigationBubbleCharacter(
+                    phrase: phrase,
+                    characterIndex: characterIndex + 1,
+                    onComplete: onComplete
+                )
+            }
         }
     }
 
@@ -702,27 +749,45 @@ struct BlueCursorView: View {
     // MARK: - Welcome Animation
 
     private func startWelcomeAnimation() {
+        guard companionManager.companionSideText == nil else {
+            showWelcome = false
+            return
+        }
+        welcomeText = ""
         withAnimation(.easeIn(duration: 0.4)) {
             self.bubbleOpacity = 1.0
         }
 
-        var currentIndex = 0
-        Timer.scheduledTimer(withTimeInterval: 0.03, repeats: true) { timer in
-            guard currentIndex < self.fullWelcomeMessage.count else {
-                timer.invalidate()
-                // Hold the text for 2 seconds, then fade it out
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
-                    self.bubbleOpacity = 0.0
-                }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+        welcomeTimer?.invalidate()
+        welcomeTimer = Timer.scheduledTimer(withTimeInterval: 0.03, repeats: true) { timer in
+            MainActor.assumeIsolated {
+                if self.companionManager.companionSideText != nil {
+                    timer.invalidate()
+                    self.welcomeTimer = nil
                     self.showWelcome = false
+                    return
                 }
-                return
-            }
+                let currentIndex = self.welcomeText.count
+                guard currentIndex < self.fullWelcomeMessage.count else {
+                    timer.invalidate()
+                    self.welcomeTimer = nil
+                    // Hold the text for 2 seconds, then fade it out
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                        MainActor.assumeIsolated {
+                            self.bubbleOpacity = 0.0
+                        }
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                        MainActor.assumeIsolated {
+                            self.showWelcome = false
+                        }
+                    }
+                    return
+                }
 
-            let index = self.fullWelcomeMessage.index(self.fullWelcomeMessage.startIndex, offsetBy: currentIndex)
-            self.welcomeText.append(self.fullWelcomeMessage[index])
-            currentIndex += 1
+                let index = self.fullWelcomeMessage.index(self.fullWelcomeMessage.startIndex, offsetBy: currentIndex)
+                self.welcomeText.append(self.fullWelcomeMessage[index])
+            }
         }
     }
 }
@@ -803,11 +868,34 @@ private struct BlueCursorSpinnerView: View {
 @MainActor
 class OverlayWindowManager {
     private var overlayWindows: [OverlayWindow] = []
+    private var fadingWindows: [OverlayWindow] = []
+    private var fadeGeneration: Int = 0
+    private weak var lastCompanionManager: CompanionManager?
+    private var screenParametersObserver: NSObjectProtocol?
     var hasShownOverlayBefore = false
 
+    init() {
+        screenParametersObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.handleScreenParametersChanged()
+            }
+        }
+    }
+
+    deinit {
+        if let screenParametersObserver {
+            NotificationCenter.default.removeObserver(screenParametersObserver)
+        }
+    }
+
     func showOverlay(onScreens screens: [NSScreen], companionManager: CompanionManager) {
-        // Hide any existing overlays
-        hideOverlay()
+        // Hide any existing or fading overlays before creating fresh per-screen windows
+        teardownActiveAndFadingWindows()
+        lastCompanionManager = companionManager
 
         // Track if this is the first time showing overlay (welcome message)
         let isFirstAppearance = !hasShownOverlayBefore
@@ -824,7 +912,7 @@ class OverlayWindowManager {
             )
 
             let hostingView = NSHostingView(rootView: contentView)
-            hostingView.frame = screen.frame
+            hostingView.frame = CGRect(origin: .zero, size: screen.frame.size)
             window.contentView = hostingView
 
             overlayWindows.append(window)
@@ -833,17 +921,21 @@ class OverlayWindowManager {
     }
 
     func hideOverlay() {
-        for window in overlayWindows {
-            window.orderOut(nil)
-            window.contentView = nil
-        }
-        overlayWindows.removeAll()
+        lastCompanionManager = nil
+        teardownActiveAndFadingWindows()
     }
 
     /// Fades out overlay windows over `duration` seconds, then removes them.
     func fadeOutAndHideOverlay(duration: TimeInterval = 0.4) {
+        lastCompanionManager = nil
+        cancelFadingWindows()
         let windowsToFade = overlayWindows
         overlayWindows.removeAll()
+        guard !windowsToFade.isEmpty else { return }
+
+        fadingWindows = windowsToFade
+        fadeGeneration &+= 1
+        let generation = fadeGeneration
 
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = duration
@@ -851,15 +943,38 @@ class OverlayWindowManager {
             for window in windowsToFade {
                 window.animator().alphaValue = 0
             }
-        }, completionHandler: {
-            for window in windowsToFade {
-                window.orderOut(nil)
-                window.contentView = nil
+        }, completionHandler: { [weak self] in
+            Task { @MainActor in
+                guard let self, self.fadeGeneration == generation else { return }
+                self.cancelFadingWindows()
             }
         })
     }
 
     func isShowingOverlay() -> Bool {
         return !overlayWindows.isEmpty
+    }
+
+    private func handleScreenParametersChanged() {
+        guard !overlayWindows.isEmpty, let companionManager = lastCompanionManager else { return }
+        showOverlay(onScreens: NSScreen.screens, companionManager: companionManager)
+    }
+
+    private func teardownActiveAndFadingWindows() {
+        cancelFadingWindows()
+        for window in overlayWindows {
+            window.orderOut(nil)
+            window.contentView = nil
+        }
+        overlayWindows.removeAll()
+    }
+
+    private func cancelFadingWindows() {
+        fadeGeneration &+= 1
+        for window in fadingWindows {
+            window.orderOut(nil)
+            window.contentView = nil
+        }
+        fadingWindows.removeAll()
     }
 }

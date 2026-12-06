@@ -169,7 +169,10 @@ public final class SpeechMarkSchedulerBox<Mark>: @unchecked Sendable {
     }
 
     /// True in hold mode (see SpeechMarkScheduler).
-    public var isHolding: Bool { scheduler.isHolding }
+    public var isHolding: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return scheduler.isHolding
+    }
 
     /// Every waiting mark is shown at the next release (see SpeechMarkScheduler.flush).
     public func flush() {

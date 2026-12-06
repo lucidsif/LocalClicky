@@ -111,7 +111,9 @@ final class DriveRunPanel {
         model.setProgress(task: task, steps: steps, stopNote: stopNote)
         avoiding = targetCGFrame.map(Self.appKitRect)
         anchorScreen = screen
-        ensurePanel().orderFrontRegardless()
+        let panel = ensurePanel()
+        applyFrameSync()
+        panel.orderFrontRegardless()
         fitToContent()
     }
 
@@ -120,8 +122,9 @@ final class DriveRunPanel {
         model.setCard(card)
         let panel = ensurePanel()
         panel.allowsKey = true
-        fitToContent()
+        applyFrameSync()
         panel.makeKeyAndOrderFront(nil)
+        fitToContent()
     }
 
     /// Whether the card really is the key window now. A nonactivating panel can silently fail to become
@@ -144,6 +147,7 @@ final class DriveRunPanel {
         panel.allowsKey = false
         panel.resignKey()
         panel.orderOut(nil)
+        applyFrameSync()
         panel.orderFrontRegardless()
         if let app, !app.isTerminated { app.activate(options: []) }
         fitToContent()
@@ -155,7 +159,9 @@ final class DriveRunPanel {
         model.setProgress(task: model.task, steps: steps, stopNote: "")
         model.setEnd(DriveCardModel.EndCard(title: title, body: body))
         avoiding = nil
-        ensurePanel().orderFrontRegardless()
+        let panel = ensurePanel()
+        applyFrameSync()
+        panel.orderFrontRegardless()
         fitToContent()
     }
 
@@ -172,7 +178,12 @@ final class DriveRunPanel {
                                  onClose: { [weak self] in self?.onClose() })
         let hosting = NSHostingView(rootView: view)
         hosting.frame = NSRect(x: 0, y: 0, width: Self.width, height: 240)
-        let panel = DriveCardPanel(contentRect: hosting.frame, styleMask: [.borderless, .nonactivatingPanel],
+        hosting.layoutSubtreeIfNeeded()
+        let initialSize = CGSize(width: Self.width, height: max(1, hosting.fittingSize.height))
+        let initialVisible = AgentCardMargins.visibleFrame(for: anchorScreen)
+        let initialCorner = CardPlacement.corner(cardSize: initialSize, in: initialVisible, margin: Self.screenMargin, avoiding: avoiding)
+        let initialFrame = AgentCardMargins.safeFrame(for: initialCorner, cardSize: initialSize, in: initialVisible, margin: Self.screenMargin)
+        let panel = DriveCardPanel(contentRect: initialFrame, styleMask: [.borderless, .nonactivatingPanel],
                                    backing: .buffered, defer: false)
         panel.isFloatingPanel = true
         panel.level = .floating
@@ -186,21 +197,27 @@ final class DriveRunPanel {
         panel.sharingType = .none
         panel.onAnswer = { [weak self] in self?.onAnswer($0) }
         panel.contentView = hosting
+        panel.setFrame(initialFrame, display: false)
         cardPanel = panel
         hostingView = hosting
         return panel
+    }
+
+    private func applyFrameSync() {
+        guard let panel = cardPanel, let hosting = hostingView else { return }
+        hosting.layoutSubtreeIfNeeded()
+        let size = CGSize(width: Self.width, height: max(1, hosting.fittingSize.height))
+        let visible = AgentCardMargins.visibleFrame(for: anchorScreen)
+        let corner = CardPlacement.corner(cardSize: size, in: visible, margin: Self.screenMargin, avoiding: avoiding)
+        let frame = AgentCardMargins.safeFrame(for: corner, cardSize: size, in: visible, margin: Self.screenMargin)
+        panel.setFrame(frame, display: true)
     }
 
     /// Sizes the card to its content and puts it in a corner that does not cover the target.
     /// SwiftUI lays out on the next turn of the run loop, so this measures then.
     private func fitToContent() {
         DispatchQueue.main.async { [weak self] in
-            guard let self, let panel = self.cardPanel, let hosting = self.hostingView else { return }
-            let size = CGSize(width: Self.width, height: hosting.fittingSize.height)
-            let visible = AgentCardMargins.visibleFrame(for: self.anchorScreen)
-            let corner = CardPlacement.corner(cardSize: size, in: visible, margin: Self.screenMargin, avoiding: self.avoiding)
-            let frame = AgentCardMargins.safeFrame(for: corner, cardSize: size, in: visible, margin: Self.screenMargin)
-            panel.setFrame(frame, display: true)
+            self?.applyFrameSync()
         }
     }
 

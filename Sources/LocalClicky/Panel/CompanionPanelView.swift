@@ -12,8 +12,40 @@ import AVFoundation
 import LocalBrainKit
 import SwiftUI
 
+@MainActor
+final class PanelLayoutMetrics: ObservableObject {
+    @Published var maxPanelHeight: CGFloat = 680
+}
+
+private struct BodyContentHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+private struct HeaderHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+private struct FooterHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 struct CompanionPanelView: View {
     @ObservedObject var companionManager: CompanionManager
+    @ObservedObject var layoutMetrics = PanelLayoutMetrics()
+
+    /// Measured natural height of the scrollable body, plus header/footer heights.
+    @State private var bodyContentHeight: CGFloat = 0
+    @State private var headerHeight: CGFloat = 44
+    @State private var footerHeight: CGFloat = 44
 
     /// The model chosen in the "Add a model" dropdown (before hitting Download).
     /// Empty means "use the recommended/first fitting model".
@@ -48,72 +80,89 @@ struct CompanionPanelView: View {
 
     private let screenshotEdgeChoices: [Int] = [1280, 1440, 1600, 0]
 
+    private var maxScrollBodyHeight: CGFloat {
+        let chromeHeight = headerHeight + footerHeight + 2
+        return max(160, layoutMetrics.maxPanelHeight - chromeHeight)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             panelHeader
+                .background(GeometryReader { proxy in
+                    Color.clear.preference(key: HeaderHeightKey.self, value: proxy.size.height)
+                })
             Divider()
                 .background(DS.Colors.borderSubtle)
                 .padding(.horizontal, DS.Spacing.lg)
 
-            permissionsCopySection
-                .padding(.top, DS.Spacing.md)
-                .padding(.horizontal, DS.Spacing.lg)
-
-            if companionManager.allPermissionsGranted {
-                unifiedStatusHealthBar
-                    .padding(.top, DS.Spacing.sm)
-                    .padding(.horizontal, DS.Spacing.lg)
-
-                if companionManager.isDriving {
-                    drivingStatusRow
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(alignment: .leading, spacing: 0) {
+                    permissionsCopySection
+                        .padding(.top, DS.Spacing.md)
                         .padding(.horizontal, DS.Spacing.lg)
-                        .padding(.top, DS.Spacing.sm)
+
+                    if companionManager.allPermissionsGranted {
+                        unifiedStatusHealthBar
+                            .padding(.top, DS.Spacing.sm)
+                            .padding(.horizontal, DS.Spacing.lg)
+
+                        if companionManager.isDriving {
+                            drivingStatusRow
+                                .padding(.horizontal, DS.Spacing.lg)
+                                .padding(.top, DS.Spacing.sm)
+                        }
+
+                        modelPickerRow
+                            .padding(.horizontal, DS.Spacing.lg)
+                            .padding(.top, DS.Spacing.sm)
+
+                        backendAndModelsSection
+                            .padding(.horizontal, DS.Spacing.lg)
+                            .padding(.top, DS.Spacing.sm)
+
+                        drawingSection
+                            .padding(.horizontal, DS.Spacing.lg)
+                            .padding(.top, DS.Spacing.sm)
+
+                        driveModeSection
+                            .padding(.horizontal, DS.Spacing.lg)
+                            .padding(.top, DS.Spacing.sm)
+
+                        if companionManager.activeBackend == .ollama {
+                            modelDownloadSection
+                                .padding(.horizontal, DS.Spacing.lg)
+                                .padding(.top, DS.Spacing.sm)
+
+                            localEngineStatusCard
+                                .padding(.horizontal, DS.Spacing.lg)
+                                .padding(.top, DS.Spacing.sm)
+
+                            ollamaSetupButton
+                                .padding(.horizontal, DS.Spacing.lg)
+                        }
+
+                        diagnosticsDrawer
+                            .padding(.horizontal, DS.Spacing.lg)
+                            .padding(.top, DS.Spacing.sm)
+                    }
+
+                    if !companionManager.allPermissionsGranted {
+                        Spacer()
+                            .frame(height: DS.Spacing.lg)
+
+                        settingsSection
+                            .padding(.horizontal, DS.Spacing.lg)
+                    }
+
+                    Spacer()
+                        .frame(height: DS.Spacing.md)
                 }
-
-                modelPickerRow
-                    .padding(.horizontal, DS.Spacing.lg)
-                    .padding(.top, DS.Spacing.sm)
-
-                backendAndModelsSection
-                    .padding(.horizontal, DS.Spacing.lg)
-                    .padding(.top, DS.Spacing.sm)
-
-                drawingSection
-                    .padding(.horizontal, DS.Spacing.lg)
-                    .padding(.top, DS.Spacing.sm)
-
-                driveModeSection
-                    .padding(.horizontal, DS.Spacing.lg)
-                    .padding(.top, DS.Spacing.sm)
-
-                if companionManager.activeBackend == .ollama {
-                    modelDownloadSection
-                        .padding(.horizontal, DS.Spacing.lg)
-                        .padding(.top, DS.Spacing.sm)
-
-                    localEngineStatusCard
-                        .padding(.horizontal, DS.Spacing.lg)
-                        .padding(.top, DS.Spacing.sm)
-
-                    ollamaSetupButton
-                        .padding(.horizontal, DS.Spacing.lg)
-                }
-
-                diagnosticsDrawer
-                    .padding(.horizontal, DS.Spacing.lg)
-                    .padding(.top, DS.Spacing.sm)
+                .background(GeometryReader { proxy in
+                    Color.clear.preference(key: BodyContentHeightKey.self, value: proxy.size.height)
+                })
             }
-
-            if !companionManager.allPermissionsGranted {
-                Spacer()
-                    .frame(height: DS.Spacing.lg)
-
-                settingsSection
-                    .padding(.horizontal, DS.Spacing.lg)
-            }
-
-            Spacer()
-                .frame(height: DS.Spacing.md)
+            .frame(height: bodyContentHeight > 0 ? min(bodyContentHeight, maxScrollBodyHeight) : nil)
+            .frame(maxHeight: maxScrollBodyHeight)
 
             Divider()
                 .background(DS.Colors.borderSubtle)
@@ -122,10 +171,19 @@ struct CompanionPanelView: View {
             footerSection
                 .padding(.horizontal, DS.Spacing.lg)
                 .padding(.vertical, DS.Spacing.md)
+                .background(GeometryReader { proxy in
+                    Color.clear.preference(key: FooterHeightKey.self, value: proxy.size.height)
+                })
         }
         .frame(width: 320)
+        .frame(maxHeight: layoutMetrics.maxPanelHeight)
         .background(panelBackground)
+        .environment(\.colorScheme, .dark)
+        .onPreferenceChange(BodyContentHeightKey.self) { bodyContentHeight = $0 }
+        .onPreferenceChange(HeaderHeightKey.self) { headerHeight = $0 }
+        .onPreferenceChange(FooterHeightKey.self) { footerHeight = $0 }
         .onAppear {
+            syncBackendInputsFromPreferences()
             if companionManager.providerCatalog.statuses.isEmpty {
                 companionManager.refreshProviders()
             }
@@ -177,6 +235,7 @@ struct CompanionPanelView: View {
             }
             .buttonStyle(.plain)
             .pointerCursor()
+            .accessibilityLabel("Close panel")
         }
         .padding(.horizontal, DS.Spacing.lg)
         .padding(.vertical, 12)
@@ -244,9 +303,12 @@ struct CompanionPanelView: View {
             }
 
             HStack(spacing: 6) {
-                statusPill(label: "Mic", isHealthy: companionManager.hasMicrophonePermission)
-                statusPill(label: "Screen", isHealthy: companionManager.hasScreenRecordingPermission)
-                statusPill(label: "AX", isHealthy: companionManager.hasAccessibilityPermission)
+                statusPill(label: "Mic", isHealthy: companionManager.hasMicrophonePermission,
+                           healthyValue: "Granted", unhealthyValue: "Not granted")
+                statusPill(label: "Screen", isHealthy: companionManager.hasScreenRecordingPermission,
+                           healthyValue: "Granted", unhealthyValue: "Not granted")
+                statusPill(label: "AX", isHealthy: companionManager.hasAccessibilityPermission,
+                           healthyValue: "Granted", unhealthyValue: "Not granted")
                 Spacer(minLength: 0)
             }
         }
@@ -262,7 +324,12 @@ struct CompanionPanelView: View {
         )
     }
 
-    private func statusPill(label: String, isHealthy: Bool) -> some View {
+    private func statusPill(
+        label: String,
+        isHealthy: Bool,
+        healthyValue: String = "Ready",
+        unhealthyValue: String = "Unavailable"
+    ) -> some View {
         let color = isHealthy ? DS.Colors.success : DS.Colors.warning
         return HStack(spacing: 4) {
             Circle()
@@ -282,6 +349,9 @@ struct CompanionPanelView: View {
             Capsule()
                 .stroke(color.opacity(0.28), lineWidth: 0.5)
         )
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(label)
+        .accessibilityValue(isHealthy ? healthyValue : unhealthyValue)
     }
 
     // MARK: - Permissions Copy
@@ -557,6 +627,7 @@ struct CompanionPanelView: View {
                 if backend == .ollama && hasNonDefaultOllamaSelections {
                     Button("Reset") {
                         companionManager.resetModelsToDefaults()
+                        syncBackendInputsFromPreferences()
                         selectionRevision += 1
                     }
                     .buttonStyle(.plain)
@@ -581,6 +652,7 @@ struct CompanionPanelView: View {
                 .pointerCursor()
                 .disabled(companionManager.isProbingProviders)
                 .help("Refresh backend providers")
+                .accessibilityLabel("Refresh backend providers")
 
                 Button(action: { showingModelCreator = true }) {
                     Text("Create Model…")
@@ -692,6 +764,11 @@ struct CompanionPanelView: View {
         )
     }
 
+    private func syncBackendInputsFromPreferences() {
+        studioBrokerURLInput = ModelPreferences.studioBrokerURL
+        mapleWorkingDirInput = ModelPreferences.mapleWorkingDirectory
+    }
+
     private var studioBrokerConfigRow: some View {
         HStack(spacing: 6) {
             Text("URL")
@@ -711,11 +788,15 @@ struct CompanionPanelView: View {
                     RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
                         .stroke(DS.Colors.borderSubtle, lineWidth: 0.5)
                 )
+                .accessibilityLabel("Studio Broker URL")
+                .accessibilityValue(studioBrokerURLInput)
                 .onSubmit {
                     companionManager.setStudioBrokerURL(studioBrokerURLInput)
+                    syncBackendInputsFromPreferences()
                 }
             Button("Apply") {
                 companionManager.setStudioBrokerURL(studioBrokerURLInput)
+                syncBackendInputsFromPreferences()
             }
             .buttonStyle(.plain)
             .font(.system(size: 10, weight: .semibold))
@@ -743,11 +824,15 @@ struct CompanionPanelView: View {
                     RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
                         .stroke(DS.Colors.borderSubtle, lineWidth: 0.5)
                 )
+                .accessibilityLabel("T3 Maple working directory")
+                .accessibilityValue(mapleWorkingDirInput)
                 .onSubmit {
                     companionManager.setMapleWorkingDirectory(mapleWorkingDirInput)
+                    syncBackendInputsFromPreferences()
                 }
             Button("Apply") {
                 companionManager.setMapleWorkingDirectory(mapleWorkingDirInput)
+                syncBackendInputsFromPreferences()
             }
             .buttonStyle(.plain)
             .font(.system(size: 10, weight: .semibold))
@@ -810,6 +895,7 @@ struct CompanionPanelView: View {
                             .buttonStyle(.plain)
                             .pointerCursor()
                             .help("Delete \(profile.name)")
+                            .accessibilityLabel("Delete \(profile.name) profile")
                         }
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
@@ -946,7 +1032,8 @@ struct CompanionPanelView: View {
               companionManager.isLocalEngineReachable,
               !companionManager.installedModels.isEmpty else { return false }
         let installedNames = companionManager.installedModels.map(\.name)
-        return !OllamaClient.modelInstalled(driveModel, among: installedNames)
+        let targetModel = selectedDriveProfile?.baseModelId ?? driveModel
+        return !OllamaClient.modelInstalled(targetModel, among: installedNames)
     }
 
     private var drivingStatusRow: some View {
@@ -1021,7 +1108,7 @@ struct CompanionPanelView: View {
                 .accessibilityValue(driveBackend.displayName)
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
-                .fixedSize()
+                .frame(maxWidth: 185, alignment: .trailing)
                 .pointerCursor()
             }
             .padding(.vertical, 2)
@@ -1053,6 +1140,7 @@ struct CompanionPanelView: View {
                                 }
                             }
                         }
+                        driveProfileMenuSection(for: .ollama)
                     } else {
                         if driveVisionModelDescriptors.isEmpty && driveVisionProfiles.isEmpty {
                             Text("No vision models available on \(driveBackend.displayName)")
@@ -1070,21 +1158,7 @@ struct CompanionPanelView: View {
                                     }
                                 }
                             }
-                            if !driveVisionProfiles.isEmpty {
-                                Divider()
-                                ForEach(driveVisionProfiles) { profile in
-                                    Button(action: {
-                                        ModelPreferences.setSelectedDriveProfileID(profile.id, backend: driveBackend)
-                                        driveSelectionRevision += 1
-                                    }) {
-                                        if selectedDriveProfile?.id == profile.id {
-                                            Label("\(profile.name) (profile)", systemImage: "checkmark")
-                                        } else {
-                                            Text("\(profile.name) (profile)")
-                                        }
-                                    }
-                                }
-                            }
+                            driveProfileMenuSection(for: driveBackend)
                         }
                     }
                 } label: {
@@ -1094,7 +1168,7 @@ struct CompanionPanelView: View {
                 .accessibilityValue(effectiveDriveDisplayLabel)
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
-                .fixedSize()
+                .frame(maxWidth: 185, alignment: .trailing)
                 .pointerCursor()
             }
             .padding(.vertical, 2)
@@ -1105,7 +1179,7 @@ struct CompanionPanelView: View {
                     .foregroundColor(DS.Colors.warningText)
                     .fixedSize(horizontal: false, vertical: true)
             } else if isDriveModelMissingInOllama {
-                Text("\(driveModel) isn't pulled in Ollama yet.")
+                Text("\(selectedDriveProfile?.baseModelId ?? driveModel) isn't pulled in Ollama yet.")
                     .font(.system(size: 10, weight: .regular))
                     .foregroundColor(DS.Colors.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1142,7 +1216,7 @@ struct CompanionPanelView: View {
                 .accessibilityValue(currentShortcut.displayText)
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
-                .fixedSize()
+                .frame(maxWidth: 185, alignment: .trailing)
                 .pointerCursor()
             }
             .padding(.vertical, 2)
@@ -1181,7 +1255,7 @@ struct CompanionPanelView: View {
                 .accessibilityValue(DriveSettings.timeoutLabel(driveCardTimeout))
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
-                .fixedSize()
+                .frame(maxWidth: 185, alignment: .trailing)
                 .pointerCursor()
             }
             .padding(.vertical, 2)
@@ -1201,6 +1275,25 @@ struct CompanionPanelView: View {
                     .accessibilityLabel("Speak each step")
             }
             .padding(.vertical, 2)
+        }
+    }
+
+    @ViewBuilder
+    private func driveProfileMenuSection(for backend: InferenceBackend) -> some View {
+        if !driveVisionProfiles.isEmpty {
+            Divider()
+            ForEach(driveVisionProfiles) { profile in
+                Button(action: {
+                    ModelPreferences.setSelectedDriveProfileID(profile.id, backend: backend)
+                    driveSelectionRevision += 1
+                }) {
+                    if selectedDriveProfile?.id == profile.id {
+                        Label("\(profile.name) (profile)", systemImage: "checkmark")
+                    } else {
+                        Text("\(profile.name) (profile)")
+                    }
+                }
+            }
         }
     }
 
@@ -1287,7 +1380,7 @@ struct CompanionPanelView: View {
             .accessibilityValue(currentLabel)
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
-            .fixedSize()
+            .frame(maxWidth: 185, alignment: .trailing)
             .pointerCursor()
         }
         .padding(.vertical, 2)
@@ -1352,7 +1445,7 @@ struct CompanionPanelView: View {
             .accessibilityValue(currentLabel)
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
-            .fixedSize()
+            .frame(maxWidth: 185, alignment: .trailing)
             .pointerCursor()
         }
         .padding(.vertical, 2)
@@ -1428,6 +1521,7 @@ struct CompanionPanelView: View {
                         .font(.system(size: 11, weight: .medium))
                         .foregroundColor(DS.Colors.textPrimary)
                         .lineLimit(1)
+                        .truncationMode(.middle)
                     Image(systemName: "chevron.up.chevron.down")
                         .font(.system(size: 8, weight: .semibold))
                         .foregroundColor(DS.Colors.textTertiary)
@@ -1439,7 +1533,7 @@ struct CompanionPanelView: View {
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
-            .fixedSize()
+            .frame(maxWidth: 185, alignment: .leading)
             .pointerCursor()
 
             Spacer()
@@ -1627,7 +1721,9 @@ struct CompanionPanelView: View {
                     Spacer()
                     statusPill(
                         label: companionManager.isUsingNeuralVoice ? "Neural (Piper)" : "Apple Fallback",
-                        isHealthy: companionManager.isUsingNeuralVoice
+                        isHealthy: companionManager.isUsingNeuralVoice,
+                        healthyValue: "Active",
+                        unhealthyValue: "Fallback"
                     )
                 }
 
@@ -1657,7 +1753,7 @@ struct CompanionPanelView: View {
                     .accessibilityValue(screenshotEdgeLabel(maxScreenshotEdge))
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
-                    .fixedSize()
+                    .frame(maxWidth: 155, alignment: .trailing)
                     .pointerCursor()
                 }
 
@@ -1888,6 +1984,7 @@ private struct MenuChip: View {
                 .font(.system(size: 11, weight: .medium))
                 .foregroundColor(DS.Colors.textPrimary)
                 .lineLimit(1)
+                .truncationMode(.middle)
             Image(systemName: "chevron.up.chevron.down")
                 .font(.system(size: 8, weight: .semibold))
                 .foregroundColor(DS.Colors.textTertiary)
@@ -1935,7 +2032,7 @@ private struct InkStyleRow: View {
             .accessibilityValue(inkTrail.preset.displayName)
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
-            .fixedSize()
+            .frame(maxWidth: 185, alignment: .trailing)
             .pointerCursor()
         }
         .padding(.vertical, 2)

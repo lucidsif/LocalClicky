@@ -64,12 +64,20 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate {
     /// System Settings can show Accessibility for that copy while the installed
     /// app still sees the grant as denied. Always hand off to the installed app.
     private func relaunchInstalledCopyIfNeeded() -> Bool {
-        let installedAppURL = URL(fileURLWithPath: "/Applications/LocalClicky.app")
         let currentAppURL = Bundle.main.bundleURL.standardizedFileURL
-        let isRunningFromAppBundle = currentAppURL.pathExtension == "app"
-        let isInstalledCopy = currentAppURL.path == installedAppURL.standardizedFileURL.path
+        guard currentAppURL.pathExtension == "app" else { return false }
 
-        guard isRunningFromAppBundle, !isInstalledCopy, FileManager.default.fileExists(atPath: installedAppURL.path) else {
+        let systemInstalledURL = URL(fileURLWithPath: "/Applications/LocalClicky.app").standardizedFileURL
+        let userInstalledURL = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Applications/LocalClicky.app", isDirectory: true)
+            .standardizedFileURL
+        let candidates = [systemInstalledURL, userInstalledURL]
+
+        if candidates.contains(where: { $0.path == currentAppURL.path }) {
+            return false
+        }
+
+        guard let installedAppURL = candidates.first(where: { FileManager.default.fileExists(atPath: $0.path) }) else {
             return false
         }
 
@@ -84,6 +92,8 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        // TEMP debug logger (remove at project end)
+        pageProbeRunner.stop()
         companionManager.stop()
     }
 

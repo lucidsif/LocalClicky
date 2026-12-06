@@ -66,6 +66,8 @@ private final class AppleSpeechTranscriptionSession: NSObject, BuddyStreamingTra
     private let onFinalTranscriptReady: (String) -> Void
     private let onError: (Error) -> Void
 
+    private let lock = NSLock()
+    private var isCancelled = false
     private var latestRecognizedText = ""
     private var hasRequestedFinalTranscript = false
     private var hasDeliveredFinalTranscript = false
@@ -104,48 +106,86 @@ private final class AppleSpeechTranscriptionSession: NSObject, BuddyStreamingTra
     }
 
     func appendAudioBuffer(_ audioBuffer: AVAudioPCMBuffer) {
-        guard !hasRequestedFinalTranscript else { return }
+        lock.lock()
+        let shouldAppend = !isCancelled && !hasRequestedFinalTranscript
+        lock.unlock()
+        guard shouldAppend else { return }
         recognitionRequest.append(audioBuffer)
     }
 
     func requestFinalTranscript() {
-        guard !hasRequestedFinalTranscript else { return }
-        hasRequestedFinalTranscript = true
+        lock.lock()
+        let shouldEnd = !isCancelled && !hasRequestedFinalTranscript
+        if shouldEnd {
+            hasRequestedFinalTranscript = true
+        }
+        lock.unlock()
+        guard shouldEnd else { return }
         recognitionRequest.endAudio()
     }
 
     func cancel() {
-        recognitionTask?.cancel()
+        lock.lock()
+        let alreadyCancelled = isCancelled
+        isCancelled = true
+        let task = recognitionTask
         recognitionTask = nil
+        lock.unlock()
+        guard !alreadyCancelled else { return }
+        task?.cancel()
     }
 
     private func handleRecognitionEvent(
         result: SFSpeechRecognitionResult?,
         error: Error?
     ) {
-        if let result {
-            latestRecognizedText = result.bestTranscription.formattedString
-            onTranscriptUpdate(latestRecognizedText)
+        var transcriptUpdate: String?
+        var finalTranscriptToDeliver: String?
+        var errorToDeliver: Error?
 
-            if result.isFinal {
-                deliverFinalTranscriptIfNeeded(latestRecognizedText)
-                return
+        lock.lock()
+        if !isCancelled {
+            if let result {
+                latestRecognizedText = result.bestTranscription.formattedString
+                transcriptUpdate = latestRecognizedText
+
+                if result.isFinal {
+                    if !hasDeliveredFinalTranscript {
+                        hasDeliveredFinalTranscript = true
+                        finalTranscriptToDeliver = latestRecognizedText
+                    }
+                    lock.unlock()
+                    onTranscriptUpdate(transcriptUpdate!)
+                    if let finalTranscriptToDeliver {
+                        onFinalTranscriptReady(finalTranscriptToDeliver)
+                    }
+                    return
+                }
+            }
+
+            if let error {
+                if hasRequestedFinalTranscript && !latestRecognizedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    if !hasDeliveredFinalTranscript {
+                        hasDeliveredFinalTranscript = true
+                        finalTranscriptToDeliver = latestRecognizedText
+                    }
+                } else {
+                    errorToDeliver = error
+                }
             }
         }
+        lock.unlock()
 
-        guard let error else { return }
-
-        if hasRequestedFinalTranscript && !latestRecognizedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            deliverFinalTranscriptIfNeeded(latestRecognizedText)
-        } else {
-            onError(error)
+        if let transcriptUpdate {
+            onTranscriptUpdate(transcriptUpdate)
         }
-    }
-
-    private func deliverFinalTranscriptIfNeeded(_ transcriptText: String) {
-        guard !hasDeliveredFinalTranscript else { return }
-        hasDeliveredFinalTranscript = true
-        onFinalTranscriptReady(transcriptText)
+        if let finalTranscriptToDeliver {
+            onFinalTranscriptReady(finalTranscriptToDeliver)
+            return
+        }
+        if let errorToDeliver {
+            onError(errorToDeliver)
+        }
     }
 
     deinit {

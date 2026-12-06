@@ -79,7 +79,7 @@ final class DraftRunPanelModel: ObservableObject {
 @MainActor
 final class DraftRunPanel {
     private static let width: CGFloat = 340
-    private static let screenMargin: CGFloat = 16
+    private static let screenMargin: CGFloat = AgentCardMargins.edgeMargin
 
     private let model: DraftRunPanelModel
     private let onStop: () -> Void
@@ -98,8 +98,9 @@ final class DraftRunPanel {
         model.showQuestion(question)
         let panel = ensurePanel()
         panel.allowsKey = true
-        fitToContent()
+        applyFrameSync()
         panel.makeKeyAndOrderFront(nil)
+        fitToContent()
     }
 
     /// Whether the card really is the key window now, which is what lets Return and Escape reach it.
@@ -121,13 +122,16 @@ final class DraftRunPanel {
         panel.allowsKey = false
         panel.resignKey()
         panel.orderOut(nil)
+        applyFrameSync()
         panel.orderFrontRegardless()
         fitToContent()
     }
 
     func show(_ state: DraftRunState, line: String) {
         model.update(state, line: line)
-        ensurePanel().orderFrontRegardless()
+        let panel = ensurePanel()
+        applyFrameSync()
+        panel.orderFrontRegardless()
         fitToContent()
     }
 
@@ -139,7 +143,11 @@ final class DraftRunPanel {
                                      onNo: { [weak self] in self?.onAnswer(.no) }, onStop: { [weak self] in self?.onStop() })
         let hosting = NSHostingView(rootView: view)
         hosting.frame = NSRect(x: 0, y: 0, width: Self.width, height: 200)
-        let panel = AgentCardPanel(contentRect: hosting.frame, styleMask: [.borderless, .nonactivatingPanel],
+        hosting.layoutSubtreeIfNeeded()
+        let initialSize = CGSize(width: Self.width, height: max(1, hosting.fittingSize.height))
+        let initialVisible = AgentCardMargins.visibleFrame(for: nil)
+        let initialFrame = AgentCardMargins.safeFrame(size: initialSize, in: initialVisible, margin: Self.screenMargin)
+        let panel = AgentCardPanel(contentRect: initialFrame, styleMask: [.borderless, .nonactivatingPanel],
                                    backing: .buffered, defer: false)
         panel.isFloatingPanel = true
         panel.level = .floating
@@ -153,19 +161,24 @@ final class DraftRunPanel {
         panel.onYes = { [weak self] in self?.onAnswer(.yes) }
         panel.onNo = { [weak self] in self?.onAnswer(.no) }
         panel.contentView = hosting
+        panel.setFrame(initialFrame, display: false)
         cardPanel = panel
         hostingView = hosting
         return panel
     }
 
+    private func applyFrameSync() {
+        guard let panel = cardPanel, let hosting = hostingView else { return }
+        hosting.layoutSubtreeIfNeeded()
+        let size = CGSize(width: Self.width, height: max(1, hosting.fittingSize.height))
+        let visible = AgentCardMargins.visibleFrame(for: nil)
+        let frame = AgentCardMargins.safeFrame(size: size, in: visible, margin: Self.screenMargin)
+        panel.setFrame(frame, display: true)
+    }
+
     private func fitToContent() {
         DispatchQueue.main.async { [weak self] in
-            guard let self, let panel = self.cardPanel, let hosting = self.hostingView else { return }
-            let height = hosting.fittingSize.height
-            let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? .zero
-            panel.setFrame(NSRect(x: visible.maxX - Self.width - Self.screenMargin,
-                                  y: visible.maxY - height - Self.screenMargin,
-                                  width: Self.width, height: height), display: true)
+            self?.applyFrameSync()
         }
     }
 }
@@ -227,11 +240,9 @@ private struct DraftRunPanelView: View {
                     HStack(spacing: DS.Spacing.sm) {
                         Button(model.showsKeyHints ? "Yes (Return)" : "Yes", action: onYes)
                             .buttonStyle(DSPrimaryButtonStyle(isFullWidth: false))
-                            .keyboardShortcut(.defaultAction)
                             .accessibilityLabel("Yes, add to the open draft")
                         Button(model.showsKeyHints ? "No (Escape)" : "No", action: onNo)
                             .buttonStyle(DSOutlinedButtonStyle(isFullWidth: false))
-                            .keyboardShortcut(.cancelAction)
                             .accessibilityLabel("No, leave the open draft as it is")
                     }
                 }

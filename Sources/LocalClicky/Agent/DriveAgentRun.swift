@@ -58,6 +58,7 @@ final class DriveAgentRun: AgentWorld {
     private var steps = DriveStepList(total: AgentCaps.drive.maxSteps)
     private var runTask: Task<Void, Never>?
     private var stopFlag = false
+    private var isDismissed = false
     private var interruptedByTalkPress = false
     private var isExecutingForegroundMouseAction = false {
         didSet { updateInterlockPauseState() }
@@ -126,6 +127,7 @@ final class DriveAgentRun: AgentWorld {
         taskText = task
         steps = DriveStepList(total: caps.maxSteps)
         stopFlag = false
+        isDismissed = false
         interruptedByTalkPress = false
         isActive = true
 
@@ -169,6 +171,7 @@ final class DriveAgentRun: AgentWorld {
 
     /// Closes the card of a finished run immediately (or stops and closes an active one).
     func dismiss() {
+        isDismissed = true
         if isActive { stop() }
         runTask?.cancel()
         runTask = nil
@@ -464,6 +467,15 @@ final class DriveAgentRun: AgentWorld {
     func execute(_ action: AgentAction, target: AgentTarget?, foreground: Bool) async -> ActionEffect {
         switch action {
         case .click:
+            if let targetLabel = target?.label, !SendGuard.mayPress(label: targetLabel) {
+                return .noop
+            }
+            if let element = cachedScreenElement(for: target), !SendGuard.mayPress(label: element.label) {
+                return .noop
+            }
+            if let cachedLabel = cachedElement?.element.label, !SendGuard.mayPress(label: cachedLabel) {
+                return .noop
+            }
             let point = lastClickCGPoint ?? target.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) }
             if let point {
                 ghost.show(atCGGlobalPoint: point)
@@ -542,7 +554,7 @@ final class DriveAgentRun: AgentWorld {
     }
 
     func consent(card: AgentCard) async -> ConsentAnswer? {
-        guard !interrupted() else { return nil }
+        guard !interrupted(), !isDismissed else { return nil }
         let ownPid = ProcessInfo.processInfo.processIdentifier
         let front = NSWorkspace.shared.frontmostApplication
         consentPreviousApp = (front?.processIdentifier != ownPid) ? front : nil
@@ -552,6 +564,10 @@ final class DriveAgentRun: AgentWorld {
         panel.beginAsking(card)
 
         let keyboardAnswers = await panel.confirmKeyboardAnswers()
+        guard !isDismissed else {
+            resolveConsent(nil)
+            return nil
+        }
         let spoken = DriveNarration.spokenQuestion(card, keyboardAnswers: keyboardAnswers)
         if NSWorkspace.shared.isVoiceOverEnabled {
             AgentAccessibilityAnnouncement.post(DriveNarration.voiceOverLabel(card), priority: .high)
@@ -585,6 +601,7 @@ final class DriveAgentRun: AgentWorld {
     }
 
     func announce(_ line: String, kind: AnnouncementKind) async {
+        guard !isDismissed else { return }
         switch kind {
         case .step(let action):
             steps.begin(DriveNarration.stepText(action))
@@ -604,6 +621,7 @@ final class DriveAgentRun: AgentWorld {
         let talkKey = BuddyPushToTalkShortcut.currentShortcutOption.displayText
         let driveKey = ModelPreferences.driveShortcut.displayText
 
+        guard !isDismissed else { return }
         if case .end(let end) = kind {
             let endCard = DriveNarration.endCard(end, driveKey: driveKey)
             panel.showEnd(title: endCard.title, body: endCard.body, steps: steps)
@@ -626,7 +644,7 @@ final class DriveAgentRun: AgentWorld {
             )
         }
 
-        guard DriveNarration.delivers(kind, speakEachStep: ModelPreferences.driveSpeakEachStep) else { return }
+        guard !isDismissed, DriveNarration.delivers(kind, speakEachStep: ModelPreferences.driveSpeakEachStep) else { return }
 
         if NSWorkspace.shared.isVoiceOverEnabled {
             let voLine = DriveNarration.voiceOverLine(line, kind: kind)
@@ -635,7 +653,7 @@ final class DriveAgentRun: AgentWorld {
         } else {
             if case .end(.interrupted) = kind, interruptedByTalkPress { return }
             let spoken = DriveNarration.spoken(line, kind: kind)
-            if !spoken.isEmpty {
+            if !spoken.isEmpty, !isDismissed {
                 await speak(spoken)
             }
         }

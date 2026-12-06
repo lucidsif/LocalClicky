@@ -28,10 +28,12 @@ final class TimerService {
     func startTimer(seconds: Int, spokenDuration: String) {
         let id = UUID()
         let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.activeTimers[id] = nil
-            self.playAlertSound()
-            self.onTimerFinished?(spokenDuration)
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.activeTimers[id] = nil
+                self.playAlertSound()
+                self.onTimerFinished?(spokenDuration)
+            }
         }
         activeTimers[id] = work
         DispatchQueue.main.asyncAfter(deadline: .now() + Double(seconds), execute: work)

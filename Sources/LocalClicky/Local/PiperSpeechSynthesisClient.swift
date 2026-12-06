@@ -21,9 +21,9 @@ import Foundation
 final class PiperSpeechSynthesisClient: NSObject, SpeechSynthesizing, AVAudioPlayerDelegate {
 
     /// Opaque `const SherpaOnnxOfflineTts *`. Wrapped so it can cross to the
-    /// synthesis background task; the handle is created once and only read.
+    /// synthesis background task; owned by `SynthesisEngine` so it is never
+    /// freed while `SherpaOnnxOfflineTtsGenerate` is running.
     private struct TTSHandle: @unchecked Sendable { let pointer: OpaquePointer }
-    private let handle: TTSHandle
     private let sampleRate: Int
 
     /// All synthesis goes through this one actor so calls into the shared TTS
@@ -84,14 +84,9 @@ final class PiperSpeechSynthesisClient: NSObject, SpeechSynthesizing, AVAudioPla
             return nil
         }
         let ttsHandle = TTSHandle(pointer: ttsPointer)
-        self.handle = ttsHandle
         self.sampleRate = Int(SherpaOnnxOfflineTtsSampleRate(ttsPointer))
         self.engine = SynthesisEngine(handle: ttsHandle)
         super.init()
-    }
-
-    deinit {
-        SherpaOnnxDestroyOfflineTts(handle.pointer)
     }
 
     // MARK: - SpeechSynthesizing
@@ -152,6 +147,7 @@ final class PiperSpeechSynthesisClient: NSObject, SpeechSynthesizing, AVAudioPla
     private actor SynthesisEngine {
         private let handle: TTSHandle
         init(handle: TTSHandle) { self.handle = handle }
+        deinit { SherpaOnnxDestroyOfflineTts(handle.pointer) }
 
         /// Synthesizes `text` to an in-memory WAV, or nil if generation fails.
         /// `leadInSilenceSeconds` prepends that much silence so a cold audio

@@ -99,15 +99,7 @@ public struct AXBackend: ActionBackend {
     }
 
     public func press(_ element: WebElement) async -> ActionEffect {
-        guard AXIsProcessTrusted() else { return .noop }
-        // The backstop: a control that sends or discards is never pressed, whoever asked (SendGuard).
-        guard SendGuard.mayPress(label: element.label) else { return .noop }
-        // A press that timed out may still have landed, so it is not a refusal.
-        return await Self.withinBudget(Self.singleCallBudgetSeconds, onTimeout: { .unverifiable }) {
-            AXUIElementSetMessagingTimeout(element.handle, Self.perElementTimeoutSeconds)
-            return AXUIElementPerformAction(element.handle, kAXPressAction as CFString) == .success
-                ? .unverifiable : .noop
-        }
+        await pressHandle(element.handle, cachedLabel: element.label)
     }
 
     public func readBack(_ element: WebElement) async -> WebElement? {
@@ -167,12 +159,24 @@ public struct AXBackend: ActionBackend {
     }
 
     public func press(_ element: ScreenElement) async -> ActionEffect {
-        guard AXIsProcessTrusted(), !element.isSecure else { return .noop }
-        // The backstop, as for a page element: a control that sends or discards is never pressed.
-        guard SendGuard.mayPress(label: element.label) else { return .noop }
-        return await Self.withinBudget(Self.singleCallBudgetSeconds, onTimeout: { .unverifiable }) {
-            AXUIElementSetMessagingTimeout(element.handle, Self.perElementTimeoutSeconds)
-            return AXUIElementPerformAction(element.handle, kAXPressAction as CFString) == .success ? .unverifiable : .noop
+        guard !element.isSecure else { return .noop }
+        return await pressHandle(element.handle, cachedLabel: element.label)
+    }
+
+    private func pressHandle(_ handle: AXUIElement, cachedLabel: String) async -> ActionEffect {
+        guard AXIsProcessTrusted() else { return .noop }
+        // The backstop: a control that sends or discards is never pressed, whoever asked (SendGuard).
+        guard SendGuard.mayPress(label: cachedLabel) else { return .noop }
+        let pressAttempted = AtomicFlag()
+        // A press that timed out may still have landed, so it is not a refusal once performed.
+        return await Self.withinBudget(Self.singleCallBudgetSeconds,
+                                       onTimeout: { pressAttempted.isSet ? .unverifiable : .noop }) {
+            AXUIElementSetMessagingTimeout(handle, Self.perElementTimeoutSeconds)
+            let role = Self.string(handle, kAXRoleAttribute) ?? ""
+            guard !Self.isSecure(handle, role: role),
+                  Self.mayPressLive(handle, cachedLabel: cachedLabel) else { return .noop }
+            pressAttempted.set()
+            return AXUIElementPerformAction(handle, kAXPressAction as CFString) == .success ? .unverifiable : .noop
         }
     }
 
@@ -180,6 +184,8 @@ public struct AXBackend: ActionBackend {
         guard AXIsProcessTrusted(), element.canSetValue, !element.isSecure, !text.isEmpty else { return .noop }
         return await Self.withinBudget(Self.accessSetBudgetSeconds, onTimeout: { .unverifiable }) {
             AXUIElementSetMessagingTimeout(element.handle, Self.accessSetTimeoutSeconds)
+            let role = Self.string(element.handle, kAXRoleAttribute) ?? ""
+            guard !Self.isSecure(element.handle, role: role) else { return .noop }
             guard let old = Self.rawText(element.handle, kAXValueAttribute) else { return .noop }
             let combined = old + text
             guard AXUIElementSetAttributeValue(element.handle, kAXValueAttribute as CFString, combined as CFString) == .success
@@ -247,8 +253,13 @@ public struct AXBackend: ActionBackend {
         let bundleIdentifier = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
         guard WebPageReading.needsAssistiveClientNudge(bundleIdentifier: bundleIdentifier) else { return [] }
         let attempts = LockedList<WebContentSetAttempt>()
-        return await Self.withinBudget(Self.beginBudgetSeconds, onTimeout: { attempts.snapshot() }) {
-            Self.setWebContentAccess(pid: pid, attempts: attempts)
+        let cancelled = Self.webContent.acquire(pid: pid)
+        return await Self.withinBudget(Self.beginBudgetSeconds, onTimeout: {
+            cancelled.set()
+            return attempts.snapshot()
+        }) {
+            defer { Self.webContent.releaseFlag(cancelled, for: pid) }
+            Self.setWebContentAccess(pid: pid, attempts: attempts, cancelled: cancelled)
             return attempts.snapshot()
         }
     }
@@ -304,6 +315,8 @@ public struct AXBackend: ActionBackend {
         guard AXIsProcessTrusted(), !text.isEmpty else { return false }
         return await Self.withinBudget(Self.accessSetBudgetSeconds, onTimeout: { false }) {
             AXUIElementSetMessagingTimeout(field.handle, Self.accessSetTimeoutSeconds)
+            let role = Self.string(field.handle, kAXRoleAttribute) ?? ""
+            guard !Self.isSecure(field.handle, role: role) else { return false }
             var combined = text
             if appending {
                 guard let old = Self.rawText(field.handle, kAXValueAttribute) else { return false }
@@ -422,7 +435,7 @@ public struct AXBackend: ActionBackend {
     /// endWebContentAccess). Runs on the app element with `accessSetTimeoutSeconds`, waiting out the retry
     /// gap itself, so the caller makes one call per run. Every attempt is printed and recorded, so a real
     /// run shows what the app answered.
-    private static func setWebContentAccess(pid: pid_t, attempts: LockedList<WebContentSetAttempt>) {
+    private static func setWebContentAccess(pid: pid_t, attempts: LockedList<WebContentSetAttempt>, cancelled: AtomicFlag) {
         let running = NSRunningApplication(processIdentifier: pid)
         let bundleIdentifier = running?.bundleIdentifier
         let version = running?.bundleURL.flatMap { Bundle(url: $0)?.infoDictionary?["CFBundleShortVersionString"] as? String }
@@ -447,27 +460,34 @@ public struct AXBackend: ActionBackend {
         }
 
         for _ in 0..<beginMaxSteps {
+            guard !cancelled.isSet else { return }
             let now = ProcessInfo.processInfo.systemUptime
             guard let action = webContent.nextAction(for: pid, now: now) else {
                 if webContent.isSettled(for: pid) { return }
-                // Too soon after the last try: wait out the gap.
-                Thread.sleep(forTimeInterval: 0.55)
+                // Too soon after the last try: wait out the gap in short slices so cancellation stops promptly.
+                for _ in 0..<5 {
+                    guard !cancelled.isSet else { return }
+                    Thread.sleep(forTimeInterval: 0.11)
+                }
                 continue
             }
             switch action {
             case .setManual:
+                guard !cancelled.isSet else { return }
                 let result = AXUIElementSetAttributeValue(application, manualAccessibilityAttribute as CFString, kCFBooleanTrue)
                 webContent.recordManual(code: result.rawValue, for: pid)
                 record(manualAccessibilityAttribute, code: result.rawValue, at: now)
                 print("🧭 AXManualAccessibility set on \(name) pid \(pid): AXError \(result.rawValue)")
             case .setEnhanced(let readPreviousFirst):
                 if readPreviousFirst {
+                    guard !cancelled.isSet else { return }
                     var raw: CFTypeRef?
                     let read = AXUIElementCopyAttributeValue(application, enhancedUserInterfaceAttribute as CFString, &raw)
                     let previous = read == .success ? (raw as? NSNumber)?.boolValue : nil
                     webContent.recordPrevious(previous, voiceOverOn: NSWorkspace.shared.isVoiceOverEnabled, for: pid)
                     print("🧭 AXEnhancedUserInterface read on \(name) pid \(pid): AXError \(read.rawValue), value \(previous.map(String.init) ?? "unreadable")")
                 }
+                guard !cancelled.isSet else { return }
                 let result = AXUIElementSetAttributeValue(application, enhancedUserInterfaceAttribute as CFString, kCFBooleanTrue)
                 webContent.recordEnhanced(code: result.rawValue, for: pid)
                 record(enhancedUserInterfaceAttribute, code: result.rawValue, at: now)
@@ -485,18 +505,35 @@ public struct AXBackend: ActionBackend {
         return String(describing: raw)
     }
 
-    /// The web area to read: the one in the focused (else main) window when it has an http(s)
-    /// address. Otherwise the first of the app's other windows (at most `windowFallbackMaxWindows`)
-    /// with one, a youtube.com page first, because the page a background open created may not be
-    /// in the focused window. Failing both, the front window's first web area, however addressed.
-    private static func webArea(pid: pid_t, deadline: Date, preferredDomain: String = "youtube.com") -> (window: AXUIElement, area: AXUIElement)? {
+    private static func matchesPreferredDomain(_ urlString: String?, domain: String) -> Bool {
+        let target = domain.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !target.isEmpty,
+              WebPageReading.isWebURL(urlString),
+              let host = urlString.flatMap({ URLComponents(string: $0)?.host?.lowercased() }) else {
+            return false
+        }
+        return host == target || host.hasSuffix("." + target)
+    }
+
+    /// The web area to read: when `preferredDomain` is given, only returns the front window early if
+    /// its URL matches `preferredDomain` (host equality or subdomain); otherwise searches the app's
+    /// other windows (at most `windowFallbackMaxWindows`) for a `preferredDomain` match first, and
+    /// falls back to the front window (if it has a web URL) or the best candidate web area.
+    private static func webArea(pid: pid_t, deadline: Date, preferredDomain: String? = "youtube.com") -> (window: AXUIElement, area: AXUIElement)? {
         let application = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(application, perElementTimeoutSeconds)
+        let trimmedDomain = preferredDomain?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
         let frontWindow = element(application, kAXFocusedWindowAttribute) ?? element(application, kAXMainWindowAttribute)
         let front = frontWindow.flatMap { window in
             webArea(in: window, deadline: deadline).map { (window: window, found: $0) }
         }
-        if let front, WebPageReading.isWebURL(front.found.url) { return (front.window, front.found.area) }
+        if trimmedDomain.isEmpty {
+            if let front, WebPageReading.isWebURL(front.found.url) { return (front.window, front.found.area) }
+        } else {
+            if let front, matchesPreferredDomain(front.found.url, domain: trimmedDomain) {
+                return (front.window, front.found.area)
+            }
+        }
 
         var candidates: [(window: AXUIElement, found: (area: AXUIElement, url: String?))] = []
         for window in elements(application, kAXWindowsAttribute).prefix(windowFallbackMaxWindows) {
@@ -504,8 +541,15 @@ public struct AXBackend: ActionBackend {
             if Date() >= deadline { break }
             if let found = webArea(in: window, deadline: deadline) { candidates.append((window, found)) }
         }
+        if !trimmedDomain.isEmpty,
+           let matched = candidates.first(where: { matchesPreferredDomain($0.found.url, domain: trimmedDomain) }) {
+            return (matched.window, matched.found.area)
+        }
+        if let front, WebPageReading.isWebURL(front.found.url) {
+            return (front.window, front.found.area)
+        }
         if let index = WebPageReading.preferredWindowIndex(candidates.enumerated().map { ($0.offset, $0.element.found.url) },
-                                                           preferredDomain: preferredDomain) {
+                                                           preferredDomain: trimmedDomain.isEmpty ? "youtube.com" : trimmedDomain) {
             return (candidates[index].window, candidates[index].found.area)
         }
         return front.map { ($0.window, $0.found.area) }
@@ -570,6 +614,26 @@ public struct AXBackend: ActionBackend {
         role == secureRole || string(node, kAXSubroleAttribute) == secureRole
     }
 
+    /// Evaluates `SendGuard.mayPress` against the cached label as well as live `AXTitle`,
+    /// `AXDescription`, and nested `AXStaticText` values so hidden or nested send labels cannot slip past.
+    private static func mayPressLive(_ handle: AXUIElement, cachedLabel: String) -> Bool {
+        guard SendGuard.mayPress(label: cachedLabel) else { return false }
+        if let title = string(handle, kAXTitleAttribute), !SendGuard.mayPress(label: title) {
+            return false
+        }
+        if let description = string(handle, kAXDescriptionAttribute), !SendGuard.mayPress(label: description) {
+            return false
+        }
+        let childTexts = nestedTexts(of: handle, maxDepth: 3)
+        for text in childTexts where !SendGuard.mayPress(label: text) {
+            return false
+        }
+        if !childTexts.isEmpty, !SendGuard.mayPress(label: childTexts.joined(separator: " ")) {
+            return false
+        }
+        return true
+    }
+
     // MARK: - Plumbing
 
     /// Runs `work` off the main thread and returns its result, or `onTimeout`'s
@@ -606,11 +670,46 @@ public struct AXBackend: ActionBackend {
         func snapshot() -> [Item] { lock.lock(); defer { lock.unlock() }; return items }
     }
 
-    /// The access decisions (WebContentAccess) and the last AXManualAccessibility error per pid, behind one lock.
+    /// Thread-safe one-shot flag used for cancellation and pre-action timeout checks.
+    private final class AtomicFlag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var flagged = false
+
+        var isSet: Bool {
+            lock.lock(); defer { lock.unlock() }
+            return flagged
+        }
+
+        func set() {
+            lock.lock(); defer { lock.unlock() }
+            flagged = true
+        }
+    }
+
+    /// The access decisions (WebContentAccess), per-pid reference counts, active cancellation flags,
+    /// and the last AXManualAccessibility error per pid, behind one lock.
     private final class WebContentState: @unchecked Sendable {
         private let lock = NSLock()
         private var access = WebContentAccess<pid_t>()
         private var lastManualResults: [pid_t: Int32] = [:]
+        private var activeCounts: [pid_t: Int] = [:]
+        private var cancellationFlags: [pid_t: [AtomicFlag]] = [:]
+
+        func acquire(pid: pid_t) -> AtomicFlag {
+            lock.lock(); defer { lock.unlock() }
+            activeCounts[pid, default: 0] += 1
+            let flag = AtomicFlag()
+            cancellationFlags[pid, default: []].append(flag)
+            return flag
+        }
+
+        func releaseFlag(_ flag: AtomicFlag, for pid: pid_t) {
+            lock.lock(); defer { lock.unlock() }
+            guard var list = cancellationFlags[pid] else { return }
+            list.removeAll { $0 === flag }
+            cancellationFlags[pid] = list.isEmpty ? nil : list
+        }
+
         func nextAction(for pid: pid_t, now: Double) -> WebContentAccess<pid_t>.Action? {
             lock.lock(); defer { lock.unlock() }
             return access.nextAction(for: pid, now: now)
@@ -638,6 +737,13 @@ public struct AXBackend: ActionBackend {
         }
         func finish(_ pid: pid_t, voiceOverOn: Bool) -> Bool? {
             lock.lock(); defer { lock.unlock() }
+            if let count = activeCounts[pid], count > 1 {
+                activeCounts[pid] = count - 1
+                return nil
+            }
+            activeCounts[pid] = nil
+            cancellationFlags[pid]?.forEach { $0.set() }
+            cancellationFlags[pid] = nil
             lastManualResults[pid] = nil
             return access.finish(pid, voiceOverOn: voiceOverOn)
         }

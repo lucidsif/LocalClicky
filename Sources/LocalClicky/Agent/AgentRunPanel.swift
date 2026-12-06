@@ -16,31 +16,49 @@ import AppKit
 import LocalBrainKit
 import SwiftUI
 
-/// A panel that can become key only while a consent question is up. While it is, Return and
-/// Escape answer here directly, so they do not depend on SwiftUI's key equivalents alone. A
-/// key can reach both paths; the run takes only the first answer.
+/// A panel that can become key only while a consent question is up. While it is, Return,
+/// Enter, and Escape answer through `CardKeyGuard` (no repeats, nothing in the first 400 ms,
+/// nothing that was already held down) so stray keystrokes never trigger an answer.
 final class AgentCardPanel: NSPanel {
     var allowsKey = false
     var onYes: (() -> Void)?
     var onNo: (() -> Void)?
+    private var keyGuard: CardKeyGuard?
     override var canBecomeKey: Bool { allowsKey }
 
-    private static let returnKeyCode: UInt16 = 36
-    private static let keypadEnterKeyCode: UInt16 = 76
-    private static let escapeKeyCode: UInt16 = 53
+    override func becomeKey() {
+        super.becomeKey()
+        guard allowsKey else { return }
+        let down = Set(CardKeyGuard.answerKeyCodes.filter {
+            CGEventSource.keyState(.combinedSessionState, key: CGKeyCode($0))
+        })
+        keyGuard = CardKeyGuard(becameKeyAt: ProcessInfo.processInfo.systemUptime, keysDown: down)
+    }
 
     override func keyDown(with event: NSEvent) {
-        guard allowsKey else { return super.keyDown(with: event) }
-        switch event.keyCode {
-        case Self.returnKeyCode, Self.keypadEnterKeyCode: onYes?()
-        case Self.escapeKeyCode: onNo?()
-        default: super.keyDown(with: event)
+        guard allowsKey, CardKeyGuard.answerKeyCodes.contains(event.keyCode) else {
+            return super.keyDown(with: event)
         }
+        route(event.keyCode, isRepeat: event.isARepeat)
+    }
+
+    override func keyUp(with event: NSEvent) {
+        keyGuard?.keyUp(event.keyCode)
+        super.keyUp(with: event)
     }
 
     override func cancelOperation(_ sender: Any?) {
         guard allowsKey else { return super.cancelOperation(sender) }
-        onNo?()
+        route(CardKeyGuard.escapeKeyCode, isRepeat: false)
+    }
+
+    private func route(_ keyCode: UInt16, isRepeat: Bool) {
+        let now = ProcessInfo.processInfo.systemUptime
+        switch keyGuard?.answer(keyCode: keyCode, isRepeat: isRepeat, at: now) {
+        case .yes: onYes?()
+        case .no: onNo?()
+        case nil: break
+        }
     }
 }
 
@@ -133,7 +151,9 @@ final class AgentRunPanel {
     /// Updates the steps (and the final line) and puts the card on screen without taking focus.
     func show(_ state: MediaRunState, line: String) {
         model.update(state, line: line)
-        ensurePanel().orderFrontRegardless()
+        let panel = ensurePanel()
+        applyFrameSync()
+        panel.orderFrontRegardless()
         fitToContent()
     }
 
@@ -143,8 +163,9 @@ final class AgentRunPanel {
         model.showQuestion(label: label)
         let panel = ensurePanel()
         panel.allowsKey = true
-        fitToContent()
+        applyFrameSync()
         panel.makeKeyAndOrderFront(nil)
+        fitToContent()
     }
 
     /// Whether the card really is the key window now, which is what lets Return and Escape reach
@@ -169,6 +190,7 @@ final class AgentRunPanel {
         panel.allowsKey = false
         panel.resignKey()
         panel.orderOut(nil)
+        applyFrameSync()
         panel.orderFrontRegardless()
         fitToContent()
     }
@@ -185,7 +207,11 @@ final class AgentRunPanel {
                                      onStop: { [weak self] in self?.onStop() })
         let hosting = NSHostingView(rootView: view)
         hosting.frame = NSRect(x: 0, y: 0, width: Self.width, height: 200)
-        let panel = AgentCardPanel(contentRect: hosting.frame, styleMask: [.borderless, .nonactivatingPanel],
+        hosting.layoutSubtreeIfNeeded()
+        let initialSize = CGSize(width: Self.width, height: max(1, hosting.fittingSize.height))
+        let initialVisible = AgentCardMargins.visibleFrame(for: nil)
+        let initialFrame = AgentCardMargins.safeFrame(size: initialSize, in: initialVisible, margin: Self.screenMargin)
+        let panel = AgentCardPanel(contentRect: initialFrame, styleMask: [.borderless, .nonactivatingPanel],
                                    backing: .buffered, defer: false)
         panel.isFloatingPanel = true
         panel.level = .floating
@@ -199,20 +225,26 @@ final class AgentRunPanel {
         panel.onYes = { [weak self] in self?.onAnswer(.yes) }
         panel.onNo = { [weak self] in self?.onAnswer(.no) }
         panel.contentView = hosting
+        panel.setFrame(initialFrame, display: false)
         cardPanel = panel
         hostingView = hosting
         return panel
+    }
+
+    private func applyFrameSync() {
+        guard let panel = cardPanel, let hosting = hostingView else { return }
+        hosting.layoutSubtreeIfNeeded()
+        let size = CGSize(width: Self.width, height: max(1, hosting.fittingSize.height))
+        let visible = AgentCardMargins.visibleFrame(for: nil)
+        let frame = AgentCardMargins.safeFrame(size: size, in: visible, margin: Self.screenMargin)
+        panel.setFrame(frame, display: true)
     }
 
     /// Sizes the card to its content and pins it under the menu bar at the top right.
     /// SwiftUI lays out on the next turn of the run loop, so this measures then.
     private func fitToContent() {
         DispatchQueue.main.async { [weak self] in
-            guard let self, let panel = self.cardPanel, let hosting = self.hostingView else { return }
-            let size = CGSize(width: Self.width, height: hosting.fittingSize.height)
-            let visible = AgentCardMargins.visibleFrame(for: nil)
-            let frame = AgentCardMargins.safeFrame(size: size, in: visible, margin: Self.screenMargin)
-            panel.setFrame(frame, display: true)
+            self?.applyFrameSync()
         }
     }
 }
@@ -277,11 +309,9 @@ private struct AgentRunPanelView: View {
                     HStack(spacing: DS.Spacing.sm) {
                         Button(model.showsKeyHints ? "Yes (Return)" : "Yes", action: onYes)
                             .buttonStyle(DSPrimaryButtonStyle(isFullWidth: false))
-                            .keyboardShortcut(.defaultAction)
                             .accessibilityLabel("Yes, play it")
                         Button(model.showsKeyHints ? "No (Escape)" : "No", action: onNo)
                             .buttonStyle(DSOutlinedButtonStyle(isFullWidth: false))
-                            .keyboardShortcut(.cancelAction)
                             .accessibilityLabel("No, do not play it")
                     }
                 }

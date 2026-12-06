@@ -503,6 +503,9 @@ public final class DraftRunDriver {
         bodiesFound = bodies.count
         if bodies.isEmpty { return await finish(.handoff(.noMessage(term))) }
         if bodies.count > 1 { return await openNewDraft(service: service, body: body, degradation: .moreThanOneOpenDraft) }
+        if body.isEmpty {
+            return await finish(.ready(DraftReady(service: service, recipient: request.recipient, degradation: nil, fill: .filledReply)))
+        }
         return await fill(bodies[0], body: body, service: service, fallback: .replyUnsupported, mode: .filledReply)
     }
 

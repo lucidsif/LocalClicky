@@ -644,14 +644,20 @@ public actor PiHarnessClient: InferenceProvider {
 
     public private(set) var state: PiWorkerState = .cold
     private var warmSession: PiRPCSession?
+    private var warmSessionID: UUID?
     private var readerTask: Task<Void, Never>?
+    private var activeDiscoverySessions: [UUID: PiRPCSession] = [:]
     private var cachedModels: [InferenceModelDescriptor] = []
     private var cachedVersion: String?
     private var lastCrashAt: Date?
 
     private var turnInFlight = false
     private var turnWaiters: [CheckedContinuation<Void, Never>] = []
+    private var activeTurnID: UInt64 = 0
+    private var activeTurnStreamID: UInt64?
     private var activeTurnStream: AsyncThrowingStream<PiRPCInboundFrame, Error>.Continuation?
+    private var drainingAbortedTurnID: UInt64?
+    private var drainWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
     private var pendingResponseContinuations: [String: CheckedContinuation<PiRPCInboundFrame, Error>] = [:]
     private var earlyFailedResponseErrors: [String: Error] = [:]
     private var commandCounter = 0
@@ -804,8 +810,25 @@ public actor PiHarnessClient: InferenceProvider {
         }
 
         await acquireTurnSlot()
-        defer { releaseTurnSlot() }
+        activeTurnID &+= 1
+        let turnID = activeTurnID
+        do {
+            let result = try await runStreamTurn(request, turnID: turnID, onToken: onToken)
+            await waitForAbortedTurnDrain(for: turnID, maxSeconds: 0.3)
+            releaseTurnSlot()
+            return result
+        } catch {
+            await waitForAbortedTurnDrain(for: turnID, maxSeconds: 0.3)
+            releaseTurnSlot()
+            throw error
+        }
+    }
 
+    private func runStreamTurn(
+        _ request: InferenceChatRequest,
+        turnID: UInt64,
+        onToken: @escaping @Sendable (String) -> Void
+    ) async throws -> (text: String, metrics: InferenceTurnMetrics) {
         let session = try await ensureWarmSession()
         state = .busy
         defer {
@@ -858,11 +881,15 @@ public actor PiHarnessClient: InferenceProvider {
 
             let (promptText, imageAttachments) = Self.formatPromptPayload(from: request.messages)
             let frameStream = AsyncThrowingStream<PiRPCInboundFrame, Error> { continuation in
+                self.activeTurnStreamID = turnID
                 self.activeTurnStream = continuation
             }
             defer {
-                self.activeTurnStream?.finish()
-                self.activeTurnStream = nil
+                if self.activeTurnStreamID == turnID {
+                    self.activeTurnStream?.finish()
+                    self.activeTurnStream = nil
+                    self.activeTurnStreamID = nil
+                }
             }
 
             let promptId = nextCommandId()
@@ -964,6 +991,7 @@ public actor PiHarnessClient: InferenceProvider {
                 }
 
                 if Task.isCancelled {
+                    await abortActiveRequest()
                     throw InferenceError.cancelled
                 }
                 if let lastRetryError {
@@ -1004,17 +1032,27 @@ public actor PiHarnessClient: InferenceProvider {
     }
 
     public func abortActiveRequest() async {
-        guard let warmSession, await warmSession.isAlive else {
-            activeTurnStream?.finish(throwing: InferenceError.cancelled)
-            activeTurnStream = nil
+        guard let activeStream = activeTurnStream else { return }
+        let abortedTurnID = activeTurnStreamID
+        activeTurnStream = nil
+        activeTurnStreamID = nil
+        if let abortedTurnID {
+            drainingAbortedTurnID = abortedTurnID
+        }
+
+        guard let session = warmSession, await session.isAlive else {
+            if let abortedTurnID {
+                clearAbortedTurnDrain(for: abortedTurnID)
+            }
+            activeStream.finish(throwing: InferenceError.cancelled)
             return
         }
+
         let abortId = nextCommandId()
         if let line = try? PiRPCOutboundCommand.abort(id: abortId).encodeLine() {
-            try? await warmSession.sendLine(line)
+            try? await session.sendLine(line)
         }
-        activeTurnStream?.finish(throwing: InferenceError.cancelled)
-        activeTurnStream = nil
+        activeStream.finish(throwing: InferenceError.cancelled)
     }
 
     /// Gracefully terminates the warm worker process (SIGTERM -> 500 ms -> SIGKILL).
@@ -1022,10 +1060,17 @@ public actor PiHarnessClient: InferenceProvider {
         state = .stopped
         readerTask?.cancel()
         readerTask = nil
+        warmSessionID = nil
         if let session = warmSession {
             warmSession = nil
             await session.terminate()
         }
+        let discoverySessions = Array(activeDiscoverySessions.values)
+        activeDiscoverySessions.removeAll()
+        for discoverySession in discoverySessions {
+            await discoverySession.terminate()
+        }
+        clearAllAbortedTurnDrains()
         failPendingContinuations(with: InferenceError.cancelled)
     }
 
@@ -1058,9 +1103,11 @@ public actor PiHarnessClient: InferenceProvider {
                 workingDirectory: workingDirectory,
                 environment: env
             )
+            let sessionID = UUID()
             warmSession = session
+            warmSessionID = sessionID
             state = .ready
-            startReaderLoop(for: session)
+            startReaderLoop(for: session, sessionID: sessionID)
             return session
         } catch {
             state = .crashed
@@ -1069,18 +1116,19 @@ public actor PiHarnessClient: InferenceProvider {
         }
     }
 
-    private func startReaderLoop(for session: PiRPCSession) {
+    private func startReaderLoop(for session: PiRPCSession, sessionID: UUID) {
         readerTask?.cancel()
         readerTask = Task { [weak self] in
             for await lineData in session.incomingLines {
                 guard let self else { return }
-                await self.handleIncomingLine(lineData, from: session)
+                await self.handleIncomingLine(lineData, from: session, sessionID: sessionID)
             }
-            await self?.handleSessionEOF(from: session)
+            await self?.handleSessionEOF(sessionID: sessionID, session: session)
         }
     }
 
-    private func handleIncomingLine(_ lineData: Data, from session: PiRPCSession) async {
+    private func handleIncomingLine(_ lineData: Data, from session: PiRPCSession, sessionID: UUID) async {
+        guard warmSessionID == sessionID else { return }
         guard let frame = try? PiRPCInboundFrame.decode(lineData: lineData) else { return }
 
         if case .extensionUIRequest(let id, let method) = frame {
@@ -1097,19 +1145,44 @@ public actor PiHarnessClient: InferenceProvider {
             return
         }
 
+        if let drainingID = drainingAbortedTurnID {
+            switch frame {
+            case .agentSettled:
+                clearAbortedTurnDrain(for: drainingID)
+            case .agentEnd(let willRetry) where !willRetry:
+                clearAbortedTurnDrain(for: drainingID)
+            default:
+                break
+            }
+            return
+        }
+
+        guard activeTurnStreamID == activeTurnID else { return }
         activeTurnStream?.yield(frame)
     }
 
-    private func handleSessionEOF(from session: PiRPCSession) async {
-        guard warmSession != nil else { return }
+    private func handleSessionEOF(sessionID: UUID, session: PiRPCSession) async {
+        guard warmSessionID == sessionID, warmSession != nil else { return }
         warmSession = nil
+        warmSessionID = nil
         if state != .stopped {
             state = .crashed
             lastCrashAt = Date()
         }
+        clearAllAbortedTurnDrains()
+        let pending = pendingResponseContinuations
+        pendingResponseContinuations.removeAll()
+        let turnStream = activeTurnStream
+        activeTurnStream = nil
+        activeTurnStreamID = nil
+
         let stderr = await session.recentStderr()
         let detail = stderr.isEmpty ? "Pi worker exited unexpectedly" : "Pi worker exited: \(stderr)"
-        failPendingContinuations(with: InferenceError.transportFailure(detail))
+        let error = InferenceError.transportFailure(detail)
+        for (_, cont) in pending {
+            cont.resume(throwing: error)
+        }
+        turnStream?.finish(throwing: error)
     }
 
     private func failPendingContinuations(with error: Error) {
@@ -1120,6 +1193,60 @@ public actor PiHarnessClient: InferenceProvider {
         }
         activeTurnStream?.finish(throwing: error)
         activeTurnStream = nil
+        activeTurnStreamID = nil
+    }
+
+    private func waitForAbortedTurnDrain(for turnID: UInt64, maxSeconds: Double) async {
+        guard drainingAbortedTurnID == turnID else { return }
+        await Task { [weak self] in
+            guard let self else { return }
+            await self.awaitAbortedTurnDrain(for: turnID, maxSeconds: maxSeconds)
+        }.value
+    }
+
+    private func awaitAbortedTurnDrain(for turnID: UInt64, maxSeconds: Double) async {
+        guard drainingAbortedTurnID == turnID else { return }
+        let waiterID = UUID()
+        let timeoutTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(max(0.01, maxSeconds) * 1_000_000_000))
+            await self?.finishDrainTimeout(for: turnID, waiterID: waiterID)
+        }
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            if drainingAbortedTurnID != turnID {
+                timeoutTask.cancel()
+                cont.resume()
+            } else {
+                drainWaiters[waiterID] = cont
+            }
+        }
+        timeoutTask.cancel()
+    }
+
+    private func finishDrainTimeout(for turnID: UInt64, waiterID: UUID) {
+        if drainingAbortedTurnID == turnID {
+            clearAbortedTurnDrain(for: turnID)
+        } else if let cont = drainWaiters.removeValue(forKey: waiterID) {
+            cont.resume()
+        }
+    }
+
+    private func clearAbortedTurnDrain(for turnID: UInt64) {
+        guard drainingAbortedTurnID == turnID else { return }
+        drainingAbortedTurnID = nil
+        let waiters = Array(drainWaiters.values)
+        drainWaiters.removeAll()
+        for cont in waiters {
+            cont.resume()
+        }
+    }
+
+    private func clearAllAbortedTurnDrains() {
+        drainingAbortedTurnID = nil
+        let waiters = Array(drainWaiters.values)
+        drainWaiters.removeAll()
+        for cont in waiters {
+            cont.resume()
+        }
     }
 
     private func sendCommandAndAwaitResponse(
@@ -1240,6 +1367,8 @@ public actor PiHarnessClient: InferenceProvider {
             workingDirectory: workingDirectory,
             environment: env
         )
+        let discoveryID = UUID()
+        activeDiscoverySessions[discoveryID] = session
 
         let cmdId = nextCommandId()
         let requestLine = try PiRPCOutboundCommand.getAvailableModels(id: cmdId).encodeLine()
@@ -1291,9 +1420,11 @@ public actor PiHarnessClient: InferenceProvider {
                     await session.terminate()
                 }
             }
+            activeDiscoverySessions.removeValue(forKey: discoveryID)
             await session.terminate()
             return models
         } catch {
+            activeDiscoverySessions.removeValue(forKey: discoveryID)
             await session.terminate()
             throw error
         }

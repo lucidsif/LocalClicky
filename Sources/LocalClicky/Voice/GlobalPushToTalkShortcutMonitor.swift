@@ -12,6 +12,7 @@ import Combine
 import CoreGraphics
 import Foundation
 
+@MainActor
 final class GlobalPushToTalkShortcutMonitor: ObservableObject {
     let shortcutTransitionPublisher = PassthroughSubject<BuddyPushToTalkShortcut.ShortcutTransition, Never>()
     /// The event user data of every key press, so an agent run can tell its own keys from the user's.
@@ -33,7 +34,15 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
     @Published private(set) var isShortcutCurrentlyPressed = false
 
     deinit {
-        stop()
+        if let defaultsObserver {
+            NotificationCenter.default.removeObserver(defaultsObserver)
+        }
+        if let globalEventTapRunLoopSource {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), globalEventTapRunLoopSource, .commonModes)
+        }
+        if let globalEventTap {
+            CFMachPortInvalidate(globalEventTap)
+        }
     }
 
     func start() {
@@ -50,7 +59,9 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
                 object: UserDefaults.standard,
                 queue: .main
             ) { [weak self] _ in
-                self?.reloadDriveShortcut()
+                MainActor.assumeIsolated {
+                    self?.reloadDriveShortcut()
+                }
             }
         }
 
@@ -68,10 +79,12 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
                 .fromOpaque(userInfo)
                 .takeUnretainedValue()
 
-            return globalPushToTalkShortcutMonitor.handleGlobalEventTap(
-                eventType: eventType,
-                event: event
-            )
+            return MainActor.assumeIsolated {
+                globalPushToTalkShortcutMonitor.handleGlobalEventTap(
+                    eventType: eventType,
+                    event: event
+                )
+            }
         }
 
         guard let globalEventTap = CGEvent.tapCreate(

@@ -142,6 +142,8 @@ public final class AgentLoop {
     private var actedApps: Set<String> = []
     /// An openApp/openURL ran: the next look says which app it led to.
     private var justOpened = false
+    private var preOpenFrontAppName: String?
+    private var preOpenForeground = false
     private let runId = UUID().uuidString
 
     /// How far a target may move between choosing it and acting on it, per edge, in points.
@@ -264,8 +266,12 @@ public final class AgentLoop {
             await world.announce(summary, kind: .step(action))
             let effect = await world.execute(action, target: target, foreground: useForeground)
             switch action {
-            case .openApp, .openURL: justOpened = true
-            case .click, .type, .key, .scroll: actedApps.insert(Self.appKey(observation))
+            case .openApp, .openURL:
+                justOpened = true
+                preOpenFrontAppName = observation.frontAppName
+                preOpenForeground = useForeground
+            case .click, .type, .key, .scroll:
+                actedApps.insert(Self.appKey(observation))
             default: break
             }
             log(step: action.caseName, action: action, verdict: Self.name(verdict), effect: effect, consent: consent,
@@ -306,6 +312,11 @@ public final class AgentLoop {
     private func noteOpened(in observation: Observation) {
         guard justOpened else { return }
         justOpened = false
+        let previousApp = preOpenFrontAppName
+        let openedInForeground = preOpenForeground
+        preOpenFrontAppName = nil
+        preOpenForeground = false
+        guard openedInForeground || observation.frontAppName != previousApp else { return }
         if taskApp == nil { taskApp = observation.frontAppName }
         actedApps.insert(Self.appKey(observation))
     }

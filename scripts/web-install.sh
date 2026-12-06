@@ -4,7 +4,7 @@
 #
 # Run it straight from the web:
 #
-#   curl -fsSL https://raw.githubusercontent.com/tanavc1/LocalClicky/main/scripts/web-install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/lucidsif/LocalClicky/main/scripts/web-install.sh | bash
 #
 # It downloads the latest released LocalClicky.dmg, copies the app to
 # /Applications, strips the "downloaded from the internet" quarantine flag (so
@@ -16,7 +16,7 @@
 # models) from its menu-bar panel.
 set -euo pipefail
 
-REPO="tanavc1/LocalClicky"
+REPO="${LOCALCLICKY_REPO:-lucidsif/LocalClicky}"
 APP_NAME="LocalClicky"
 DMG_URL="https://github.com/$REPO/releases/latest/download/$APP_NAME.dmg"
 INSTALLED="/Applications/$APP_NAME.app"

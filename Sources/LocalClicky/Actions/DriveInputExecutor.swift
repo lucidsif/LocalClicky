@@ -34,6 +34,7 @@ enum DriveInputExecutor {
             let piece = Array(units[start..<end])
             for keyDown in [true, false] {
                 let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: keyDown)
+                event?.setIntegerValueField(.eventSourceUserData, value: InputInterlock.agentEventTag)
                 event?.keyboardSetUnicodeString(stringLength: piece.count, unicodeString: piece)
                 event?.post(tap: .cghidEventTap)
             }
@@ -50,6 +51,7 @@ enum DriveInputExecutor {
         let flags = DriveKeyMap.flags(for: combo.modifiers)
         for keyDown in [true, false] {
             let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: keyDown)
+            event?.setIntegerValueField(.eventSourceUserData, value: InputInterlock.agentEventTag)
             event?.flags = flags
             event?.post(tap: .cghidEventTap)
             usleep(20_000)
@@ -72,7 +74,9 @@ enum DriveInputExecutor {
         case .left: horizontal = lines
         case .right: horizontal = -lines
         }
-        CGEvent(scrollWheelEvent2Source: source(), units: .line, wheelCount: 2, wheel1: vertical, wheel2: horizontal,
-                wheel3: 0)?.post(tap: .cghidEventTap)
+        let event = CGEvent(scrollWheelEvent2Source: source(), units: .line, wheelCount: 2, wheel1: vertical, wheel2: horizontal,
+                            wheel3: 0)
+        event?.setIntegerValueField(.eventSourceUserData, value: InputInterlock.agentEventTag)
+        event?.post(tap: .cghidEventTap)
     }
 }

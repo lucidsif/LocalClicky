@@ -297,12 +297,14 @@ public enum EmailDraftPlanner {
 
     private static func recipientAndGist(_ words: [Word]) -> (Recipient, [Word]) {
         let lowers = words.map(\.lower)
-        if let match = SpelledAddress.find(in: lowers) {
+        // A saying word ("saying", "telling", "that", "let him know") that comes before any "to" or "tell" starts the
+        // message: a later "to" or address belongs to the message ("... get back to him"), not to a recipient.
+        let say = sayMarker(in: lowers)
+        let colonIndex = words.firstIndex(where: \.colon).map { $0 + 1 }
+        let recipientEnd = [say?.index, colonIndex].compactMap { $0 }.min() ?? words.count
+        if let match = SpelledAddress.find(in: Array(lowers[..<recipientEnd])) {
             return (.address(match.address), Array(words[match.tokenRange.upperBound...]))
         }
-        // A saying word ("saying", "telling", "that", "let him know") that comes before any "to" or "tell" starts the
-        // message: a later "to" belongs to the message ("... get back to him"), not to a recipient.
-        let say = sayMarker(in: lowers)
         if let marker = lowers.firstIndex(where: { $0 == "to" || $0 == "tell" }), say == nil || marker < say!.index {
             let next = marker + 1
             if next < words.count, isName(words[next]) {

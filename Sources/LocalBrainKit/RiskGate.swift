@@ -119,7 +119,7 @@ public enum RiskGate {
         default: break
         }
         guard actsOnFrontApp(action) else { return nil }
-        if let pageHost = ctx.pageHost, !sameHost(pageHost, ctx.taskHost) { return "the page is not on the task's site." }
+        if let taskHost = ctx.taskHost, let pageHost = ctx.pageHost, !sameHost(pageHost, taskHost) { return "the page is not on the task's site." }
         if let taskApp = ctx.taskApp, SendGuard.normalize(taskApp) != SendGuard.normalize(ctx.frontAppName) {
             return "this is not the task's app."
         }
@@ -170,7 +170,16 @@ public enum RiskGate {
     }
 
     private static func isBlockedApp(name: String, bundleID: String) -> Bool {
-        blockedAppNames.contains(SendGuard.normalize(name)) || blockedBundleIDs.contains(bundleID.lowercased())
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lastComponent = trimmedName.contains("/")
+            ? URL(fileURLWithPath: trimmedName).lastPathComponent
+            : trimmedName
+        let strippedApp = lastComponent.lowercased().hasSuffix(".app")
+            ? String(lastComponent.dropLast(4))
+            : lastComponent
+        return blockedAppNames.contains(SendGuard.normalize(strippedApp))
+            || blockedBundleIDs.contains(trimmedName.lowercased())
+            || blockedBundleIDs.contains(bundleID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
     }
 
     /// The host of a URL or a bare address, lowercase and without a leading "www.". Nil when there is none.

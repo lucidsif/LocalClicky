@@ -125,6 +125,7 @@ final class SpeechSynthesisCoordinator: SpeechSynthesizing {
                 // stopPlayback would wipe the whole queue and cut the answer off
                 // mid-sentence. Only after several consecutive failures (a genuinely
                 // broken path) do we switch away for the rest of the session.
+                let previousNeural = neural
                 consecutiveNeuralFailures += 1
                 if consecutiveNeuralFailures >= neuralFailureToleranceBeforeFallback {
                     print("⚠️ Neural TTS failed \(consecutiveNeuralFailures)× in a row (\(error)); using the Apple voice for the rest of this session.")
@@ -135,7 +136,7 @@ final class SpeechSynthesisCoordinator: SpeechSynthesizing {
                 }
                 // Let any already-queued neural clips finish before the Apple voice
                 // speaks this line, so the two never overlap and order is preserved.
-                await waitForNeuralPlaybackToDrain(maxSeconds: 8)
+                await waitForNeuralPlaybackToDrain(previousNeural, maxSeconds: 8)
             }
         }
         try await fallback.speakText(text, clipID: clipID)
@@ -143,10 +144,9 @@ final class SpeechSynthesisCoordinator: SpeechSynthesizing {
 
     /// Waits (capped) until the neural voice isn't actively playing, so an Apple
     /// fallback line doesn't overlap neural clips that are still draining.
-    private func waitForNeuralPlaybackToDrain(maxSeconds: Double) async {
-        guard let neural else { return }
+    private func waitForNeuralPlaybackToDrain(_ client: PiperSpeechSynthesisClient, maxSeconds: Double) async {
         let deadline = Date().addingTimeInterval(maxSeconds)
-        while neural.isPlaying && Date() < deadline {
+        while client.isPlaying && Date() < deadline {
             try? await Task.sleep(nanoseconds: 100_000_000)
             if Task.isCancelled { return }
         }

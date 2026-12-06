@@ -18,7 +18,6 @@ struct ModelCreatorSheet: View {
     }
 
     @ObservedObject var companionManager: CompanionManager
-    let initialBackend: InferenceBackend?
     let onDismiss: () -> Void
 
     @State private var selectedBackend: InferenceBackend
@@ -48,7 +47,6 @@ struct ModelCreatorSheet: View {
         onDismiss: @escaping () -> Void
     ) {
         self.companionManager = companionManager
-        self.initialBackend = initialBackend
         self.onDismiss = onDismiss
         let backend = initialBackend ?? companionManager.activeBackend
         _selectedBackend = State(initialValue: backend)
@@ -144,6 +142,15 @@ struct ModelCreatorSheet: View {
         companionManager.customProfiles.filter { $0.backend == selectedBackend }
     }
 
+    private var matchingExistingProfile: ModelProfile? {
+        guard isRoleProfileMode, !trimmedName.isEmpty, inlineNameValidationError == nil else { return nil }
+        let candidateSlug = ModelProfile.makeSlugId(from: trimmedName)
+        return existingProfilesForBackend.first {
+            $0.id == candidateSlug
+                || $0.name.compare(trimmedName, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             headerBar
@@ -187,6 +194,8 @@ struct ModelCreatorSheet: View {
         }
         .frame(width: 440, height: 560)
         .background(DS.Colors.background)
+        .environment(\.colorScheme, .dark)
+        .interactiveDismissDisabled(isSubmitting)
         .onAppear {
             syncDefaultBaseModel()
         }
@@ -243,6 +252,7 @@ struct ModelCreatorSheet: View {
             .buttonStyle(.plain)
             .pointerCursor()
             .disabled(isSubmitting)
+            .accessibilityLabel("Close")
         }
         .padding(.horizontal, DS.Spacing.lg)
         .padding(.vertical, DS.Spacing.md)
@@ -388,6 +398,11 @@ struct ModelCreatorSheet: View {
                 Text(inlineNameValidationError)
                     .font(.system(size: 10, weight: .medium))
                     .foregroundColor(DS.Colors.destructiveText)
+            } else if let existing = matchingExistingProfile {
+                Text("A profile named “\(existing.name)” already exists for \(selectedBackend.displayName) — saving will replace it.")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundColor(DS.Colors.warningText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -610,6 +625,7 @@ struct ModelCreatorSheet: View {
                         .buttonStyle(.plain)
                         .pointerCursor()
                         .help("Delete profile")
+                        .accessibilityLabel("Delete \(profile.name) profile")
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)

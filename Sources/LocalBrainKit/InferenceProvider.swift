@@ -207,6 +207,13 @@ public struct ModelProfile: Codable, Equatable, Sendable, Identifiable {
         if slug.isEmpty { slug = UUID().uuidString.lowercased() }
         return "profile:\(slug)"
     }
+
+    /// Generates a backend-scoped `profile:<backend>:<slug>` identifier to avoid cross-backend collisions.
+    public static func makeSlugId(from name: String, backend: InferenceBackend) -> String {
+        let base = makeSlugId(from: name)
+        let slug = base.hasPrefix("profile:") ? String(base.dropFirst("profile:".count)) : base
+        return "profile:\(backend.rawValue):\(slug)"
+    }
 }
 
 /// Thread-safe JSON file store for user-created `ModelProfile` entries.
@@ -232,6 +239,12 @@ public final class ModelProfileStore: @unchecked Sendable {
         return loadLocked()
     }
 
+    public func loadStrict() throws -> [ModelProfile] {
+        lock.lock()
+        defer { lock.unlock() }
+        return try loadStrictLocked()
+    }
+
     public func save(_ profiles: [ModelProfile]) throws {
         lock.lock()
         defer { lock.unlock() }
@@ -241,11 +254,27 @@ public final class ModelProfileStore: @unchecked Sendable {
     public func upsert(_ profile: ModelProfile) throws {
         lock.lock()
         defer { lock.unlock() }
-        var profiles = loadLocked()
-        if let index = profiles.firstIndex(where: { $0.id == profile.id }) {
-            profiles[index] = profile
+        var profiles = try loadStrictLocked()
+        var candidate = profile
+        if let existing = profiles.first(where: { $0.id == candidate.id }), existing.backend != candidate.backend {
+            candidate = ModelProfile(
+                id: ModelProfile.makeSlugId(from: candidate.name, backend: candidate.backend),
+                name: candidate.name,
+                backend: candidate.backend,
+                provider: candidate.provider,
+                baseModelId: candidate.baseModelId,
+                roles: candidate.roles,
+                thinkingLevel: candidate.thinkingLevel,
+                systemPrompt: candidate.systemPrompt,
+                maxScreenshotEdge: candidate.maxScreenshotEdge,
+                supportsVision: candidate.supportsVision,
+                createdAt: candidate.createdAt
+            )
+        }
+        if let index = profiles.firstIndex(where: { $0.id == candidate.id }) {
+            profiles[index] = candidate
         } else {
-            profiles.append(profile)
+            profiles.append(candidate)
         }
         try saveLocked(profiles)
     }
@@ -253,7 +282,7 @@ public final class ModelProfileStore: @unchecked Sendable {
     public func delete(id: String) throws {
         lock.lock()
         defer { lock.unlock() }
-        var profiles = loadLocked()
+        var profiles = try loadStrictLocked()
         profiles.removeAll { $0.id == id }
         try saveLocked(profiles)
     }
@@ -267,10 +296,15 @@ public final class ModelProfileStore: @unchecked Sendable {
     }
 
     private func loadLocked() -> [ModelProfile] {
-        guard let data = try? Data(contentsOf: storageURL) else { return [] }
+        (try? loadStrictLocked()) ?? []
+    }
+
+    private func loadStrictLocked() throws -> [ModelProfile] {
+        guard FileManager.default.fileExists(atPath: storageURL.path) else { return [] }
+        let data = try Data(contentsOf: storageURL)
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return (try? decoder.decode([ModelProfile].self, from: data)) ?? []
+        return try decoder.decode([ModelProfile].self, from: data)
     }
 
     private func saveLocked(_ profiles: [ModelProfile]) throws {

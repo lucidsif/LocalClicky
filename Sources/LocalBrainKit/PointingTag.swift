@@ -180,8 +180,11 @@ public enum PointingTagParser {
             $0.trimmingCharacters(in: CharacterSet(charactersIn: " ,"))
         }
 
-        // The coordinate segment is the first one containing digits.
-        let numberSegment = segments.first(where: { $0.range(of: #"\d"#, options: .regularExpression) != nil }) ?? ""
+        // The coordinate segment is the segment holding the coordinate numbers (at least two numbers, or first with digits).
+        let numberIndex = segments.firstIndex(where: {
+            $0.split(whereSeparator: { $0 == "," || $0 == " " }).compactMap { Double($0) }.count >= 2
+        }) ?? segments.firstIndex(where: { $0.range(of: #"\d"#, options: .regularExpression) != nil })
+        let numberSegment = numberIndex.map { segments[$0] } ?? ""
         let numbers = numberSegment
             .split(whereSeparator: { $0 == "," || $0 == " " })
             .compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
@@ -195,13 +198,13 @@ public enum PointingTagParser {
             result.center = CGPoint(x: numbers[0], y: numbers[1])
         }
 
-        // The label is the first non-numeric, non-screen segment.
-        if let labelSegment = segments.first(where: { segment in
-            !segment.isEmpty
-                && segment.range(of: #"^[\d,\s]+$"#, options: .regularExpression) == nil
-                && segment.lowercased().hasPrefix("screen") == false
+        // The label is the first non-empty, non-coordinate, non-screen segment (allowing short numeric labels like "7" or "404").
+        if let labelIndex = segments.indices.first(where: { index in
+            index != numberIndex
+                && !segments[index].isEmpty
+                && segments[index].lowercased().hasPrefix("screen") == false
         }) {
-            result.label = labelSegment
+            result.label = segments[labelIndex]
         }
 
         return result

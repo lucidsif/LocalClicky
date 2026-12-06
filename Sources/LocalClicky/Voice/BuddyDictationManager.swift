@@ -560,22 +560,32 @@ final class BuddyDictationManager: NSObject, ObservableObject {
         )
     }
 
+    private final class SessionRef {
+        weak var session: (any BuddyStreamingTranscriptionSession)?
+    }
+
     private func startRecognitionSession() async throws {
         activeTranscriptionSession?.cancel()
         activeTranscriptionSession = nil
 
         print("🎙️ BuddyDictationManager: opening transcription provider \(transcriptionProvider.displayName)")
 
+        let sessionRef = SessionRef()
         let activeTranscriptionSession = try await transcriptionProvider.startStreamingSession(
             keyterms: buildTranscriptionKeyterms(),
             onTranscriptUpdate: { [weak self] transcriptText in
                 Task { @MainActor in
-                    self?.latestRecognizedText = transcriptText
+                    guard let self,
+                          let session = sessionRef.session,
+                          self.activeTranscriptionSession === session else { return }
+                    self.latestRecognizedText = transcriptText
                 }
             },
             onFinalTranscriptReady: { [weak self] transcriptText in
                 Task { @MainActor in
-                    guard let self else { return }
+                    guard let self,
+                          let session = sessionRef.session,
+                          self.activeTranscriptionSession === session else { return }
                     self.latestRecognizedText = transcriptText
 
                     if self.isFinalizingTranscript {
@@ -587,11 +597,15 @@ final class BuddyDictationManager: NSObject, ObservableObject {
             },
             onError: { [weak self] error in
                 Task { @MainActor in
-                    self?.handleRecognitionError(error)
+                    guard let self,
+                          let session = sessionRef.session,
+                          self.activeTranscriptionSession === session else { return }
+                    self.handleRecognitionError(error)
                 }
             }
         )
 
+        sessionRef.session = activeTranscriptionSession
         self.activeTranscriptionSession = activeTranscriptionSession
         print("🎙️ BuddyDictationManager: provider ready, starting audio engine")
 
@@ -620,6 +634,8 @@ final class BuddyDictationManager: NSObject, ObservableObject {
         guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
             print("❌ BuddyDictationManager: input node reported an invalid format " +
                   "(\(inputFormat.sampleRate) Hz, \(inputFormat.channelCount) ch) — aborting start safely")
+            activeTranscriptionSession.cancel()
+            self.activeTranscriptionSession = nil
             throw BuddyDictationError.microphoneUnavailable
         }
 
@@ -637,8 +653,15 @@ final class BuddyDictationManager: NSObject, ObservableObject {
             self?.updateAudioPowerLevel(from: buffer)
         }
 
-        audioEngine.prepare()
-        try audioEngine.start()
+        do {
+            audioEngine.prepare()
+            try audioEngine.start()
+        } catch {
+            inputNode.removeTap(onBus: 0)
+            activeTranscriptionSession.cancel()
+            self.activeTranscriptionSession = nil
+            throw error
+        }
     }
 
     private func handleRecognitionError(_ error: Error) {
@@ -787,7 +810,7 @@ final class BuddyDictationManager: NSObject, ObservableObject {
         return orderedKeyterms
     }
 
-    private func updateAudioPowerLevel(from audioBuffer: AVAudioPCMBuffer) {
+    private nonisolated func updateAudioPowerLevel(from audioBuffer: AVAudioPCMBuffer) {
         guard let channelData = audioBuffer.floatChannelData else { return }
 
         let channelSamples = channelData[0]
@@ -803,7 +826,7 @@ final class BuddyDictationManager: NSObject, ObservableObject {
         let rootMeanSquare = sqrt(summedSquares / Float(frameCount))
         let boostedLevel = min(max(rootMeanSquare * 10.2, 0), 1)
 
-        DispatchQueue.main.async { [weak self] in
+        Task { @MainActor [weak self] in
             guard let self else { return }
 
             let smoothedAudioPowerLevel = max(
@@ -874,8 +897,12 @@ final class BuddyDictationManager: NSObject, ObservableObject {
         // so we trust the cached result for a short window.
         if let lastPermissionRequestCompletedAt,
            Date().timeIntervalSince(lastPermissionRequestCompletedAt) < 1.0 {
-            return AVCaptureDevice.authorizationStatus(for: .audio) != .denied
-                && AVCaptureDevice.authorizationStatus(for: .audio) != .restricted
+            let micStatus = AVCaptureDevice.authorizationStatus(for: .audio)
+            let micOkay = micStatus != .denied && micStatus != .restricted
+            if transcriptionProvider.requiresSpeechRecognitionPermission {
+                return micOkay && SFSpeechRecognizer.authorizationStatus() == .authorized
+            }
+            return micOkay
         }
 
         let permissionRequestTask = Task { @MainActor in

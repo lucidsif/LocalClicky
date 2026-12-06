@@ -63,9 +63,9 @@ public enum DrawingRouting {
                              sketchCanvas: SketchCanvasStatus = .none) -> ConversationRoute {
         let base = InkRouting.route(transcript: transcript, context: context, hasUsableInk: hasUsableInk)
         guard drawingEnabled, context.visionModeSelected, context.screenAvailable else { return base }
+        guard base == .screen || base == .screenPoint || base == .text else { return base }
         let text = transcript.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         if ClearMarksIntent.wants(text) { return .clearMarks }
-        guard base == .screen || base == .screenPoint || base == .text else { return base }
         guard !ConversationRouter.wantsClick(text) else { return base }
         // Words about the sketch itself, before a new sketch or a mark is considered. "keep it" always routes
         // (with nothing drawn it says so), so it never becomes a chat question about "it".
