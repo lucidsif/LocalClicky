@@ -750,6 +750,7 @@ func printUsage() {
       --drive-sim                               Headless AgentLoop + DriveModelGuard simulation
       --eval [--backend studio-broker|pi-maple|pi-t3|all] [--models id1,id2|all]
              [--roles chat,draft,vision,grounding,drive] [--reps 1] [--out path.json]
+             [--base-url <loopback-url>] [--label <name>]
                                                 Run deterministic Role Eval Suite (26 tasks)
       --eval-dryrun                             Render 4 synthetic 1440x900 UIs & verify 26 graders
       --webreach "<query>"                      Opt-in web reach end-to-end test via Studio Broker

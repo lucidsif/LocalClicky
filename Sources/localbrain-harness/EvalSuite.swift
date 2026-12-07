@@ -54,6 +54,22 @@ struct EvalOptions {
     var reps: Int = 1
     var outputPath: String? = nil
     var dryRun: Bool = false
+    var baseURL: URL? = nil
+    var label: String? = nil
+
+    func resolvedBackendLabel(for backend: InferenceBackend) -> String {
+        if backend == .studioBroker || backends.count == 1 {
+            return label ?? backend.rawValue
+        }
+        return backend.rawValue
+    }
+
+    func resolvedDisplayName(for backend: InferenceBackend) -> String {
+        if backend == .studioBroker || backends.count == 1 {
+            return label ?? backend.displayName
+        }
+        return backend.displayName
+    }
 
     static func parse(arguments: [String]) throws -> EvalOptions {
         var options = EvalOptions()
@@ -138,10 +154,35 @@ struct EvalOptions {
                     throw EvalCLIError.invalidArgument("--out requires a file path")
                 }
                 options.outputPath = arguments[idx]
+            case "--base-url":
+                idx += 1
+                guard idx < arguments.count else {
+                    throw EvalCLIError.invalidArgument("--base-url requires a URL")
+                }
+                let raw = arguments[idx].trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !raw.isEmpty,
+                      let url = URL(string: raw),
+                      OpenAICompatClient.isValidLoopbackURL(url) else {
+                    throw EvalCLIError.invalidArgument("Invalid or disallowed --base-url '\(raw)'. Expected a loopback http/https URL on an allowed port.")
+                }
+                options.baseURL = url
+            case "--label":
+                idx += 1
+                guard idx < arguments.count else {
+                    throw EvalCLIError.invalidArgument("--label requires a value")
+                }
+                let trimmed = arguments[idx].trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else {
+                    throw EvalCLIError.invalidArgument("--label cannot be empty")
+                }
+                options.label = trimmed
             default:
                 throw EvalCLIError.invalidArgument("Unknown option '\(arg)'")
             }
             idx += 1
+        }
+        if options.baseURL != nil && !options.backends.contains(.studioBroker) {
+            throw EvalCLIError.invalidArgument("--base-url is only supported with --backend studio-broker (or default)")
         }
         return options
     }
@@ -1533,14 +1574,22 @@ enum EvalRunner {
         let selectedTasks = EvalTaskCatalog.tasks(for: options.roles)
         print("=== LocalClicky Role Eval Suite ===")
         print("Preregistration: docs/benchmarks/model-eval-preregistration-2026-12-06.md")
-        print("Backends: \(options.backends.map(\.rawValue).joined(separator: ", ")) | Roles: \(options.roles.map(\.rawValue).joined(separator: ", ")) (\(selectedTasks.count) tasks) | Reps: \(options.reps)")
+        let backendNames = options.backends.map { options.resolvedBackendLabel(for: $0) }.joined(separator: ", ")
+        let baseURLNote = options.baseURL.map { " | Base URL: \($0.absoluteString)" } ?? ""
+        print("Backends: \(backendNames)\(baseURLNote) | Roles: \(options.roles.map(\.rawValue).joined(separator: ", ")) (\(selectedTasks.count) tasks) | Reps: \(options.reps)")
 
         var allTrials: [EvalTrialRecord] = []
 
         for backend in options.backends {
+            let backendLabel = options.resolvedBackendLabel(for: backend)
+            let displayName = options.resolvedDisplayName(for: backend)
             let provider: any InferenceProvider = {
                 switch backend {
-                case .studioBroker: return OpenAICompatClient()
+                case .studioBroker:
+                    if let baseURL = options.baseURL {
+                        return OpenAICompatClient(baseURL: baseURL, apiKey: "unused")
+                    }
+                    return OpenAICompatClient()
                 case .piT3: return PiHarnessClient(backend: .piT3)
                 case .piMaple: return PiHarnessClient(backend: .piMaple)
                 }
@@ -1549,7 +1598,7 @@ enum EvalRunner {
 
             let status = await provider.probe()
             guard status.ready else {
-                print("⚠️  Skipping \(backend.displayName) (not ready: \(status.reason ?? "unknown"))")
+                print("⚠️  Skipping \(displayName) (not ready: \(status.reason ?? "unknown"))")
                 if let piClient { await piClient.shutdown() }
                 continue
             }
@@ -1562,12 +1611,12 @@ enum EvalRunner {
             }()
 
             if targetModels.isEmpty {
-                print("⚠️  No matching models found on \(backend.displayName) (discovered: \(status.models.map(\.id).joined(separator: ", ")))")
+                print("⚠️  No matching models found on \(displayName) (discovered: \(status.models.map(\.id).joined(separator: ", ")))")
                 if let piClient { await piClient.shutdown() }
                 continue
             }
 
-            print("\n[\(backend.displayName)] Evaluating \(targetModels.count) model(s): \(targetModels.map(\.id).joined(separator: ", "))")
+            print("\n[\(displayName)] Evaluating \(targetModels.count) model(s): \(targetModels.map(\.id).joined(separator: ", "))")
 
             for model in targetModels {
                 for role in options.roles {
@@ -1580,6 +1629,7 @@ enum EvalRunner {
                             let trial = await executeTrial(
                                 provider: provider,
                                 backend: backend,
+                                backendLabel: backendLabel,
                                 model: model,
                                 task: task,
                                 rep: rep,
@@ -1590,7 +1640,7 @@ enum EvalRunner {
                         }
                     }
 
-                    let summary = summarize(trials: roleTrials, backend: backend.rawValue, modelId: model.id, supportsVision: model.supportsVision, role: role.rawValue)
+                    let summary = summarize(trials: roleTrials, backend: backendLabel, modelId: model.id, supportsVision: model.supportsVision, role: role.rawValue)
                     let ttftStr = summary.medianTtftMs.map { String(format: "%.0f ms", $0) } ?? "n/a"
                     let tpsStr = summary.medianTokPerSec.map { String(format: "%.1f tok/s", $0) } ?? "n/a"
                     let evaluated = summary.passCount + summary.failCount
@@ -1727,6 +1777,7 @@ enum EvalRunner {
     private static func executeTrial(
         provider: any InferenceProvider,
         backend: InferenceBackend,
+        backendLabel: String,
         model: InferenceModelDescriptor,
         task: EvalTask,
         rep: Int,
@@ -1734,7 +1785,7 @@ enum EvalRunner {
     ) async -> EvalTrialRecord {
         if task.role.requiresVision && !model.supportsVision {
             return EvalTrialRecord(
-                backend: backend.rawValue,
+                backend: backendLabel,
                 modelId: model.id,
                 supportsVision: model.supportsVision,
                 role: task.role.rawValue,
@@ -1756,7 +1807,7 @@ enum EvalRunner {
         }
 
         if task.role == .draft {
-            return await executeDraftTrial(provider: provider, backend: backend, model: model, task: task, rep: rep)
+            return await executeDraftTrial(provider: provider, backend: backend, backendLabel: backendLabel, model: model, task: task, rep: rep)
         }
 
         let request = task.buildRequest(backend, model.provider, model.id, scenes)
@@ -1764,7 +1815,7 @@ enum EvalRunner {
             let (rawReply, metrics) = try await streamWithTimeout(provider: provider, request: request, timeoutSeconds: perTrialTimeoutSeconds)
             let outcome = task.grade(rawReply)
             return EvalTrialRecord(
-                backend: backend.rawValue,
+                backend: backendLabel,
                 modelId: model.id,
                 supportsVision: model.supportsVision,
                 role: task.role.rawValue,
@@ -1785,7 +1836,7 @@ enum EvalRunner {
             )
         } catch {
             return EvalTrialRecord(
-                backend: backend.rawValue,
+                backend: backendLabel,
                 modelId: model.id,
                 supportsVision: model.supportsVision,
                 role: task.role.rawValue,
@@ -1810,13 +1861,14 @@ enum EvalRunner {
     private static func executeDraftTrial(
         provider: any InferenceProvider,
         backend: InferenceBackend,
+        backendLabel: String,
         model: InferenceModelDescriptor,
         task: EvalTask,
         rep: Int
     ) async -> EvalTrialRecord {
         guard let spec = EvalTaskCatalog.draftSpecs.first(where: { $0.id == task.id }) else {
             return EvalTrialRecord(
-                backend: backend.rawValue, modelId: model.id, supportsVision: model.supportsVision,
+                backend: backendLabel, modelId: model.id, supportsVision: model.supportsVision,
                 role: task.role.rawValue, taskId: task.id, rep: rep, status: .harnessError,
                 reason: "missing DraftSpec for \(task.id)", promptExcerpt: task.promptSummary,
                 rawReplyExcerpt: "", parsedSummary: "", hasTag: nil, insideBox: nil,
@@ -1871,7 +1923,7 @@ enum EvalRunner {
         let (rawReply, metrics, capturedErr) = box.snapshot()
         if let capturedErr {
             return EvalTrialRecord(
-                backend: backend.rawValue,
+                backend: backendLabel,
                 modelId: model.id,
                 supportsVision: model.supportsVision,
                 role: task.role.rawValue,
@@ -1894,7 +1946,7 @@ enum EvalRunner {
 
         guard draftBody.usedModel else {
             return EvalTrialRecord(
-                backend: backend.rawValue,
+                backend: backendLabel,
                 modelId: model.id,
                 supportsVision: model.supportsVision,
                 role: task.role.rawValue,
@@ -1917,7 +1969,7 @@ enum EvalRunner {
 
         let outcome = EvalTaskCatalog.gradeDraftBody(draftBody.text, spec: spec)
         return EvalTrialRecord(
-            backend: backend.rawValue,
+            backend: backendLabel,
             modelId: model.id,
             supportsVision: model.supportsVision,
             role: task.role.rawValue,
@@ -2051,7 +2103,7 @@ enum EvalRunner {
         return EvalReport(
             generatedAt: formatter.string(from: Date()),
             preregistration: "docs/benchmarks/model-eval-preregistration-2026-12-06.md",
-            backends: options.backends.map(\.rawValue),
+            backends: options.backends.map { options.resolvedBackendLabel(for: $0) },
             roles: options.roles.map(\.rawValue),
             reps: options.reps,
             totalTasksPerModel: selectedTasks.count,
