@@ -239,6 +239,7 @@ final class CompanionManager: ObservableObject {
     /// finalising; the transcript handler claims it, and a press that ends with
     /// no transcript, or a newer press, discards it. Only in memory.
     private var pendingInkTask: Task<InkTurnPackage?, Never>?
+    private var pendingSelectionTask: Task<SelectedTextSnapshot?, Never>?
 
     /// Decides when an idle voice state means the press was abandoned and its
     /// capture and ink can go (see bindVoiceStateObservation).
@@ -469,14 +470,82 @@ final class CompanionManager: ObservableObject {
         selectionRevision &+= 1
     }
 
+    func applyStudioBestPreset() {
+        activeBackend = .studioBroker
+        ModelPreferences.activeBackend = .studioBroker
+        ModelPreferences.clearAllRoleBackendOverrides()
+        ModelPreferences.driveBackend = .studioBroker
+        for role in ModelRole.allCases {
+            let preferredId = SelectionContext.preferredModel(
+                for: role,
+                in: providerCatalog.models(for: .studioBroker, role: role),
+                backend: .studioBroker
+            )?.id
+            ModelPreferences.setSelectedProfileID(nil, for: role, backend: .studioBroker)
+            ModelPreferences.setSelectedModel(preferredId, for: .studioBroker, role: role)
+        }
+        let driveId = SelectionContext.preferredModel(
+            for: .grounding,
+            in: providerCatalog.models(for: .studioBroker, role: .vision),
+            backend: .studioBroker
+        )?.id
+        ModelPreferences.setSelectedDriveProfileID(nil, backend: .studioBroker)
+        ModelPreferences.setSelectedDriveModel(driveId, for: .studioBroker)
+        selectionRevision &+= 1
+        if providerCatalog.status(for: .studioBroker) == nil {
+            refreshProviders()
+        }
+    }
+
+    func applyMaplePlusStudioPreset() {
+        activeBackend = .studioBroker
+        ModelPreferences.activeBackend = .studioBroker
+        ModelPreferences.clearAllRoleBackendOverrides()
+        ModelPreferences.setBackend(.piMaple, for: .chat)
+        ModelPreferences.driveBackend = .studioBroker
+
+        let mapleChatId = SelectionContext.preferredModel(
+            for: .chat,
+            in: providerCatalog.models(for: .piMaple, role: .chat),
+            backend: .piMaple
+        )?.id
+        ModelPreferences.setSelectedProfileID(nil, for: .chat, backend: .piMaple)
+        ModelPreferences.setSelectedModel(mapleChatId, for: .piMaple, role: .chat)
+
+        for role in [ModelRole.vision, ModelRole.grounding] {
+            let preferredId = SelectionContext.preferredModel(
+                for: role,
+                in: providerCatalog.models(for: .studioBroker, role: role),
+                backend: .studioBroker
+            )?.id
+            ModelPreferences.setSelectedProfileID(nil, for: role, backend: .studioBroker)
+            ModelPreferences.setSelectedModel(preferredId, for: .studioBroker, role: role)
+        }
+
+        let driveId = SelectionContext.preferredModel(
+            for: .grounding,
+            in: providerCatalog.models(for: .studioBroker, role: .vision),
+            backend: .studioBroker
+        )?.id
+        ModelPreferences.setSelectedDriveProfileID(nil, backend: .studioBroker)
+        ModelPreferences.setSelectedDriveModel(driveId, for: .studioBroker)
+
+        selectionRevision &+= 1
+        if providerCatalog.status(for: .studioBroker) == nil || providerCatalog.status(for: .piMaple) == nil {
+            refreshProviders()
+        }
+    }
+
     func selectedIdentifier(for role: ModelRole, backend: InferenceBackend? = nil) -> String? {
         let targetBackend = backend ?? roleBackend(for: role)
         if let profileID = ModelPreferences.selectedProfileID(for: role, backend: targetBackend),
            customProfiles.contains(where: { $0.id == profileID && $0.backend == targetBackend }) {
             return profileID
         }
+        let roleModels = providerCatalog.models(for: targetBackend, role: role)
         return ModelPreferences.selectedModel(for: targetBackend, role: role)
-            ?? providerCatalog.models(for: targetBackend, role: role).first?.id
+            ?? SelectionContext.preferredModel(for: role, in: roleModels, backend: targetBackend)?.id
+            ?? roleModels.first?.id
             ?? providerCatalog.status(for: targetBackend)?.defaultModel
     }
 
@@ -1086,6 +1155,9 @@ final class CompanionManager: ObservableObject {
     private func startPressCapture(timer: TurnTimer?) {
         discardPressCapture()
         pressCaptureLifetime.beginPress()
+        if hasAccessibilityPermission {
+            pendingSelectionTask = Task { await SelectedTextReader.readFrontmostSelection() }
+        }
         guard PressCapturePolicy.shouldCapture(
             textOnlyMode: isTextOnlyMode,
             screenPermissionGranted: hasScreenRecordingPermission
@@ -1106,6 +1178,8 @@ final class CompanionManager: ObservableObject {
         pressCapture = nil
         pendingInkTask?.cancel()
         pendingInkTask = nil
+        pendingSelectionTask?.cancel()
+        pendingSelectionTask = nil
     }
 
     /// At key up: if the user drew something real on the display the press
@@ -1277,6 +1351,8 @@ final class CompanionManager: ObservableObject {
         pressCapture = nil
         let claimedInk = pendingInkTask
         pendingInkTask = nil
+        let claimedSelection = pendingSelectionTask
+        pendingSelectionTask = nil
         currentResponseTask = Task {
             voiceState = .processing
             var turnOutcome = "completed"
@@ -1308,6 +1384,7 @@ final class CompanionManager: ObservableObject {
                 if let inkPackage {
                     lastAXWalkMs = inkPackage.axWalkMs
                 }
+                let selectedText = await claimedSelection?.value
                 let route = DrawingRouting.route(
                     transcript: transcript,
                     context: ConversationRouter.Context(
@@ -1350,12 +1427,12 @@ final class CompanionManager: ObservableObject {
                     return
                 }
                 if route == .showText {
-                    await handleShowTextCommand(transcript: transcript)
+                    await handleShowTextCommand(transcript: transcript, selectedText: selectedText)
                     settleAfterAction()
                     return
                 }
                 if route == .webReach {
-                    await handleWebReachCommand(transcript: transcript)
+                    await handleWebReachCommand(transcript: transcript, selectedText: selectedText, inkPackage: inkPackage)
                     settleAfterAction()
                     return
                 }
@@ -1621,6 +1698,9 @@ final class CompanionManager: ObservableObject {
                 let pointingInfo = PointingTurnInfo(transcript: transcript, substitutedObject: followUp?.substitutedObject,
                                                     object: followUp?.substitutedObject ?? PointingFollowUp.object(in: transcript),
                                                     namesWindow: wantsPointing && windowLine)
+                if let selectedText, !wantsGrounding, !wantsSketch, inkPlan?.kind != .naming {
+                    userText += "\n\n" + SelectionContext.promptBlock(for: selectedText)
+                }
                 if let usableInk {
                     userText += "\n\n" + LocalPrompts.inkAddendum(
                         gestureSummary: usableInk.gestureSummary,
@@ -2271,13 +2351,14 @@ final class CompanionManager: ObservableObject {
     /// Answers a "give me X in text" command: a concise, honest answer rendered
     /// in the blue side-text beside the cursor (and spoken). Uses the fast text
     /// model; the conciseText prompt forces brevity and forbids made-up facts.
-    private func handleShowTextCommand(transcript: String) async {
+    private func handleShowTextCommand(transcript: String, selectedText: SelectedTextSnapshot? = nil) async {
         voiceState = .processing
         var answer = ""
         var failureMessage: String?
         let startedAt = Date()
         var turnBackend = roleBackend(for: .chat)
         var turnModelId = selectedIdentifier(for: .chat, backend: turnBackend) ?? turnBackend.shortName
+        let userMessage = selectedText.map { "\(transcript)\n\n\(SelectionContext.promptBlock(for: $0))" } ?? transcript
         do {
             let target = try await resolveTargetForTurn(role: .chat, requiresVision: false)
             turnBackend = target.backend
@@ -2285,7 +2366,7 @@ final class CompanionManager: ObservableObject {
             let (text, metrics) = try await streamInferenceTurn(
                 target: target,
                 role: .chat,
-                messages: [.system(LocalPrompts.conciseText), .user(transcript)],
+                messages: [.system(LocalPrompts.conciseText), .user(userMessage)],
                 temperature: 0.2,
                 maxTokens: 64,
                 thinkingLevel: target.profile?.thinkingLevel ?? .off,
@@ -2332,12 +2413,16 @@ final class CompanionManager: ObservableObject {
     /// model synthesize a spoken answer grounded only in what was fetched. Shows
     /// "checking the web…" in the blue text first, since this is the single
     /// feature that leaves the no-cloud guarantee.
-    private func handleWebReachCommand(transcript: String) async {
+    private func handleWebReachCommand(
+        transcript: String,
+        selectedText: SelectedTextSnapshot? = nil,
+        inkPackage: InkTurnPackage? = nil
+    ) async {
         voiceState = .processing
 
         // Weather goes to a dedicated, accurate source (general search results
         // don't carry live conditions).
-        if WebReachTool.isWeatherQuery(transcript) {
+        if selectedText == nil, inkPackage == nil, WebReachTool.isWeatherQuery(transcript) {
             streamSideText("checking the weather…", autoDismiss: false)
             if let report = await WebReachTool.weatherReport(forQuery: transcript) {
                 guard !Task.isCancelled else { dismissSideText(); return }
@@ -2347,9 +2432,47 @@ final class CompanionManager: ObservableObject {
             // Fall through to a normal web search if the weather source failed.
         }
 
+        var searchQuery = transcript
+        var extraContext: String? = nil
+
+        if let selectedText {
+            searchQuery = SelectionContext.webSearchQuery(transcript: transcript, selectedText: selectedText)
+            extraContext = SelectionContext.promptBlock(for: selectedText)
+        } else if let inkPackage {
+            streamSideText("reading highlighted screen…", autoDismiss: false)
+            if let visionTarget = try? await resolveTargetForTurn(role: .vision, requiresVision: true) {
+                var images = [inkPackage.capture.imageData]
+                if let crop = inkPackage.cropImageData { images.append(crop) }
+                if let (extracted, metrics) = try? await streamInferenceTurn(
+                    target: visionTarget,
+                    role: .vision,
+                    messages: [.user(SelectionContext.inkWebExtractionPrompt(transcript: transcript), images: images)],
+                    temperature: 0.1,
+                    maxTokens: 48,
+                    thinkingLevel: .off,
+                    resetSession: true,
+                    turnHeader: nil,
+                    onAccumulated: { _ in }
+                ) {
+                    recordRecentTurn(label: "Vision→Web", metrics: metrics, succeeded: true)
+                    let trimSet = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'`"))
+                    let firstLine = extracted
+                        .split(whereSeparator: \.isNewline)
+                        .map { $0.trimmingCharacters(in: trimSet) }
+                        .first { !$0.isEmpty } ?? ""
+                    if firstLine.count >= 3 {
+                        let cleaned = String(firstLine.prefix(220)).trimmingCharacters(in: .whitespacesAndNewlines)
+                        searchQuery = cleaned
+                        extraContext = "Marked screen topic: \(cleaned)"
+                    }
+                }
+            }
+            guard !Task.isCancelled else { dismissSideText(); return }
+        }
+
         streamSideText("checking the web…", autoDismiss: false)
 
-        let results = await WebReachTool.search(transcript)
+        let results = await WebReachTool.search(searchQuery)
         guard !Task.isCancelled else { dismissSideText(); return }
 
         guard let results, !results.isEmpty else {
@@ -2362,18 +2485,28 @@ final class CompanionManager: ObservableObject {
             return
         }
 
-        await synthesizeAndSpeakWebAnswer(transcript: transcript, results: results)
+        await synthesizeAndSpeakWebAnswer(transcript: transcript, results: results, extraContext: extraContext)
     }
 
     /// Has the local text model synthesize a spoken answer grounded only in the
     /// fetched web/weather results, then speaks it. Shared by the weather and the
     /// general-search paths.
-    private func synthesizeAndSpeakWebAnswer(transcript: String, results: String) async {
+    private func synthesizeAndSpeakWebAnswer(
+        transcript: String,
+        results: String,
+        extraContext: String? = nil
+    ) async {
         var answer = ""
         var failureMessage: String?
         let startedAt = Date()
         var turnBackend = roleBackend(for: .chat)
         var turnModelId = selectedIdentifier(for: .chat, backend: turnBackend) ?? turnBackend.shortName
+        let userMessage: String
+        if let extraContext, !extraContext.isEmpty {
+            userMessage = "question: \(transcript)\n\n\(extraContext)\n\nfetched web content (source of truth):\n\(results)"
+        } else {
+            userMessage = "question: \(transcript)\n\nfetched web content (source of truth):\n\(results)"
+        }
         do {
             let target = try await resolveTargetForTurn(role: .chat, requiresVision: false)
             turnBackend = target.backend
@@ -2382,11 +2515,11 @@ final class CompanionManager: ObservableObject {
                 target: target,
                 role: .chat,
                 messages: [.system(LocalPrompts.webAnswer),
-                           .user("question: \(transcript)\n\nfetched web content (source of truth):\n\(results)")],
+                           .user(userMessage)],
                 temperature: 0.0,
-                maxTokens: 200,
+                maxTokens: 320,
                 thinkingLevel: .off,
-                resetSession: false,
+                resetSession: true,
                 turnHeader: nil,
                 onAccumulated: { _ in }
             )
@@ -3162,9 +3295,14 @@ final class CompanionManager: ObservableObject {
                 return status.models.first { $0.id == explicitId || $0.name == explicitId }
             }
             let roleMatches = providerCatalog.models(for: backend, role: role)
+            if let preferred = SelectionContext.preferredModel(for: role, in: roleMatches, backend: backend) {
+                return preferred
+            }
             if let first = roleMatches.first { return first }
             if role == .grounding {
-                return providerCatalog.models(for: backend, role: .vision).first
+                let visionModels = providerCatalog.models(for: backend, role: .vision)
+                return SelectionContext.preferredModel(for: .grounding, in: visionModels, backend: backend)
+                    ?? visionModels.first
             }
             return status.models.first
         }()
@@ -3210,7 +3348,9 @@ final class CompanionManager: ObservableObject {
         if let stored = ModelPreferences.selectedDriveModel(for: backend), !stored.isEmpty {
             return stored
         }
-        return providerCatalog.models(for: backend, role: .vision).first?.id
+        let visionModels = providerCatalog.models(for: backend, role: .vision)
+        return SelectionContext.preferredModel(for: .grounding, in: visionModels, backend: backend)?.id
+            ?? visionModels.first?.id
             ?? providerCatalog.status(for: backend)?.defaultModel
             ?? ""
     }

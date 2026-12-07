@@ -59,4 +59,10 @@ final class InkRoutingTests: XCTestCase {
         XCTAssertEqual(route("open youtube", ink: true, noPermission),
                        ConversationRouter.route(transcript: "open youtube", context: noPermission))
     }
+
+    func testInkWithWebReachStaysWebReach() {
+        XCTAssertEqual(route("look this up online", ink: true), .webReach)
+        XCTAssertEqual(route("check online for this error", ink: true), .webReach)
+        XCTAssertEqual(route("search the web and tell me what this is", ink: true), .webReach)
+    }
 }

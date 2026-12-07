@@ -20,6 +20,7 @@ public enum InkRouting {
         guard hasUsableInk, context.visionModeSelected, context.screenAvailable else { return base }
         // Never a click on Send, ink or not.
         if base == .refuseSend { return base }
+        if base == .webReach { return .webReach }
 
         let text = transcript.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         if ConversationRouter.wantsClick(text) { return .screenClick }

@@ -695,6 +695,8 @@ struct CompanionPanelView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
 
+            quickSetupRow
+
             // Visible unready reason banner for any selected engine that is unready
             ForEach(unreadyBackends, id: \.0) { item in
                 unreadyReasonBanner(backend: item.0, reason: item.1)
@@ -725,6 +727,68 @@ struct CompanionPanelView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    private var quickSetupRow: some View {
+        let isStudioBestActive = companionManager.activeBackend == .studioBroker
+            && !companionManager.hasRoleBackendOverrides
+            && driveBackend == .studioBroker
+        let isMapleStudioActive = companionManager.roleBackend(for: .chat) == .piMaple
+            && companionManager.roleBackend(for: .vision) == .studioBroker
+            && companionManager.roleBackend(for: .grounding) == .studioBroker
+            && driveBackend == .studioBroker
+
+        return HStack(spacing: 6) {
+            Text("Quick:")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundColor(DS.Colors.textTertiary)
+
+            quickPresetButton(
+                title: "Studio Fast+Deep",
+                tooltip: "Gemma 4 Vision + Qwen4 35B Text, Pointing & Drive on Studio Broker",
+                isActive: isStudioBestActive
+            ) {
+                companionManager.applyStudioBestPreset()
+                driveBackendRaw = ModelPreferences.driveBackend.rawValue
+                selectionRevision += 1
+                driveSelectionRevision += 1
+            }
+
+            quickPresetButton(
+                title: "Maple + Studio",
+                tooltip: "T3 Maple for Text & Web + Studio Broker for Vision, Pointing & Drive",
+                isActive: isMapleStudioActive
+            ) {
+                companionManager.applyMaplePlusStudioPreset()
+                driveBackendRaw = ModelPreferences.driveBackend.rawValue
+                selectionRevision += 1
+                driveSelectionRevision += 1
+            }
+
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func quickPresetButton(
+        title: String,
+        tooltip: String,
+        isActive: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundColor(isActive ? DS.Colors.blue400 : DS.Colors.textSecondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(
+                    Capsule()
+                        .fill(isActive ? DS.Colors.blue500.opacity(0.22) : DS.Colors.surface2)
+                )
+        }
+        .buttonStyle(.plain)
+        .pointerCursor()
+        .help(tooltip)
     }
 
     private func unreadyReasonBanner(backend: InferenceBackend, reason: String) -> some View {
@@ -957,7 +1021,10 @@ struct CompanionPanelView: View {
         if let stored = ModelPreferences.selectedDriveModel(for: driveBackend), !stored.isEmpty {
             return stored
         }
-        return companionManager.providerCatalog.models(for: driveBackend, role: .vision).first?.id ?? ""
+        let visionModels = companionManager.providerCatalog.models(for: driveBackend, role: .vision)
+        return SelectionContext.preferredModel(for: .grounding, in: visionModels, backend: driveBackend)?.id
+            ?? visionModels.first?.id
+            ?? ""
     }
 
     private var effectiveDriveDisplayLabel: String {
