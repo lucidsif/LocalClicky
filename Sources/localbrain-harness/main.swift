@@ -11,6 +11,8 @@
 //    localbrain-harness --providers             # probe Studio Broker, T3 Pi, T3 Maple
 //    localbrain-harness --ping <backend> [id]   # live streaming turn against a backend
 //    localbrain-harness --drive-sim             # headless AgentLoop + DriveModelGuard simulation
+//    localbrain-harness --eval [options]        # run LocalClicky Role Eval Suite (26 tasks)
+//    localbrain-harness --eval-dryrun           # render scenes & verify all 26 tasks/graders offline
 //    localbrain-harness --webreach "<query>"    # opt-in web reach end-to-end via Studio Broker
 //    localbrain-harness --help                  # print CLI usage
 //
@@ -746,6 +748,10 @@ func printUsage() {
       --ping <studio-broker|pi-t3|pi-maple> [modelId]
                                                 Probe backend and run a live streaming ping turn
       --drive-sim                               Headless AgentLoop + DriveModelGuard simulation
+      --eval [--backend studio-broker|pi-maple|pi-t3|all] [--models id1,id2|all]
+             [--roles chat,draft,vision,grounding,drive] [--reps 1] [--out path.json]
+                                                Run deterministic Role Eval Suite (26 tasks)
+      --eval-dryrun                             Render 4 synthetic 1440x900 UIs & verify 26 graders
       --webreach "<query>"                      Opt-in web reach end-to-end test via Studio Broker
       --help, -h                                Show this help message
     """)
@@ -1122,6 +1128,17 @@ func runHarness() async {
     }
     if arguments.first == "--drive-sim" {
         await runDriveSim()
+    }
+    if arguments.first == "--eval" || arguments.first == "--eval-dryrun" {
+        do {
+            let options = try EvalOptions.parse(arguments: arguments)
+            let code = await EvalRunner.run(options: options)
+            exit(code)
+        } catch {
+            print("❌ \(error.localizedDescription)\n")
+            printUsage()
+            exit(1)
+        }
     }
     if arguments.first == "--webreach" {
         guard arguments.count >= 2 else { print("usage: localbrain-harness --webreach \"<query>\""); exit(1) }
