@@ -3,13 +3,13 @@
 //  LocalBrainKit
 //
 //  Writes the body of a draft from the gist. The model call is injected (the app passes the same
-//  gateway client chat uses, with the draft model), so this stays pure and testable. Run before any
+//  `InferenceProvider` client chat uses, with the draft model), so this stays pure and testable. Run before any
 //  page step.
 //
-//  The Studio connection may be off: the gateway then answers HTTP 503, and the writer falls back
-//  to the gist itself, lightly cleaned, as the body. The fallback is a normal path, not an error:
-//  it carries a reason and a short spoken line saying the body is the user's own words. A model
-//  answer is trimmed, stripped of a subject line or quotes, and cut at 2000 characters.
+//  The Studio Broker may be off: `InferenceProvider` then raises `.providerNotReady(.studioBroker, _)`,
+//  and the writer falls back to the gist itself, lightly cleaned, as the body. The fallback is a normal
+//  path, not an error: it carries a reason and a short spoken line saying the body is the user's own words.
+//  A model answer is trimmed, stripped of a subject line or quotes, and cut at 2000 characters.
 //
 
 import Foundation
@@ -72,8 +72,8 @@ public enum DraftWriter {
 
     struct TimedOut: Error {}
 
-    /// 503 or the gateway's "studio connection is off" text means the Studio is off; a timeout and a
-    /// cancel are their own; anything else is a plain failure.
+    /// Studio Broker offline or "studio connection is off" / HTTP 503 text means Studio is off;
+    /// a timeout and a cancel are their own; anything else is a plain failure.
     static func classify(_ error: Error) -> DraftFallbackReason {
         if error is TimedOut { return .timedOut }
         if error is CancellationError { return .cancelled }
@@ -84,14 +84,12 @@ public enum DraftWriter {
             case .providerNotReady(.studioBroker, _):
                 return .studioOff
             case .providerNotReady(_, let reason), .transportFailure(let reason):
-                if reason.lowercased().contains("studio connection is off") { return .studioOff }
+                let lower = reason.lowercased()
+                if lower.contains("studio connection is off") || lower.contains("http 503") { return .studioOff }
                 return .failed
             default:
                 return .failed
             }
-        }
-        if let ollama = error as? OllamaError, case .httpStatus(let code, let body) = ollama {
-            if code == 503 || body.lowercased().contains("studio connection is off") { return .studioOff }
         }
         return .failed
     }

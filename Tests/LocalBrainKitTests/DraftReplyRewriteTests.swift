@@ -73,7 +73,7 @@ final class DraftReplyRewriteTests: XCTestCase {
         let seen = Calls()
         let world = ReplyWorld(context: [.text("Are you free?")]) { _, user in
             seen.add("", user)
-            if user.contains("Are you free?") { throw OllamaError.httpStatus(503, "studio connection is off") }
+            if user.contains("Are you free?") { throw InferenceError.providerNotReady(.studioBroker, "studio connection is off") }
             return "Hi Bob, I will get back to you."
         }
         _ = await run(world)
@@ -83,7 +83,7 @@ final class DraftReplyRewriteTests: XCTestCase {
     }
 
     func testStudioOffFromTheStartKeepsTheGistBodyAndSkipsTheSecondCall() async {
-        let world = ReplyWorld(context: [.text("Are you free?")]) { _, _ in throw OllamaError.httpStatus(503, "studio connection is off") }
+        let world = ReplyWorld(context: [.text("Are you free?")]) { _, _ in throw InferenceError.providerNotReady(.studioBroker, "studio connection is off") }
         _ = await run(world)
         XCTAssertEqual(world.calls.all.count, 1)
         XCTAssertEqual(world.said, ["the studio model is off, so the body is your words."])

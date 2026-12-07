@@ -11,53 +11,34 @@
 import CoreGraphics
 import Foundation
 
-/// A drive turn goes to a `drive:` model or to none. The gateway refuses the rest with a 403; this is
-/// the app's own check behind it.
+/// A drive turn requires a non-empty vision-capable model or vision `ModelProfile`
+/// on the selected backend.
 public enum DriveModelGuard {
-    public static let prefix = "drive:"
-    public static let defaultModel = "drive:holo35"
-    /// The models the setting offers.
-    public static let choices = ["drive:holo35", "drive:dirk"]
     /// Spoken when the guard stops a turn. Fixed words.
-    public static let refusalLine = "driving only works with the local drive models, so i did not send anything."
+    public static let refusalLine = "Select a vision-capable model for Drive mode."
 
-    public static func allows(_ model: String) -> Bool {
-        model.hasPrefix(prefix) && model.count > prefix.count
-    }
-
-    /// Evaluates drive-mode eligibility across backends:
-    /// - `.ollama` keeps the strict `drive:` prefix requirement.
-    /// - `.piT3`, `.piMaple`, and `.studioBroker` are allowed when an explicit
-    ///   vision-capable model or vision `ModelProfile` is selected.
+    /// Evaluates drive-mode eligibility across `.studioBroker`, `.piT3`, and `.piMaple`.
+    /// Allows when `model` is non-empty and either `profile` matches `backend` with
+    /// `profile.supportsVision == true`, or `isVisionCapable == true` (with no mismatched profile).
     public static func allows(
         model: String,
         backend: InferenceBackend,
         profile: ModelProfile?,
         isVisionCapable: Bool = false
     ) -> Bool {
-        switch backend {
-        case .ollama:
-            return allows(model)
-        case .piT3, .piMaple, .studioBroker:
-            let trimmed = model.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { return false }
-            if let profile {
-                return profile.backend == backend && profile.supportsVision
-            }
-            return isVisionCapable
+        let trimmed = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        if let profile {
+            return profile.backend == backend && profile.supportsVision
         }
+        return isVisionCapable
     }
 
     public static func refusalReason(model: String, backend: InferenceBackend, isVisionCapable: Bool) -> String? {
         if allows(model: model, backend: backend, profile: nil, isVisionCapable: isVisionCapable) {
             return nil
         }
-        switch backend {
-        case .ollama:
-            return refusalLine
-        case .piT3, .piMaple, .studioBroker:
-            return "driving on \(backend.displayName) requires a vision-capable model or vision profile, so i did not send anything."
-        }
+        return "Select a vision-capable model on \(backend.displayName) for Drive mode."
     }
 }
 

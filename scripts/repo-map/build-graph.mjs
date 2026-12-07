@@ -104,7 +104,7 @@ function resolveImport(fromAbs, spec) {
 	return null;
 }
 
-const ROUTING_INFERENCE_RE = /^(ConversationRouter|InferenceProvider|OllamaClient|PiHarnessClient|OpenAICompatClient|LocalModels|LocalPrompts|HardwareAdvisor|AutotuneBridge|WebReachTool|SpokenTextSegmenter|BrowserCommandPlanner|AppCommandPlanner|ComputerActionPlanner|CustomSites|TurnTimer|GatewayErrorSpeech)/;
+const ROUTING_INFERENCE_RE = /^(ConversationRouter|InferenceProvider|PiHarnessClient|OpenAICompatClient|LocalModels|LocalPrompts|WebReachTool|SpokenTextSegmenter|BrowserCommandPlanner|AppCommandPlanner|ComputerActionPlanner|CustomSites|TurnTimer|GatewayErrorSpeech)/;
 const VISION_OVERLAYS_UI_RE = /^(Pointing|PointSnap|PointThenDraw|Ink|Sketch|ShapeTag|MarkGeometry|DrawingRouting|ScreenMapping|GestureSummary|SpeechMarkScheduler|PressCapture|Streaming)/;
 const AGENTS_ACTIONS_SAFETY_RE = /^(Agent|ActionAdapter|RiskGate|SendGuard|Drive|Media|Draft|EmailDraft|BearNote|ComposeTarget|SpelledAddress|StrictURLEncoder|ConsentAnswer|InputInterlock|WebContentAccess|WebPageReading|AttemptGate|ClickGate|LabelMap|PageProbe|YouTubeSearchResults|Accessibility)/;
 
@@ -215,11 +215,10 @@ const semanticEdges = [
 	["Sources/LocalClicky/App/CompanionManager.swift", "Sources/LocalClicky/Agent/MediaAgentRun.swift", "launches YouTube media agent runs"],
 	["Sources/LocalClicky/App/CompanionManager.swift", "Sources/LocalClicky/Agent/DraftAgentRun.swift", "launches email/note draft agent runs"],
 	// Inference backends
-	["Sources/LocalBrainKit/InferenceProvider.swift", "Sources/LocalBrainKit/OllamaClient.swift", "implements local Ollama HTTP backend"],
 	["Sources/LocalBrainKit/InferenceProvider.swift", "Sources/LocalBrainKit/PiHarnessClient.swift", "implements T3 Pi / Maple JSON-RPC backend"],
 	["Sources/LocalBrainKit/InferenceProvider.swift", "Sources/LocalBrainKit/OpenAICompatClient.swift", "implements Studio Broker loopback OpenAI backend"],
 	// Panel & model creator
-	["Sources/LocalClicky/Panel/CompanionPanelView.swift", "Sources/LocalClicky/Panel/ModelCreatorSheet.swift", "presents ModelCreatorSheet for Ollama/profile creation"],
+	["Sources/LocalClicky/Panel/CompanionPanelView.swift", "Sources/LocalClicky/Panel/ModelCreatorSheet.swift", "presents ModelCreatorSheet for role profile creation"],
 	["Sources/LocalClicky/Panel/CompanionPanelView.swift", "Sources/LocalClicky/App/CompanionManager.swift", "observes and controls CompanionManager state"],
 	// Drive agent runtime
 	["Sources/LocalClicky/Agent/DriveAgentRun.swift", "Sources/LocalBrainKit/AgentLoop.swift", "executes model-driven step loop"],
@@ -306,13 +305,13 @@ const tourSpecs = [
 		nodes: [
 			"Sources/LocalBrainKit/ConversationRouter.swift",
 			"Sources/LocalBrainKit/InferenceProvider.swift",
-			"Sources/LocalBrainKit/OllamaClient.swift",
-			"Sources/LocalBrainKit/PiHarnessClient.swift",
 			"Sources/LocalBrainKit/OpenAICompatClient.swift",
+			"Sources/LocalBrainKit/PiHarnessClient.swift",
 			"Sources/LocalClicky/Local/PiProcessTransport.swift",
-			"Sources/LocalBrainKit/HardwareAdvisor.swift",
+			"Sources/LocalBrainKit/LocalModels.swift",
+			"Sources/LocalClicky/Local/ModelPreferences.swift",
 		],
-		summary: "Deterministic per-turn routing across screen/text/actions and the four local inference backends (Ollama, T3 Pi, T3 Maple, Studio Broker).",
+		summary: "Deterministic per-turn routing across screen/text/actions and the three local inference engines (Studio Broker, T3 Pi, T3 Maple) with per-role selection.",
 	},
 	{
 		step: 3,

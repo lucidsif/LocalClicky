@@ -31,10 +31,10 @@ public enum InkTurnPolicy {
         guard hasUsableInk, !wantsGrounding else { return nil }
         switch InkQuestion.kind(transcript) {
         case .naming:
-            return InkTurnPlan(kind: .naming, turnHeader: OllamaClient.inkDescribeTurn,
+            return InkTurnPlan(kind: .naming, turnHeader: InferenceTurnHeader.inkDescribe,
                                sendsAccessibilityBlock: false, sendsHistory: false)
         case .explain:
-            return InkTurnPlan(kind: .explain, turnHeader: OllamaClient.inkExplainTurn,
+            return InkTurnPlan(kind: .explain, turnHeader: InferenceTurnHeader.inkExplain,
                                sendsAccessibilityBlock: true, sendsHistory: true)
         }
     }

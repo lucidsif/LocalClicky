@@ -4,14 +4,15 @@
 //
 //  Central state manager for the companion voice mode — the fully-local
 //  rebuild. Owns the push-to-talk pipeline (dictation manager + global shortcut
-//  monitor + overlay) and runs the answer pipeline entirely on-device:
+//  monitor + overlay) and runs the answer pipeline across our local engines
+//  (Studio Broker, T3 Pi, T3 Maple):
 //
 //    push-to-talk → Apple on-device speech-to-text → screenshot → local vision
-//    model (Ollama qwen2.5-vl) → spoken answer (AVSpeechSynthesizer) + a
+//    model → spoken answer (Piper / AVSpeechSynthesizer) + a
 //    [POINT:x,y] tag that flies the blue cursor to the right UI element.
 //
-//  Nothing in this file ever calls a network service outside of the local
-//  Ollama server on 127.0.0.1.
+//  Nothing in this file ever calls an unconfigured cloud service — all
+//  inference routes through Studio Broker (loopback), T3 Pi, or T3 Maple.
 //
 
 import AppKit
@@ -86,9 +87,9 @@ final class CompanionManager: ObservableObject {
     // MARK: - Blue side-text (cursor-adjacent text, independent of pointing)
 
     /// Text shown in the blue bubble beside the cursor *without* flying anywhere.
-    /// This is the channel for the first-run intro, the screen-aware joke, the
-    /// "give me X in text" answers, and the autotune model recommendation. nil
-    /// means hidden. BlueCursorView observes it and renders it next to the cursor.
+    /// This is the channel for the first-run intro, the screen-aware joke, and
+    /// "give me X in text" answers. nil means hidden. BlueCursorView observes
+    /// it and renders it next to the cursor.
     @Published var companionSideText: String?
     @Published var companionSideTextOpacity: Double = 0.0
     /// Cancels an in-progress side-text streamer (so a new one, or push-to-talk,
@@ -96,50 +97,14 @@ final class CompanionManager: ObservableObject {
     private var sideTextStreamTask: Task<Void, Never>?
 
     /// Provider + first-token latency for the most recent response, shown as a
-    /// small badge near the cursor ("local · 0.6s · 41 tok/s"). Cleared when the
+    /// small badge near the cursor ("studio · 0.6s · 41 tok/s"). Cleared when the
     /// next push-to-talk begins.
     @Published private(set) var lastResponseLatencyDescription: String?
-
-    /// The detected hardware + the advisor's recommendation for this machine
-    /// (drives the resident-model set, keep_alive, and the Phase 5 blue-text
-    /// recommendation). Refreshed at launch.
-    @Published private(set) var hardwareProfile: HardwareProfile = HardwareAdvisor.detect()
-    @Published private(set) var hardwareRecommendation: ModelRecommendation = HardwareAdvisor.recommendForThisMachine()
-    /// Whether the optional `autotune` CLI is installed (hybrid mode). The app is
-    /// fully functional without it; when present it enriches the recommendation.
-    @Published private(set) var autotuneStatus: AutotuneStatus = .notInstalled
-
-    /// Whether the local Ollama server is reachable. Drives the panel nudge to
-    /// start Ollama if it isn't running.
-    @Published private(set) var isLocalEngineReachable = true
-    /// Required models that aren't installed yet (so the panel can show the
-    /// exact `ollama pull` to run).
-    @Published private(set) var missingLocalModels: [String] = []
-
-    /// The Ollama model powering each role. Defaults to LocalClicky's bundled
-    /// choices; the user can repoint either at any installed model that's capable
-    /// of the role (see the model picker). Persisted via ModelPreferences.
-    @Published private(set) var chatModelName: String = ModelPreferences.chatModel
-    @Published private(set) var visionModelName: String = ModelPreferences.visionModel
-    /// The grounding model used for *pointing* turns (the blue cursor's
-    /// coordinates). The default vision model (Moondream) can't ground, so
-    /// pointing routes here. Loaded on demand unless the advisor keeps it
-    /// resident (see warm-up + Phase 4 residency).
-    @Published private(set) var groundingModelName: String = ModelPreferences.groundingModel
 
     /// "Let Clicky draw (beta)": when on, a turn that asks to circle, outline,
     /// underline, highlight or mark something goes to the shape route. Off by
     /// default; with it off, routing is exactly what it was.
     @Published private(set) var drawingEnabled: Bool = ModelPreferences.drawingEnabled
-
-    /// Every model installed in the user's Ollama, for the model picker, plus the
-    /// subset that can accept images — so the vision role can only ever be filled
-    /// by a model that can actually see the screen.
-    @Published private(set) var installedModels: [InstalledOllamaModel] = []
-    @Published private(set) var visionCapableModelNames: Set<String> = []
-    /// Models that can generate text (excludes embedding-only models), so the
-    /// text-role picker never offers something that can't hold a conversation.
-    @Published private(set) var chatCapableModelNames: Set<String> = []
 
     /// Active inference backend and multi-backend catalog/diagnostics.
     @Published private(set) var activeBackend: InferenceBackend = ModelPreferences.activeBackend
@@ -155,6 +120,10 @@ final class CompanionManager: ObservableObject {
     @Published private(set) var piT3WorkerState: PiWorkerState = .cold
     @Published private(set) var piMapleWorkerState: PiWorkerState = .cold
     @Published private(set) var profileStoreError: String?
+
+    var isActiveBackendReady: Bool {
+        providerCatalog.status(for: activeBackend)?.ready ?? false
+    }
 
     private var providerProbeGeneration: Int = 0
 
@@ -195,9 +164,6 @@ final class CompanionManager: ObservableObject {
 
     // MARK: - Local inference
 
-    /// The single client for the local Ollama server. All Ollama chat and vision
-    /// requests go here — there is no cloud client anywhere in this app.
-    private let ollamaClient = OllamaClient()
     private let piHarnessRuntime = PiHarnessRuntime()
     var piT3Client: PiHarnessClient { piHarnessRuntime.piT3Client }
     var piMapleClient: PiHarnessClient { piHarnessRuntime.piMapleClient }
@@ -395,62 +361,16 @@ final class CompanionManager: ObservableObject {
         print("🔑 LocalClicky start — accessibility: \(hasAccessibilityPermission), screen: \(hasScreenRecordingPermission), mic: \(hasMicrophonePermission), introSeen: \(hasSeenIntro)")
         startPermissionPolling()
         bindVoiceAndShortcutControllers()
-        refreshLocalEngineStatus()
         refreshProviders()
 
-        // Pay one-time warm-up costs now, in the background, so the user's first
-        // interaction is snappy: the neural voice's inference graph, and both
-        // Ollama models loaded and resident (keep_alive keeps them warm).
-        refreshHardwareRecommendation()
-        refreshOllamaInstalled()
+        // Pay one-time warm-up cost now, in the background, so the neural voice is ready.
         speechSynthesizer.warmUp()
-        if activeBackend == .ollama {
-            warmUpLocalModels()
-        }
-        refreshInstalledModels()
 
         // Permissions granted → show the cursor now (and, on first launch, play
         // the intro + screen-aware joke in the blue side-text beside the cursor).
         if allPermissionsGranted && isClickyCursorEnabled {
             presentOverlayAndIntroIfNeeded()
-            // A bit later, gently suggest a better-fit model if there is one —
-            // non-invasive blue text, shown at most once per distinct suggestion,
-            // and skipped while the intro/joke is still on screen.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 14) { [weak self] in
-                self?.maybeShowModelRecommendation()
-            }
         }
-    }
-
-    /// True once the recommendation has been shown this launch (don't repeat it).
-    private var hasShownRecommendationThisLaunch = false
-
-    /// Non-invasive autotune-style recommendation: if the advisor's best-fit
-    /// models for this Mac differ from what's currently selected, gently suggest
-    /// the switch in the blue side-text. Shown at most once per distinct
-    /// recommendation (a UserDefaults signature prevents nagging across launches),
-    /// never while other side-text is up, and it auto-dismisses — it can't block
-    /// anything. Credits `autotune` when the CLI is installed.
-    func maybeShowModelRecommendation() {
-        guard activeBackend == .ollama,
-              isOverlayVisible,
-              companionSideText == nil,
-              !hasShownRecommendationThisLaunch else { return }
-        let rec = hardwareRecommendation
-        let differs = (chatModelName != rec.chatModel) || (visionModelName != rec.visionModel)
-        guard differs else { return }
-
-        let target = chatModelName != rec.chatModel ? rec.chatModel : rec.visionModel
-        let source = autotuneStatus.isInstalled ? "autotune" : "tip"
-        let gb = Int(hardwareProfile.totalRAMGB.rounded())
-        let message = "\(source): \(target) is a great fit for your \(gb) gb mac — switch it in the menu-bar panel under models."
-
-        let signature = "\(rec.chatModel)|\(rec.visionModel)"
-        let key = "localClicky.lastRecommendationShown"
-        guard UserDefaults.standard.string(forKey: key) != signature else { return }
-        UserDefaults.standard.set(signature, forKey: key)
-        hasShownRecommendationThisLaunch = true
-        streamSideText(message, characterInterval: 0.02, holdSeconds: 9, autoDismiss: true)
     }
 
     /// Shows the cursor overlay and, the very first time, kicks off the blue-text
@@ -471,134 +391,43 @@ final class CompanionManager: ObservableObject {
         }
     }
 
-    /// Sends a tiny throwaway request to each selected local model so Ollama loads
-    /// it into memory before the first real question. With keep_alive they stay
-    /// resident, turning a cold multi-second first answer into a warm one. The
-    /// context window matches what the real requests use (and is identical across
-    /// roles) so Ollama never reloads a model for a different num_ctx — which also
-    /// matters when one model is picked for both roles.
-    private func warmUpLocalModels() {
-        // Warm the models the app will actually use, each at the context window
-        // it will be called with (so Ollama never reloads it for a different
-        // num_ctx) and with the advisor's keep_alive so they stay resident. The
-        // grounding model is warmed too only when the advisor says it fits
-        // alongside the others — otherwise it loads on demand for pointing turns.
-        var toWarm: [(model: String, ctx: Int)] = [
-            (chatModelName, contextWindow(forModel: chatModelName)),
-            (visionModelName, contextWindow(forModel: visionModelName)),
-        ]
-        if hardwareRecommendation.keepsGroundingResident {
-            toWarm.append((groundingModelName, contextWindow(forModel: groundingModelName)))
-        }
-        var seen = Set<String>()
-        let unique = toWarm.filter { seen.insert($0.model).inserted }
-        let keepAlive = hardwareRecommendation.keepAlive
-        Task.detached(priority: .utility) { [ollamaClient] in
-            for entry in unique {
-                _ = try? await ollamaClient.streamChat(
-                    model: entry.model,
-                    messages: [.user("hi")],
-                    temperature: 0.0,
-                    maxTokens: 1,
-                    keepAlive: keepAlive,
-                    contextWindow: entry.ctx,
-                    onText: { _ in }
-                )
-            }
-        }
-    }
-
-    /// The context window to use for a given model. Vision/grounding models get
-    /// the roomy window (screenshot + history); a pure text model gets a snug one
-    /// (faster prefill, less KV RAM). Checking against the *current* role models
-    /// keeps it reload-safe: a model always gets one consistent value, including
-    /// when a single VLM fills both the text and vision roles.
-    private func contextWindow(forModel model: String) -> Int {
-        if model == visionModelName || model == groundingModelName {
+    /// Per-role context window: pure text turns keep a compact window for faster
+    /// prefill, while vision and grounding turns keep a roomier window.
+    private func contextWindow(for role: ModelRole) -> Int {
+        switch role {
+        case .chat:
+            return LocalModels.textContextWindow
+        case .vision, .grounding:
             return LocalModels.visionContextWindow
         }
-        return LocalModels.textContextWindow
     }
 
-    /// Recomputes the hardware profile + recommendation, and (in the background)
-    /// detects the optional autotune CLI. Cheap; safe to call on launch and after
-    /// the user changes models.
-    func refreshHardwareRecommendation() {
-        hardwareProfile = HardwareAdvisor.detect()
-        hardwareRecommendation = HardwareAdvisor.recommend(for: hardwareProfile)
-        Task.detached(priority: .utility) {
-            let status = AutotuneBridge.quickStatus()
-            await MainActor.run { self.autotuneStatus = status }
-        }
+    func roleBackend(for role: ModelRole) -> InferenceBackend {
+        ModelPreferences.backend(for: role)
     }
 
-    /// Checks that the local Ollama server is up and the *selected* models are
-    /// installed, so the panel can guide the user if not.
-    func refreshLocalEngineStatus() {
-        let selected = Array(Set([chatModelName, visionModelName]))
-        Task {
-            let reachable = await ollamaClient.isServerReachable()
-            var missing: [String] = []
-            if reachable {
-                missing = (try? await ollamaClient.missingModels(selected)) ?? []
-            }
-            await MainActor.run {
-                self.isLocalEngineReachable = reachable
-                self.missingLocalModels = missing
-            }
-        }
+    func roleBackendOverride(for role: ModelRole) -> InferenceBackend? {
+        ModelPreferences.roleBackendOverride(for: role)
     }
 
-    /// Loads the list of installed Ollama models (for the model picker) and
-    /// figures out which of them can accept images, so the vision role can only
-    /// be filled by a vision-capable model.
-    func refreshInstalledModels() {
-        Task {
-            guard let models = try? await ollamaClient.listInstalledModels(), !models.isEmpty else {
-                return
-            }
-            var visionCapable = Set<String>()
-            var chatCapable = Set<String>()
-            for model in models {
-                let capabilities = await ollamaClient.capabilities(of: model.name)
-                if capabilities.contains("vision") { visionCapable.insert(model.name) }
-                // "completion" means it generates text; embedding-only models don't.
-                if capabilities.contains("completion") { chatCapable.insert(model.name) }
-            }
-            await MainActor.run {
-                self.installedModels = models
-                self.visionCapableModelNames = visionCapable
-                self.chatCapableModelNames = chatCapable
-            }
-        }
+    var hasRoleBackendOverrides: Bool {
+        ModelRole.allCases.contains { ModelPreferences.roleBackendOverride(for: $0) != nil }
     }
 
-    /// Repoints a role at a different installed model, persists the choice, and
-    /// warms the new model so the next answer is snappy. The picker only offers
-    /// valid models per role, so no extra validation is needed here.
-    func setModel(_ name: String, for role: ModelRole) {
-        if ModelPreferences.isProfileIdentifier(name) {
-            ModelPreferences.setSelectedProfileID(name, for: role, backend: activeBackend)
-            selectionRevision &+= 1
-            return
-        }
-        ModelPreferences.setSelectedProfileID(nil, for: role, backend: activeBackend)
-        ModelPreferences.setSelectedModel(name, for: activeBackend, role: role)
+    func setRoleBackend(_ backend: InferenceBackend?, for role: ModelRole) {
+        ModelPreferences.setBackend(backend, for: role)
         selectionRevision &+= 1
-        if activeBackend == .ollama {
-            switch role {
-            case .chat:
-                guard name != chatModelName else { return }
-                chatModelName = name
-            case .vision:
-                guard name != visionModelName else { return }
-                visionModelName = name
-            case .grounding:
-                guard name != groundingModelName else { return }
-                groundingModelName = name
-            }
-            warmUpLocalModels()
-            refreshLocalEngineStatus()
+        let effective = ModelPreferences.backend(for: role)
+        if providerCatalog.status(for: effective) == nil {
+            refreshProviders()
+        }
+    }
+
+    func clearRoleBackendOverrides() {
+        ModelPreferences.clearAllRoleBackendOverrides()
+        selectionRevision &+= 1
+        if providerCatalog.status(for: activeBackend) == nil {
+            refreshProviders()
         }
     }
 
@@ -607,10 +436,6 @@ final class CompanionManager: ObservableObject {
         activeBackend = backend
         ModelPreferences.activeBackend = backend
         selectionRevision &+= 1
-        if backend == .ollama {
-            warmUpLocalModels()
-            refreshLocalEngineStatus()
-        }
         refreshProviders()
     }
 
@@ -634,27 +459,18 @@ final class CompanionManager: ObservableObject {
     }
 
     func setSelection(_ identifier: String, for role: ModelRole, backend: InferenceBackend? = nil) {
-        let targetBackend = backend ?? activeBackend
+        let targetBackend = backend ?? roleBackend(for: role)
         if ModelPreferences.isProfileIdentifier(identifier) {
             ModelPreferences.setSelectedProfileID(identifier, for: role, backend: targetBackend)
         } else {
             ModelPreferences.setSelectedProfileID(nil, for: role, backend: targetBackend)
             ModelPreferences.setSelectedModel(identifier, for: targetBackend, role: role)
-            if targetBackend == .ollama {
-                switch role {
-                case .chat: chatModelName = identifier
-                case .vision: visionModelName = identifier
-                case .grounding: groundingModelName = identifier
-                }
-                warmUpLocalModels()
-                refreshLocalEngineStatus()
-            }
         }
         selectionRevision &+= 1
     }
 
     func selectedIdentifier(for role: ModelRole, backend: InferenceBackend? = nil) -> String? {
-        let targetBackend = backend ?? activeBackend
+        let targetBackend = backend ?? roleBackend(for: role)
         if let profileID = ModelPreferences.selectedProfileID(for: role, backend: targetBackend),
            customProfiles.contains(where: { $0.id == profileID && $0.backend == targetBackend }) {
             return profileID
@@ -666,8 +482,6 @@ final class CompanionManager: ObservableObject {
 
     func provider(for backend: InferenceBackend) -> any InferenceProvider {
         switch backend {
-        case .ollama:
-            return ollamaClient
         case .piT3:
             return piHarnessRuntime.piT3Client
         case .piMaple:
@@ -682,7 +496,7 @@ final class CompanionManager: ObservableObject {
         }
     }
 
-    /// Probes Ollama, T3 Pi, T3 Maple, and Studio Broker concurrently and publishes
+    /// Probes Studio Broker, T3 Pi, and T3 Maple concurrently and publishes
     /// the resulting `ProviderCatalog` and Pi worker states.
     func refreshProviders() {
         providerProbeGeneration &+= 1
@@ -695,10 +509,9 @@ final class CompanionManager: ObservableObject {
         }
 
         let providers: [any InferenceProvider] = [
-            ollamaClient,
+            studioBrokerClient,
             piHarnessRuntime.piT3Client,
             piHarnessRuntime.piMapleClient,
-            studioBrokerClient,
         ]
 
         Task { [weak self] in
@@ -721,9 +534,6 @@ final class CompanionManager: ObservableObject {
                 if let states {
                     self.piT3WorkerState = states.piT3
                     self.piMapleWorkerState = states.piMaple
-                }
-                if let ollamaStatus = statuses[.ollama] {
-                    self.isLocalEngineReachable = ollamaStatus.ready
                 }
                 self.isProbingProviders = false
             }
@@ -766,16 +576,14 @@ final class CompanionManager: ObservableObject {
             guard let self else { return }
             defer { self.isRunningLatencyPing = false }
             let startedAt = Date()
-            var targetBackend = pingBackend
-            var targetModelId = self.selectedIdentifier(for: .chat, backend: pingBackend)
-                ?? (pingBackend == .ollama ? self.chatModelName : pingBackend.shortName)
+            var targetModelId = self.selectedIdentifier(for: .chat, backend: pingBackend) ?? pingBackend.shortName
 
             do {
-                let target = try await self.resolveTargetForTurn(role: .chat, requiresVision: false)
-                targetBackend = target.backend
+                let target = try await self.resolveTarget(role: .chat, backend: pingBackend, requiresVision: false)
                 targetModelId = target.modelId
                 let (_, metrics) = try await self.streamInferenceTurn(
                     target: target,
+                    role: .chat,
                     messages: [.user("Reply with the single word: pong.")],
                     temperature: 0.0,
                     maxTokens: 16,
@@ -794,25 +602,16 @@ final class CompanionManager: ObservableObject {
             } catch let error as InferenceError {
                 self.recordFailedTurn(
                     label: "Ping",
-                    backend: targetBackend,
+                    backend: pingBackend,
                     modelId: targetModelId,
                     startedAt: startedAt
                 )
                 self.lastPingStatus = "Error: \(error.localizedDescription)"
                 if error.isProviderOrModelIssue { self.refreshProviders() }
-            } catch let error as OllamaError {
-                self.recordFailedTurn(
-                    label: "Ping",
-                    backend: .ollama,
-                    modelId: self.chatModelName,
-                    startedAt: startedAt
-                )
-                self.lastPingStatus = "Error: \(error.speakableReason ?? error.localizedDescription)"
-                self.refreshLocalEngineStatus()
             } catch {
                 self.recordFailedTurn(
                     label: "Ping",
-                    backend: targetBackend,
+                    backend: pingBackend,
                     modelId: targetModelId,
                     startedAt: startedAt
                 )
@@ -853,24 +652,6 @@ final class CompanionManager: ObservableObject {
         }
     }
 
-    func createOllamaModel(
-        name: String,
-        from baseModel: String,
-        system: String?,
-        onProgress: @escaping @Sendable (String) -> Void
-    ) async throws {
-        try await ollamaClient.createModel(
-            name: name,
-            from: baseModel,
-            system: system,
-            parameters: nil,
-            onProgress: onProgress
-        )
-        refreshInstalledModels()
-        refreshLocalEngineStatus()
-        refreshProviders()
-    }
-
     func setDrawingEnabled(_ enabled: Bool) {
         guard enabled != drawingEnabled else { return }
         drawingEnabled = enabled
@@ -878,168 +659,11 @@ final class CompanionManager: ObservableObject {
         if !enabled { overlaySceneCoordinator.clearAssistantMarksNow() }
     }
 
-    /// The model to use for a pointing turn: the dedicated grounding model when
-    /// it's installed, otherwise the main vision model (best effort — it may not
-    /// actually ground). Kept in one place so the answer pipeline and any warm-up
-    /// agree on which model pointing uses.
-    /// True when the chosen pointing model is not installed, so pointing and
-    /// drawing turns fall back to the Vision model. The panel shows a note.
-    var groundingFallsBackToVision: Bool {
-        if resolvedProfile(for: .grounding, backend: .ollama) != nil {
-            return false
-        }
-        return !installedModels.isEmpty && resolvedGroundingModelName() != groundingModelName
-    }
-
-    private func resolvedGroundingModelName() -> String {
-        guard !installedModels.isEmpty else { return groundingModelName }
-        let names = installedModels.map { $0.name }
-        return OllamaClient.modelInstalled(groundingModelName, among: names) ? groundingModelName : visionModelName
-    }
-
-    // MARK: - Model downloads + Ollama install
-
-    /// Whether Ollama appears installed at all (distinct from "running").
-    @Published private(set) var isOllamaInstalled: Bool = true
-    /// The model currently downloading (nil when idle), its 0…1 progress, and a
-    /// short status line ("downloading", "verifying", "ready").
-    @Published private(set) var downloadingModelName: String?
-    @Published private(set) var downloadFraction: Double = 0
-    @Published private(set) var downloadStatusText: String?
-    /// Ollama install flow state for the panel button.
-    @Published private(set) var ollamaInstallInProgress = false
-    @Published var ollamaInstallMessage: String?
-
-    private var downloadTask: Task<Void, Never>?
-
-    /// Curated models that both FIT this machine (resident footprint ≤ total RAM,
-    /// with margin) and aren't installed yet — exactly what the download dropdown
-    /// should offer. "Only download if it fits."
-    var downloadableModels: [CatalogModel] {
-        let installedNames = installedModels.map { $0.name }
-        return ModelCatalog.all.filter { model in
-            let alreadyInstalled = installedNames.contains { OllamaClient.modelInstalled(model.name, among: [$0]) }
-            let fits = model.residentGB + 1.5 <= hardwareProfile.totalRAMGB
-            return !alreadyInstalled && fits
-        }
-    }
-
-    /// True if `name` is the advisor's recommended model for one of the roles
-    /// (so the download dropdown can mark it).
-    func isRecommendedModel(_ name: String) -> Bool {
-        let rec = hardwareRecommendation
-        return name == rec.chatModel || name == rec.visionModel || name == rec.groundingModel
-    }
-
-    func refreshOllamaInstalled() {
-        isOllamaInstalled = OllamaInstaller.isInstalled()
-    }
-
-    /// One-click: download a model with streamed progress, then refresh the model
-    /// lists and warm it straight into RAM so it's ready to use immediately.
-    func downloadModel(_ name: String) {
-        guard downloadingModelName == nil else { return }
-        downloadingModelName = name
-        downloadFraction = 0
-        downloadStatusText = "starting…"
-        let client = ollamaClient
-        downloadTask = Task { [weak self] in
-            do {
-                for try await progress in client.pullModel(name) {
-                    if Task.isCancelled { break }
-                    await MainActor.run {
-                        self?.downloadFraction = progress.fraction
-                        self?.downloadStatusText = progress.status
-                    }
-                }
-                await MainActor.run {
-                    guard let self else { return }
-                    self.downloadFraction = 1
-                    self.downloadStatusText = "ready"
-                    self.downloadingModelName = nil
-                    self.refreshInstalledModels()
-                    self.refreshLocalEngineStatus()
-                    self.warmUpModel(name)   // resident + ready to use right away
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.downloadStatusText = nil }
-                }
-            } catch {
-                await MainActor.run {
-                    self?.downloadStatusText = "download failed — try again"
-                    self?.downloadFraction = 0
-                    self?.downloadingModelName = nil
-                }
-            }
-        }
-    }
-
-    func cancelDownload() {
-        downloadTask?.cancel()
-        downloadTask = nil
-        downloadingModelName = nil
-        downloadStatusText = nil
-        downloadFraction = 0
-    }
-
-    /// Warms a single model into memory (used right after a download completes).
-    private func warmUpModel(_ name: String) {
-        let ctx = contextWindow(forModel: name)
-        let keepAlive = hardwareRecommendation.keepAlive
-        let client = ollamaClient
-        Task.detached(priority: .utility) {
-            _ = try? await client.streamChat(
-                model: name, messages: [.user("hi")], temperature: 0.0, maxTokens: 1,
-                keepAlive: keepAlive, contextWindow: ctx, onText: { _ in })
-        }
-    }
-
-    /// One-click Ollama setup: if it's installed but not running, launch it; if
-    /// it's not installed, download + install the official app (with a browser
-    /// fallback). Network here is the single user-initiated fetch from ollama.com.
-    func installOrStartOllama() {
-        guard !ollamaInstallInProgress else { return }
-        if OllamaInstaller.isInstalled() {
-            OllamaInstaller.launchInstalledApp()
-            ollamaInstallMessage = "starting ollama…"
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
-                self?.refreshLocalEngineStatus()
-                self?.refreshOllamaInstalled()
-                self?.warmUpLocalModels()
-            }
-            return
-        }
-        ollamaInstallInProgress = true
-        ollamaInstallMessage = "downloading ollama…"
-        Task { [weak self] in
-            let outcome = await OllamaInstaller.install()
-            await MainActor.run {
-                guard let self else { return }
-                self.ollamaInstallInProgress = false
-                switch outcome {
-                case .installedAndLaunched:
-                    self.ollamaInstallMessage = "ollama installed — starting up…"
-                case .openedDownloadPage:
-                    self.ollamaInstallMessage = "opened the ollama download page — drag it to Applications, then reopen."
-                case .failed(let detail):
-                    self.ollamaInstallMessage = "couldn't install ollama: \(detail)"
-                }
-                self.refreshOllamaInstalled()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
-                    self.refreshLocalEngineStatus()
-                    self.refreshOllamaInstalled()
-                }
-            }
-        }
-    }
-
-    /// Restores both roles to LocalClicky's default models.
+    /// Restores per-role engine overrides and per-backend model/profile selections to defaults.
     func resetModelsToDefaults() {
         ModelPreferences.resetToDefaults()
-        chatModelName = ModelPreferences.chatModel
-        visionModelName = ModelPreferences.visionModel
-        groundingModelName = ModelPreferences.groundingModel
         selectionRevision &+= 1
-        warmUpLocalModels()
-        refreshLocalEngineStatus()
+        refreshProviders()
     }
 
     func clearDetectedElementLocation() {
@@ -1102,8 +726,6 @@ final class CompanionManager: ObservableObject {
         currentResponseTask?.cancel()
         currentResponseTask = nil
         currentResponseIdentifier = nil
-        downloadTask?.cancel()
-        downloadTask = nil
         turnRecordFlushTask?.cancel()
         turnRecordFlushTask = nil
         clickFallbackTask?.cancel()
@@ -1454,13 +1076,7 @@ final class CompanionManager: ObservableObject {
     // MARK: - Screenshot at key press
 
     private func effectiveCaptureMaxLongEdge(profile: ModelProfile? = nil) -> Int? {
-        if let profileEdge = profile?.maxScreenshotEdge {
-            return profileEdge
-        }
-        if activeBackend != .ollama || UserDefaults.standard.object(forKey: ModelPreferences.maxScreenshotEdgeKey) != nil {
-            return ModelPreferences.maxScreenshotEdge
-        }
-        return nil
+        profile?.maxScreenshotEdge ?? ModelPreferences.maxScreenshotEdge
     }
 
     /// Starts the capture the instant the key goes down so it overlaps the
@@ -1665,8 +1281,9 @@ final class CompanionManager: ObservableObject {
             voiceState = .processing
             var turnOutcome = "completed"
             let inferenceStartedAt = Date()
-            var inferenceTurnBackend = activeBackend
-            var inferenceTurnModelId = selectedIdentifier(for: .chat, backend: activeBackend) ?? chatModelName
+            var inferenceTurnBackend = roleBackend(for: .chat)
+            var inferenceTurnModelId = selectedIdentifier(for: .chat, backend: inferenceTurnBackend)
+                ?? inferenceTurnBackend.shortName
             var inferenceTurnLabel = "Chat"
             defer {
                 // Marks the turn drew clear 1.5 s after the speech ends.
@@ -1877,7 +1494,7 @@ final class CompanionManager: ObservableObject {
                 if let capture = screenCapture {
                     cursorScreenCapture = capture
                     // A figure with a template is drawn and spoken by the app, with no model call.
-                    if wantsSketch, !wantsExtend, let plan = sketchPlan(for: transcript, in: capture) {
+                    if wantsSketch, !wantsExtend, let plan = sketchPlan(for: transcript, in: capture, groundingModelId: resolvedTarget.modelId) {
                         await showSketch(plan, transcript: transcript, route: route, in: capture, timer: timer,
                                          startedAt: sketchTurnStart)
                         settleAfterAction()
@@ -2107,6 +1724,7 @@ final class CompanionManager: ObservableObject {
                 let turnThinkingLevel: ThinkingLevel = isVisualStructuredTurn ? .off : (resolvedTarget.profile?.thinkingLevel ?? .off)
                 let (responseText, turnMetrics) = try await streamInferenceTurn(
                     target: resolvedTarget,
+                    role: roleForTurn,
                     messages: chatMessages,
                     temperature: cursorScreenCapture == nil ? 0.7 : 0.3,
                     maxTokens: answerMaxTokens,
@@ -2342,20 +1960,9 @@ final class CompanionManager: ObservableObject {
                 )
                 print("⚠️ Inference error: \(error.localizedDescription)")
                 if error.isProviderOrModelIssue { refreshProviders() }
-                let reason = speakableInferenceError(error)
+                let reason = speakableInferenceError(error, backend: inferenceTurnBackend)
                 streamSideText(reason, holdSeconds: 6, autoDismiss: true)
-                speakErrorFallback(reason: reason)
-            } catch let error as OllamaError {
-                turnOutcome = "error"
-                recordFailedTurn(
-                    label: inferenceTurnLabel,
-                    backend: .ollama,
-                    modelId: inferenceTurnModelId,
-                    startedAt: inferenceStartedAt
-                )
-                print("⚠️ Local model error: \(error.localizedDescription)")
-                refreshLocalEngineStatus()
-                speakErrorFallback(reason: error.speakableReason)
+                speakErrorFallback(reason: reason, backend: inferenceTurnBackend)
             } catch {
                 turnOutcome = "error"
                 recordFailedTurn(
@@ -2365,7 +1972,7 @@ final class CompanionManager: ObservableObject {
                     startedAt: inferenceStartedAt
                 )
                 print("⚠️ Companion response error: \(error)")
-                speakErrorFallback()
+                speakErrorFallback(backend: inferenceTurnBackend)
             }
 
             if !Task.isCancelled {
@@ -2401,15 +2008,14 @@ final class CompanionManager: ObservableObject {
     /// (a figure with no template, with SketchLimits.freeformEnabled on and a grounding model
     /// available). With that path off the plan is the spoken list of what the app can draw.
     /// A template is placed where the words said and sized as they said (SketchRequest).
-    private func sketchPlan(for transcript: String, in capture: CompanionScreenCapture) -> SketchPlan? {
+    private func sketchPlan(for transcript: String, in capture: CompanionScreenCapture, groundingModelId: String) -> SketchPlan? {
         let request = SketchIntent.parse(transcript)
         if let request, let plan = SketchTemplate.plan(request.figure, imageWidth: capture.screenshotWidthInPixels,
                                                        imageHeight: capture.screenshotHeightInPixels,
                                                        anchor: request.anchor, size: request.size, board: request.board) {
             return plan
         }
-        let groundingId = (try? resolvedStaticGroundingModelId()) ?? resolvedGroundingModelName()
-        if SketchLimits.freeformEnabled, LocalModels.isLikelyGroundingCapable(groundingId) { return nil }
+        if SketchLimits.freeformEnabled, LocalModels.isLikelyGroundingCapable(groundingModelId) { return nil }
         return SketchPlan(drawings: [], spokenSentence: SketchTemplate.unsupportedSentence)
     }
 
@@ -2670,14 +2276,15 @@ final class CompanionManager: ObservableObject {
         var answer = ""
         var failureMessage: String?
         let startedAt = Date()
-        var turnBackend = activeBackend
-        var turnModelId = selectedIdentifier(for: .chat, backend: activeBackend) ?? chatModelName
+        var turnBackend = roleBackend(for: .chat)
+        var turnModelId = selectedIdentifier(for: .chat, backend: turnBackend) ?? turnBackend.shortName
         do {
             let target = try await resolveTargetForTurn(role: .chat, requiresVision: false)
             turnBackend = target.backend
             turnModelId = target.modelId
             let (text, metrics) = try await streamInferenceTurn(
                 target: target,
+                role: .chat,
                 messages: [.system(LocalPrompts.conciseText), .user(transcript)],
                 temperature: 0.2,
                 maxTokens: 64,
@@ -2694,20 +2301,11 @@ final class CompanionManager: ObservableObject {
             recordFailedTurn(label: "Text", backend: turnBackend, modelId: turnModelId, startedAt: startedAt)
             print("⚠️ give-text error: \(error.localizedDescription)")
             if error.isProviderOrModelIssue { refreshProviders() }
-            failureMessage = speakableInferenceError(error)
-        } catch let error as OllamaError {
-            recordFailedTurn(label: "Text", backend: .ollama, modelId: turnModelId, startedAt: startedAt)
-            print("⚠️ give-text error: \(error.localizedDescription)")
-            refreshLocalEngineStatus()
-            failureMessage = error.speakableReason
+            failureMessage = speakableInferenceError(error, backend: turnBackend)
         } catch {
             recordFailedTurn(label: "Text", backend: turnBackend, modelId: turnModelId, startedAt: startedAt)
             print("⚠️ give-text error: \(error)")
-            if turnBackend == .ollama {
-                refreshLocalEngineStatus()
-            } else {
-                refreshProviders()
-            }
+            refreshProviders()
         }
 
         conversationHistory.append((userTranscript: transcript, assistantResponse: answer))
@@ -2774,14 +2372,15 @@ final class CompanionManager: ObservableObject {
         var answer = ""
         var failureMessage: String?
         let startedAt = Date()
-        var turnBackend = activeBackend
-        var turnModelId = selectedIdentifier(for: .chat, backend: activeBackend) ?? chatModelName
+        var turnBackend = roleBackend(for: .chat)
+        var turnModelId = selectedIdentifier(for: .chat, backend: turnBackend) ?? turnBackend.shortName
         do {
             let target = try await resolveTargetForTurn(role: .chat, requiresVision: false)
             turnBackend = target.backend
             turnModelId = target.modelId
             let (text, metrics) = try await streamInferenceTurn(
                 target: target,
+                role: .chat,
                 messages: [.system(LocalPrompts.webAnswer),
                            .user("question: \(transcript)\n\nfetched web content (source of truth):\n\(results)")],
                 temperature: 0.0,
@@ -2799,20 +2398,11 @@ final class CompanionManager: ObservableObject {
             recordFailedTurn(label: "Web", backend: turnBackend, modelId: turnModelId, startedAt: startedAt)
             print("⚠️ web-reach synthesis error: \(error.localizedDescription)")
             if error.isProviderOrModelIssue { refreshProviders() }
-            failureMessage = speakableInferenceError(error)
-        } catch let error as OllamaError {
-            recordFailedTurn(label: "Web", backend: .ollama, modelId: turnModelId, startedAt: startedAt)
-            print("⚠️ web-reach synthesis error: \(error.localizedDescription)")
-            refreshLocalEngineStatus()
-            failureMessage = error.speakableReason
+            failureMessage = speakableInferenceError(error, backend: turnBackend)
         } catch {
             recordFailedTurn(label: "Web", backend: turnBackend, modelId: turnModelId, startedAt: startedAt)
             print("⚠️ web-reach synthesis error: \(error)")
-            if turnBackend == .ollama {
-                refreshLocalEngineStatus()
-            } else {
-                refreshProviders()
-            }
+            refreshProviders()
         }
 
         dismissSideText()
@@ -2919,24 +2509,18 @@ final class CompanionManager: ObservableObject {
         draftAgentRun?.interrupt()
         draftAgentRun?.dismiss()
 
-        let draftBackend = activeBackend
-        if draftBackend != .ollama {
-            _ = await ensureProviderStatus(for: draftBackend)
-        }
+        let draftBackend = roleBackend(for: .chat)
+        _ = await ensureProviderStatus(for: draftBackend)
         guard !Task.isCancelled else { return }
         let draftTarget = try? resolvedStaticTarget(for: .chat, backend: draftBackend)
-        let draftModelId = draftBackend == .ollama
-            ? ModelPreferences.draftModel
-            : (draftTarget?.modelId ?? ModelPreferences.selectedModel(for: draftBackend, role: .chat) ?? "")
-        let ctx = contextWindow(forModel: draftModelId)
+        let draftModelId = draftTarget?.modelId ?? ModelPreferences.selectedModel(for: draftBackend, role: .chat) ?? ""
+        let ctx = contextWindow(for: .chat)
         let run = DraftAgentRun(
             request: request,
-            client: ollamaClient,
-            inferenceProvider: draftBackend == .ollama ? nil : provider(for: draftBackend),
+            inferenceProvider: provider(for: draftBackend),
             backend: draftBackend,
             providerName: draftTarget?.providerName,
             model: draftModelId,
-            keepAlive: hardwareRecommendation.keepAlive,
             contextWindow: ctx,
             speak: { [weak self] line in
                 do { try await self?.speechSynthesizer.speakText(line) }
@@ -2995,21 +2579,19 @@ final class CompanionManager: ObservableObject {
             let driveProfile = ModelPreferences.selectedDriveProfileID(backend: driveBackend)
                 .flatMap { id in self.customProfiles.first(where: { $0.id == id && $0.backend == driveBackend }) }
 
-            if driveBackend != .ollama {
-                let status = await self.ensureProviderStatus(for: driveBackend)
-                if !status.ready {
-                    self.recordFailedTurn(
-                        label: "Drive",
-                        backend: driveBackend,
-                        modelId: driveProfile?.baseModelId ?? driveBackend.shortName,
-                        startedAt: startedAt
-                    )
-                    let msg = "\(driveBackend.displayName) isn't ready: \(status.reason ?? "unavailable")"
-                    self.streamSideText(msg, holdSeconds: 6, autoDismiss: true)
-                    await self.speakReply(msg, for: trimmed)
-                    self.settleAfterAction()
-                    return
-                }
+            let status = await self.ensureProviderStatus(for: driveBackend)
+            if !status.ready {
+                self.recordFailedTurn(
+                    label: "Drive",
+                    backend: driveBackend,
+                    modelId: driveProfile?.baseModelId ?? driveBackend.shortName,
+                    startedAt: startedAt
+                )
+                let msg = "\(driveBackend.displayName) isn't ready: \(status.reason ?? "unavailable")"
+                self.streamSideText(msg, holdSeconds: 6, autoDismiss: true)
+                await self.speakReply(msg, for: trimmed)
+                self.settleAfterAction()
+                return
             }
 
             let resolvedDriveModel = self.resolvedDriveModelId(backend: driveBackend, profile: driveProfile)
@@ -3068,23 +2650,18 @@ final class CompanionManager: ObservableObject {
         draftAgentRun?.dismiss()
         driveAgentRun?.dismiss()
 
-        let edgeCap = driveProfile?.maxScreenshotEdge
-            ?? ((driveBackend != .ollama || UserDefaults.standard.object(forKey: ModelPreferences.maxScreenshotEdgeKey) != nil)
-                ? ModelPreferences.maxScreenshotEdge
-                : nil)
+        let edgeCap = driveProfile?.maxScreenshotEdge ?? ModelPreferences.maxScreenshotEdge
 
         let driveStartedAt = Date()
         var recordedDriveStepMetrics = false
 
         let run = DriveAgentRun(
-            client: ollamaClient,
-            inferenceProvider: driveBackend == .ollama ? nil : provider(for: driveBackend),
+            inferenceProvider: provider(for: driveBackend),
             backend: driveBackend,
             profile: driveProfile,
             model: model,
             isVisionCapable: isVisionCapable,
             maxScreenshotEdge: edgeCap,
-            keepAlive: hardwareRecommendation.keepAlive,
             contextWindow: LocalModels.visionContextWindow,
             timeoutChoice: ModelPreferences.driveCardTimeout,
             keyDowns: voiceSessionController.keyDownFlagsPublisher,
@@ -3226,6 +2803,7 @@ final class CompanionManager: ObservableObject {
         // Step 1 — vision model glance.
         let glance = try? await streamInferenceTurn(
             target: visionTarget,
+            role: .vision,
             messages: [
                 .system(LocalPrompts.screenGlanceSystem),
                 .user(LocalPrompts.screenGlanceUser, images: [capture.imageData]),
@@ -3245,6 +2823,7 @@ final class CompanionManager: ObservableObject {
         // Step 2 — text model turns the description into a witty one-liner.
         let joke = try? await streamInferenceTurn(
             target: chatTarget,
+            role: .chat,
             messages: [
                 .system(LocalPrompts.screenJokeFromDescription),
                 .user("the user is looking at: \(description). make the joke."),
@@ -3486,7 +3065,7 @@ final class CompanionManager: ObservableObject {
     }
 
     private func formatLatencyBadge(metrics: InferenceTurnMetrics) -> String? {
-        let label = metrics.backend == .ollama ? "local" : metrics.backend.shortName.lowercased()
+        let label = metrics.backend.shortName.lowercased()
         let seconds: Double
         if let ttftMs = metrics.ttftMs {
             seconds = ttftMs / 1000.0
@@ -3521,31 +3100,22 @@ final class CompanionManager: ObservableObject {
         )
     }
 
-    /// Speaks a short on-device error line when the local model can't answer
-    /// (Ollama not running, model missing, etc.). `reason` is the real cause
-    /// when the Studio gateway reported one (studio off, busy, model not loaded).
-    private func speakErrorFallback(reason: String? = nil) {
+    /// Speaks a short on-device error line when an engine can't answer.
+    /// `reason` is the real cause when the backend reported one.
+    private func speakErrorFallback(reason: String? = nil, backend: InferenceBackend? = nil) {
+        let targetBackend = backend ?? activeBackend
         let utterance: String
         if let reason {
             utterance = reason
-        } else {
-            switch activeBackend {
-            case .ollama:
-                utterance = isLocalEngineReachable
-                    ? "hmm, my local brain hiccuped. give it another try."
-                    : "my local engine isn't running. start ollama and i'll be right back."
-            case .piT3, .piMaple, .studioBroker:
-                if let status = providerCatalog.status(for: activeBackend), !status.ready {
-                    let detail = status.reason?.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if let detail, !detail.isEmpty {
-                        utterance = "\(activeBackend.displayName) isn't ready: \(detail)"
-                    } else {
-                        utterance = "\(activeBackend.displayName) isn't ready right now."
-                    }
-                } else {
-                    utterance = "\(activeBackend.displayName) hiccuped. give it another try."
-                }
+        } else if let status = providerCatalog.status(for: targetBackend), !status.ready {
+            let detail = status.reason?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let detail, !detail.isEmpty {
+                utterance = "\(targetBackend.displayName) isn't ready: \(detail)"
+            } else {
+                utterance = "\(targetBackend.displayName) isn't ready right now."
             }
+        } else {
+            utterance = "\(targetBackend.displayName) hiccuped. give it another try."
         }
         voiceState = .responding
         Task { try? await speechSynthesizer.speakText(utterance) }
@@ -3561,16 +3131,6 @@ final class CompanionManager: ObservableObject {
         let supportsVision: Bool
     }
 
-    private func resolvedStaticGroundingModelId() throws -> String {
-        if activeBackend == .ollama {
-            if let profile = resolvedProfile(for: .grounding, backend: .ollama) {
-                return profile.baseModelId
-            }
-            return resolvedGroundingModelName()
-        }
-        return try resolvedStaticTarget(for: .grounding, backend: activeBackend).modelId
-    }
-
     private func resolvedProfile(for role: ModelRole, backend: InferenceBackend) -> ModelProfile? {
         guard let profileID = ModelPreferences.selectedProfileID(for: role, backend: backend) else { return nil }
         return customProfiles.first { $0.id == profileID && $0.backend == backend }
@@ -3584,34 +3144,12 @@ final class CompanionManager: ObservableObject {
         providerCatalog.statuses[backend] = probed
         if backend == .piT3 || backend == .piMaple {
             refreshWorkerStates()
-        } else if backend == .ollama {
-            isLocalEngineReachable = probed.ready
         }
         return probed
     }
 
     private func resolvedStaticTarget(for role: ModelRole, backend: InferenceBackend) throws -> ResolvedRoleTarget {
         let profile = resolvedProfile(for: role, backend: backend)
-        if backend == .ollama {
-            let modelId: String
-            if let profile {
-                modelId = profile.baseModelId
-            } else {
-                switch role {
-                case .chat: modelId = chatModelName
-                case .vision: modelId = visionModelName
-                case .grounding: modelId = resolvedGroundingModelName()
-                }
-            }
-            let visionCapable = profile?.supportsVision ?? (role != .chat || visionCapableModelNames.contains(modelId))
-            return ResolvedRoleTarget(
-                backend: .ollama,
-                modelId: modelId,
-                providerName: "ollama",
-                profile: profile,
-                supportsVision: visionCapable
-            )
-        }
 
         guard let status = providerCatalog.status(for: backend), status.ready else {
             let reason = providerCatalog.status(for: backend)?.reason ?? "Provider has not been probed yet"
@@ -3647,15 +3185,16 @@ final class CompanionManager: ObservableObject {
     }
 
     private func resolveTargetForTurn(role: ModelRole, requiresVision: Bool) async throws -> ResolvedRoleTarget {
-        let backend = activeBackend
-        if backend != .ollama {
-            let status = await ensureProviderStatus(for: backend)
-            guard status.ready else {
-                throw InferenceError.providerNotReady(backend, status.reason ?? "Provider is not ready")
-            }
+        try await resolveTarget(role: role, backend: roleBackend(for: role), requiresVision: requiresVision)
+    }
+
+    private func resolveTarget(role: ModelRole, backend: InferenceBackend, requiresVision: Bool) async throws -> ResolvedRoleTarget {
+        let status = await ensureProviderStatus(for: backend)
+        guard status.ready else {
+            throw InferenceError.providerNotReady(backend, status.reason ?? "Provider is not ready")
         }
         let target = try resolvedStaticTarget(for: role, backend: backend)
-        if requiresVision && backend != .ollama {
+        if requiresVision {
             if let profile = target.profile, !profile.supportsVision {
                 throw InferenceError.visionUnsupported("\(profile.name) does not support vision.")
             }
@@ -3671,9 +3210,6 @@ final class CompanionManager: ObservableObject {
         if let stored = ModelPreferences.selectedDriveModel(for: backend), !stored.isEmpty {
             return stored
         }
-        if backend == .ollama {
-            return ModelPreferences.driveModel
-        }
         return providerCatalog.models(for: backend, role: .vision).first?.id
             ?? providerCatalog.status(for: backend)?.defaultModel
             ?? ""
@@ -3685,7 +3221,6 @@ final class CompanionManager: ObservableObject {
         profile: ModelProfile?
     ) -> Bool {
         if let profile { return profile.backend == backend && profile.supportsVision }
-        if backend == .ollama { return DriveModelGuard.allows(modelId) }
         return providerCatalog.status(for: backend)?
             .models
             .first(where: { $0.id == modelId || $0.name == modelId })?
@@ -3694,6 +3229,7 @@ final class CompanionManager: ObservableObject {
 
     private func streamInferenceTurn(
         target: ResolvedRoleTarget,
+        role: ModelRole,
         messages: [InferenceChatMessage],
         temperature: Double,
         maxTokens: Int,
@@ -3702,35 +3238,6 @@ final class CompanionManager: ObservableObject {
         turnHeader: String?,
         onAccumulated: @escaping @Sendable (String) -> Void
     ) async throws -> (text: String, metrics: InferenceTurnMetrics) {
-        if target.backend == .ollama {
-            let ollamaMessages = messages.map { message in
-                OllamaChatMessage(
-                    role: message.role,
-                    content: message.content,
-                    imagesBase64: message.images.map { $0.base64EncodedString() }
-                )
-            }
-            let result = try await ollamaClient.streamChat(
-                model: target.modelId,
-                messages: ollamaMessages,
-                temperature: temperature,
-                maxTokens: maxTokens,
-                keepAlive: hardwareRecommendation.keepAlive,
-                contextWindow: contextWindow(forModel: target.modelId),
-                turn: turnHeader,
-                onText: onAccumulated
-            )
-            let metrics = InferenceTurnMetrics(
-                backend: .ollama,
-                modelId: target.modelId,
-                ttftMs: result.firstTokenLatencySeconds.map { $0 * 1000 },
-                totalMs: result.totalDurationSeconds * 1000,
-                tokensPerSecond: result.tokensPerSecond,
-                outputCharacters: result.text.count
-            )
-            return (result.text, metrics)
-        }
-
         let activeProvider = provider(for: target.backend)
         let request = InferenceChatRequest(
             backend: target.backend,
@@ -3738,7 +3245,7 @@ final class CompanionManager: ObservableObject {
             modelId: target.modelId,
             messages: messages,
             thinkingLevel: thinkingLevel,
-            numCtx: contextWindow(forModel: target.modelId),
+            numCtx: contextWindow(for: role),
             temperature: temperature,
             resetSession: resetSession,
             turn: turnHeader
@@ -3815,16 +3322,26 @@ final class CompanionManager: ObservableObject {
         return "Chat"
     }
 
-    private func speakableInferenceError(_ error: InferenceError) -> String {
+    private func speakableGatewayDetail(_ detail: String) -> String? {
+        if let direct = GatewayErrorSpeech.speakable(fromBody: detail) {
+            return direct
+        }
+        if let braceIndex = detail.firstIndex(of: "{") {
+            return GatewayErrorSpeech.speakable(fromBody: String(detail[braceIndex...]))
+        }
+        return nil
+    }
+
+    private func speakableInferenceError(_ error: InferenceError, backend: InferenceBackend) -> String {
         switch error {
-        case .providerNotReady(let backend, let reason):
-            return "\(backend.displayName) isn't ready: \(reason)"
-        case .modelNotFound(let backend, let modelId):
-            return "model \(modelId) wasn't found on \(backend.displayName)."
+        case .providerNotReady(let providerBackend, let reason):
+            return speakableGatewayDetail(reason) ?? "\(providerBackend.displayName) isn't ready: \(reason)"
+        case .modelNotFound(let providerBackend, let modelId):
+            return "model \(modelId) wasn't found on \(providerBackend.displayName)."
         case .visionUnsupported(let detail):
             return "vision isn't supported: \(detail)"
         case .transportFailure(let detail):
-            return "\(activeBackend.displayName) failed: \(detail)"
+            return speakableGatewayDetail(detail) ?? "\(backend.displayName) failed: \(detail)"
         case .securityViolation(let detail):
             return "blocked by security policy: \(detail)"
         case .cancelled:

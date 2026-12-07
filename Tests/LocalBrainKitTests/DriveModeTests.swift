@@ -5,19 +5,33 @@ import XCTest
 final class DriveModeTests: XCTestCase {
     // MARK: - model guard
 
-    func testOnlyDriveModelsPassTheGuard() {
-        XCTAssertTrue(DriveModelGuard.allows("drive:holo35"))
-        XCTAssertTrue(DriveModelGuard.allows("drive:dirk"))
-        XCTAssertFalse(DriveModelGuard.allows("claude:sonnet"))
-        XCTAssertFalse(DriveModelGuard.allows("studio:clicky"))
-        XCTAssertFalse(DriveModelGuard.allows("drive:"))
-        XCTAssertFalse(DriveModelGuard.allows(""))
-        XCTAssertFalse(DriveModelGuard.allows("Drive:holo35"))
-        XCTAssertFalse(DriveModelGuard.allows(" drive:holo35"))
-        XCTAssertTrue(DriveModelGuard.choices.allSatisfy(DriveModelGuard.allows))
-        XCTAssertTrue(DriveModelGuard.allows(DriveModelGuard.defaultModel))
-        XCTAssertTrue(OllamaClient.modelInstalled("drive:holo35", among: ["drive:holo35", "llama3.2:3b"]))
-        XCTAssertFalse(OllamaClient.modelInstalled("drive:dirk", among: ["drive:holo35", "llama3.2:3b"]))
+    func testOnlyVisionModelsPassTheGuardAcrossBackends() {
+        for backend in InferenceBackend.allCases {
+            let visionProfile = ModelProfile(
+                name: "\(backend.rawValue)-vision",
+                backend: backend,
+                baseModelId: "vision-model",
+                roles: [.grounding],
+                supportsVision: true
+            )
+            let textProfile = ModelProfile(
+                name: "\(backend.rawValue)-text",
+                backend: backend,
+                baseModelId: "text-model",
+                roles: [.chat],
+                supportsVision: false
+            )
+            XCTAssertTrue(DriveModelGuard.allows(model: "vision-model", backend: backend, profile: nil, isVisionCapable: true))
+            XCTAssertTrue(DriveModelGuard.allows(model: visionProfile.id, backend: backend, profile: visionProfile, isVisionCapable: false))
+            XCTAssertFalse(DriveModelGuard.allows(model: "text-model", backend: backend, profile: nil, isVisionCapable: false))
+            XCTAssertFalse(DriveModelGuard.allows(model: textProfile.id, backend: backend, profile: textProfile, isVisionCapable: true))
+            XCTAssertFalse(DriveModelGuard.allows(model: "   ", backend: backend, profile: nil, isVisionCapable: true))
+            XCTAssertNil(DriveModelGuard.refusalReason(model: "vision-model", backend: backend, isVisionCapable: true))
+            XCTAssertEqual(
+                DriveModelGuard.refusalReason(model: "text-model", backend: backend, isVisionCapable: false),
+                "Select a vision-capable model on \(backend.displayName) for Drive mode."
+            )
+        }
     }
 
     // MARK: - settings

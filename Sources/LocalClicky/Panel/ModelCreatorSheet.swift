@@ -2,26 +2,18 @@
 //  ModelCreatorSheet.swift
 //  LocalClicky
 //
-//  Sheet for creating native Ollama models via POST /api/create or saving
-//  LocalClicky Role Profiles across Ollama, T3 Pi, T3 Maple, and Studio Broker.
+//  Sheet for creating and managing LocalClicky Role Profiles across
+//  Studio Broker, T3 Pi, and T3 Maple.
 //
 
 import LocalBrainKit
 import SwiftUI
 
 struct ModelCreatorSheet: View {
-    enum CreationMode: String, CaseIterable, Identifiable {
-        case ollamaModel = "Create Ollama Model"
-        case roleProfile = "Save Role Profile"
-
-        var id: String { rawValue }
-    }
-
     @ObservedObject var companionManager: CompanionManager
     let onDismiss: () -> Void
 
     @State private var selectedBackend: InferenceBackend
-    @State private var creationMode: CreationMode = .ollamaModel
     @State private var nameText: String = ""
     @State private var selectedBaseModelId: String = ""
     @State private var manualBaseModelText: String = ""
@@ -35,8 +27,6 @@ struct ModelCreatorSheet: View {
     @State private var maxScreenshotEdge: Int = ModelPreferences.defaultMaxScreenshotEdge
     @State private var systemPrompt: String = ""
 
-    @State private var isSubmitting: Bool = false
-    @State private var progressStatus: String?
     @State private var errorMessage: String?
 
     private let edgeChoices: [Int] = [0, 1280, 1440, 1600]
@@ -48,32 +38,11 @@ struct ModelCreatorSheet: View {
     ) {
         self.companionManager = companionManager
         self.onDismiss = onDismiss
-        let backend = initialBackend ?? companionManager.activeBackend
-        _selectedBackend = State(initialValue: backend)
-        _creationMode = State(initialValue: backend.supportsRealModelCreation ? .ollamaModel : .roleProfile)
-    }
-
-    private var isRoleProfileMode: Bool {
-        selectedBackend != .ollama || creationMode == .roleProfile
+        _selectedBackend = State(initialValue: initialBackend ?? companionManager.activeBackend)
     }
 
     private var discoveredBaseModels: [InferenceModelDescriptor] {
-        if let catalogModels = companionManager.providerCatalog.status(for: selectedBackend)?.models,
-           !catalogModels.isEmpty {
-            return catalogModels
-        }
-        if selectedBackend == .ollama {
-            return companionManager.installedModels.map { model in
-                InferenceModelDescriptor(
-                    id: model.name,
-                    name: model.name,
-                    backend: .ollama,
-                    provider: "ollama",
-                    supportsVision: companionManager.visionCapableModelNames.contains(model.name)
-                )
-            }
-        }
-        return []
+        companionManager.providerCatalog.status(for: selectedBackend)?.models ?? []
     }
 
     private var effectiveBaseModelId: String {
@@ -90,18 +59,7 @@ struct ModelCreatorSheet: View {
     }
 
     private var baseModelSupportsVision: Bool {
-        if let descriptor = selectedBaseDescriptor {
-            return descriptor.supportsVision
-        }
-        if selectedBackend == .ollama {
-            let target = effectiveBaseModelId
-            if !target.isEmpty {
-                return companionManager.visionCapableModelNames.contains(target)
-                    || OllamaClient.modelInstalled(target, among: Array(companionManager.visionCapableModelNames))
-                    || manualSupportsVision
-            }
-        }
-        return manualSupportsVision
+        selectedBaseDescriptor?.supportsVision ?? manualSupportsVision
     }
 
     private var trimmedName: String {
@@ -121,21 +79,14 @@ struct ModelCreatorSheet: View {
         if trimmedName.isEmpty {
             return "Name cannot be blank."
         }
-        if !isRoleProfileMode && trimmedName.contains(where: { $0.isWhitespace }) {
-            return "Ollama model names cannot contain spaces."
-        }
         return nil
     }
 
     private var canSubmit: Bool {
-        guard !isSubmitting else { return false }
-        guard !trimmedName.isEmpty else { return false }
-        guard inlineNameValidationError == nil else { return false }
-        guard !effectiveBaseModelId.isEmpty else { return false }
-        if isRoleProfileMode {
-            guard !selectedRoles.isEmpty else { return false }
-        }
-        return true
+        !trimmedName.isEmpty
+            && inlineNameValidationError == nil
+            && !effectiveBaseModelId.isEmpty
+            && !selectedRoles.isEmpty
     }
 
     private var existingProfilesForBackend: [ModelProfile] {
@@ -143,10 +94,12 @@ struct ModelCreatorSheet: View {
     }
 
     private var matchingExistingProfile: ModelProfile? {
-        guard isRoleProfileMode, !trimmedName.isEmpty, inlineNameValidationError == nil else { return nil }
+        guard !trimmedName.isEmpty, inlineNameValidationError == nil else { return nil }
         let candidateSlug = ModelProfile.makeSlugId(from: trimmedName)
+        let backendScopedSlug = ModelProfile.makeSlugId(from: trimmedName, backend: selectedBackend)
         return existingProfilesForBackend.first {
             $0.id == candidateSlug
+                || $0.id == backendScopedSlug
                 || $0.name.compare(trimmedName, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
         }
     }
@@ -160,21 +113,12 @@ struct ModelCreatorSheet: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: DS.Spacing.md) {
-                    backendSection
-                    modeBannerOrToggle
+                    engineSection
                     nameSection
                     baseModelSection
-
-                    if isRoleProfileMode {
-                        rolesSection
-                        thinkingAndEdgeSection
-                    }
-
+                    rolesSection
+                    thinkingAndEdgeSection
                     systemPromptSection
-
-                    if let progressStatus {
-                        progressBanner(progressStatus)
-                    }
 
                     if let errorMessage {
                         errorBanner(errorMessage)
@@ -195,16 +139,11 @@ struct ModelCreatorSheet: View {
         .frame(width: 440, height: 560)
         .background(DS.Colors.background)
         .environment(\.colorScheme, .dark)
-        .interactiveDismissDisabled(isSubmitting)
         .onAppear {
             syncDefaultBaseModel()
         }
-        .onChange(of: selectedBackend) { _, newBackend in
+        .onChange(of: selectedBackend) { _, _ in
             errorMessage = nil
-            progressStatus = nil
-            if newBackend != .ollama {
-                creationMode = .roleProfile
-            }
             syncDefaultBaseModel()
         }
         .onChange(of: baseModelSupportsVision) { _, supports in
@@ -230,12 +169,10 @@ struct ModelCreatorSheet: View {
     private var headerBar: some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text(isRoleProfileMode ? "New Role Profile" : "Create Custom Ollama Model")
+                Text("New Model Profile")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundColor(DS.Colors.textPrimary)
-                Text(isRoleProfileMode
-                     ? "Save a prompt, thinking preset, and capture cap for \(selectedBackend.displayName)."
-                     : "Compile a named Ollama model via POST /api/create.")
+                Text("Save a role profile with prompt, thinking preset, and capture cap for \(selectedBackend.displayName).")
                     .font(.system(size: 11))
                     .foregroundColor(DS.Colors.textTertiary)
             }
@@ -251,7 +188,6 @@ struct ModelCreatorSheet: View {
             }
             .buttonStyle(.plain)
             .pointerCursor()
-            .disabled(isSubmitting)
             .accessibilityLabel("Close")
         }
         .padding(.horizontal, DS.Spacing.lg)
@@ -273,27 +209,19 @@ struct ModelCreatorSheet: View {
                     .fill(DS.Colors.surface2)
             )
             .pointerCursor()
-            .disabled(isSubmitting)
 
             Spacer()
 
             Button(action: submit) {
-                HStack(spacing: 6) {
-                    if isSubmitting {
-                        ProgressView()
-                            .controlSize(.small)
-                            .scaleEffect(0.75)
-                    }
-                    Text(isRoleProfileMode ? "Save Profile" : "Create Model")
-                        .font(.system(size: 12, weight: .semibold))
-                }
-                .foregroundColor(DS.Colors.textOnAccent)
-                .padding(.horizontal, DS.Spacing.lg)
-                .padding(.vertical, 7)
-                .background(
-                    RoundedRectangle(cornerRadius: DS.CornerRadius.medium, style: .continuous)
-                        .fill(canSubmit ? DS.Colors.accent : DS.Colors.disabledBackground)
-                )
+                Text("Save Profile")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(DS.Colors.textOnAccent)
+                    .padding(.horizontal, DS.Spacing.lg)
+                    .padding(.vertical, 7)
+                    .background(
+                        RoundedRectangle(cornerRadius: DS.CornerRadius.medium, style: .continuous)
+                            .fill(canSubmit ? DS.Colors.accent : DS.Colors.disabledBackground)
+                    )
             }
             .buttonStyle(.plain)
             .pointerCursor(isEnabled: canSubmit)
@@ -306,11 +234,11 @@ struct ModelCreatorSheet: View {
 
     // MARK: - Form Sections
 
-    private var backendSection: some View {
+    private var engineSection: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.xs) {
-            sectionLabel("BACKEND")
+            sectionLabel("ENGINE")
 
-            Picker("Backend", selection: $selectedBackend) {
+            Picker("Engine", selection: $selectedBackend) {
                 ForEach(InferenceBackend.allCases, id: \.self) { backend in
                     Text(backend.displayName).tag(backend)
                 }
@@ -320,55 +248,12 @@ struct ModelCreatorSheet: View {
         }
     }
 
-    @ViewBuilder
-    private var modeBannerOrToggle: some View {
-        if selectedBackend == .ollama {
-            VStack(alignment: .leading, spacing: DS.Spacing.xs) {
-                sectionLabel("MODE")
-                Picker("Mode", selection: $creationMode) {
-                    ForEach(CreationMode.allCases) { mode in
-                        Text(mode.rawValue).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-
-                Text(creationMode == .ollamaModel
-                     ? "Creates a real Ollama model on disk (POST /api/create) with your system prompt baked in."
-                     : "Saves a lightweight LocalClicky role profile without compiling new weights.")
-                    .font(.system(size: 10))
-                    .foregroundColor(DS.Colors.textTertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        } else {
-            HStack(alignment: .top, spacing: DS.Spacing.sm) {
-                Image(systemName: "info.circle.fill")
-                    .font(.system(size: 12))
-                    .foregroundColor(DS.Colors.info)
-                Text("Saves a LocalClicky Role Profile for \(selectedBackend.displayName) — no weight compilation required.")
-                    .font(.system(size: 11))
-                    .foregroundColor(DS.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(DS.Spacing.sm)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: DS.CornerRadius.medium, style: .continuous)
-                    .fill(DS.Colors.surface1)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: DS.CornerRadius.medium, style: .continuous)
-                    .stroke(DS.Colors.borderSubtle, lineWidth: 0.75)
-            )
-        }
-    }
-
     private var nameSection: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.xs) {
             HStack {
-                sectionLabel(isRoleProfileMode ? "PROFILE NAME" : "MODEL NAME")
+                sectionLabel("PROFILE NAME")
                 Spacer()
-                if isRoleProfileMode && !trimmedName.isEmpty {
+                if !trimmedName.isEmpty {
                     Text(ModelProfile.makeSlugId(from: trimmedName))
                         .font(.system(size: 10, design: .monospaced))
                         .foregroundColor(DS.Colors.textTertiary)
@@ -376,23 +261,20 @@ struct ModelCreatorSheet: View {
                 }
             }
 
-            TextField(
-                isRoleProfileMode ? "e.g. Fast Screen Helper" : "e.g. clicky-tutor:latest",
-                text: $nameText
-            )
-            .textFieldStyle(.plain)
-            .font(.system(size: 12))
-            .foregroundColor(DS.Colors.textPrimary)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(
-                RoundedRectangle(cornerRadius: DS.CornerRadius.medium, style: .continuous)
-                    .fill(DS.Colors.surface2)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: DS.CornerRadius.medium, style: .continuous)
-                    .stroke(inlineNameValidationError != nil ? DS.Colors.destructive : DS.Colors.borderSubtle, lineWidth: 0.8)
-            )
+            TextField("e.g. Fast Screen Helper", text: $nameText)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
+                .foregroundColor(DS.Colors.textPrimary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(
+                    RoundedRectangle(cornerRadius: DS.CornerRadius.medium, style: .continuous)
+                        .fill(DS.Colors.surface2)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: DS.CornerRadius.medium, style: .continuous)
+                        .stroke(inlineNameValidationError != nil ? DS.Colors.destructive : DS.Colors.borderSubtle, lineWidth: 0.8)
+                )
 
             if let inlineNameValidationError {
                 Text(inlineNameValidationError)
@@ -431,32 +313,29 @@ struct ModelCreatorSheet: View {
 
             if discoveredBaseModels.isEmpty || useManualBaseModel {
                 VStack(alignment: .leading, spacing: DS.Spacing.xs) {
-                    TextField(
-                        selectedBackend == .ollama ? "e.g. llama3.2:3b" : "Enter model identifier",
-                        text: $manualBaseModelText
-                    )
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12))
-                    .foregroundColor(DS.Colors.textPrimary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(
-                        RoundedRectangle(cornerRadius: DS.CornerRadius.medium, style: .continuous)
-                            .fill(DS.Colors.surface2)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: DS.CornerRadius.medium, style: .continuous)
-                            .stroke(DS.Colors.borderSubtle, lineWidth: 0.8)
-                    )
+                    TextField("Enter model identifier", text: $manualBaseModelText)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12))
+                        .foregroundColor(DS.Colors.textPrimary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(
+                            RoundedRectangle(cornerRadius: DS.CornerRadius.medium, style: .continuous)
+                                .fill(DS.Colors.surface2)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: DS.CornerRadius.medium, style: .continuous)
+                                .stroke(DS.Colors.borderSubtle, lineWidth: 0.8)
+                        )
 
                     if discoveredBaseModels.isEmpty {
-                        Text("No models listed for \(selectedBackend.displayName) yet — enter a base model ID manually or refresh providers.")
+                        Text("No models listed for \(selectedBackend.displayName) yet — enter a base model ID manually or refresh engines.")
                             .font(.system(size: 10))
                             .foregroundColor(DS.Colors.textTertiary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
-                    if isRoleProfileMode && selectedBaseDescriptor == nil {
+                    if selectedBaseDescriptor == nil {
                         Toggle(isOn: $manualSupportsVision) {
                             Text("Base model accepts image inputs (vision)")
                                 .font(.system(size: 11))
@@ -676,28 +555,6 @@ struct ModelCreatorSheet: View {
         edge == 0 ? "Unscaled (0)" : "\(edge) px"
     }
 
-    private func progressBanner(_ status: String) -> some View {
-        HStack(spacing: DS.Spacing.sm) {
-            ProgressView()
-                .controlSize(.small)
-                .scaleEffect(0.75)
-            Text(status)
-                .font(.system(size: 11))
-                .foregroundColor(DS.Colors.textSecondary)
-                .lineLimit(2)
-        }
-        .padding(DS.Spacing.sm)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: DS.CornerRadius.medium, style: .continuous)
-                .fill(DS.Colors.surface1)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DS.CornerRadius.medium, style: .continuous)
-                .stroke(DS.Colors.borderSubtle, lineWidth: 0.75)
-        )
-    }
-
     private func errorBanner(_ message: String) -> some View {
         HStack(alignment: .top, spacing: DS.Spacing.sm) {
             Image(systemName: "exclamationmark.triangle.fill")
@@ -739,59 +596,31 @@ struct ModelCreatorSheet: View {
         let baseModel = effectiveBaseModelId
         guard !name.isEmpty, !baseModel.isEmpty else { return }
 
+        let roles = selectedRoles
+        guard !roles.isEmpty else {
+            errorMessage = "Select at least one role."
+            return
+        }
+
         let trimmedPrompt = systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let promptOrNil = trimmedPrompt.isEmpty ? nil : trimmedPrompt
 
-        if !isRoleProfileMode {
-            isSubmitting = true
-            progressStatus = "Creating \(name) from \(baseModel)…"
-            Task {
-                do {
-                    try await companionManager.createOllamaModel(
-                        name: name,
-                        from: baseModel,
-                        system: promptOrNil
-                    ) { status in
-                        Task { @MainActor in
-                            progressStatus = status
-                        }
-                    }
-                    await MainActor.run {
-                        isSubmitting = false
-                        progressStatus = nil
-                        onDismiss()
-                    }
-                } catch {
-                    await MainActor.run {
-                        isSubmitting = false
-                        progressStatus = nil
-                        errorMessage = error.localizedDescription
-                    }
-                }
-            }
+        let profile = ModelProfile(
+            name: name,
+            backend: selectedBackend,
+            provider: selectedBaseDescriptor?.provider,
+            baseModelId: baseModel,
+            roles: roles,
+            thinkingLevel: thinkingLevel,
+            systemPrompt: promptOrNil,
+            maxScreenshotEdge: maxScreenshotEdge,
+            supportsVision: baseModelSupportsVision
+        )
+        companionManager.saveCustomProfile(profile)
+        if let storeError = companionManager.profileStoreError {
+            errorMessage = storeError
         } else {
-            let roles = selectedRoles
-            guard !roles.isEmpty else {
-                errorMessage = "Select at least one role."
-                return
-            }
-            let profile = ModelProfile(
-                name: name,
-                backend: selectedBackend,
-                provider: selectedBaseDescriptor?.provider,
-                baseModelId: baseModel,
-                roles: roles,
-                thinkingLevel: thinkingLevel,
-                systemPrompt: promptOrNil,
-                maxScreenshotEdge: maxScreenshotEdge,
-                supportsVision: baseModelSupportsVision
-            )
-            companionManager.saveCustomProfile(profile)
-            if let storeError = companionManager.profileStoreError {
-                errorMessage = storeError
-            } else {
-                onDismiss()
-            }
+            onDismiss()
         }
     }
 }

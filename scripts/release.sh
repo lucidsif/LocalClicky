@@ -58,7 +58,7 @@ Even easier (no Gatekeeper prompt):
 curl -fsSL https://raw.githubusercontent.com/$REPO/main/scripts/web-install.sh | bash
 \`\`\`
 
-LocalClicky lives in the menu bar. Grant the 3 permissions, then hold **Control + Option** to talk. Needs an Apple-silicon Mac on macOS 14.2+; the app's panel installs Ollama + the local models for you.
+LocalClicky lives in the menu bar. Grant the 3 permissions, then hold **Control + Option** to talk. Needs an Apple-silicon Mac on macOS 14.2+ with Studio Broker, T3 Pi, or T3 Maple.
 EOF
 
 if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then

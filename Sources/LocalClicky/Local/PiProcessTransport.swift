@@ -61,7 +61,7 @@ final class PiHarnessRuntime {
         case .piMaple:
             syncMapleWorkingDirectoryIfNeeded()
             return piMapleClient
-        case .ollama, .studioBroker:
+        case .studioBroker:
             return nil
         }
     }

@@ -4,8 +4,8 @@
 # LocalClicky.app bundle (icon + Info.plist + resources + code signature).
 #
 # Works with just the Xcode Command Line Tools — no full Xcode required, because
-# LocalClicky has no heavy native dependencies (all inference is delegated to a
-# local Ollama server over HTTP). For a Developer-ID-signed build, export
+# LocalClicky has no heavy native dependencies (all inference is delegated to
+# local engines: Studio Broker over HTTP, T3 Pi, and T3 Maple). For a Developer-ID-signed build, export
 # CODESIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" first.
 #
 set -euo pipefail

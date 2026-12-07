@@ -12,8 +12,8 @@
       "sh",
       "mjs"
     ],
-    "analyzedAt": "2026-12-06T08:19:01.409Z",
-    "gitCommitHash": "1f186bc"
+    "analyzedAt": "2026-12-07T01:41:53.671Z",
+    "gitCommitHash": "8b6ca53"
   },
   "nodes": [
     {
@@ -37,9 +37,9 @@
       "name": "AGENTS.md",
       "filePath": "AGENTS.md",
       "layer": "config-docs",
-      "lines": 238,
+      "lines": 220,
       "exports": [],
-      "summary": "AGENTS.md (238 lines)",
+      "summary": "AGENTS.md (220 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -52,9 +52,9 @@
       "name": "README.md",
       "filePath": "README.md",
       "layer": "config-docs",
-      "lines": 469,
+      "lines": 457,
       "exports": [],
-      "summary": "README.md (469 lines)",
+      "summary": "README.md (457 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -346,25 +346,6 @@
       "complexity": "low"
     },
     {
-      "id": "Sources/LocalBrainKit/AutotuneBridge.swift",
-      "type": "file",
-      "name": "AutotuneBridge.swift",
-      "filePath": "Sources/LocalBrainKit/AutotuneBridge.swift",
-      "layer": "routing-inference",
-      "lines": 154,
-      "exports": [
-        "AutotuneStatus",
-        "AutotuneBridge",
-        "OutputBox"
-      ],
-      "summary": "AutotuneBridge.swift  LocalBrainKit   The optional second half of the \"autotune\" integration. If the user has the  `autotune` CLI installed (the owner's tool: https://autotunellm.com), this  detects it and layers its richer, machine-measure",
-      "tags": [
-        "routing-inference",
-        "swift"
-      ],
-      "complexity": "medium"
-    },
-    {
       "id": "Sources/LocalBrainKit/BearNotePlanner.swift",
       "type": "file",
       "name": "BearNotePlanner.swift",
@@ -562,14 +543,14 @@
       "name": "DraftWriter.swift",
       "filePath": "Sources/LocalBrainKit/DraftWriter.swift",
       "layer": "agents-actions-safety",
-      "lines": 167,
+      "lines": 165,
       "exports": [
         "DraftFallbackReason",
         "DraftBody",
         "DraftWriter",
         "TimedOut"
       ],
-      "summary": "DraftWriter.swift  LocalBrainKit   Writes the body of a draft from the gist. The model call is injected (the app passes the same  gateway client chat uses, with the draft model), so this stays pure and testable. Run before any  page step.  ",
+      "summary": "DraftWriter.swift  LocalBrainKit   Writes the body of a draft from the gist. The model call is injected (the app passes the same  `InferenceProvider` client chat uses, with the draft model), so this stays pure and testable. Run before any  ",
       "tags": [
         "agents-actions-safety",
         "swift"
@@ -622,7 +603,7 @@
       "name": "DriveMode.swift",
       "filePath": "Sources/LocalBrainKit/DriveMode.swift",
       "layer": "agents-actions-safety",
-      "lines": 224,
+      "lines": 205,
       "exports": [
         "DriveModelGuard",
         "DriveSettings",
@@ -698,35 +679,15 @@
       "complexity": "medium"
     },
     {
-      "id": "Sources/LocalBrainKit/HardwareAdvisor.swift",
-      "type": "file",
-      "name": "HardwareAdvisor.swift",
-      "filePath": "Sources/LocalBrainKit/HardwareAdvisor.swift",
-      "layer": "routing-inference",
-      "lines": 270,
-      "exports": [
-        "HardwareProfile",
-        "CatalogModel",
-        "ModelCatalog",
-        "ModelRecommendation",
-        "HardwareAdvisor"
-      ],
-      "summary": "HardwareAdvisor.swift  LocalBrainKit   The native, always-available half of LocalClicky's \"autotune\" integration.  It detects the Mac's memory + CPU, holds a small curated catalog of the  models LocalClicky knows how to run (with realistic ",
-      "tags": [
-        "routing-inference",
-        "swift"
-      ],
-      "complexity": "high"
-    },
-    {
       "id": "Sources/LocalBrainKit/InferenceProvider.swift",
       "type": "file",
       "name": "InferenceProvider.swift",
       "filePath": "Sources/LocalBrainKit/InferenceProvider.swift",
       "layer": "routing-inference",
-      "lines": 444,
+      "lines": 451,
       "exports": [
         "InferenceBackend",
+        "InferenceTurnHeader",
         "ThinkingLevel",
         "InferenceModelDescriptor",
         "ProviderStatus",
@@ -739,7 +700,7 @@
         "InferenceError",
         "InferenceProvider"
       ],
-      "summary": "InferenceProvider.swift  LocalBrainKit   Shared inference abstraction across LocalClicky's local backends:  Ollama, T3 Pi (pi-t3), T3 Maple (pi-maple), and the Studio Broker.  Pure Swift, no AppKit, no cloud calls outside the configured loc",
+      "summary": "InferenceProvider.swift  LocalBrainKit   Shared inference abstraction across LocalClicky's local backends:  Studio Broker (default), T3 Pi (pi-t3), and T3 Maple (pi-maple).  Pure Swift, no AppKit, no cloud calls outside the configured local",
       "tags": [
         "routing-inference",
         "swift"
@@ -927,17 +888,17 @@
       "name": "LocalModels.swift",
       "filePath": "Sources/LocalBrainKit/LocalModels.swift",
       "layer": "routing-inference",
-      "lines": 164,
+      "lines": 61,
       "exports": [
         "LocalModels",
         "ModelRole"
       ],
-      "summary": "LocalModels.swift  LocalBrainKit   The on-device models LocalClicky runs through Ollama. The defaults below are  deliberately small so they stay responsive on a 16 GB Apple-silicon Mac  without throttling the rest of the machine — but they ",
+      "summary": "LocalModels.swift  LocalBrainKit   Shared model configuration, role definitions, and context window sizing for  LocalClicky's three local engines: Studio Broker (default), T3 Pi, and T3 Maple.  All inference runs locally — nothing here ever",
       "tags": [
         "routing-inference",
         "swift"
       ],
-      "complexity": "medium"
+      "complexity": "low"
     },
     {
       "id": "Sources/LocalBrainKit/LocalPrompts.swift",
@@ -1051,36 +1012,12 @@
       "complexity": "medium"
     },
     {
-      "id": "Sources/LocalBrainKit/OllamaClient.swift",
-      "type": "file",
-      "name": "OllamaClient.swift",
-      "filePath": "Sources/LocalBrainKit/OllamaClient.swift",
-      "layer": "routing-inference",
-      "lines": 796,
-      "exports": [
-        "OllamaChatMessage",
-        "OllamaChatResult",
-        "InstalledOllamaModel",
-        "OllamaError",
-        "OllamaCreateRequest",
-        "OllamaCreateProgress",
-        "OllamaClient",
-        "PullProgress"
-      ],
-      "summary": "OllamaClient.swift  LocalBrainKit   Minimal async client for a local Ollama server. LocalClicky never calls a  cloud API — every chat and vision request goes to http://127.0.0.1:11434,  which serves the on-device models. This client speaks ",
-      "tags": [
-        "routing-inference",
-        "swift"
-      ],
-      "complexity": "high"
-    },
-    {
       "id": "Sources/LocalBrainKit/OpenAICompatClient.swift",
       "type": "file",
       "name": "OpenAICompatClient.swift",
       "filePath": "Sources/LocalBrainKit/OpenAICompatClient.swift",
       "layer": "routing-inference",
-      "lines": 466,
+      "lines": 480,
       "exports": [
         "OpenAICompatClient"
       ],
@@ -1796,7 +1733,7 @@
       "name": "DraftAgentRun.swift",
       "filePath": "Sources/LocalClicky/Agent/DraftAgentRun.swift",
       "layer": "agents-actions-safety",
-      "lines": 337,
+      "lines": 310,
       "exports": [
         "DraftAgentRun"
       ],
@@ -1832,7 +1769,7 @@
       "name": "DriveAgentRun.swift",
       "filePath": "Sources/LocalClicky/Agent/DriveAgentRun.swift",
       "layer": "agents-actions-safety",
-      "lines": 750,
+      "lines": 708,
       "exports": [
         "DriveAgentRun"
       ],
@@ -1938,13 +1875,13 @@
       "name": "CompanionManager.swift",
       "filePath": "Sources/LocalClicky/App/CompanionManager.swift",
       "layer": "app-shell-voice",
-      "lines": 3872,
+      "lines": 3389,
       "exports": [
         "CompanionVoiceState",
         "RecentTurnSummary",
         "CompanionManager"
       ],
-      "summary": "CompanionManager.swift  LocalClicky   Central state manager for the companion voice mode — the fully-local  rebuild. Owns the push-to-talk pipeline (dictation manager + global shortcut  monitor + overlay) and runs the answer pipeline entire",
+      "summary": "CompanionManager.swift  LocalClicky   Central state manager for the companion voice mode — the fully-local  rebuild. Owns the push-to-talk pipeline (dictation manager + global shortcut  monitor + overlay) and runs the answer pipeline across",
       "tags": [
         "app-shell-voice",
         "swift"
@@ -2145,11 +2082,11 @@
       "name": "ModelPreferences.swift",
       "filePath": "Sources/LocalClicky/Local/ModelPreferences.swift",
       "layer": "app-shell-voice",
-      "lines": 319,
+      "lines": 295,
       "exports": [
         "ModelPreferences"
       ],
-      "summary": "ModelPreferences.swift  LocalClicky   Persists which installed Ollama models power LocalClicky's two roles — the  text/reasoning model and the screen-vision model. Out of the box these are  the bundled defaults (llama3.2:3b and qwen2.5vl:3b",
+      "summary": "ModelPreferences.swift  LocalClicky   Persists which local engines (Studio Broker default, T3 Pi, T3 Maple),  per-role engine overrides, models, and custom role profiles power  LocalClicky's roles (chat, vision, grounding, and drive).",
       "tags": [
         "app-shell-voice",
         "swift"
@@ -2335,7 +2272,7 @@
       "name": "CompanionPanelView.swift",
       "filePath": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
       "layer": "vision-overlays-ui",
-      "lines": 2041,
+      "lines": 1778,
       "exports": [
         "PanelLayoutMetrics",
         "CompanionPanelView"
@@ -2370,12 +2307,11 @@
       "name": "ModelCreatorSheet.swift",
       "filePath": "Sources/LocalClicky/Panel/ModelCreatorSheet.swift",
       "layer": "vision-overlays-ui",
-      "lines": 798,
+      "lines": 627,
       "exports": [
-        "ModelCreatorSheet",
-        "CreationMode"
+        "ModelCreatorSheet"
       ],
-      "summary": "ModelCreatorSheet.swift  LocalClicky   Sheet for creating native Ollama models via POST /api/create or saving  LocalClicky Role Profiles across Ollama, T3 Pi, T3 Maple, and Studio Broker.",
+      "summary": "ModelCreatorSheet.swift  LocalClicky   Sheet for creating and managing LocalClicky Role Profiles across  Studio Broker, T3 Pi, and T3 Maple.",
       "tags": [
         "vision-overlays-ui",
         "swift"
@@ -2398,24 +2334,6 @@
         "swift"
       ],
       "complexity": "low"
-    },
-    {
-      "id": "Sources/LocalClicky/System/OllamaInstaller.swift",
-      "type": "file",
-      "name": "OllamaInstaller.swift",
-      "filePath": "Sources/LocalClicky/System/OllamaInstaller.swift",
-      "layer": "app-shell-voice",
-      "lines": 129,
-      "exports": [
-        "OllamaInstaller",
-        "InstallOutcome"
-      ],
-      "summary": "OllamaInstaller.swift  LocalClicky   Detects whether Ollama is installed/running and offers a one-click install.  Inference itself is always localhost-only; the only network here is the  one-time, user-initiated download of the official Oll",
-      "tags": [
-        "app-shell-voice",
-        "swift"
-      ],
-      "complexity": "medium"
     },
     {
       "id": "Sources/LocalClicky/System/TempAppDebugLog.swift",
@@ -2494,7 +2412,7 @@
       "name": "BuddyDictationManager.swift",
       "filePath": "Sources/LocalClicky/Voice/BuddyDictationManager.swift",
       "layer": "app-shell-voice",
-      "lines": 997,
+      "lines": 999,
       "exports": [
         "BuddyPushToTalkShortcut",
         "ShortcutOption",
@@ -2615,26 +2533,18 @@
       "name": "main.swift",
       "filePath": "Sources/localbrain-harness/main.swift",
       "layer": "tests-harness-scripts",
-      "lines": 1716,
+      "lines": 1137,
       "exports": [
-        "BenchRunResult",
-        "BenchSuiteReport",
-        "loadImageBase64",
-        "fmt",
-        "pngPixelSize",
-        "runBenchmark",
-        "shellCapture",
-        "benchTextModel",
-        "benchVisionModel",
-        "runBenchmarkSuite",
         "inkJPEG",
         "runSelfTest",
-        "runModelList",
-        "runAdvise",
-        "runE2E",
-        "runWebReach"
+        "runWebReach",
+        "printUsage",
+        "runPing",
+        "runProviders",
+        "runDriveSim",
+        "runHarness"
       ],
-      "summary": "localbrain-harness   A command-line harness that exercises LocalClicky's entire local inference  pipeline end-to-end against the real Ollama models — no GUI, no mic, no  screen permissions needed. This is how we verify the \"brain\" actually ",
+      "summary": "localbrain-harness   A command-line harness that exercises LocalClicky's local inference  pipeline end-to-end across Studio Broker, T3 Pi, and T3 Maple — no GUI,  no mic, no screen permissions needed.   Usage:    localbrain-harness         ",
       "tags": [
         "tests-harness-scripts",
         "swift"
@@ -2817,7 +2727,7 @@
       "name": "ChatTurnHeaderTests.swift",
       "filePath": "Tests/LocalBrainKitTests/ChatTurnHeaderTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 41,
+      "lines": 55,
       "exports": [
         "ChatTurnHeaderTests"
       ],
@@ -3039,7 +2949,7 @@
       "name": "DriveModeTests.swift",
       "filePath": "Tests/LocalBrainKitTests/DriveModeTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 165,
+      "lines": 179,
       "exports": [
         "DriveModeTests"
       ],
@@ -3363,7 +3273,7 @@
       "name": "ModelProfileTests.swift",
       "filePath": "Tests/LocalBrainKitTests/ModelProfileTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 246,
+      "lines": 190,
       "exports": [
         "ModelProfileTests"
       ],
@@ -3380,28 +3290,11 @@
       "name": "ModelRoleTests.swift",
       "filePath": "Tests/LocalBrainKitTests/ModelRoleTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 19,
+      "lines": 24,
       "exports": [
         "ModelRoleTests"
       ],
       "summary": "Exports: ModelRoleTests",
-      "tags": [
-        "tests-harness-scripts",
-        "swift"
-      ],
-      "complexity": "low"
-    },
-    {
-      "id": "Tests/LocalBrainKitTests/OllamaBaseURLTests.swift",
-      "type": "file",
-      "name": "OllamaBaseURLTests.swift",
-      "filePath": "Tests/LocalBrainKitTests/OllamaBaseURLTests.swift",
-      "layer": "tests-harness-scripts",
-      "lines": 55,
-      "exports": [
-        "OllamaBaseURLTests"
-      ],
-      "summary": "Exports: OllamaBaseURLTests",
       "tags": [
         "tests-harness-scripts",
         "swift"
@@ -3448,7 +3341,7 @@
       "name": "PiHarnessClientTests.swift",
       "filePath": "Tests/LocalBrainKitTests/PiHarnessClientTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 1308,
+      "lines": 1307,
       "exports": [
         "SpawnCall",
         "PiHarnessClientTests"
@@ -3619,7 +3512,7 @@
       "name": "ReviewFindingsRegressionTests.swift",
       "filePath": "Tests/LocalBrainKitTests/ReviewFindingsRegressionTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 409,
+      "lines": 365,
       "exports": [
         "ReviewFindingsRegressionTests",
         "BackgroundWorld",
@@ -3896,7 +3789,7 @@
       "name": "TurnTimerTests.swift",
       "filePath": "Tests/LocalBrainKitTests/TurnTimerTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 179,
+      "lines": 180,
       "exports": [
         "TurnTimerTests"
       ],
@@ -3974,21 +3867,6 @@
         "swift"
       ],
       "complexity": "medium"
-    },
-    {
-      "id": "scripts/bootstrap-ollama.sh",
-      "type": "file",
-      "name": "bootstrap-ollama.sh",
-      "filePath": "scripts/bootstrap-ollama.sh",
-      "layer": "tests-harness-scripts",
-      "lines": 55,
-      "exports": [],
-      "summary": "bootstrap-ollama.sh — make sure the local inference engine LocalClicky needs is ready: Ollama installed, the server running, and both models pulled. Run once before first launch (and any time you want to confirm the engine is healthy).",
-      "tags": [
-        "tests-harness-scripts",
-        "sh"
-      ],
-      "complexity": "low"
     },
     {
       "id": "scripts/build-app.sh",
@@ -4090,7 +3968,7 @@
       "name": "build-graph.mjs",
       "filePath": "scripts/repo-map/build-graph.mjs",
       "layer": "tests-harness-scripts",
-      "lines": 387,
+      "lines": 386,
       "exports": [],
       "summary": "Portable, zero-token Understand-Anything knowledge-graph generator for LocalClicky. Scans Swift, C, Header, Shell, MJS, and top-level config/docs/plist/entitlements. Outputs `.understand-anything/knowledge-graph.json` (<100ms).",
       "tags": [
@@ -4105,9 +3983,9 @@
       "name": "setup.sh",
       "filePath": "scripts/setup.sh",
       "layer": "tests-harness-scripts",
-      "lines": 35,
+      "lines": 60,
       "exports": [],
-      "summary": "setup.sh — the one command that takes a fresh clone to a running LocalClicky. Does everything, in order, and is safe to re-run:    1. Ensures Ollama + the default local models are installed (bootstrap-ollama).   2. Fetches the neural voice ",
+      "summary": "setup.sh — the one command that takes a fresh clone to a running LocalClicky. Does everything, in order, and is safe to re-run:    1. Fetches the neural voice + on-device TTS runtime (fetch-tts; optional —      if it fails, the app simply s",
       "tags": [
         "tests-harness-scripts",
         "sh"
@@ -4237,12 +4115,6 @@
     },
     {
       "source": "Sources/LocalBrainKit/InferenceProvider.swift",
-      "target": "Sources/LocalBrainKit/OllamaClient.swift",
-      "type": "semantic",
-      "description": "implements local Ollama HTTP backend"
-    },
-    {
-      "source": "Sources/LocalBrainKit/InferenceProvider.swift",
       "target": "Sources/LocalBrainKit/PiHarnessClient.swift",
       "type": "semantic",
       "description": "implements T3 Pi / Maple JSON-RPC backend"
@@ -4257,7 +4129,7 @@
       "source": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
       "target": "Sources/LocalClicky/Panel/ModelCreatorSheet.swift",
       "type": "semantic",
-      "description": "presents ModelCreatorSheet for Ollama/profile creation"
+      "description": "presents ModelCreatorSheet for role profile creation"
     },
     {
       "source": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
@@ -4396,12 +4268,6 @@
       "target": "Sources/LocalBrainKit/ComputerActionPlanner.swift",
       "type": "dependency",
       "description": "references ComputerActionPlanner"
-    },
-    {
-      "source": "Sources/LocalBrainKit/AutotuneBridge.swift",
-      "target": "Sources/LocalBrainKit/OllamaClient.swift",
-      "type": "dependency",
-      "description": "references OllamaClient"
     },
     {
       "source": "Sources/LocalBrainKit/BearNotePlanner.swift",
@@ -4552,12 +4418,6 @@
       "target": "Sources/LocalBrainKit/InferenceProvider.swift",
       "type": "dependency",
       "description": "references InferenceError"
-    },
-    {
-      "source": "Sources/LocalBrainKit/DraftWriter.swift",
-      "target": "Sources/LocalBrainKit/OllamaClient.swift",
-      "type": "dependency",
-      "description": "references OllamaError"
     },
     {
       "source": "Sources/LocalBrainKit/DrawingRouting.swift",
@@ -4711,9 +4571,9 @@
     },
     {
       "source": "Sources/LocalBrainKit/InkTurnPolicy.swift",
-      "target": "Sources/LocalBrainKit/OllamaClient.swift",
+      "target": "Sources/LocalBrainKit/InferenceProvider.swift",
       "type": "dependency",
-      "description": "references OllamaClient"
+      "description": "references InferenceTurnHeader"
     },
     {
       "source": "Sources/LocalBrainKit/LabelMap.swift",
@@ -4735,9 +4595,9 @@
     },
     {
       "source": "Sources/LocalBrainKit/LocalModels.swift",
-      "target": "Sources/LocalBrainKit/PiHarnessClient.swift",
+      "target": "Sources/LocalBrainKit/InferenceProvider.swift",
       "type": "dependency",
-      "description": "references PiSecurityPolicy"
+      "description": "references InferenceBackend"
     },
     {
       "source": "Sources/LocalBrainKit/LocalPrompts.swift",
@@ -4834,24 +4694,6 @@
       "target": "Sources/LocalBrainKit/YouTubeSearchResults.swift",
       "type": "dependency",
       "description": "references DirectResult"
-    },
-    {
-      "source": "Sources/LocalBrainKit/OllamaClient.swift",
-      "target": "Sources/LocalBrainKit/InferenceProvider.swift",
-      "type": "dependency",
-      "description": "references InferenceProvider, InferenceBackend, ProviderStatus"
-    },
-    {
-      "source": "Sources/LocalBrainKit/OllamaClient.swift",
-      "target": "Sources/LocalBrainKit/GatewayErrorSpeech.swift",
-      "type": "dependency",
-      "description": "references GatewayErrorSpeech"
-    },
-    {
-      "source": "Sources/LocalBrainKit/OllamaClient.swift",
-      "target": "Sources/LocalBrainKit/LocalModels.swift",
-      "type": "dependency",
-      "description": "references LocalModels"
     },
     {
       "source": "Sources/LocalBrainKit/OpenAICompatClient.swift",
@@ -5167,9 +5009,9 @@
     },
     {
       "source": "Sources/LocalClicky/Agent/DraftAgentRun.swift",
-      "target": "Sources/LocalBrainKit/OllamaClient.swift",
+      "target": "Sources/LocalClicky/Agent/AgentSessionSupport.swift",
       "type": "dependency",
-      "description": "references OllamaClient"
+      "description": "references AgentAccessibilityAnnouncement"
     },
     {
       "source": "Sources/LocalClicky/Agent/DraftRunPanel.swift",
@@ -5209,15 +5051,15 @@
     },
     {
       "source": "Sources/LocalClicky/Agent/DriveAgentRun.swift",
-      "target": "Sources/LocalBrainKit/DriveMode.swift",
-      "type": "dependency",
-      "description": "references DriveSettings, DriveModelGuard, DriveModelInput"
-    },
-    {
-      "source": "Sources/LocalClicky/Agent/DriveAgentRun.swift",
       "target": "Sources/LocalBrainKit/InferenceProvider.swift",
       "type": "dependency",
       "description": "references InferenceProvider, InferenceBackend, ModelProfile"
+    },
+    {
+      "source": "Sources/LocalClicky/Agent/DriveAgentRun.swift",
+      "target": "Sources/LocalBrainKit/DriveMode.swift",
+      "type": "dependency",
+      "description": "references DriveSettings, DriveModelGuard, DriveModelInput"
     },
     {
       "source": "Sources/LocalClicky/Agent/DriveAgentRun.swift",
@@ -5251,15 +5093,15 @@
     },
     {
       "source": "Sources/LocalClicky/Agent/DriveAgentRun.swift",
-      "target": "Sources/LocalBrainKit/OllamaClient.swift",
-      "type": "dependency",
-      "description": "references OllamaClient, OllamaChatMessage"
-    },
-    {
-      "source": "Sources/LocalClicky/Agent/DriveAgentRun.swift",
       "target": "Sources/LocalClicky/Agent/AgentSessionSupport.swift",
       "type": "dependency",
       "description": "references AgentInterlockMonitor, AgentAccessibilityAnnouncement"
+    },
+    {
+      "source": "Sources/LocalClicky/Agent/DriveAgentRun.swift",
+      "target": "Sources/LocalClicky/Capture/CompanionScreenCaptureUtility.swift",
+      "type": "dependency",
+      "description": "references CompanionScreenCapture, CompanionScreenCaptureUtility"
     },
     {
       "source": "Sources/LocalClicky/Agent/DriveRunPanel.swift",
@@ -5413,18 +5255,6 @@
     },
     {
       "source": "Sources/LocalClicky/App/CompanionManager.swift",
-      "target": "Sources/LocalBrainKit/HardwareAdvisor.swift",
-      "type": "dependency",
-      "description": "references HardwareProfile, HardwareAdvisor, ModelRecommendation"
-    },
-    {
-      "source": "Sources/LocalClicky/App/CompanionManager.swift",
-      "target": "Sources/LocalBrainKit/OllamaClient.swift",
-      "type": "dependency",
-      "description": "references InstalledOllamaModel, OllamaClient, OllamaError"
-    },
-    {
-      "source": "Sources/LocalClicky/App/CompanionManager.swift",
       "target": "Sources/LocalBrainKit/SketchSteps.swift",
       "type": "dependency",
       "description": "references SketchStepStream, SketchStep, SketchReply"
@@ -5437,12 +5267,6 @@
     },
     {
       "source": "Sources/LocalClicky/App/CompanionManager.swift",
-      "target": "Sources/LocalBrainKit/AutotuneBridge.swift",
-      "type": "dependency",
-      "description": "references AutotuneStatus, AutotuneBridge"
-    },
-    {
-      "source": "Sources/LocalClicky/App/CompanionManager.swift",
       "target": "Sources/LocalBrainKit/DrawingRouting.swift",
       "type": "dependency",
       "description": "references DrawingRouting, DrawingIntent"
@@ -5452,6 +5276,24 @@
       "target": "Sources/LocalBrainKit/DriveMode.swift",
       "type": "dependency",
       "description": "references DriveTask, DriveModelGuard"
+    },
+    {
+      "source": "Sources/LocalClicky/App/CompanionManager.swift",
+      "target": "Sources/LocalBrainKit/EmailDraftPlanner.swift",
+      "type": "dependency",
+      "description": "references EmailDraftRequest, EmailDraftPlanner"
+    },
+    {
+      "source": "Sources/LocalClicky/App/CompanionManager.swift",
+      "target": "Sources/LocalBrainKit/InkStroke.swift",
+      "type": "dependency",
+      "description": "references InkSample, InkStroke"
+    },
+    {
+      "source": "Sources/LocalClicky/App/CompanionManager.swift",
+      "target": "Sources/LocalBrainKit/LocalModels.swift",
+      "type": "dependency",
+      "description": "references ModelRole, LocalModels"
     },
     {
       "source": "Sources/LocalClicky/App/LocalClickyApp.swift",
@@ -5647,18 +5489,6 @@
     },
     {
       "source": "Sources/LocalClicky/Local/ModelPreferences.swift",
-      "target": "Sources/LocalBrainKit/DriveMode.swift",
-      "type": "dependency",
-      "description": "references DriveModelGuard, DriveSettings"
-    },
-    {
-      "source": "Sources/LocalClicky/Local/ModelPreferences.swift",
-      "target": "Sources/LocalBrainKit/LocalModels.swift",
-      "type": "dependency",
-      "description": "references LocalModels, ModelRole"
-    },
-    {
-      "source": "Sources/LocalClicky/Local/ModelPreferences.swift",
       "target": "Sources/LocalClicky/Voice/BuddyDictationManager.swift",
       "type": "dependency",
       "description": "references BuddyPushToTalkShortcut, ShortcutOption"
@@ -5677,9 +5507,21 @@
     },
     {
       "source": "Sources/LocalClicky/Local/ModelPreferences.swift",
+      "target": "Sources/LocalBrainKit/DriveMode.swift",
+      "type": "dependency",
+      "description": "references DriveSettings"
+    },
+    {
+      "source": "Sources/LocalClicky/Local/ModelPreferences.swift",
       "target": "Sources/LocalBrainKit/InferenceProvider.swift",
       "type": "dependency",
       "description": "references InferenceBackend"
+    },
+    {
+      "source": "Sources/LocalClicky/Local/ModelPreferences.swift",
+      "target": "Sources/LocalBrainKit/LocalModels.swift",
+      "type": "dependency",
+      "description": "references ModelRole"
     },
     {
       "source": "Sources/LocalClicky/Local/ModelPreferences.swift",
@@ -5853,7 +5695,7 @@
       "source": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
       "target": "Sources/LocalBrainKit/InferenceProvider.swift",
       "type": "dependency",
-      "description": "references InferenceBackend, ProviderStatus, ModelProfile"
+      "description": "references InferenceBackend, ModelProfile, InferenceModelDescriptor"
     },
     {
       "source": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
@@ -5865,19 +5707,7 @@
       "source": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
       "target": "Sources/LocalBrainKit/DriveMode.swift",
       "type": "dependency",
-      "description": "references DriveModelGuard, DriveSettings"
-    },
-    {
-      "source": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
-      "target": "Sources/LocalBrainKit/LocalModels.swift",
-      "type": "dependency",
-      "description": "references ModelRole, LocalModels"
-    },
-    {
-      "source": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
-      "target": "Sources/LocalBrainKit/OllamaClient.swift",
-      "type": "dependency",
-      "description": "references OllamaClient, InstalledOllamaModel"
+      "description": "references DriveSettings, DriveModelGuard"
     },
     {
       "source": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
@@ -5893,15 +5723,27 @@
     },
     {
       "source": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
-      "target": "Sources/LocalBrainKit/HardwareAdvisor.swift",
-      "type": "dependency",
-      "description": "references CatalogModel"
-    },
-    {
-      "source": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
       "target": "Sources/LocalBrainKit/InkPalette.swift",
       "type": "dependency",
       "description": "references InkPreset"
+    },
+    {
+      "source": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
+      "target": "Sources/LocalBrainKit/LocalModels.swift",
+      "type": "dependency",
+      "description": "references ModelRole"
+    },
+    {
+      "source": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
+      "target": "Sources/LocalBrainKit/PiHarnessClient.swift",
+      "type": "dependency",
+      "description": "references PiWorkerState"
+    },
+    {
+      "source": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
+      "target": "Sources/LocalClicky/Local/ModelPreferences.swift",
+      "type": "dependency",
+      "description": "references ModelPreferences"
     },
     {
       "source": "Sources/LocalClicky/Panel/MenuBarPanelManager.swift",
@@ -5929,21 +5771,9 @@
     },
     {
       "source": "Sources/LocalClicky/Panel/ModelCreatorSheet.swift",
-      "target": "Sources/LocalBrainKit/BearNotePlanner.swift",
-      "type": "dependency",
-      "description": "references Mode"
-    },
-    {
-      "source": "Sources/LocalClicky/Panel/ModelCreatorSheet.swift",
       "target": "Sources/LocalBrainKit/LocalModels.swift",
       "type": "dependency",
       "description": "references ModelRole"
-    },
-    {
-      "source": "Sources/LocalClicky/Panel/ModelCreatorSheet.swift",
-      "target": "Sources/LocalBrainKit/OllamaClient.swift",
-      "type": "dependency",
-      "description": "references OllamaClient"
     },
     {
       "source": "Sources/LocalClicky/Panel/ModelCreatorSheet.swift",
@@ -6109,15 +5939,15 @@
     },
     {
       "source": "Sources/localbrain-harness/main.swift",
-      "target": "Sources/LocalBrainKit/AgentLoop.swift",
+      "target": "Sources/LocalBrainKit/InferenceProvider.swift",
       "type": "dependency",
-      "description": "references AgentLoop, AgentWorld, AgentTarget"
+      "description": "references InferenceBackend, InferenceTurnHeader, ModelProfile"
     },
     {
       "source": "Sources/localbrain-harness/main.swift",
-      "target": "Sources/LocalBrainKit/InferenceProvider.swift",
+      "target": "Sources/LocalBrainKit/AgentLoop.swift",
       "type": "dependency",
-      "description": "references ModelProfile, InferenceProvider, ProviderStatus"
+      "description": "references AgentLoop, AgentWorld, AgentTarget"
     },
     {
       "source": "Sources/localbrain-harness/main.swift",
@@ -6130,12 +5960,6 @@
       "target": "Sources/LocalBrainKit/ConversationRouter.swift",
       "type": "dependency",
       "description": "references ConversationRouter, Context, ConversationRoute"
-    },
-    {
-      "source": "Sources/localbrain-harness/main.swift",
-      "target": "Sources/LocalBrainKit/HardwareAdvisor.swift",
-      "type": "dependency",
-      "description": "references HardwareProfile, HardwareAdvisor, ModelCatalog"
     },
     {
       "source": "Sources/localbrain-harness/main.swift",
@@ -6166,6 +5990,12 @@
       "target": "Sources/LocalBrainKit/AgentRun.swift",
       "type": "dependency",
       "description": "references StepRecord, ActionEffect"
+    },
+    {
+      "source": "Sources/localbrain-harness/main.swift",
+      "target": "Sources/LocalBrainKit/DrawingRouting.swift",
+      "type": "dependency",
+      "description": "references DrawingRouting, DrawingIntent"
     },
     {
       "source": "Tests/LocalBrainKitTests/AccessibilitySummaryTests.swift",
@@ -6295,15 +6125,15 @@
     },
     {
       "source": "Tests/LocalBrainKitTests/ChatTurnHeaderTests.swift",
-      "target": "Sources/LocalBrainKit/LocalModels.swift",
+      "target": "Sources/LocalBrainKit/InferenceProvider.swift",
       "type": "dependency",
-      "description": "references LocalModels"
+      "description": "references InferenceChatRequest, InferenceTurnHeader"
     },
     {
       "source": "Tests/LocalBrainKitTests/ChatTurnHeaderTests.swift",
-      "target": "Sources/LocalBrainKit/OllamaClient.swift",
+      "target": "Sources/LocalBrainKit/OpenAICompatClient.swift",
       "type": "dependency",
-      "description": "references OllamaClient"
+      "description": "references OpenAICompatClient"
     },
     {
       "source": "Tests/LocalBrainKitTests/ClickGateTests.swift",
@@ -6367,15 +6197,15 @@
     },
     {
       "source": "Tests/LocalBrainKitTests/DraftPageRunTests.swift",
-      "target": "Sources/LocalBrainKit/LabelMap.swift",
+      "target": "Sources/LocalBrainKit/InferenceProvider.swift",
       "type": "dependency",
-      "description": "references PageGate"
+      "description": "references InferenceError"
     },
     {
       "source": "Tests/LocalBrainKitTests/DraftPageRunTests.swift",
-      "target": "Sources/LocalBrainKit/OllamaClient.swift",
+      "target": "Sources/LocalBrainKit/LabelMap.swift",
       "type": "dependency",
-      "description": "references OllamaError"
+      "description": "references PageGate"
     },
     {
       "source": "Tests/LocalBrainKitTests/DraftPromptsTests.swift",
@@ -6427,9 +6257,9 @@
     },
     {
       "source": "Tests/LocalBrainKitTests/DraftReplyRewriteTests.swift",
-      "target": "Sources/LocalBrainKit/OllamaClient.swift",
+      "target": "Sources/LocalBrainKit/InferenceProvider.swift",
       "type": "dependency",
-      "description": "references OllamaError"
+      "description": "references InferenceError"
     },
     {
       "source": "Tests/LocalBrainKitTests/DraftRoutingTests.swift",
@@ -6469,9 +6299,9 @@
     },
     {
       "source": "Tests/LocalBrainKitTests/DraftRunDriverTests.swift",
-      "target": "Sources/LocalBrainKit/OllamaClient.swift",
+      "target": "Sources/LocalBrainKit/InferenceProvider.swift",
       "type": "dependency",
-      "description": "references OllamaError"
+      "description": "references InferenceError"
     },
     {
       "source": "Tests/LocalBrainKitTests/DraftWriterTests.swift",
@@ -6493,9 +6323,9 @@
     },
     {
       "source": "Tests/LocalBrainKitTests/DraftWriterTests.swift",
-      "target": "Sources/LocalBrainKit/OllamaClient.swift",
+      "target": "Sources/LocalBrainKit/InferenceProvider.swift",
       "type": "dependency",
-      "description": "references OllamaError"
+      "description": "references InferenceError"
     },
     {
       "source": "Tests/LocalBrainKitTests/DrawingRoutingTests.swift",
@@ -6565,6 +6395,12 @@
     },
     {
       "source": "Tests/LocalBrainKitTests/DriveModeTests.swift",
+      "target": "Sources/LocalBrainKit/InferenceProvider.swift",
+      "type": "dependency",
+      "description": "references InferenceBackend, ModelProfile"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/DriveModeTests.swift",
       "target": "Sources/LocalBrainKit/AgentLoop.swift",
       "type": "dependency",
       "description": "references Observation"
@@ -6580,12 +6416,6 @@
       "target": "Sources/LocalBrainKit/InputInterlock.swift",
       "type": "dependency",
       "description": "references InputInterlock"
-    },
-    {
-      "source": "Tests/LocalBrainKitTests/DriveModeTests.swift",
-      "target": "Sources/LocalBrainKit/OllamaClient.swift",
-      "type": "dependency",
-      "description": "references OllamaClient"
     },
     {
       "source": "Tests/LocalBrainKitTests/EmailDraftPlannerTests.swift",
@@ -6831,13 +6661,7 @@
       "source": "Tests/LocalBrainKitTests/ModelProfileTests.swift",
       "target": "Sources/LocalBrainKit/InferenceProvider.swift",
       "type": "dependency",
-      "description": "references ModelProfileStore, ModelProfile, InferenceModelDescriptor"
-    },
-    {
-      "source": "Tests/LocalBrainKitTests/ModelProfileTests.swift",
-      "target": "Sources/LocalBrainKit/OllamaClient.swift",
-      "type": "dependency",
-      "description": "references OllamaClient, OllamaCreateRequest, OllamaCreateProgress"
+      "description": "references ModelProfileStore, ModelProfile, InferenceBackend"
     },
     {
       "source": "Tests/LocalBrainKitTests/ModelProfileTests.swift",
@@ -6850,12 +6674,6 @@
       "target": "Sources/LocalBrainKit/LocalModels.swift",
       "type": "dependency",
       "description": "references ModelRole, LocalModels"
-    },
-    {
-      "source": "Tests/LocalBrainKitTests/OllamaBaseURLTests.swift",
-      "target": "Sources/LocalBrainKit/LocalModels.swift",
-      "type": "dependency",
-      "description": "references LocalModels"
     },
     {
       "source": "Tests/LocalBrainKitTests/OpenAICompatClientTests.swift",
@@ -7391,7 +7209,6 @@
         "Sources/LocalClicky/Local/PiperSpeechSynthesisClient.swift",
         "Sources/LocalClicky/Local/SpeechSynthesizing.swift",
         "Sources/LocalClicky/System/AppBundleConfiguration.swift",
-        "Sources/LocalClicky/System/OllamaInstaller.swift",
         "Sources/LocalClicky/System/TempAppDebugLog.swift",
         "Sources/LocalClicky/System/WindowPositionManager.swift",
         "Sources/LocalClicky/Voice/AppleSpeechTranscriptionProvider.swift",
@@ -7406,17 +7223,14 @@
       "name": "routing inference",
       "nodes": [
         "Sources/LocalBrainKit/AppCommandPlanner.swift",
-        "Sources/LocalBrainKit/AutotuneBridge.swift",
         "Sources/LocalBrainKit/BrowserCommandPlanner.swift",
         "Sources/LocalBrainKit/ComputerActionPlanner.swift",
         "Sources/LocalBrainKit/ConversationRouter.swift",
         "Sources/LocalBrainKit/CustomSites.swift",
         "Sources/LocalBrainKit/GatewayErrorSpeech.swift",
-        "Sources/LocalBrainKit/HardwareAdvisor.swift",
         "Sources/LocalBrainKit/InferenceProvider.swift",
         "Sources/LocalBrainKit/LocalModels.swift",
         "Sources/LocalBrainKit/LocalPrompts.swift",
-        "Sources/LocalBrainKit/OllamaClient.swift",
         "Sources/LocalBrainKit/OpenAICompatClient.swift",
         "Sources/LocalBrainKit/PiHarnessClient.swift",
         "Sources/LocalBrainKit/SpokenTextSegmenter.swift",
@@ -7580,7 +7394,6 @@
         "Tests/LocalBrainKitTests/MediaRunMachineTests.swift",
         "Tests/LocalBrainKitTests/ModelProfileTests.swift",
         "Tests/LocalBrainKitTests/ModelRoleTests.swift",
-        "Tests/LocalBrainKitTests/OllamaBaseURLTests.swift",
         "Tests/LocalBrainKitTests/OpenAICompatClientTests.swift",
         "Tests/LocalBrainKitTests/PageProbeTests.swift",
         "Tests/LocalBrainKitTests/PiHarnessClientTests.swift",
@@ -7614,7 +7427,6 @@
         "Tests/LocalBrainKitTests/WebContentAccessTests.swift",
         "Tests/LocalBrainKitTests/WebPageReadingTests.swift",
         "Tests/LocalBrainKitTests/YouTubeSearchResultsTests.swift",
-        "scripts/bootstrap-ollama.sh",
         "scripts/build-app.sh",
         "scripts/ensure-signing-identity.sh",
         "scripts/fetch-tts.sh",
@@ -7649,13 +7461,13 @@
       "nodes": [
         "Sources/LocalBrainKit/ConversationRouter.swift",
         "Sources/LocalBrainKit/InferenceProvider.swift",
-        "Sources/LocalBrainKit/OllamaClient.swift",
-        "Sources/LocalBrainKit/PiHarnessClient.swift",
         "Sources/LocalBrainKit/OpenAICompatClient.swift",
+        "Sources/LocalBrainKit/PiHarnessClient.swift",
         "Sources/LocalClicky/Local/PiProcessTransport.swift",
-        "Sources/LocalBrainKit/HardwareAdvisor.swift"
+        "Sources/LocalBrainKit/LocalModels.swift",
+        "Sources/LocalClicky/Local/ModelPreferences.swift"
       ],
-      "summary": "Deterministic per-turn routing across screen/text/actions and the four local inference backends (Ollama, T3 Pi, T3 Maple, Studio Broker)."
+      "summary": "Deterministic per-turn routing across screen/text/actions and the three local inference engines (Studio Broker, T3 Pi, T3 Maple) with per-role selection."
     },
     {
       "step": 3,

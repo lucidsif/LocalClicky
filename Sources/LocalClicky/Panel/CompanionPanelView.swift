@@ -47,11 +47,7 @@ struct CompanionPanelView: View {
     @State private var headerHeight: CGFloat = 44
     @State private var footerHeight: CGFloat = 44
 
-    /// The model chosen in the "Add a model" dropdown (before hitting Download).
-    /// Empty means "use the recommended/first fitting model".
-    @State private var selectedDownloadModel: String = ""
-
-    /// Presents the Model Creator / Role Profile sheet.
+    /// Presents the New Model Profile sheet.
     @State private var showingModelCreator = false
 
     /// Expands the Diagnostics & Performance drawer.
@@ -60,7 +56,7 @@ struct CompanionPanelView: View {
     /// Expands the inline custom profiles list when profiles exist.
     @State private var showCustomProfilesList = false
 
-    /// Bumped when non-Ollama UserDefaults-backed selections change so SwiftUI
+    /// Bumped when UserDefaults-backed selections change so SwiftUI
     /// refreshes `MenuChip` labels immediately.
     @State private var selectionRevision = 0
     @State private var driveSelectionRevision = 0
@@ -71,8 +67,7 @@ struct CompanionPanelView: View {
 
     // Drive mode settings, bound directly to UserDefaults via ModelPreferences keys
     // so pickers and toggles reflect changes immediately.
-    @AppStorage(ModelPreferences.driveModelKey) private var driveModel: String = DriveModelGuard.defaultModel
-    @AppStorage(ModelPreferences.driveBackendKey) private var driveBackendRaw: String = InferenceBackend.ollama.rawValue
+    @AppStorage(ModelPreferences.driveBackendKey) private var driveBackendRaw: String = InferenceBackend.defaultBackend.rawValue
     @AppStorage(ModelPreferences.driveShortcutKey) private var driveShortcutRaw: String = BuddyPushToTalkShortcut.ShortcutOption.shiftControlSpace.rawValue
     @AppStorage(ModelPreferences.driveCardTimeoutKey) private var driveCardTimeout: Int = DriveSettings.defaultTimeoutChoice
     @AppStorage(ModelPreferences.driveSpeakEachStepKey) private var driveSpeakEachStep: Bool = true
@@ -127,19 +122,6 @@ struct CompanionPanelView: View {
                         driveModeSection
                             .padding(.horizontal, DS.Spacing.lg)
                             .padding(.top, DS.Spacing.sm)
-
-                        if companionManager.activeBackend == .ollama {
-                            modelDownloadSection
-                                .padding(.horizontal, DS.Spacing.lg)
-                                .padding(.top, DS.Spacing.sm)
-
-                            localEngineStatusCard
-                                .padding(.horizontal, DS.Spacing.lg)
-                                .padding(.top, DS.Spacing.sm)
-
-                            ollamaSetupButton
-                                .padding(.horizontal, DS.Spacing.lg)
-                        }
 
                         diagnosticsDrawer
                             .padding(.horizontal, DS.Spacing.lg)
@@ -243,29 +225,31 @@ struct CompanionPanelView: View {
 
     // MARK: - Unified Status & Health Bar
 
-    private var activeBackendStatus: ProviderStatus? {
-        companionManager.providerCatalog.status(for: companionManager.activeBackend)
+    private var readyEnginesCount: Int {
+        InferenceBackend.allCases.filter {
+            companionManager.providerCatalog.status(for: $0)?.ready == true
+        }.count
     }
 
-    private var isActiveBackendReady: Bool {
-        if let status = activeBackendStatus {
-            return status.ready
-        }
-        if companionManager.activeBackend == .ollama {
-            return companionManager.isLocalEngineReachable
-        }
-        return false
+    private var activeHealthRole: ModelRole {
+        (companionManager.selectedModel == CompanionManager.textModeID) ? .chat : .vision
+    }
+
+    private var activeHealthBackend: InferenceBackend {
+        _ = (selectionRevision, companionManager.selectionRevision)
+        return companionManager.roleBackend(for: activeHealthRole)
+    }
+
+    private var isActiveHealthBackendReady: Bool {
+        companionManager.providerCatalog.status(for: activeHealthBackend)?.ready ?? false
     }
 
     private var activeHealthModelLabel: String {
         _ = (selectionRevision, companionManager.selectionRevision)
-        let role: ModelRole = (companionManager.selectedModel == CompanionManager.textModeID) ? .chat : .vision
-        let backend = companionManager.activeBackend
+        let role = activeHealthRole
+        let backend = activeHealthBackend
         if let id = companionManager.selectedIdentifier(for: role, backend: backend), !id.isEmpty {
             return displayLabel(forIdentifier: id, backend: backend)
-        }
-        if backend == .ollama {
-            return role == .chat ? companionManager.chatModelName : companionManager.visionModelName
         }
         return "No model"
     }
@@ -274,8 +258,8 @@ struct CompanionPanelView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 statusPill(
-                    label: companionManager.activeBackend.shortName,
-                    isHealthy: isActiveBackendReady
+                    label: activeHealthBackend.shortName,
+                    isHealthy: isActiveHealthBackendReady
                 )
 
                 HStack(spacing: 4) {
@@ -300,6 +284,10 @@ struct CompanionPanelView: View {
                 )
 
                 Spacer(minLength: 0)
+
+                Text("\(readyEnginesCount)/\(InferenceBackend.allCases.count) ready")
+                    .font(.system(size: 9, weight: .medium, design: .monospaced))
+                    .foregroundColor(DS.Colors.textTertiary)
             }
 
             HStack(spacing: 6) {
@@ -374,7 +362,7 @@ struct CompanionPanelView: View {
                     .foregroundColor(DS.Colors.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
 
-                Text("Fully local: no cloud, no API keys, no account. The screen is only captured when you press the hot key, and it never leaves this machine — everything runs through local models via Ollama.")
+                Text("Fully local: no cloud, no API keys, no account. The screen is only captured when you press the hot key, and it never leaves this machine — everything runs through your local engines (Studio Broker, T3 Pi, or T3 Maple).")
                     .font(.system(size: 11))
                     .foregroundColor(DS.Colors.success)
                     .fixedSize(horizontal: false, vertical: true)
@@ -609,25 +597,45 @@ struct CompanionPanelView: View {
         .pointerCursor()
     }
 
-    // MARK: - Backend & Models
+    // MARK: - Engines & Models
+
+    private var selectedActiveBackendsInUse: [InferenceBackend] {
+        _ = (selectionRevision, companionManager.selectionRevision)
+        var ordered: [InferenceBackend] = [companionManager.activeBackend]
+        for role in ModelRole.allCases {
+            let roleBackend = companionManager.roleBackend(for: role)
+            if !ordered.contains(roleBackend) {
+                ordered.append(roleBackend)
+            }
+        }
+        return ordered
+    }
 
     private var backendAndModelsSection: some View {
-        let backend = companionManager.activeBackend
-        let backendStatus = companionManager.providerCatalog.status(for: backend)
-        let backendProfiles = companionManager.customProfiles.filter { $0.backend == backend }
+        _ = (selectionRevision, companionManager.selectionRevision)
+        let defaultBackend = companionManager.activeBackend
+        let inUseBackends = selectedActiveBackendsInUse
+        let unreadyBackends = inUseBackends.compactMap { backend -> (InferenceBackend, String)? in
+            guard let status = companionManager.providerCatalog.status(for: backend), !status.ready else {
+                return nil
+            }
+            return (backend, status.reason ?? "Provider is currently unavailable.")
+        }
+        let backendProfiles = companionManager.customProfiles.filter {
+            inUseBackends.contains($0.backend)
+        }
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Text("BACKEND & MODELS")
+                Text("ENGINES & MODELS")
                     .font(.system(size: 10, weight: .semibold, design: .rounded))
                     .foregroundColor(DS.Colors.textTertiary)
 
                 Spacer()
 
-                if backend == .ollama && hasNonDefaultOllamaSelections {
-                    Button("Reset") {
-                        companionManager.resetModelsToDefaults()
-                        syncBackendInputsFromPreferences()
+                if companionManager.hasRoleBackendOverrides {
+                    Button("Reset to default") {
+                        companionManager.clearRoleBackendOverrides()
                         selectionRevision += 1
                     }
                     .buttonStyle(.plain)
@@ -651,11 +659,11 @@ struct CompanionPanelView: View {
                 .buttonStyle(.plain)
                 .pointerCursor()
                 .disabled(companionManager.isProbingProviders)
-                .help("Refresh backend providers")
-                .accessibilityLabel("Refresh backend providers")
+                .help("Refresh engines")
+                .accessibilityLabel("Refresh engines")
 
                 Button(action: { showingModelCreator = true }) {
-                    Text("Create Model…")
+                    Text("New Profile…")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundColor(DS.Colors.blue400)
                         .padding(.horizontal, 7)
@@ -669,9 +677,9 @@ struct CompanionPanelView: View {
                 .pointerCursor()
             }
 
-            // Backend segmented picker
+            // Default Engine segmented picker
             Picker(
-                "Backend",
+                "Default Engine",
                 selection: Binding(
                     get: { companionManager.activeBackend },
                     set: { newBackend in
@@ -687,38 +695,23 @@ struct CompanionPanelView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
 
-            // Visible unready reason banner whenever the active backend is not ready
-            if let status = backendStatus, !status.ready {
-                unreadyReasonBanner(
-                    backend: backend,
-                    reason: status.reason ?? "Provider is currently unavailable."
-                )
+            // Visible unready reason banner for any selected engine that is unready
+            ForEach(unreadyBackends, id: \.0) { item in
+                unreadyReasonBanner(backend: item.0, reason: item.1)
             }
 
-            // Optional endpoint / workspace config for Studio Broker & T3 Maple
-            if backend == .studioBroker {
+            // Inline endpoint / workspace config when Studio Broker or T3 Maple is selected
+            if inUseBackends.contains(.studioBroker) {
                 studioBrokerConfigRow
-            } else if backend == .piMaple {
+            }
+            if inUseBackends.contains(.piMaple) {
                 mapleWorkingDirectoryConfigRow
             }
 
-            // Role pickers (unified across Ollama and non-Ollama backends)
-            if backend == .ollama {
-                ollamaRoleDropdownRow(title: "Text", role: .chat, options: chatModelOptions)
-                ollamaRoleDropdownRow(title: "Vision", role: .vision, options: visionModelOptions)
-                ollamaRoleDropdownRow(title: "Pointing", role: .grounding, options: visionModelOptions)
-
-                if companionManager.groundingFallsBackToVision {
-                    Text("\(companionManager.groundingModelName) is not installed, so pointing uses the Vision model.")
-                        .font(.system(size: 10, weight: .regular))
-                        .foregroundColor(DS.Colors.textTertiary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            } else {
-                providerRoleDropdownRow(title: "Text", role: .chat, backend: backend)
-                providerRoleDropdownRow(title: "Vision", role: .vision, backend: backend)
-                providerRoleDropdownRow(title: "Pointing", role: .grounding, backend: backend)
-            }
+            // Per-Role Engine + Model Pickers
+            perRoleEngineAndModelRow(title: "Text", role: .chat, defaultBackend: defaultBackend)
+            perRoleEngineAndModelRow(title: "Vision", role: .vision, defaultBackend: defaultBackend)
+            perRoleEngineAndModelRow(title: "Pointing", role: .grounding, defaultBackend: defaultBackend)
 
             // Custom profiles badge & quick delete
             if !companionManager.customProfiles.isEmpty {
@@ -909,16 +902,6 @@ struct CompanionPanelView: View {
         }
     }
 
-    private var hasNonDefaultOllamaSelections: Bool {
-        _ = (selectionRevision, companionManager.selectionRevision)
-        return companionManager.chatModelName != LocalModels.defaultChatModel
-            || companionManager.visionModelName != LocalModels.defaultVisionModel
-            || companionManager.groundingModelName != LocalModels.defaultGroundingModel
-            || ModelPreferences.selectedProfileID(for: .chat, backend: .ollama) != nil
-            || ModelPreferences.selectedProfileID(for: .vision, backend: .ollama) != nil
-            || ModelPreferences.selectedProfileID(for: .grounding, backend: .ollama) != nil
-    }
-
     // MARK: - Drawing (ink style and shapes)
 
     private var drawingSection: some View {
@@ -953,7 +936,7 @@ struct CompanionPanelView: View {
     // MARK: - Drive Mode
 
     private var driveBackend: InferenceBackend {
-        InferenceBackend(rawValue: driveBackendRaw) ?? .ollama
+        InferenceBackend(rawValue: driveBackendRaw) ?? .studioBroker
     }
 
     private var driveShortcut: BuddyPushToTalkShortcut.ShortcutOption {
@@ -971,9 +954,6 @@ struct CompanionPanelView: View {
         if let profile = selectedDriveProfile {
             return profile.id
         }
-        if driveBackend == .ollama {
-            return driveModel
-        }
         if let stored = ModelPreferences.selectedDriveModel(for: driveBackend), !stored.isEmpty {
             return stored
         }
@@ -984,9 +964,6 @@ struct CompanionPanelView: View {
         _ = driveSelectionRevision
         if let profile = selectedDriveProfile {
             return "\(profile.name) (profile)"
-        }
-        if driveBackend == .ollama {
-            return driveModel
         }
         let id = effectiveDriveModelIdentifier
         if id.isEmpty {
@@ -1017,23 +994,11 @@ struct CompanionPanelView: View {
             )
         }
         let modelId = effectiveDriveModelIdentifier
-        if backend == .ollama {
-            return DriveModelGuard.refusalReason(model: modelId, backend: .ollama, isVisionCapable: true)
-        }
         let isVision = companionManager.providerCatalog.status(for: backend)?
             .models
             .first(where: { $0.id == modelId || $0.name == modelId })?
             .supportsVision ?? false
         return DriveModelGuard.refusalReason(model: modelId, backend: backend, isVisionCapable: isVision)
-    }
-
-    private var isDriveModelMissingInOllama: Bool {
-        guard driveBackend == .ollama,
-              companionManager.isLocalEngineReachable,
-              !companionManager.installedModels.isEmpty else { return false }
-        let installedNames = companionManager.installedModels.map(\.name)
-        let targetModel = selectedDriveProfile?.baseModelId ?? driveModel
-        return !OllamaClient.modelInstalled(targetModel, among: installedNames)
     }
 
     private var drivingStatusRow: some View {
@@ -1122,44 +1087,23 @@ struct CompanionPanelView: View {
                 Spacer()
 
                 Menu {
-                    if driveBackend == .ollama {
-                        let installedDriveModels = companionManager.installedModels
-                            .map(\.name)
-                            .filter { DriveModelGuard.allows($0) }
-                        let ollamaDriveChoices = Array(NSOrderedSet(array: DriveModelGuard.choices + installedDriveModels)) as? [String] ?? DriveModelGuard.choices
-                        ForEach(ollamaDriveChoices, id: \.self) { choice in
+                    if driveVisionModelDescriptors.isEmpty && driveVisionProfiles.isEmpty {
+                        Text("No vision models available on \(driveBackend.displayName)")
+                    } else {
+                        ForEach(driveVisionModelDescriptors) { model in
                             Button(action: {
-                                ModelPreferences.setSelectedDriveProfileID(nil, backend: .ollama)
-                                driveModel = choice
+                                ModelPreferences.setSelectedDriveProfileID(nil, backend: driveBackend)
+                                ModelPreferences.setSelectedDriveModel(model.id, for: driveBackend)
                                 driveSelectionRevision += 1
                             }) {
-                                if choice == driveModel && selectedDriveProfile == nil {
-                                    Label(choice, systemImage: "checkmark")
+                                if effectiveDriveModelIdentifier == model.id && selectedDriveProfile == nil {
+                                    Label(model.name, systemImage: "checkmark")
                                 } else {
-                                    Text(choice)
+                                    Text(model.name)
                                 }
                             }
                         }
-                        driveProfileMenuSection(for: .ollama)
-                    } else {
-                        if driveVisionModelDescriptors.isEmpty && driveVisionProfiles.isEmpty {
-                            Text("No vision models available on \(driveBackend.displayName)")
-                        } else {
-                            ForEach(driveVisionModelDescriptors) { model in
-                                Button(action: {
-                                    ModelPreferences.setSelectedDriveProfileID(nil, backend: driveBackend)
-                                    ModelPreferences.setSelectedDriveModel(model.id, for: driveBackend)
-                                    driveSelectionRevision += 1
-                                }) {
-                                    if effectiveDriveModelIdentifier == model.id && selectedDriveProfile == nil {
-                                        Label(model.name, systemImage: "checkmark")
-                                    } else {
-                                        Text(model.name)
-                                    }
-                                }
-                            }
-                            driveProfileMenuSection(for: driveBackend)
-                        }
+                        driveProfileMenuSection(for: driveBackend)
                     }
                 } label: {
                     MenuChip(text: effectiveDriveDisplayLabel)
@@ -1177,11 +1121,6 @@ struct CompanionPanelView: View {
                 Text(refusalReason)
                     .font(.system(size: 10, weight: .regular))
                     .foregroundColor(DS.Colors.warningText)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else if isDriveModelMissingInOllama {
-                Text("\(selectedDriveProfile?.baseModelId ?? driveModel) isn't pulled in Ollama yet.")
-                    .font(.system(size: 10, weight: .regular))
-                    .foregroundColor(DS.Colors.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -1297,18 +1236,7 @@ struct CompanionPanelView: View {
         }
     }
 
-    // MARK: - Role Dropdown Helpers
-
-    private var chatModelOptions: [InstalledOllamaModel] {
-        let capable = companionManager.chatCapableModelNames
-        let all = companionManager.installedModels
-        return capable.isEmpty ? all : all.filter { capable.contains($0.name) }
-    }
-
-    private var visionModelOptions: [InstalledOllamaModel] {
-        let capable = companionManager.visionCapableModelNames
-        return companionManager.installedModels.filter { capable.contains($0.name) }
-    }
+    // MARK: - Role Engine & Model Picker Helpers
 
     private func displayLabel(forIdentifier identifier: String, backend: InferenceBackend) -> String {
         if ModelPreferences.isProfileIdentifier(identifier),
@@ -1321,98 +1249,73 @@ struct CompanionPanelView: View {
         return identifier
     }
 
-    private func ollamaRoleDropdownRow(
+    private func perRoleEngineAndModelRow(
         title: String,
         role: ModelRole,
-        options: [InstalledOllamaModel]
+        defaultBackend: InferenceBackend
     ) -> some View {
         _ = (selectionRevision, companionManager.selectionRevision)
-        let currentIdentifier = companionManager.selectedIdentifier(for: role, backend: .ollama) ?? role.defaultModel
-        let currentLabel = displayLabel(forIdentifier: currentIdentifier, backend: .ollama)
+        let overrideBackend = companionManager.roleBackendOverride(for: role)
+        let effectiveBackend = overrideBackend ?? defaultBackend
+        let discovered = companionManager.providerCatalog.models(for: effectiveBackend, role: role)
         let matchingProfiles = companionManager.customProfiles.filter {
-            $0.backend == .ollama && $0.roles.contains(role)
+            $0.backend == effectiveBackend && $0.roles.contains(role)
         }
+        let currentIdentifier = companionManager.selectedIdentifier(for: role, backend: effectiveBackend)
+        let currentLabel = currentIdentifier.map { displayLabel(forIdentifier: $0, backend: effectiveBackend) } ?? "None"
 
-        return HStack {
+        return HStack(spacing: 6) {
             Text(title)
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: 12, weight: .medium))
                 .foregroundColor(DS.Colors.textSecondary)
+                .frame(width: 52, alignment: .leading)
 
-            Spacer()
+            Spacer(minLength: 2)
 
             Menu {
-                if options.isEmpty && matchingProfiles.isEmpty {
-                    Text("No compatible models found")
-                } else {
-                    ForEach(options, id: \.name) { model in
-                        let suffix = companionManager.isRecommendedModel(model.name) ? "  ·  best for your mac" : ""
-                        Button(action: {
-                            companionManager.setSelection(model.name, for: role, backend: .ollama)
-                            selectionRevision += 1
-                        }) {
-                            if model.name == currentIdentifier {
-                                Label("\(model.name)  ·  \(model.sizeDescription)\(suffix)", systemImage: "checkmark")
-                            } else {
-                                Text("\(model.name)  ·  \(model.sizeDescription)\(suffix)")
-                            }
-                        }
+                Button(action: {
+                    companionManager.setRoleBackend(nil, for: role)
+                    selectionRevision += 1
+                }) {
+                    if overrideBackend == nil {
+                        Label("Follow Default (\(defaultBackend.shortName))", systemImage: "checkmark")
+                    } else {
+                        Text("Follow Default (\(defaultBackend.shortName))")
                     }
-                    if !matchingProfiles.isEmpty {
-                        Divider()
-                        ForEach(matchingProfiles) { profile in
-                            Button(action: {
-                                companionManager.setSelection(profile.id, for: role, backend: .ollama)
-                                selectionRevision += 1
-                            }) {
-                                if profile.id == currentIdentifier {
-                                    Label("\(profile.name) (profile)", systemImage: "checkmark")
-                                } else {
-                                    Text("\(profile.name) (profile)")
-                                }
-                            }
+                }
+                Divider()
+                ForEach(InferenceBackend.allCases, id: \.self) { backend in
+                    Button(action: {
+                        companionManager.setRoleBackend(backend == defaultBackend && overrideBackend == nil ? nil : backend, for: role)
+                        selectionRevision += 1
+                    }) {
+                        if overrideBackend == backend {
+                            Label(backend.displayName, systemImage: "checkmark")
+                        } else {
+                            Text(backend.displayName)
                         }
                     }
                 }
             } label: {
-                MenuChip(text: currentLabel)
+                EnginePillChip(
+                    text: effectiveBackend.shortName,
+                    isOverridden: overrideBackend != nil
+                )
             }
-            .accessibilityLabel("\(title) model")
-            .accessibilityValue(currentLabel)
+            .accessibilityLabel("\(title) engine")
+            .accessibilityValue(effectiveBackend.displayName)
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
-            .frame(maxWidth: 185, alignment: .trailing)
+            .fixedSize(horizontal: true, vertical: false)
             .pointerCursor()
-        }
-        .padding(.vertical, 2)
-    }
-
-    private func providerRoleDropdownRow(
-        title: String,
-        role: ModelRole,
-        backend: InferenceBackend
-    ) -> some View {
-        _ = (selectionRevision, companionManager.selectionRevision)
-        let discovered = companionManager.providerCatalog.models(for: backend, role: role)
-        let matchingProfiles = companionManager.customProfiles.filter {
-            $0.backend == backend && $0.roles.contains(role)
-        }
-        let currentIdentifier = companionManager.selectedIdentifier(for: role, backend: backend)
-        let currentLabel = currentIdentifier.map { displayLabel(forIdentifier: $0, backend: backend) } ?? "None"
-
-        return HStack {
-            Text(title)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundColor(DS.Colors.textSecondary)
-
-            Spacer()
 
             Menu {
                 if discovered.isEmpty && matchingProfiles.isEmpty {
-                    Text("No compatible models on \(backend.displayName)")
+                    Text("No compatible models on \(effectiveBackend.displayName)")
                 } else {
                     ForEach(discovered) { model in
                         Button(action: {
-                            companionManager.setSelection(model.id, for: role, backend: backend)
+                            companionManager.setSelection(model.id, for: role, backend: effectiveBackend)
                             selectionRevision += 1
                         }) {
                             if model.id == currentIdentifier {
@@ -1426,7 +1329,7 @@ struct CompanionPanelView: View {
                         Divider()
                         ForEach(matchingProfiles) { profile in
                             Button(action: {
-                                companionManager.setSelection(profile.id, for: role, backend: backend)
+                                companionManager.setSelection(profile.id, for: role, backend: effectiveBackend)
                                 selectionRevision += 1
                             }) {
                                 if profile.id == currentIdentifier {
@@ -1445,204 +1348,10 @@ struct CompanionPanelView: View {
             .accessibilityValue(currentLabel)
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
-            .frame(maxWidth: 185, alignment: .trailing)
+            .frame(maxWidth: 150, alignment: .trailing)
             .pointerCursor()
         }
         .padding(.vertical, 2)
-    }
-
-    // MARK: - Model Download (one-click, fit-gated)
-
-    private var effectiveDownloadChoice: CatalogModel? {
-        let models = companionManager.downloadableModels
-        if let chosen = models.first(where: { $0.name == selectedDownloadModel }) { return chosen }
-        return models.first(where: { companionManager.isRecommendedModel($0.name) }) ?? models.first
-    }
-
-    @ViewBuilder
-    private var modelDownloadSection: some View {
-        if companionManager.isLocalEngineReachable {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("ADD A MODEL")
-                        .font(.system(size: 10, weight: .semibold, design: .rounded))
-                        .foregroundColor(DS.Colors.textTertiary)
-                    Spacer()
-                    if companionManager.autotuneStatus.isInstalled {
-                        Text("autotune ✓")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundColor(DS.Colors.success)
-                    }
-                }
-
-                if let downloading = companionManager.downloadingModelName {
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack {
-                            Text(downloading)
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundColor(DS.Colors.textPrimary)
-                            Spacer()
-                            Text(companionManager.downloadStatusText ?? "")
-                                .font(.system(size: 10))
-                                .foregroundColor(DS.Colors.textTertiary)
-                            Button("Cancel") { companionManager.cancelDownload() }
-                                .buttonStyle(.plain)
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundColor(DS.Colors.blue400)
-                                .pointerCursor()
-                        }
-                        ProgressView(value: companionManager.downloadFraction)
-                            .progressViewStyle(.linear)
-                            .tint(DS.Colors.accent)
-                    }
-                } else if companionManager.downloadableModels.isEmpty {
-                    Text("All models that fit this Mac are installed.")
-                        .font(.system(size: 10))
-                        .foregroundColor(DS.Colors.textTertiary)
-                } else {
-                    downloadPickerRow
-                }
-            }
-        }
-    }
-
-    private var downloadPickerRow: some View {
-        HStack(spacing: 8) {
-            Menu {
-                ForEach(companionManager.downloadableModels, id: \.name) { model in
-                    let best = companionManager.isRecommendedModel(model.name) ? "  ·  best" : ""
-                    Button(action: { selectedDownloadModel = model.name }) {
-                        Text(String(format: "%@  ·  %.1f GB%@", model.name, model.sizeGB, best))
-                    }
-                }
-            } label: {
-                HStack(spacing: 5) {
-                    Text(effectiveDownloadChoice.map { String(format: "%@ · %.1f GB", $0.name, $0.sizeGB) } ?? "Choose a model")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(DS.Colors.textPrimary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: 8, weight: .semibold))
-                        .foregroundColor(DS.Colors.textTertiary)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.06)))
-                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(DS.Colors.borderSubtle, lineWidth: 0.5))
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .frame(maxWidth: 185, alignment: .leading)
-            .pointerCursor()
-
-            Spacer()
-
-            Button(action: {
-                if let choice = effectiveDownloadChoice { companionManager.downloadModel(choice.name) }
-            }) {
-                Text("Download")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(DS.Colors.textOnAccent)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 5)
-                    .background(Capsule().fill(DS.Colors.accent))
-            }
-            .buttonStyle(.plain)
-            .pointerCursor()
-            .disabled(effectiveDownloadChoice == nil)
-        }
-    }
-
-    // MARK: - Ollama setup (download / start)
-
-    @ViewBuilder
-    private var ollamaSetupButton: some View {
-        if !companionManager.isLocalEngineReachable {
-            VStack(alignment: .leading, spacing: 6) {
-                Button(action: { companionManager.installOrStartOllama() }) {
-                    HStack(spacing: 6) {
-                        if companionManager.ollamaInstallInProgress {
-                            ProgressView().controlSize(.small).scaleEffect(0.8)
-                        } else {
-                            Image(systemName: companionManager.isOllamaInstalled ? "play.fill" : "arrow.down.circle.fill")
-                                .font(.system(size: 11, weight: .semibold))
-                        }
-                        Text(companionManager.isOllamaInstalled ? "Start Ollama" : "Download Ollama")
-                            .font(.system(size: 12, weight: .semibold))
-                    }
-                    .foregroundColor(DS.Colors.textOnAccent)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
-                    .background(RoundedRectangle(cornerRadius: DS.CornerRadius.medium, style: .continuous).fill(DS.Colors.accent))
-                }
-                .buttonStyle(.plain)
-                .pointerCursor()
-                .disabled(companionManager.ollamaInstallInProgress)
-
-                if let message = companionManager.ollamaInstallMessage {
-                    Text(message)
-                        .font(.system(size: 10))
-                        .foregroundColor(DS.Colors.textTertiary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .padding(.top, 8)
-        }
-    }
-
-    // MARK: - Local Engine Status
-
-    private var localEngineStatusCard: some View {
-        let reachable = companionManager.isLocalEngineReachable
-        let missing = companionManager.missingLocalModels
-        let allReady = reachable && missing.isEmpty
-
-        let iconName = allReady ? "checkmark.seal.fill" : "exclamationmark.triangle.fill"
-        let iconColor = allReady ? DS.Colors.success : DS.Colors.warning
-        let title = allReady ? "Local engine ready" : (reachable ? "Models missing" : "Ollama not running")
-        let detail: String = {
-            if allReady { return "All on-device · nothing leaves your Mac" }
-            if !reachable {
-                return companionManager.isOllamaInstalled ? "Tap below to start it." : "Tap below to download it."
-            }
-            return "Missing: " + missing.joined(separator: ", ") + " — add it below."
-        }()
-
-        return Button(action: {
-            companionManager.refreshLocalEngineStatus()
-            companionManager.refreshInstalledModels()
-            companionManager.refreshProviders()
-        }) {
-            HStack(spacing: 8) {
-                Image(systemName: iconName)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(iconColor)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.system(size: 12, weight: .semibold))
-                    Text(detail)
-                        .font(.system(size: 10))
-                        .foregroundColor(DS.Colors.textTertiary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .foregroundColor(DS.Colors.textSecondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .background(
-                RoundedRectangle(cornerRadius: DS.CornerRadius.medium, style: .continuous)
-                    .fill(Color.white.opacity(0.06))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: DS.CornerRadius.medium, style: .continuous)
-                    .stroke(DS.Colors.borderSubtle, lineWidth: 0.5)
-            )
-        }
-        .buttonStyle(.plain)
-        .pointerCursor()
     }
 
     // MARK: - Diagnostics & Performance Drawer
@@ -1971,6 +1680,34 @@ struct CompanionPanelView: View {
         case .responding:
             return "Responding"
         }
+    }
+}
+
+/// Compact engine selector pill for per-role mixed-backend routing.
+private struct EnginePillChip: View {
+    let text: String
+    let isOverridden: Bool
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Text(text)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundColor(isOverridden ? DS.Colors.blue400 : DS.Colors.textSecondary)
+                .lineLimit(1)
+            Image(systemName: "chevron.down")
+                .font(.system(size: 7, weight: .semibold))
+                .foregroundColor(isOverridden ? DS.Colors.blue400 : DS.Colors.textTertiary)
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 4)
+        .background(
+            Capsule()
+                .fill(isOverridden ? DS.Colors.blue500.opacity(0.16) : Color.white.opacity(0.06))
+        )
+        .overlay(
+            Capsule()
+                .stroke(isOverridden ? DS.Colors.blue400.opacity(0.45) : DS.Colors.borderSubtle, lineWidth: 0.5)
+        )
     }
 }
 

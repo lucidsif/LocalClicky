@@ -17,8 +17,8 @@ import Foundation
 public enum GatewayErrorSpeech {
 
     /// The line to speak for an HTTP error body, or nil when the body is not a
-    /// recognised gateway error. Plain Ollama errors (for example a missing
-    /// model) return nil on purpose and keep their existing handling.
+    /// recognised gateway error. Plain missing-model errors return nil on purpose
+    /// and keep their existing handling.
     public static func speakable(fromBody body: String) -> String? {
         guard let data = body.data(using: .utf8),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -45,6 +45,6 @@ public enum GatewayErrorSpeech {
         ("is not loaded on the studio", "that model is not loaded on the studio"),
         ("studio is busy", "the studio is busy with another job so try again in a moment"),
         ("needs anthropic_api_key", "claude needs an api key to see the screen"),
-        ("is not reachable", "the local ollama engine is not running"),
+        ("is not reachable", "the local studio broker is not running"),
     ]
 }

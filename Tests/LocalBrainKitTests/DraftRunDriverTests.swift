@@ -46,7 +46,7 @@ final class DraftRunDriverTests: XCTestCase {
 
     func testStudioOffUsesTheGistAndSaysSo() async {
         let world = FakeDraftWorld()
-        world.generate = { _, _ in throw OllamaError.httpStatus(503, "studio connection is off") }
+        world.generate = { _, _ in throw InferenceError.providerNotReady(.studioBroker, "studio connection is off") }
         let final = await run("draft an email to bob@example.com in gmail saying i will get back to him", world)
         guard case .ready = final else { return XCTFail("\(final)") }
         XCTAssertEqual(world.said, ["the studio model is off, so the body is your words."])

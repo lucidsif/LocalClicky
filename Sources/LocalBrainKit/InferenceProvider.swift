@@ -3,7 +3,7 @@
 //  LocalBrainKit
 //
 //  Shared inference abstraction across LocalClicky's local backends:
-//  Ollama, T3 Pi (pi-t3), T3 Maple (pi-maple), and the Studio Broker.
+//  Studio Broker (default), T3 Pi (pi-t3), and T3 Maple (pi-maple).
 //  Pure Swift, no AppKit, no cloud calls outside the configured local harnesses.
 //
 
@@ -11,34 +11,35 @@ import Foundation
 
 /// Supported inference backends for LocalClicky turns.
 public enum InferenceBackend: String, CaseIterable, Codable, Sendable {
-    case ollama
+    case studioBroker = "studio-broker"
     case piT3 = "pi-t3"
     case piMaple = "pi-maple"
-    case studioBroker = "studio-broker"
+
+    public static let defaultBackend: InferenceBackend = .studioBroker
 
     public var displayName: String {
         switch self {
-        case .ollama: return "Ollama"
+        case .studioBroker: return "Studio Broker"
         case .piT3: return "T3 Pi"
         case .piMaple: return "T3 Maple"
-        case .studioBroker: return "Studio Broker"
         }
     }
 
     public var shortName: String {
         switch self {
-        case .ollama: return "Ollama"
+        case .studioBroker: return "Studio"
         case .piT3: return "T3 Pi"
         case .piMaple: return "T3 Maple"
-        case .studioBroker: return "Studio"
         }
     }
+}
 
-    /// Only Ollama supports creating native custom models on disk via `/api/create`.
-    /// Other backends save local role profiles instead.
-    public var supportsRealModelCreation: Bool {
-        self == .ollama
-    }
+/// Custom HTTP header and values sent to the Studio Broker to classify turn types.
+public enum InferenceTurnHeader {
+    public static let headerName = "X-Clicky-Turn"
+    public static let inkDescribe = "ink-describe"
+    public static let inkExplain = "ink-explain"
+    public static let drive = "drive"
 }
 
 /// Reasoning/thinking budget preset for backends that support adjustable thinking.
@@ -133,18 +134,24 @@ public struct ProviderCatalog: Equatable, Sendable {
             return status.models.filter(\.supportsVision)
         case .grounding:
             return status.models.filter { model in
-                model.supportsVision && (backend != .ollama || LocalModels.isLikelyGroundingCapable(model.id))
+                model.supportsVision && LocalModels.isLikelyGroundingCapable(model.id)
             }
         }
     }
 
     public func isModelAvailable(backend: InferenceBackend, modelId: String) -> Bool {
         guard let status = statuses[backend], status.ready else { return false }
-        let ids = status.models.map(\.id)
-        if backend == .ollama {
-            return OllamaClient.modelInstalled(modelId, among: ids)
-        }
         return status.models.contains { $0.id == modelId || $0.name == modelId }
+    }
+
+    /// Returns the first vision-capable model discovered for `backend`, preferring `defaultModel` if it supports vision.
+    public func defaultVisionModel(for backend: InferenceBackend) -> String? {
+        let visionModels = models(for: backend, role: .vision)
+        if let defaultModel = statuses[backend]?.defaultModel,
+           let match = visionModels.first(where: { $0.id == defaultModel }) {
+            return match.id
+        }
+        return visionModels.first?.id
     }
 }
 
@@ -431,7 +438,7 @@ public enum InferenceError: Error, LocalizedError, Equatable, Sendable {
     }
 }
 
-/// Shared streaming inference interface across Ollama, T3 Pi, T3 Maple, and Studio Broker.
+/// Shared streaming inference interface across Studio Broker, T3 Pi, and T3 Maple.
 public protocol InferenceProvider: Sendable {
     var backend: InferenceBackend { get }
     func probe() async -> ProviderStatus

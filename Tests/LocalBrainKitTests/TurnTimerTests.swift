@@ -158,7 +158,8 @@ final class TurnTimerTests: XCTestCase {
     }
 
     func testLogAppendsOneLinePerRecord() throws {
-        let directory = FileManager.default.temporaryDirectory
+        let baseTemp = ProcessInfo.processInfo.environment["TMPDIR"] ?? NSTemporaryDirectory()
+        let directory = URL(fileURLWithPath: baseTemp, isDirectory: true)
             .appendingPathComponent("turn-timer-test-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let file = directory.appendingPathComponent("nested/turn-timings.jsonl")

@@ -300,7 +300,6 @@ final class PiHarnessClientTests: XCTestCase {
             PiSecurityPolicy.executablePath(for: .piMaple, homeDirectory: home),
             "/Users/tester/.local/bin/pi-maple"
         )
-        XCTAssertNil(PiSecurityPolicy.executablePath(for: .ollama, homeDirectory: home))
         XCTAssertNil(PiSecurityPolicy.executablePath(for: .studioBroker, homeDirectory: home))
     }
 

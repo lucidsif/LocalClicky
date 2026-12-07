@@ -16,7 +16,7 @@
 //  This exists because the app used to screenshot on *every* turn in vision mode,
 //  so the screen-grounded prompt hijacked plain follow-ups ("what's 3 times 5" →
 //  "15", then "add 2 to that" → it starts describing the screen). Routing is a
-//  pure function so it can be unit-tested from the harness with no Ollama, no
+//  pure function so it can be unit-tested from the harness with no inference server, no
 //  screen, and no GUI. It is deliberately conservative: in vision mode it only
 //  pulls *away* from the screen when there's a positive signal the turn is
 //  self-contained, so existing screen behavior is preserved.

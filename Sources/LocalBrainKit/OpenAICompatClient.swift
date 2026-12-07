@@ -168,12 +168,7 @@ public final class OpenAICompatClient: InferenceProvider, @unchecked Sendable {
             throw InferenceError.securityViolation("Backend mismatch: expected studio-broker, got \(request.backend.rawValue)")
         }
 
-        let bodyData = try Self.buildChatRequestBody(request)
-        var urlRequest = URLRequest(url: Self.chatCompletionsURL(from: baseURL))
-        urlRequest.httpMethod = "POST"
-        urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        urlRequest.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-        urlRequest.httpBody = bodyData
+        let urlRequest = try Self.buildChatURLRequest(request, baseURL: baseURL, apiKey: apiKey)
 
         let task = Task<(String, InferenceTurnMetrics), Error> {
             let startDate = Date()
@@ -399,6 +394,25 @@ public final class OpenAICompatClient: InferenceProvider, @unchecked Sendable {
             }
         }
         return (nil, tps, false)
+    }
+
+    /// Builds the `POST /v1/chat/completions` `URLRequest`, attaching `X-Clicky-Turn`
+    /// when `request.turn` is non-empty.
+    public static func buildChatURLRequest(
+        _ request: InferenceChatRequest,
+        baseURL: URL = OpenAICompatClient.defaultBaseURL,
+        apiKey: String = "local"
+    ) throws -> URLRequest {
+        let bodyData = try buildChatRequestBody(request)
+        var urlRequest = URLRequest(url: chatCompletionsURL(from: baseURL))
+        urlRequest.httpMethod = "POST"
+        urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        urlRequest.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        if let turn = request.turn, !turn.isEmpty {
+            urlRequest.setValue(turn, forHTTPHeaderField: InferenceTurnHeader.headerName)
+        }
+        urlRequest.httpBody = bodyData
+        return urlRequest
     }
 
     /// Encodes an `InferenceChatRequest` into an OpenAI `/v1/chat/completions` JSON body.

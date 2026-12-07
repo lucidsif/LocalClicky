@@ -30,8 +30,8 @@ final class GatewayErrorSpeechTests: XCTestCase {
              "the studio is busy with another job so try again in a moment"),
             ("Claude with screenshots needs ANTHROPIC_API_KEY set for the gateway. Text-only works without it.",
              "claude needs an api key to see the screen"),
-            ("Upstream Ollama on http://127.0.0.1:11434 is not reachable",
-             "the local ollama engine is not running"),
+            ("Upstream Studio Broker on http://127.0.0.1:8895 is not reachable",
+             "the local studio broker is not running"),
         ]
         for (errorText, expected) in cases {
             let data = try! JSONSerialization.data(withJSONObject: ["error": errorText])
@@ -44,9 +44,9 @@ final class GatewayErrorSpeechTests: XCTestCase {
         XCTAssertNil(GatewayErrorSpeech.speakable(fromBody: #"{"error":"something nobody planned for"}"#))
     }
 
-    /// A real Ollama missing-model body must not be claimed by the mapper, or
-    /// the install hint path would be lost.
-    func testPlainOllamaMissingModelBodyIsNotClaimed() {
+    /// A plain missing-model body must not be claimed by the mapper, or
+    /// the missing-model error path would be lost.
+    func testPlainMissingModelBodyIsNotClaimed() {
         XCTAssertNil(GatewayErrorSpeech.speakable(fromBody: #"{"error":"model 'qwen2.5vl:3b' not found"}"#))
     }
 

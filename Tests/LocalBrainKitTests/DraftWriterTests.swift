@@ -49,9 +49,9 @@ final class DraftWriterTests: XCTestCase {
 
     // MARK: - The fallback path (the Studio connection is off)
 
-    func testA503FromTheGatewayFallsBackToTheGistAndSaysTheStudioIsOff() async {
+    func testStudioOffErrorFallsBackToTheGistAndSaysTheStudioIsOff() async {
         let body = await write { _, _ in
-            throw OllamaError.httpStatus(503, #"{"error":"studio connection is off","speakable":"the studio connection is off"}"#)
+            throw InferenceError.providerNotReady(.studioBroker, "studio connection is off")
         }
         XCTAssertFalse(body.usedModel)
         XCTAssertEqual(body.fallbackReason, .studioOff)
@@ -60,15 +60,15 @@ final class DraftWriterTests: XCTestCase {
     }
 
     func testTheStudioOffTextAloneAlsoCounts() async {
-        let body = await write { _, _ in throw OllamaError.httpStatus(500, "The Studio connection is off") }
+        let body = await write { _, _ in throw InferenceError.transportFailure("The Studio connection is off") }
         XCTAssertEqual(body.fallbackReason, .studioOff)
     }
 
     func testAnyOtherFailureFallsBackWithAnHonestLine() async {
-        let unreachable = await write { _, _ in throw OllamaError.serverUnreachable }
+        let unreachable = await write { _, _ in throw InferenceError.providerNotReady(.piT3, "unreachable") }
         XCTAssertEqual(unreachable.fallbackReason, .failed)
         XCTAssertEqual(unreachable.text, "I will get back to him.")
-        let busy = await write { _, _ in throw OllamaError.httpStatus(500, "boom") }
+        let busy = await write { _, _ in throw InferenceError.transportFailure("boom") }
         XCTAssertEqual(busy.fallbackReason, .failed)
         XCTAssertEqual(DraftWriter.spokenLine(for: .failed), "the writer did not answer, so the body is your words.")
     }

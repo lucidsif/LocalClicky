@@ -1,419 +1,24 @@
 //
 //  localbrain-harness
 //
-//  A command-line harness that exercises LocalClicky's entire local inference
-//  pipeline end-to-end against the real Ollama models — no GUI, no mic, no
-//  screen permissions needed. This is how we verify the "brain" actually works:
-//  text chat, screen vision Q&A, and UI-element pointing (the coordinates that
-//  drive the blue cursor).
+//  A command-line harness that exercises LocalClicky's local inference
+//  pipeline end-to-end across Studio Broker, T3 Pi, and T3 Maple — no GUI,
+//  no mic, no screen permissions needed.
 //
 //  Usage:
-//    localbrain-harness                         # health + text chat only
-//    localbrain-harness <image.png>             # + vision Q&A + pointing
-//    localbrain-harness <image.png> "question"  # custom screen question
-//    localbrain-harness --selftest              # pure unit-level checks (no Ollama needed)
-//    localbrain-harness --providers             # probe Ollama, T3 Pi, T3 Maple, Studio Broker
+//    localbrain-harness                         # probe Studio Broker, T3 Pi, T3 Maple
+//    localbrain-harness --selftest              # pure unit-level checks (no backend needed)
+//    localbrain-harness --providers             # probe Studio Broker, T3 Pi, T3 Maple
+//    localbrain-harness --ping <backend> [id]   # live streaming turn against a backend
 //    localbrain-harness --drive-sim             # headless AgentLoop + DriveModelGuard simulation
-//    localbrain-harness --advise                # hardware profile + recommended models
-//    localbrain-harness --models                # installed Ollama models + roles
-//    localbrain-harness --e2e <image.png>       # end-to-end against real Ollama models
-//    localbrain-harness --webreach "<query>"    # opt-in web reach end-to-end
-//    localbrain-harness --benchmark [image.png] [iterations]
-//    localbrain-harness --benchmark-suite <image.png> [iterations] [label]
+//    localbrain-harness --webreach "<query>"    # opt-in web reach end-to-end via Studio Broker
 //    localbrain-harness --help                  # print CLI usage
 //
 
 import Foundation
 import LocalBrainKit
-
-func loadImageBase64(_ path: String) -> String? {
-    guard let data = FileManager.default.contents(atPath: path) else { return nil }
-    return data.base64EncodedString()
-}
-
-func fmt(_ value: TimeInterval?) -> String {
-    guard let value else { return "n/a" }
-    return String(format: "%.2fs", value)
-}
-
-/// Reads pixel dimensions from a PNG header without decoding the whole image.
-func pngPixelSize(path: String) -> (Int, Int)? {
-    guard let data = FileManager.default.contents(atPath: path) else { return nil }
-    let bytes = [UInt8](data)
-    guard bytes.count > 24, bytes[0] == 0x89, bytes[1] == 0x50 else { return nil }
-    let width = Int(bytes[16]) << 24 | Int(bytes[17]) << 16 | Int(bytes[18]) << 8 | Int(bytes[19])
-    let height = Int(bytes[20]) << 24 | Int(bytes[21]) << 16 | Int(bytes[22]) << 8 | Int(bytes[23])
-    return (width, height)
-}
-
 import CoreGraphics
 import ImageIO
-import AppKit
-
-// MARK: - Benchmark support
-
-/// Simple latency accumulator. We report the mean of the *warm* runs (the first
-/// run is discarded so the model-load cost doesn't pollute the steady-state
-/// number the user actually feels question-to-question).
-private struct LatencySamples {
-    var firstToken: [TimeInterval] = []
-    var total: [TimeInterval] = []
-    var tokensPerSecond: [Double] = []
-
-    mutating func record(_ result: OllamaChatResult) {
-        if let ft = result.firstTokenLatencySeconds { firstToken.append(ft) }
-        total.append(result.totalDurationSeconds)
-        if let tps = result.tokensPerSecond { tokensPerSecond.append(tps) }
-    }
-
-    private func mean(_ xs: [Double]) -> Double { xs.isEmpty ? 0 : xs.reduce(0, +) / Double(xs.count) }
-    var meanFirstToken: TimeInterval { mean(firstToken) }
-    var meanTotal: TimeInterval { mean(total) }
-    var meanTokensPerSecond: Double { mean(tokensPerSecond) }
-}
-
-/// Mutable holder so the @Sendable streaming callback can record when the first
-/// complete spoken sentence becomes available.
-private final class FirstSentenceTimer: @unchecked Sendable {
-    let start = Date()
-    var firstSentenceAt: TimeInterval?
-    var spokenLength = 0
-}
-
-/// Downscales encoded image data to a target long edge and re-encodes as JPEG,
-/// returning the bytes plus the new pixel dimensions. Used by the image-size
-/// sweep so we can measure how prefill latency trades against the resolution the
-/// vision model actually sees. Mirrors the app's capture (JPEG, q0.8).
-private func resizedJPEG(from data: Data, longEdge: Int, compression: CGFloat = 0.8) -> (data: Data, width: Int, height: Int)? {
-    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-          let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
-    let width = cgImage.width, height = cgImage.height
-    let scale = Double(longEdge) / Double(max(width, height))
-    let newWidth = max(1, Int(Double(width) * scale))
-    let newHeight = max(1, Int(Double(height) * scale))
-    guard let context = CGContext(
-        data: nil, width: newWidth, height: newHeight, bitsPerComponent: 8, bytesPerRow: 0,
-        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-    ) else { return nil }
-    context.interpolationQuality = .high
-    context.draw(cgImage, in: CGRect(x: 0, y: 0, width: newWidth, height: newHeight))
-    guard let scaled = context.makeImage(),
-          let jpeg = NSBitmapImageRep(cgImage: scaled)
-            .representation(using: .jpeg, properties: [.compressionFactor: compression]) else { return nil }
-    return (jpeg, newWidth, newHeight)
-}
-
-/// Runs the same kind of requests the app makes and prints averaged latency, so
-/// we can prove before/after the latency work. Discards a warm-up run for each
-/// configuration.
-///   localbrain-harness --benchmark [image.png] [iterations]
-func runBenchmark(imagePath: String?, iterations: Int) async {
-    let client = OllamaClient()
-    print("=== LocalClicky latency benchmark (\(iterations) warm runs each) ===")
-    guard await client.isServerReachable() else {
-        print("❌ Ollama not reachable on \(client.baseURL). Start it: ollama serve")
-        exit(1)
-    }
-
-    // --- Text chat ---
-    print("\n--- text chat (\(LocalModels.chatModel)) ---")
-    let textPrompt = "what's 12 times 8? answer in one short sentence."
-    do {
-        // warm-up (discarded)
-        _ = try await client.streamChat(model: LocalModels.chatModel,
-            messages: [.system(LocalPrompts.textVoiceResponse), .user(textPrompt)],
-            temperature: 0.2, maxTokens: 80, onText: { _ in })
-        var samples = LatencySamples()
-        for _ in 0..<iterations {
-            let result = try await client.streamChat(model: LocalModels.chatModel,
-                messages: [.system(LocalPrompts.textVoiceResponse), .user(textPrompt)],
-                temperature: 0.2, maxTokens: 80, onText: { _ in })
-            samples.record(result)
-        }
-        print(String(format: "  first-token %.2fs | total %.2fs | %.0f tok/s",
-                     samples.meanFirstToken, samples.meanTotal, samples.meanTokensPerSecond))
-    } catch {
-        print("  ❌ text chat failed: \(error.localizedDescription)")
-    }
-
-    // --- Perceived speech latency: when can the companion START talking? ---
-    // The old pipeline waited for the FULL answer before speaking; the new one
-    // speaks the first sentence as soon as it's complete. Both are measured here
-    // from one streamed response.
-    print("\n--- perceived speech latency (text answer, when speech can begin) ---")
-    do {
-        let timer = FirstSentenceTimer()
-        let result = try await client.streamChat(
-            model: LocalModels.chatModel,
-            messages: [.system(LocalPrompts.textVoiceResponse),
-                       .user("explain what git is, in two short sentences.")],
-            temperature: 0.3, maxTokens: 120,
-            onText: { accumulated in
-                guard timer.firstSentenceAt == nil else { return }
-                let speakable = SpokenTextSegmenter.speakablePrefix(accumulated)
-                if let next = SpokenTextSegmenter.nextCompleteSentences(
-                    speakable: speakable, alreadySpoken: timer.spokenLength) {
-                    timer.spokenLength = next.newSpokenLength
-                    timer.firstSentenceAt = Date().timeIntervalSince(timer.start)
-                }
-            })
-        let full = result.totalDurationSeconds
-        let first = timer.firstSentenceAt ?? full
-        print(String(format: "  new: start talking at first sentence  %.2fs", first))
-        print(String(format: "  old: waited for full answer           %.2fs", full))
-        print(String(format: "  → speech begins %.2fs sooner (%.0f%%)", full - first,
-                     full > 0 ? (full - first) / full * 100 : 0))
-    } catch {
-        print("  ❌ perceived-latency test failed: \(error.localizedDescription)")
-    }
-
-    // --- Vision Q&A + image-size sweep ---
-    guard let imagePath, let rawData = FileManager.default.contents(atPath: imagePath) else {
-        print("\n(no image given — skipping vision sweep. Pass a screenshot path to benchmark vision.)")
-        return
-    }
-    let question = "where do i click to open settings?"
-    func pad(_ s: String, _ width: Int) -> String {
-        s.count >= width ? s : s + String(repeating: " ", count: width - s.count)
-    }
-    print("\n--- vision (\(LocalModels.visionModel)) on \(imagePath) — image long-edge sweep ---")
-    print("  " + pad("size", 12) + pad("bytes(KB)", 11) + pad("first-token", 13) + pad("total", 12) + "pointed?")
-    for longEdge in [1280, 1100, 1024, 896] {
-        guard let resized = resizedJPEG(from: rawData, longEdge: longEdge) else {
-            print("  \(longEdge): resize failed"); continue
-        }
-        let base64 = resized.data.base64EncodedString()
-        let systemPrompt = LocalPrompts.screenVoiceResponse(
-            imageWidthInPixels: resized.width, imageHeightInPixels: resized.height)
-        do {
-            _ = try await client.streamChat(model: LocalModels.visionModel,
-                messages: [.system(systemPrompt), .user(question, imagesBase64: [base64])],
-                temperature: 0.2, maxTokens: 160, onText: { _ in })
-            var samples = LatencySamples()
-            var pointedCount = 0
-            for _ in 0..<iterations {
-                let result = try await client.streamChat(model: LocalModels.visionModel,
-                    messages: [.system(systemPrompt), .user(question, imagesBase64: [base64])],
-                    temperature: 0.2, maxTokens: 160, onText: { _ in })
-                samples.record(result)
-                if PointingTagParser.parse(from: result.text).hasPoint { pointedCount += 1 }
-            }
-            let label = "\(resized.width)x\(resized.height)"
-            print("  " + pad(label, 12) + pad("\(resized.data.count / 1024)", 11)
-                  + pad(String(format: "%.2fs", samples.meanFirstToken), 13)
-                  + pad(String(format: "%.2fs", samples.meanTotal), 12)
-                  + "\(pointedCount)/\(iterations)")
-        } catch {
-            print("  \(longEdge): ❌ \(error.localizedDescription)")
-        }
-    }
-}
-
-// MARK: - Benchmark suite (structured, reproducible before/after)
-
-/// One model's measured numbers, JSON-encoded into the report so before/after
-/// runs can be diffed mechanically rather than eyeballed.
-struct BenchRunResult: Codable {
-    let model: String
-    let role: String                 // "text" | "vision"
-    let samples: Int                 // prompt runs that succeeded
-    let meanFirstTokenSeconds: Double
-    let meanTotalSeconds: Double
-    let meanTokensPerSecond: Double
-    let pointParseRate: Double       // fraction that returned a [POINT] tag (vision)
-    let pointInBoundsRate: Double    // fraction whose coords landed inside the image (vision)
-}
-
-/// The full report written to docs/benchmarks/. Captures enough provenance
-/// (commit, image, hardware snapshot) that a run is meaningful months later.
-struct BenchSuiteReport: Codable {
-    let label: String                // "baseline" | "after" | custom
-    let timestamp: String
-    let gitCommit: String
-    let image: String
-    let imageWidth: Int
-    let imageHeight: Int
-    let iterations: Int
-    let textModel: String
-    let visionModel: String
-    let ollamaPs: String
-    let results: [BenchRunResult]
-}
-
-/// Shells out to a command and returns its trimmed stdout (best-effort, "" on failure).
-/// Used for `ollama ps` (resident-model RAM snapshot) and the git commit stamp.
-func shellCapture(_ command: String, _ arguments: [String]) -> String {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-    process.arguments = [command] + arguments
-    let pipe = Pipe()
-    process.standardOutput = pipe
-    process.standardError = Pipe()
-    do { try process.run() } catch { return "" }
-    process.waitUntilExit()
-    let data = pipe.fileHandleForReading.readDataToEndOfFile()
-    return (String(data: data, encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-}
-
-/// Benchmarks the text model on a few representative prompts (latency only).
-func benchTextModel(_ client: OllamaClient, model: String, prompts: [String], iterations: Int) async -> BenchRunResult {
-    var samples = LatencySamples()
-    // Discard one warm-up so steady-state numbers aren't polluted by model load.
-    // Uses the app's per-role text context window (the autotune KV right-sizing).
-    _ = try? await client.streamChat(model: model, messages: [.system(LocalPrompts.textVoiceResponse), .user("hi")],
-                                     temperature: 0.2, maxTokens: 8,
-                                     contextWindow: LocalModels.textContextWindow, onText: { _ in })
-    for prompt in prompts {
-        for _ in 0..<iterations {
-            if let result = try? await client.streamChat(
-                model: model,
-                messages: [.system(LocalPrompts.textVoiceResponse), .user(prompt)],
-                temperature: 0.2, maxTokens: 100,
-                contextWindow: LocalModels.textContextWindow, onText: { _ in }) {
-                samples.record(result)
-            }
-        }
-    }
-    return BenchRunResult(model: model, role: "text", samples: samples.total.count,
-                          meanFirstTokenSeconds: samples.meanFirstToken,
-                          meanTotalSeconds: samples.meanTotal,
-                          meanTokensPerSecond: samples.meanTokensPerSecond,
-                          pointParseRate: 0, pointInBoundsRate: 0)
-}
-
-/// Benchmarks one vision model on UI-grounding prompts. Beyond latency, it
-/// measures how often the model returns a *parseable* [POINT] tag and how often
-/// those coordinates land inside the image — an honest, reproducible proxy for
-/// "can the blue cursor actually rely on this model to point" (true target
-/// accuracy would need hand-labeled ground truth, which this does not claim).
-func benchVisionModel(_ client: OllamaClient, model: String, imageBase64: String,
-                      width: Int, height: Int, prompts: [String], iterations: Int) async -> BenchRunResult {
-    // The dedicated directive pointing prompt (forces a well-formed tag), at the
-    // app's per-role vision context window.
-    let systemPrompt = LocalPrompts.screenPointResponse(imageWidthInPixels: width, imageHeightInPixels: height)
-    var samples = LatencySamples()
-    var parsed = 0, inBounds = 0, attempts = 0
-    // Warm-up (discarded).
-    _ = try? await client.streamChat(model: model,
-        messages: [.system(systemPrompt), .user(prompts.first ?? "what's on screen?", imagesBase64: [imageBase64])],
-        temperature: 0.2, maxTokens: 160, contextWindow: LocalModels.visionContextWindow, onText: { _ in })
-    for prompt in prompts {
-        for _ in 0..<iterations {
-            attempts += 1
-            guard let result = try? await client.streamChat(
-                model: model,
-                messages: [.system(systemPrompt), .user(prompt, imagesBase64: [imageBase64])],
-                temperature: 0.2, maxTokens: 160, contextWindow: LocalModels.visionContextWindow, onText: { _ in }) else { continue }
-            samples.record(result)
-            let pointing = PointingTagParser.parse(from: result.text)
-            if pointing.hasPoint, let center = pointing.centerInImagePixels {
-                parsed += 1
-                if center.x >= 0, center.x <= CGFloat(width), center.y >= 0, center.y <= CGFloat(height) {
-                    inBounds += 1
-                }
-            }
-        }
-    }
-    let denom = Double(max(attempts, 1))
-    return BenchRunResult(model: model, role: "vision", samples: samples.total.count,
-                          meanFirstTokenSeconds: samples.meanFirstToken,
-                          meanTotalSeconds: samples.meanTotal,
-                          meanTokensPerSecond: samples.meanTokensPerSecond,
-                          pointParseRate: Double(parsed) / denom,
-                          pointInBoundsRate: Double(inBounds) / denom)
-}
-
-/// Structured before/after benchmark. Measures the text model plus every
-/// installed vision candidate (so qwen2.5vl and moondream can be compared
-/// head-to-head), then writes a JSON + Markdown report under docs/benchmarks/.
-///   localbrain-harness --benchmark-suite <image.png> [iterations] [label]
-func runBenchmarkSuite(imagePath: String, iterations: Int, label: String) async {
-    let client = OllamaClient()
-    print("=== LocalClicky benchmark suite — \(label) (\(iterations)x each prompt) ===")
-    guard await client.isServerReachable() else {
-        print("❌ Ollama not reachable on \(client.baseURL). Start it: ollama serve"); exit(1)
-    }
-    guard let rawData = FileManager.default.contents(atPath: imagePath) else {
-        print("❌ couldn't read image at \(imagePath)"); exit(1)
-    }
-    // Prefer the PNG header; fall back to a JPEG decode for size.
-    var (width, height) = pngPixelSize(path: imagePath) ?? (0, 0)
-    if width == 0 || height == 0 {
-        if let resized = resizedJPEG(from: rawData, longEdge: 4096, compression: 1.0) { (width, height) = (resized.width, resized.height) }
-    }
-    let imageBase64 = rawData.base64EncodedString()
-
-    let textPrompts = [
-        "what's 12 times 8? answer in one short sentence.",
-        "explain what git is, in two short sentences.",
-        "what's the capital of france?",
-    ]
-    let pointPrompts = [
-        "where do i click to open settings?",
-        "point at the search bar.",
-        "where is the close button?",
-        "show me where to type.",
-    ]
-
-    var results: [BenchRunResult] = []
-
-    print("\n--- text model: \(LocalModels.chatModel) ---")
-    let textResult = await benchTextModel(client, model: LocalModels.chatModel, prompts: textPrompts, iterations: iterations)
-    results.append(textResult)
-    print(String(format: "  TTFT %.2fs | total %.2fs | %.0f tok/s",
-                 textResult.meanFirstTokenSeconds, textResult.meanTotalSeconds, textResult.meanTokensPerSecond))
-
-    // Every installed vision candidate, so the swap can be judged on real numbers.
-    let installed = (try? await client.listInstalledModels())?.map { $0.name } ?? []
-    var visionCandidates: [String] = []
-    for candidate in ["qwen2.5vl:3b", "moondream", "qwen3-vl:8b"] where OllamaClient.modelInstalled(candidate, among: installed) {
-        // Normalize moondream → the actual installed tag so the request matches.
-        let resolved = installed.first { OllamaClient.modelInstalled(candidate, among: [$0]) } ?? candidate
-        if !visionCandidates.contains(resolved) { visionCandidates.append(resolved) }
-    }
-    for model in visionCandidates {
-        print("\n--- vision model: \(model) [\(width)x\(height)] ---")
-        let result = await benchVisionModel(client, model: model, imageBase64: imageBase64,
-                                            width: width, height: height, prompts: pointPrompts, iterations: iterations)
-        results.append(result)
-        print(String(format: "  TTFT %.2fs | total %.2fs | %.0f tok/s | point-parse %.0f%% | in-bounds %.0f%%",
-                     result.meanFirstTokenSeconds, result.meanTotalSeconds, result.meanTokensPerSecond,
-                     result.pointParseRate * 100, result.pointInBoundsRate * 100))
-    }
-
-    // Provenance + write the report.
-    let stamp = ISO8601DateFormatter().string(from: Date())
-    let report = BenchSuiteReport(
-        label: label, timestamp: stamp,
-        gitCommit: shellCapture("git", ["rev-parse", "--short", "HEAD"]),
-        image: imagePath, imageWidth: width, imageHeight: height, iterations: iterations,
-        textModel: LocalModels.chatModel, visionModel: LocalModels.visionModel,
-        ollamaPs: shellCapture("ollama", ["ps"]), results: results)
-
-    let dateOnly = String(stamp.prefix(10))
-    let outDir = "docs/benchmarks"
-    try? FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
-    let jsonPath = "\(outDir)/\(label)-\(dateOnly).json"
-    let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-    if let data = try? encoder.encode(report) { try? data.write(to: URL(fileURLWithPath: jsonPath)) }
-
-    // Human-readable Markdown alongside the JSON.
-    var md = "# LocalClicky benchmark — \(label)\n\n"
-    md += "- Date: \(stamp)\n- Commit: \(report.gitCommit)\n- Image: \(imagePath) (\(width)x\(height))\n- Iterations per prompt: \(iterations)\n\n"
-    md += "| Model | Role | TTFT (s) | Total (s) | tok/s | Point-parse | In-bounds |\n"
-    md += "|---|---|---:|---:|---:|---:|---:|\n"
-    for r in results {
-        let pp = r.role == "vision" ? String(format: "%.0f%%", r.pointParseRate * 100) : "—"
-        let ib = r.role == "vision" ? String(format: "%.0f%%", r.pointInBoundsRate * 100) : "—"
-        md += String(format: "| %@ | %@ | %.2f | %.2f | %.0f | %@ | %@ |\n",
-                     r.model, r.role, r.meanFirstTokenSeconds, r.meanTotalSeconds, r.meanTokensPerSecond, pp, ib)
-    }
-    md += "\n```\nollama ps:\n\(report.ollamaPs)\n```\n"
-    let mdPath = "\(outDir)/\(label)-\(dateOnly).md"
-    try? md.write(toFile: mdPath, atomically: true, encoding: .utf8)
-
-    print("\n📊 wrote \(jsonPath)\n📊 wrote \(mdPath)")
-}
 
 /// A flat-grey JPEG for the ink-image self-test checks.
 func inkJPEG(width: Int, height: Int) -> Data? {
@@ -698,56 +303,6 @@ func runSelfTest() -> Never {
           AppCommandPlanner.resolveAppName("calc", installedNames: ["calculator", "calendar"]) == "calculator")
     check("'monitor' → activity monitor (whole word)",
           AppCommandPlanner.resolveAppName("monitor", installedNames: ["activity monitor", "notes"]) == "activity monitor")
-
-    // --- Model install matching (tag normalization) ---
-    check("exact tag matches",
-          OllamaClient.modelInstalled("llama3.2:3b", among: ["llama3.2:3b", "qwen2.5vl:3b"]))
-    check("tagless wanted matches :latest",
-          OllamaClient.modelInstalled("llama3.2", among: ["llama3.2:latest"]))
-    check("different tag does NOT match",
-          !OllamaClient.modelInstalled("llama3.2:3b", among: ["llama3.2:1b"]))
-    check("missing model not matched",
-          !OllamaClient.modelInstalled("mistral:7b", among: ["llama3.2:3b"]))
-
-    // --- HardwareAdvisor (recommendation is a pure function of the profile) ---
-    func profile(total: Double, avail: Double) -> HardwareProfile {
-        HardwareProfile(totalRAMGB: total, availableRAMGB: avail, physicalCores: 8, isAppleSilicon: true)
-    }
-    let rec16 = HardwareAdvisor.recommend(for: profile(total: 16, avail: 6.3))
-    check("16GB → llama3.2:3b text", rec16.chatModel == "llama3.2:3b")
-    check("16GB → moondream vision", rec16.visionModel == "moondream")
-    check("16GB → qwen2.5vl grounding", rec16.groundingModel == "qwen2.5vl:3b")
-    check("16GB keeps text+vision resident",
-          rec16.residentModels.contains("llama3.2:3b") && rec16.residentModels.contains("moondream"))
-    check("16GB does NOT keep grounding resident (tight)", !rec16.keepsGroundingResident)
-    let rec32 = HardwareAdvisor.recommend(for: profile(total: 32, avail: 24))
-    check("32GB → stronger coder text", rec32.chatModel == "qwen2.5-coder:7b")
-    check("32GB → qwen3-vl grounding", rec32.groundingModel == "qwen3-vl:8b")
-    check("32GB keeps grounding resident", rec32.keepsGroundingResident)
-    let rec4 = HardwareAdvisor.recommend(for: profile(total: 4, avail: 2))
-    check("4GB → tiny 1b text", rec4.chatModel == "llama3.2:1b")
-    check("fits(): moondream alone fits 6GB", HardwareAdvisor.fits(["moondream"], inBudgetGB: 6))
-    check("fits(): three big models don't fit 6GB",
-          !HardwareAdvisor.fits(["llama3.2:3b", "moondream", "qwen2.5vl:3b"], inBudgetGB: 6))
-    check("catalog: moondream known", ModelCatalog.model(named: "moondream") != nil)
-    check("catalog: unknown model → safe residentGB estimate", ModelCatalog.residentGB(of: "mystery:99b") == 4.0)
-
-    // --- AutotuneBridge: tolerant model-id parsing ---
-    let sample = "Recommended (balanced): qwen2.5-coder:7b — MMLU 84%, fits in 6.2 GB. Runs at 9:30."
-    check("autotune parse: picks model id, not the time",
-          AutotuneBridge.parseRecommendedModel(from: sample, installed: []) == "qwen2.5-coder:7b")
-    check("autotune parse: nil when no model id",
-          AutotuneBridge.parseRecommendedModel(from: "no models here, just text", installed: []) == nil)
-
-    // --- Ollama pull progress parsing ---
-    let (pp1, pe1) = OllamaClient.parsePullLine("{\"status\":\"downloading\",\"completed\":50,\"total\":100}")
-    check("pull parse: 50% fraction", pp1?.fraction == 0.5 && pe1 == nil)
-    let (pp2, _) = OllamaClient.parsePullLine("{\"status\":\"success\"}")
-    check("pull parse: success → complete", pp2?.isComplete == true)
-    let (pp3, pe3) = OllamaClient.parsePullLine("{\"error\":\"model 'nope' not found\"}")
-    check("pull parse: error surfaced", pp3 == nil && pe3 == "model 'nope' not found")
-    let (pp4, _) = OllamaClient.parsePullLine("   ")
-    check("pull parse: blank line ignored", pp4 == nil)
 
     // --- Ink in/out: mapping, strokes, summary, image, accessibility, shape tags ---
     let inkMap = ScreenMapping(displayFrame: CGRect(x: -1920, y: 0, width: 1920, height: 1080),
@@ -1038,13 +593,20 @@ func runSelfTest() -> Never {
           markTimerLine.contains("first_mark") && markTimerLine.contains("\"marks\":2")
           && TurnTimingRecord.allowedJSONKeys.contains("marks"))
 
-    check("model roles: grounding needs vision, defaults to the grounding model, others unchanged",
-          ModelRole.grounding.requiredCapability == "vision" && ModelRole.grounding.defaultModel == LocalModels.defaultGroundingModel
-          && ModelRole.chat.requiredCapability == "completion" && ModelRole.vision.defaultModel == LocalModels.defaultVisionModel)
+    check("model roles & backends: grounding needs vision, studio-broker is default",
+          ModelRole.grounding.requiredCapability == "vision"
+          && ModelRole.chat.requiredCapability == "completion"
+          && ModelRole.vision.requiredCapability == "vision"
+          && InferenceBackend.defaultBackend == .studioBroker
+          && InferenceBackend.allCases == [.studioBroker, .piT3, .piMaple]
+          && InferenceTurnHeader.headerName == "X-Clicky-Turn"
+          && InferenceTurnHeader.inkDescribe == "ink-describe"
+          && InferenceTurnHeader.inkExplain == "ink-explain"
+          && InferenceTurnHeader.drive == "drive")
 
-    // --- Safety: inference is localhost-only (no cloud) ---
-    check("default Ollama endpoint is localhost", LocalModels.defaultOllamaBaseURL.host == "127.0.0.1")
-    check("OllamaClient talks only to localhost", OllamaClient().baseURL.host == "127.0.0.1")
+    // --- Safety: Studio Broker endpoint is loopback-only (no cloud) ---
+    check("default Studio Broker endpoint is localhost", OpenAICompatClient.defaultBaseURL.host == "127.0.0.1")
+    check("OpenAICompatClient validates loopback URL", OpenAICompatClient.isValidLoopbackURL(OpenAICompatClient.defaultBaseURL))
     check("identity prompt states no-cloud", LocalPrompts.identity.contains("no cloud"))
 
     // --- Multi-backend providers & security ---
@@ -1130,159 +692,12 @@ func runSelfTest() -> Never {
           DriveModelGuard.allows(model: t3VisionProfile.id, backend: .piT3, profile: t3VisionProfile, isVisionCapable: false)
           && !DriveModelGuard.allows(model: t3TextProfile.id, backend: .piT3, profile: t3TextProfile, isVisionCapable: true))
 
-    print(failures == 0 ? "\nALL PARSER + ROUTER + SEGMENTER + BROWSER + ADVISOR + AGENT TESTS PASSED" : "\n\(failures) TEST(S) FAILED")
-    exit(failures == 0 ? 0 : 1)
-}
-
-/// Lists the models installed in the local Ollama and which LocalClicky role(s)
-/// each can fill, so a user can see what they're allowed to pick. Also doubles as
-/// a live check of the picker's data path (listInstalledModels + capabilities).
-func runModelList() async {
-    let client = OllamaClient()
-    print("=== Installed Ollama models (LocalClicky model picker) ===")
-    guard await client.isServerReachable() else {
-        print("❌ Ollama not reachable on \(client.baseURL). Start it: ollama serve")
-        exit(1)
-    }
-    guard let models = try? await client.listInstalledModels(), !models.isEmpty else {
-        print("No models installed. Pull one, e.g.: ollama pull \(LocalModels.defaultVisionModel)")
-        exit(1)
-    }
-    func pad(_ s: String, _ w: Int) -> String { s.count >= w ? s : s + String(repeating: " ", count: w - s.count) }
-    print("  " + pad("model", 26) + pad("size", 10) + "roles")
-    for model in models {
-        let caps = await client.capabilities(of: model.name)
-        var roles: [String] = []
-        if caps.contains("completion") { roles.append("text") }
-        if caps.contains("vision") { roles.append("vision") }
-        let roleText = roles.isEmpty ? "—" : roles.joined(separator: ", ")
-        let isDefault = model.name == LocalModels.defaultChatModel || model.name == LocalModels.defaultVisionModel
-        print("  " + pad(model.name, 26) + pad(model.sizeDescription, 10) + roleText + (isDefault ? "  (default)" : ""))
-    }
-    print("\nText role default:   \(LocalModels.defaultChatModel)")
-    print("Vision role default: \(LocalModels.defaultVisionModel)")
-}
-
-/// Prints the native hardware profile + the advisor's model recommendation, plus
-/// whether the optional autotune CLI is installed (the hybrid path).
-func runAdvise() {
-    let profile = HardwareAdvisor.detect()
-    print("=== LocalClicky hardware advisor ===")
-    print("Hardware: \(profile.summary)")
-    print(String(format: "  total RAM: %.1f GB  ·  available now: %.1f GB", profile.totalRAMGB, profile.availableRAMGB))
-    let rec = HardwareAdvisor.recommend(for: profile)
-    print("\nRecommended for this machine:")
-    print("  text:      \(rec.chatModel)")
-    print("  vision:    \(rec.visionModel)")
-    print("  grounding: \(rec.groundingModel)")
-    print("  resident set (kept warm): \(rec.residentModels.joined(separator: ", "))")
-    print("  grounding stays resident: \(rec.keepsGroundingResident)   keep_alive: \(rec.keepAlive)")
-    print("  → \(rec.summary)")
-
-    print("\nautotune CLI (hybrid):")
-    let status = AutotuneBridge.quickStatus()
-    if status.isInstalled {
-        print("  installed at \(status.executablePath ?? "?")  \(status.version ?? "")")
-        print("  (run `autotune recommend` for its full machine-measured suggestion)")
-    } else {
-        print("  not installed — using the native advisor (this is fine).")
-    }
-}
-
-/// Drives the REAL answer pipeline against Ollama, mirroring CompanionManager's
-/// route → model → prompt selection, so the whole brain is verified end-to-end:
-/// text answers, "give text", Moondream screen-describe, qwen2.5vl pointing, and
-/// the two-step screen joke. Exits non-zero if any critical check fails.
-///   localbrain-harness --e2e <image.png>
-func runE2E(imagePath: String) async {
-    let client = OllamaClient()
-    print("=== LocalClicky end-to-end pipeline (real models) ===")
-    guard await client.isServerReachable() else {
-        print("❌ Ollama not reachable. Start it: ollama serve"); exit(1)
-    }
-    guard let imageData = FileManager.default.contents(atPath: imagePath) else {
-        print("❌ couldn't read image at \(imagePath)"); exit(1)
-    }
-    let (w, h) = pngPixelSize(path: imagePath) ?? (1920, 1080)
-    let b64 = imageData.base64EncodedString()
-    var failures = 0
-    func line(_ name: String, _ ok: Bool, _ detail: String = "") {
-        print((ok ? "✅ " : "❌ ") + name + (detail.isEmpty ? "" : "  — \(detail)"))
-        if !ok { failures += 1 }
-    }
-    func ctx() -> ConversationRouter.Context {
-        .init(visionModeSelected: true, screenAvailable: true, previousTurnUsedScreen: false, hasConversationHistory: false)
-    }
-
-    // 1) Plain text question → text model.
-    let q1 = "what's the capital of france"
-    let route1 = ConversationRouter.route(transcript: q1, context: ctx())
-    let a1 = try? await client.streamChat(model: LocalModels.chatModel,
-        messages: [.system(LocalPrompts.textVoiceResponse), .user(q1)],
-        temperature: 0.2, maxTokens: 60, contextWindow: LocalModels.textContextWindow, onText: { _ in })
-    line("text: route=.text + non-empty answer", route1 == .text && !(a1?.text.isEmpty ?? true), a1?.text ?? "nil")
-
-    // 2) "give me X in text" → concise honest answer.
-    let q2 = "give me the speed of light in text"
-    let route2 = ConversationRouter.route(transcript: q2, context: ctx())
-    let a2 = try? await client.streamChat(model: LocalModels.chatModel,
-        messages: [.system(LocalPrompts.conciseText), .user(q2)],
-        temperature: 0.1, maxTokens: 40, contextWindow: LocalModels.textContextWindow, onText: { _ in })
-    line("give-text: route=.showText + non-empty answer", route2 == .showText && !(a2?.text.isEmpty ?? true), a2?.text ?? "nil")
-
-    // 3) Screen describe → Moondream.
-    let q3 = "what's on my screen"
-    let route3 = ConversationRouter.route(transcript: q3, context: ctx())
-    let a3 = try? await client.streamChat(model: LocalModels.visionModel,
-        messages: [.system(LocalPrompts.screenDescribe(imageWidthInPixels: w, imageHeightInPixels: h)),
-                   .user(q3, imagesBase64: [b64])],
-        temperature: 0.3, maxTokens: 80, contextWindow: LocalModels.visionContextWindow, onText: { _ in })
-    line("screen-describe: route=.screen + Moondream answer", route3 == .screen && !(a3?.text.isEmpty ?? true), a3?.text ?? "nil")
-
-    // 4) Pointing → grounding model + the dedicated directive prompt must always
-    //    return a WELL-FORMED tag: an in-bounds [POINT:x,y] when the target is
-    //    visible, or a clean [POINT:none] when it isn't (both are valid pipeline
-    //    outcomes — the failure mode we're catching is rambling with no tag). The
-    //    target ("search box") is present on the test screenshot, so we expect an
-    //    in-bounds point most of the time and retry a couple times for it.
-    let q4 = "point at the search box"
-    let route4 = ConversationRouter.route(transcript: q4, context: ctx())
-    var pointDetail = "no tag"
-    var wellFormed = false
-    for _ in 0..<3 where !wellFormed {
-        let a4 = try? await client.streamChat(model: LocalModels.groundingModel,
-            messages: [.system(LocalPrompts.screenPointResponse(imageWidthInPixels: w, imageHeightInPixels: h)),
-                       .user(q4, imagesBase64: [b64])],
-            temperature: 0.2, maxTokens: 120, contextWindow: LocalModels.visionContextWindow, onText: { _ in })
-        guard let parsed = a4.map({ PointingTagParser.parse(from: $0.text) }) else { continue }
-        if let center = parsed.centerInImagePixels {
-            pointDetail = "(\(Int(center.x)),\(Int(center.y)))"
-            wellFormed = center.x >= 0 && center.x <= CGFloat(w) && center.y >= 0 && center.y <= CGFloat(h)
-        } else if parsed.label == "none" {
-            pointDetail = "none (no visible target)"
-            wellFormed = true
-        }
-    }
-    line("pointing: route=.screenPoint + well-formed tag (point or none)", route4 == .screenPoint && wellFormed, pointDetail)
-
-    // 5) Two-step screen joke produces a line.
-    let glance = try? await client.streamChat(model: LocalModels.visionModel,
-        messages: [.system(LocalPrompts.screenGlanceSystem), .user(LocalPrompts.screenGlanceUser, imagesBase64: [b64])],
-        temperature: 0.3, maxTokens: 50, contextWindow: LocalModels.visionContextWindow, onText: { _ in })
-    var desc = glance?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    if desc.count < 8 { desc = "their computer screen with a few things open" }
-    let joke = try? await client.streamChat(model: LocalModels.chatModel,
-        messages: [.system(LocalPrompts.screenJokeFromDescription),
-                   .user("the user is looking at: \(desc). make the joke.")],
-        temperature: 0.9, maxTokens: 50, contextWindow: LocalModels.textContextWindow, onText: { _ in })
-    line("two-step screen joke produces a line", !(joke?.text.isEmpty ?? true), joke?.text ?? "nil")
-
-    print(failures == 0 ? "\nE2E PASSED" : "\n\(failures) E2E CHECK(S) FAILED")
+    print(failures == 0 ? "\nALL PARSER + ROUTER + SEGMENTER + BROWSER + PROVIDER + AGENT TESTS PASSED" : "\n\(failures) TEST(S) FAILED")
     exit(failures == 0 ? 0 : 1)
 }
 
 /// Exercises the real web-reach pipeline live: fetch web results (Jina Reader),
-/// then have the local text model synthesize a grounded spoken answer.
+/// then have the Studio Broker synthesize a grounded spoken answer.
 ///   localbrain-harness --webreach "who won the 2024 nobel prize in physics"
 func runWebReach(query: String) async {
     print("=== web reach: \"\(query)\" ===")
@@ -1291,46 +706,144 @@ func runWebReach(query: String) async {
         print("❌ web fetch failed (no connection, or the reader was unreachable)"); exit(1)
     }
     print("✅ fetched \(results.count) chars of results")
-    let client = OllamaClient()
-    guard await client.isServerReachable() else { print("(Ollama not running — can't synthesize)"); exit(1) }
-    let answer = try? await client.streamChat(
-        model: LocalModels.chatModel,
-        messages: [.system(LocalPrompts.webAnswer),
-                   .user("question: \(query)\n\nfetched web content (source of truth):\n\(results)")],
-        temperature: 0.0, maxTokens: 180, contextWindow: LocalModels.textContextWindow, onText: { _ in })
-    print("\nanswer: \(answer?.text ?? "nil")")
-    exit((answer?.text.isEmpty == false) ? 0 : 1)
+    let client = OpenAICompatClient()
+    let status = await client.probe()
+    guard status.ready, let modelId = status.defaultModel ?? status.models.first?.id else {
+        print("❌ Studio Broker not ready: \(status.reason ?? "no models available")")
+        exit(1)
+    }
+    let request = InferenceChatRequest(
+        backend: .studioBroker,
+        modelId: modelId,
+        messages: [
+            .system(LocalPrompts.webAnswer),
+            .user("question: \(query)\n\nfetched web content (source of truth):\n\(results)"),
+        ],
+        thinkingLevel: .off,
+        numCtx: LocalModels.textContextWindow,
+        temperature: 0.0,
+        resetSession: true
+    )
+    do {
+        let (answer, metrics) = try await client.streamChat(request) { _ in }
+        let ttft = metrics.ttftMs.map { String(format: "%.0fms", $0) } ?? "n/a"
+        print("\nmodel: \(modelId) | TTFT \(ttft) | total \(String(format: "%.0fms", metrics.totalMs))")
+        print("answer: \(answer)")
+        exit(answer.isEmpty ? 1 : 0)
+    } catch {
+        print("❌ Studio Broker error: \(error.localizedDescription)")
+        exit(1)
+    }
 }
 
 func printUsage() {
     print("""
     Usage: localbrain-harness [mode]
 
-      (no args)                                 Health check + text chat against Ollama
-      <image.png> ["question"]                  Health check + text chat + vision/pointing
-      --selftest                                Pure checks (parser, router, security, advisor, agent)
-      --providers                               Probe Ollama, T3 Pi, T3 Maple, and Studio Broker
+      (no args)                                 Probe Studio Broker, T3 Pi, and T3 Maple
+      --selftest                                Pure checks (parser, router, security, provider, agent)
+      --providers                               Probe Studio Broker, T3 Pi, and T3 Maple
+      --ping <studio-broker|pi-t3|pi-maple> [modelId]
+                                                Probe backend and run a live streaming ping turn
       --drive-sim                               Headless AgentLoop + DriveModelGuard simulation
-      --advise                                  Hardware profile + recommended models
-      --models                                  Installed Ollama models and eligible roles
-      --e2e <image.png>                         Full pipeline against real Ollama models
-      --webreach "<query>"                      Opt-in web reach end-to-end test
-      --benchmark [image.png] [iterations]      Latency + perceived speech benchmark
-      --benchmark-suite <image.png> [n] [label] Structured JSON + Markdown benchmark report
+      --webreach "<query>"                      Opt-in web reach end-to-end test via Studio Broker
       --help, -h                                Show this help message
     """)
 }
 
-/// Concurrently probes Ollama, T3 Pi, T3 Maple, and Studio Broker and prints a
+private func makeProvider(for backend: InferenceBackend) -> any InferenceProvider {
+    switch backend {
+    case .studioBroker:
+        return OpenAICompatClient()
+    case .piT3:
+        return PiHarnessClient(backend: .piT3)
+    case .piMaple:
+        return PiHarnessClient(backend: .piMaple)
+    }
+}
+
+/// Probes `backend`, picks `requestedModelId` (or the first discovered model), runs one live
+/// streaming turn ("Reply with the single word: pong."), prints latency metrics, and shuts down.
+func runPing(backendArg: String, requestedModelId: String?) async {
+    guard let backend = InferenceBackend(rawValue: backendArg) else {
+        let valid = InferenceBackend.allCases.map(\.rawValue).joined(separator: "|")
+        print("❌ Unknown backend \"\(backendArg)\". Expected one of: \(valid)")
+        exit(1)
+    }
+
+    print("=== LocalClicky ping (\(backend.displayName)) ===")
+    let provider = makeProvider(for: backend)
+    let piClient = provider as? PiHarnessClient
+
+    func cleanup() async {
+        if let piClient {
+            await piClient.shutdown()
+        }
+    }
+
+    let status = await provider.probe()
+    guard status.ready else {
+        print("❌ \(backend.displayName) is not ready: \(status.reason ?? "unknown error")")
+        await cleanup()
+        exit(1)
+    }
+
+    let chosenDescriptor: InferenceModelDescriptor? = {
+        if let requestedModelId {
+            return status.models.first { $0.id == requestedModelId || $0.name == requestedModelId }
+        }
+        if let defaultModel = status.defaultModel,
+           let match = status.models.first(where: { $0.id == defaultModel }) {
+            return match
+        }
+        return status.models.first
+    }()
+
+    guard let modelId = requestedModelId ?? chosenDescriptor?.id else {
+        print("❌ No models discovered on \(backend.displayName)")
+        await cleanup()
+        exit(1)
+    }
+
+    let resolvedModelId = chosenDescriptor?.id ?? modelId
+    let resolvedProvider = chosenDescriptor?.provider
+    print("  model: \(resolvedModelId)" + (resolvedProvider.map { " (provider: \($0))" } ?? ""))
+
+    let request = InferenceChatRequest(
+        backend: backend,
+        provider: resolvedProvider,
+        modelId: resolvedModelId,
+        messages: [.user("Reply with the single word: pong.")],
+        thinkingLevel: .off,
+        resetSession: true
+    )
+
+    do {
+        let (reply, metrics) = try await provider.streamChat(request) { _ in }
+        let ttftStr = metrics.ttftMs.map { String(format: "%.1f ms", $0) } ?? "n/a"
+        let totalStr = String(format: "%.1f ms", metrics.totalMs)
+        let tpsStr = metrics.tokensPerSecond.map { String(format: "%.1f tok/s", $0) } ?? "n/a"
+        print("  reply: \(reply)")
+        print("  metrics: TTFT \(ttftStr) | total \(totalStr) | \(tpsStr)")
+        await cleanup()
+    } catch {
+        print("❌ Ping failed: \(error.localizedDescription)")
+        await cleanup()
+        exit(1)
+    }
+}
+
+/// Concurrently probes Studio Broker, T3 Pi, and T3 Maple and prints a
 /// status table plus saved `ModelProfileStore` count without crashing if any
 /// backend is offline or blocked by a sandbox.
 func runProviders() async {
     print("=== LocalClicky inference providers ===")
+    let piT3 = PiHarnessClient(backend: .piT3)
+    let piMaple = PiHarnessClient(backend: .piMaple)
     let providers: [any InferenceProvider] = [
-        OllamaClient(),
-        PiHarnessClient(backend: .piT3),
-        PiHarnessClient(backend: .piMaple),
         OpenAICompatClient(),
+        piT3,
+        piMaple,
     ]
 
     let statusesByBackend = await withTaskGroup(of: ProviderStatus.self) { group in
@@ -1345,6 +858,9 @@ func runProviders() async {
         }
         return results
     }
+
+    await piT3.shutdown()
+    await piMaple.shutdown()
 
     let profiles = ModelProfileStore().load()
     func pad(_ s: String, _ w: Int) -> String {
@@ -1520,7 +1036,7 @@ func runDriveSim() async -> Never {
         answers: [.yes, .yes]
     )
 
-    let loop = AgentLoop(world: world, caps: .drive, model: DriveModelGuard.defaultModel)
+    let loop = AgentLoop(world: world, caps: .drive, model: "vision-model")
     let end = await loop.run(task: "add a note, save it, and submit")
 
     check("AgentLoop finishes with .done summary",
@@ -1547,12 +1063,8 @@ func runDriveSim() async -> Never {
           world.records.compactMap(\.verdict) == ["ask", "allow", "ask", "refuse", "allow"],
           detail: "\(world.records.compactMap(\.verdict))")
 
-    // DriveModelGuard verification across all 4 backends.
-    check("DriveModelGuard (.ollama): requires drive: prefix",
-          DriveModelGuard.allows(model: "drive:holo35", backend: .ollama, profile: nil, isVisionCapable: true)
-          && !DriveModelGuard.allows(model: "qwen2.5vl:3b", backend: .ollama, profile: nil, isVisionCapable: true))
-
-    for backend in [InferenceBackend.piT3, .piMaple, .studioBroker] {
+    // DriveModelGuard verification across all 3 backends.
+    for backend in InferenceBackend.allCases {
         let visionProfile = ModelProfile(
             name: "\(backend.rawValue)-vision",
             backend: backend,
@@ -1567,10 +1079,11 @@ func runDriveSim() async -> Never {
             roles: [.chat],
             supportsVision: false
         )
+        let otherBackend: InferenceBackend = backend == .studioBroker ? .piT3 : .studioBroker
         let wrongBackendProfile = ModelProfile(
             name: "other-vision",
-            backend: .ollama,
-            baseModelId: "qwen2.5vl:3b",
+            backend: otherBackend,
+            baseModelId: "other-vision-model",
             roles: [.grounding],
             supportsVision: true
         )
@@ -1593,123 +1106,31 @@ func runHarness() async {
         return
     }
     if arguments.first == "--selftest" { runSelfTest() }
-    if arguments.first == "--providers" {
+    if arguments.first == "--providers" || arguments.isEmpty {
         await runProviders()
+        return
+    }
+    if arguments.first == "--ping" {
+        guard arguments.count >= 2 else {
+            let valid = InferenceBackend.allCases.map(\.rawValue).joined(separator: "|")
+            print("usage: localbrain-harness --ping <\(valid)> [modelId]")
+            exit(1)
+        }
+        let requestedModel = arguments.count >= 3 ? arguments[2] : nil
+        await runPing(backendArg: arguments[1], requestedModelId: requestedModel)
         return
     }
     if arguments.first == "--drive-sim" {
         await runDriveSim()
-    }
-    if arguments.first == "--advise" {
-        runAdvise()
-        return
     }
     if arguments.first == "--webreach" {
         guard arguments.count >= 2 else { print("usage: localbrain-harness --webreach \"<query>\""); exit(1) }
         await runWebReach(query: arguments[1])
         return
     }
-    if arguments.first == "--e2e" {
-        guard arguments.count >= 2 else { print("usage: localbrain-harness --e2e <image.png>"); exit(1) }
-        await runE2E(imagePath: arguments[1])
-        return
-    }
-    if arguments.first == "--models" {
-        await runModelList()
-        return
-    }
-    if arguments.first == "--benchmark" {
-        let benchImage = arguments.count >= 2 ? arguments[1] : nil
-        let iterations = arguments.count >= 3 ? (Int(arguments[2]) ?? 3) : 3
-        await runBenchmark(imagePath: benchImage, iterations: iterations)
-        return
-    }
-    if arguments.first == "--benchmark-suite" {
-        guard arguments.count >= 2 else {
-            print("usage: localbrain-harness --benchmark-suite <image.png> [iterations] [label]"); exit(1)
-        }
-        let iterations = arguments.count >= 3 ? (Int(arguments[2]) ?? 3) : 3
-        let label = arguments.count >= 4 ? arguments[3] : "baseline"
-        await runBenchmarkSuite(imagePath: arguments[1], iterations: iterations, label: label)
-        return
-    }
-    let imagePath = arguments.first
-    let customQuestion = arguments.count >= 2 ? arguments[1] : nil
-
-    let client = OllamaClient()
-    print("=== LocalClicky brain harness ===")
-
-    // 1) Health
-    guard await client.isServerReachable() else {
-        print("❌ Ollama not reachable on \(client.baseURL). Start it with: ollama serve")
-        exit(1)
-    }
-    print("✅ Ollama reachable at \(client.baseURL)")
-    do {
-        let missing = try await client.missingRequiredModels()
-        if missing.isEmpty {
-            print("✅ Required models installed: \(LocalModels.requiredModels.joined(separator: ", "))")
-        } else {
-            print("⚠️  Missing models: \(missing.joined(separator: ", "))")
-        }
-    } catch {
-        print("⚠️  Could not list models: \(error.localizedDescription)")
-    }
-
-    // 2) Text chat (fast model)
-    print("\n--- text chat (\(LocalModels.chatModel)) ---")
-    do {
-        let result = try await client.streamChat(
-            model: LocalModels.chatModel,
-            messages: [
-                .system(LocalPrompts.textVoiceResponse),
-                .user("what does git rebase actually do? keep it short."),
-            ],
-            temperature: 0.7, maxTokens: 200, onText: { _ in }
-        )
-        print("first token: \(fmt(result.firstTokenLatencySeconds)) | total: \(fmt(result.totalDurationSeconds)) | " +
-              "\(result.tokensPerSecond.map { String(format: "%.0f tok/s", $0) } ?? "n/a")")
-        print("answer: \"\(result.text)\"")
-    } catch {
-        print("❌ text chat failed: \(error.localizedDescription)")
-    }
-
-    // 3) Vision Q&A + pointing
-    guard let imagePath else {
-        print("\n(no image given — skipping vision test. Pass an image path to test screen vision + pointing.)")
-        return
-    }
-    guard let imageBase64 = loadImageBase64(imagePath) else {
-        print("\n❌ couldn't read image at \(imagePath)")
-        exit(1)
-    }
-    let (imageWidth, imageHeight) = pngPixelSize(path: imagePath) ?? (1280, 800)
-    let question = customQuestion ?? "where do i click to start recording?"
-
-    print("\n--- screen vision + pointing (\(LocalModels.visionModel)) on \(imagePath) [\(imageWidth)x\(imageHeight)] ---")
-    print("question: \"\(question)\"")
-    do {
-        let result = try await client.streamChat(
-            model: LocalModels.visionModel,
-            messages: [
-                .system(LocalPrompts.screenVoiceResponse(imageWidthInPixels: imageWidth, imageHeightInPixels: imageHeight)),
-                .user(question, imagesBase64: [imageBase64]),
-            ],
-            temperature: 0.2, maxTokens: 200, onText: { _ in }
-        )
-        print("first token: \(fmt(result.firstTokenLatencySeconds)) | total: \(fmt(result.totalDurationSeconds))")
-        print("raw model output: \"\(result.text)\"")
-        let pointing = PointingTagParser.parse(from: result.text)
-        print("spoken text: \"\(pointing.spokenText)\"")
-        if let center = pointing.centerInImagePixels {
-            print("➡️  POINT center: (\(Int(center.x)), \(Int(center.y)))  label: \(pointing.label ?? "—")" +
-                  (pointing.screenNumber.map { "  screen: \($0)" } ?? ""))
-        } else {
-            print("➡️  no point (\(pointing.label ?? "none"))")
-        }
-    } catch {
-        print("❌ vision test failed: \(error.localizedDescription)")
-    }
+    print("Unknown arguments: \(arguments.joined(separator: " "))\n")
+    printUsage()
+    exit(1)
 }
 
 await runHarness()

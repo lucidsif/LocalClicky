@@ -2,31 +2,21 @@
 //  ModelPreferences.swift
 //  LocalClicky
 //
-//  Persists which installed Ollama models power LocalClicky's two roles — the
-//  text/reasoning model and the screen-vision model. Out of the box these are
-//  the bundled defaults (llama3.2:3b and qwen2.5vl:3b), tuned for a 16 GB
-//  Apple-silicon Mac. Users on different hardware can point either role at any
-//  model in their own Ollama: someone with more memory might pick qwen3-vl:8b for
-//  sharper screen grounding; someone on a smaller machine might choose a 1B text
-//  model. The vision role is still validated to actually accept images (see
-//  CompanionManager.refreshInstalledModels), so a text-only model can't be
-//  chosen for a job it can't do.
+//  Persists which local engines (Studio Broker default, T3 Pi, T3 Maple),
+//  per-role engine overrides, models, and custom role profiles power
+//  LocalClicky's roles (chat, vision, grounding, and drive).
 //
 
 import Foundation
 import LocalBrainKit
 
 enum ModelPreferences {
-    private static let chatKey = "localClicky.chatModelName"
-    private static let visionKey = "localClicky.visionModelName"
-    private static let groundingKey = "localClicky.groundingModelName"
     private static let drawingKey = "drawingEnabled"
     private static let draftModelKey = "localClicky.draftModelName"
     private static let gmailAccountKey = "localClicky.gmailAccountIndex"
     private static let userNameKey = "localClicky.userDisplayName"
     private static let customSitesKey = "localClicky.customSites"
     // Drive mode. The panel's pickers use the same keys through @AppStorage.
-    static let driveModelKey = "localClicky.driveModelName"
     static let driveBackendKey = "localClicky.driveBackend"
     static let driveCardTimeoutKey = "localClicky.driveCardTimeoutSeconds"
     static let driveSpeakEachStepKey = "localClicky.driveSpeakEachStep"
@@ -40,23 +30,6 @@ enum ModelPreferences {
         .appendingPathComponent("code/LocalClicky", isDirectory: true).path
     static let defaultMaxScreenshotEdge = 1440
 
-    static var chatModel: String {
-        get { UserDefaults.standard.string(forKey: chatKey) ?? LocalModels.defaultChatModel }
-        set { UserDefaults.standard.set(newValue, forKey: chatKey) }
-    }
-
-    static var visionModel: String {
-        get { UserDefaults.standard.string(forKey: visionKey) ?? LocalModels.defaultVisionModel }
-        set { UserDefaults.standard.set(newValue, forKey: visionKey) }
-    }
-
-    /// The grounding model used for pointing turns (the blue cursor's coordinates).
-    /// Defaults to qwen2.5vl; the default vision model (Moondream) can't ground.
-    static var groundingModel: String {
-        get { UserDefaults.standard.string(forKey: groundingKey) ?? LocalModels.defaultGroundingModel }
-        set { UserDefaults.standard.set(newValue, forKey: groundingKey) }
-    }
-
     /// Whether Clicky may draw shapes on the screen (circle, outline, highlight).
     /// A beta: off until the shape evaluation passes, so a fresh install never
     /// changes how a turn routes.
@@ -65,7 +38,7 @@ enum ModelPreferences {
         set { UserDefaults.standard.set(newValue, forKey: drawingKey) }
     }
 
-    /// The model that writes email draft bodies, through the same gateway as chat. A config value.
+    /// The model that writes email draft bodies, through the chat engine. A config value.
     static var draftModel: String {
         get { UserDefaults.standard.string(forKey: draftModelKey) ?? DraftWriter.defaultModel }
         set { UserDefaults.standard.set(newValue, forKey: draftModelKey) }
@@ -85,12 +58,6 @@ enum ModelPreferences {
     static var userDisplayName: String {
         get { UserDefaults.standard.string(forKey: userNameKey) ?? "" }
         set { UserDefaults.standard.set(newValue, forKey: userNameKey) }
-    }
-
-    /// The model a drive turn uses. Anything not starting with `drive:` is refused by the app and the gateway.
-    static var driveModel: String {
-        get { UserDefaults.standard.string(forKey: driveModelKey) ?? DriveModelGuard.defaultModel }
-        set { UserDefaults.standard.set(newValue, forKey: driveModelKey) }
     }
 
     /// Seconds a drive card waits for an answer; 0 is Off (waits until answered).
@@ -121,7 +88,7 @@ enum ModelPreferences {
     static var activeBackend: InferenceBackend {
         get {
             UserDefaults.standard.string(forKey: activeBackendKey)
-                .flatMap(InferenceBackend.init(rawValue:)) ?? .ollama
+                .flatMap(InferenceBackend.init(rawValue:)) ?? .studioBroker
         }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: activeBackendKey) }
     }
@@ -176,7 +143,7 @@ enum ModelPreferences {
     static var driveBackend: InferenceBackend {
         get {
             UserDefaults.standard.string(forKey: driveBackendKey)
-                .flatMap(InferenceBackend.init(rawValue:)) ?? .ollama
+                .flatMap(InferenceBackend.init(rawValue:)) ?? .studioBroker
         }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: driveBackendKey) }
     }
@@ -189,21 +156,37 @@ enum ModelPreferences {
         set { UserDefaults.standard.set(newValue, forKey: customSitesKey) }
     }
 
-    static func model(for role: ModelRole) -> String {
-        switch role {
-        case .chat: return chatModel
-        case .vision: return visionModel
-        case .grounding: return groundingModel
+    // MARK: - Per-role backend overrides
+
+    private static func roleBackendKey(for role: ModelRole) -> String {
+        "localClicky.roleBackend.\(role.rawValue)"
+    }
+
+    static func roleBackendOverride(for role: ModelRole) -> InferenceBackend? {
+        UserDefaults.standard.string(forKey: roleBackendKey(for: role))
+            .flatMap(InferenceBackend.init(rawValue:))
+    }
+
+    static func backend(for role: ModelRole) -> InferenceBackend {
+        roleBackendOverride(for: role) ?? activeBackend
+    }
+
+    static func setBackend(_ backend: InferenceBackend?, for role: ModelRole) {
+        let key = roleBackendKey(for: role)
+        if let backend {
+            UserDefaults.standard.set(backend.rawValue, forKey: key)
+        } else {
+            UserDefaults.standard.removeObject(forKey: key)
         }
     }
 
-    static func setModel(_ name: String, for role: ModelRole) {
-        switch role {
-        case .chat: chatModel = name
-        case .vision: visionModel = name
-        case .grounding: groundingModel = name
+    static func clearAllRoleBackendOverrides() {
+        for role in ModelRole.allCases {
+            UserDefaults.standard.removeObject(forKey: roleBackendKey(for: role))
         }
     }
+
+    // MARK: - Per-backend model & profile selections
 
     private static func backendModelKey(for backend: InferenceBackend, role: ModelRole) -> String {
         "localClicky.model.\(backend.rawValue).\(role.rawValue)"
@@ -214,7 +197,7 @@ enum ModelPreferences {
     }
 
     private static func driveModelKey(for backend: InferenceBackend) -> String {
-        backend == .ollama ? driveModelKey : "localClicky.driveModel.\(backend.rawValue)"
+        "localClicky.driveModel.\(backend.rawValue)"
     }
 
     private static func driveProfileIDKey(for backend: InferenceBackend) -> String {
@@ -226,14 +209,11 @@ enum ModelPreferences {
     }
 
     static func selectedModel(for backend: InferenceBackend, role: ModelRole) -> String? {
-        if let stored = UserDefaults.standard.string(forKey: backendModelKey(for: backend, role: role)),
-           !stored.isEmpty {
-            return stored
+        guard let stored = UserDefaults.standard.string(forKey: backendModelKey(for: backend, role: role)),
+              !stored.isEmpty else {
+            return nil
         }
-        if backend == .ollama {
-            return model(for: role)
-        }
-        return nil
+        return stored
     }
 
     static func setSelectedModel(_ name: String?, for backend: InferenceBackend, role: ModelRole) {
@@ -245,9 +225,6 @@ enum ModelPreferences {
             }
             setSelectedProfileID(nil, for: role, backend: backend)
             UserDefaults.standard.set(name, forKey: key)
-            if backend == .ollama {
-                setModel(name, for: role)
-            }
         } else {
             UserDefaults.standard.removeObject(forKey: key)
         }
@@ -271,9 +248,6 @@ enum ModelPreferences {
     }
 
     static func selectedDriveModel(for backend: InferenceBackend) -> String? {
-        if backend == .ollama {
-            return driveModel
-        }
         let stored = UserDefaults.standard.string(forKey: driveModelKey(for: backend))
         return (stored?.isEmpty == false) ? stored : nil
     }
@@ -305,14 +279,16 @@ enum ModelPreferences {
         }
     }
 
-    /// Restore all roles to LocalClicky's defaults.
+    /// Clear per-role backend overrides and per-backend model/profile selections.
     static func resetToDefaults() {
-        UserDefaults.standard.removeObject(forKey: chatKey)
-        UserDefaults.standard.removeObject(forKey: visionKey)
-        UserDefaults.standard.removeObject(forKey: groundingKey)
-        for role in ModelRole.allCases {
-            UserDefaults.standard.removeObject(forKey: backendModelKey(for: .ollama, role: role))
-            UserDefaults.standard.removeObject(forKey: profileIDKey(for: .ollama, role: role))
+        clearAllRoleBackendOverrides()
+        for backend in InferenceBackend.allCases {
+            for role in ModelRole.allCases {
+                UserDefaults.standard.removeObject(forKey: backendModelKey(for: backend, role: role))
+                UserDefaults.standard.removeObject(forKey: profileIDKey(for: backend, role: role))
+            }
+            UserDefaults.standard.removeObject(forKey: driveModelKey(for: backend))
+            UserDefaults.standard.removeObject(forKey: driveProfileIDKey(for: backend))
         }
     }
 }

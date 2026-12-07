@@ -115,7 +115,7 @@ public enum PiSecurityPolicy {
             return homeURL.appendingPathComponent(".local/bin/pi-t3", isDirectory: false).path
         case .piMaple:
             return homeURL.appendingPathComponent(".local/bin/pi-maple", isDirectory: false).path
-        case .ollama, .studioBroker:
+        case .studioBroker:
             return nil
         }
     }

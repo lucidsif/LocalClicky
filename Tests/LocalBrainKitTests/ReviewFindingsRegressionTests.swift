@@ -71,15 +71,6 @@ final class ReviewFindingsRegressionTests: XCTestCase {
         }
     }
 
-    // MARK: - LocalModels
-
-    func testResolveOllamaBaseURLRejectsBlockedControlPlanePorts() {
-        let fallback = URL(string: "http://127.0.0.1:11434")!
-        XCTAssertEqual(LocalModels.resolveOllamaBaseURL(env: "http://127.0.0.1:3773", standard: nil, suite: nil), fallback)
-        XCTAssertEqual(LocalModels.resolveOllamaBaseURL(env: nil, standard: "http://localhost:3774", suite: nil), fallback)
-        XCTAssertEqual(LocalModels.resolveOllamaBaseURL(env: nil, standard: nil, suite: "http://[::1]:3773"), fallback)
-    }
-
     // MARK: - ActionAdapter
 
     func testScrollRejectsNonFiniteAndClampsHugeValuesWithoutTrapping() {
@@ -164,23 +155,13 @@ final class ReviewFindingsRegressionTests: XCTestCase {
         XCTAssertTrue(world.cards[1].text.contains("first action in this app"), world.cards[1].text)
     }
 
-    // MARK: - OllamaClient
-
-    func testOllamaVisionUnsupportedErrorBodyDetection() {
-        XCTAssertTrue(OllamaClient.isVisionUnsupportedErrorBody("this model does not support vision"))
-        XCTAssertTrue(OllamaClient.isVisionUnsupportedErrorBody("Model does not support image input"))
-        XCTAssertTrue(OllamaClient.isVisionUnsupportedErrorBody("missing vision projector"))
-        XCTAssertFalse(OllamaClient.isVisionUnsupportedErrorBody("vision model failed to load: out of memory"))
-        XCTAssertFalse(OllamaClient.isVisionUnsupportedErrorBody("this model does not support tools"))
-    }
-
     // MARK: - DraftWriter & DraftRun
 
     func testDraftWriterClassifyMapsInferenceErrors() {
         XCTAssertEqual(DraftWriter.classify(InferenceError.cancelled), .cancelled)
         XCTAssertEqual(DraftWriter.classify(InferenceError.providerNotReady(.studioBroker, "offline")), .studioOff)
         XCTAssertEqual(DraftWriter.classify(InferenceError.transportFailure("studio connection is off")), .studioOff)
-        XCTAssertEqual(DraftWriter.classify(InferenceError.providerNotReady(.ollama, "down")), .failed)
+        XCTAssertEqual(DraftWriter.classify(InferenceError.providerNotReady(.piT3, "down")), .failed)
     }
 
     func testDraftWriterCleanHandlesSingleLineFencedOutput() {
@@ -336,31 +317,6 @@ final class ReviewFindingsRegressionTests: XCTestCase {
 
         XCTAssertEqual(BrowserCommandPlanner.explicitURL(in: "go to github.com."), "https://github.com")
         XCTAssertEqual(BrowserCommandPlanner.explicitURL(in: "open https://example.com/docs!"), "https://example.com/docs")
-    }
-
-    // MARK: - AutotuneBridge
-
-    func testAutotuneBridgeUsesExactModelMatchingAndHandlesLargeOutputWithoutDeadlock() {
-        let picked = AutotuneBridge.parseRecommendedModel(
-            from: "Top recommendation: qwen2.5:7b",
-            installed: ["qwen2.5:0.5b", "qwen2.5-coder:32b"]
-        )
-        // Must not treat "qwen2.5:0.5b" as a match for "qwen2.5:7b" via prefix!
-        XCTAssertEqual(picked, "qwen2.5:7b")
-
-        let matched = AutotuneBridge.parseRecommendedModel(
-            from: "Top recommendation: llama3.2:3b",
-            installed: ["qwen2.5:0.5b", "llama3.2:3b"]
-        )
-        XCTAssertEqual(matched, "llama3.2:3b")
-
-        // Generate > 100 KB on stdout AND stderr to verify no 64 KB pipe deadlock.
-        let out = AutotuneBridge.runCapturing(
-            "/bin/sh",
-            ["-c", "head -c 100000 /dev/zero | tr '\\0' 'A'; head -c 100000 /dev/zero | tr '\\0' 'B' >&2"],
-            timeout: 5
-        )
-        XCTAssertEqual(out?.count, 100_000)
     }
 
     // MARK: - ConversationRouter, DrawingRouting, EmailDraftPlanner, PointingTag

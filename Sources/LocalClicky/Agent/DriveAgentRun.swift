@@ -4,8 +4,8 @@
 //
 //  One model-driven "drive the mac" run in the app: the AgentWorld that AgentLoop drives.
 //  Per step it captures the display holding the front app's window, harvests a bounded
-//  Accessibility summary, calls the local drive: model via OllamaClient, resolves the target
-//  element, runs background AX actions or (after consent / explicit foreground request)
+//  Accessibility summary, calls the selected drive vision model via InferenceProvider, resolves
+//  the target element, runs background AX actions or (after consent / explicit foreground request)
 //  foreground CGEvent input tagged with InputInterlock.agentEventTag, updates DriveRunPanel,
 //  and announces steps according to DriveNarration.
 //
@@ -30,14 +30,12 @@ final class DriveAgentRun: AgentWorld {
         "org.mozilla.firefox",
     ]
 
-    private let client: OllamaClient
-    private let inferenceProvider: (any InferenceProvider)?
+    private let inferenceProvider: any InferenceProvider
     private let inferenceBackend: InferenceBackend
     private let modelProfile: ModelProfile?
     private let model: String
     private let isVisionCapable: Bool
     private let maxScreenshotEdge: Int?
-    private let keepAlive: String
     private let contextWindow: Int
     private let caps: AgentCaps
     private let keyDowns: AnyPublisher<(userData: Int64, flags: UInt64), Never>
@@ -85,14 +83,12 @@ final class DriveAgentRun: AgentWorld {
     var isAwaitingConsent: Bool { isAsking }
 
     init(
-        client: OllamaClient,
-        inferenceProvider: (any InferenceProvider)? = nil,
-        backend: InferenceBackend = .ollama,
+        inferenceProvider: any InferenceProvider,
+        backend: InferenceBackend,
         profile: ModelProfile? = nil,
         model: String,
         isVisionCapable: Bool = false,
         maxScreenshotEdge: Int? = nil,
-        keepAlive: String,
         contextWindow: Int,
         timeoutChoice: Int,
         keyDowns: AnyPublisher<(userData: Int64, flags: UInt64), Never>,
@@ -100,14 +96,12 @@ final class DriveAgentRun: AgentWorld {
         onAXWalkMeasured: (@MainActor (Double) -> Void)? = nil,
         onTurnMetrics: (@MainActor (InferenceTurnMetrics) -> Void)? = nil
     ) {
-        self.client = client
         self.inferenceProvider = inferenceProvider
         self.inferenceBackend = backend
         self.modelProfile = profile
         self.model = model
         self.isVisionCapable = isVisionCapable
         self.maxScreenshotEdge = maxScreenshotEdge
-        self.keepAlive = keepAlive
         self.contextWindow = contextWindow
         self.caps = DriveSettings.caps(timeoutChoice: timeoutChoice)
         self.keyDowns = keyDowns
@@ -225,9 +219,8 @@ final class DriveAgentRun: AgentWorld {
 
     private func abortInFlightModelRequest() {
         let provider = inferenceProvider
-        let ollamaClient = inferenceBackend == .ollama ? client : nil
         Task {
-            await (provider ?? ollamaClient)?.abortActiveRequest()
+            await provider.abortActiveRequest()
         }
     }
 
@@ -340,41 +333,6 @@ final class DriveAgentRun: AgentWorld {
         }()
         let userText = DriveModelInput.userText(history: history, observation: observation)
 
-        if inferenceBackend == .ollama {
-            let images = observation.jpeg.isEmpty ? [] : [observation.jpeg.base64EncodedString()]
-            let messages: [OllamaChatMessage] = [
-                .system(effectiveSystem),
-                .user(userText, imagesBase64: images),
-            ]
-            do {
-                let result = try await client.streamChat(
-                    model: model,
-                    messages: messages,
-                    temperature: 0.1,
-                    maxTokens: 256,
-                    keepAlive: keepAlive,
-                    contextWindow: contextWindow,
-                    turn: OllamaClient.driveTurn,
-                    onText: { _ in }
-                )
-                onTurnMetrics?(InferenceTurnMetrics(
-                    backend: .ollama,
-                    modelId: model,
-                    ttftMs: result.firstTokenLatencySeconds.map { $0 * 1000 },
-                    totalMs: result.totalDurationSeconds * 1000,
-                    tokensPerSecond: result.tokensPerSecond,
-                    outputCharacters: result.text.count
-                ))
-                return result.text
-            } catch is CancellationError {
-                return ""
-            } catch {
-                print("⚠️ Drive model call error: \(error)")
-                return ""
-            }
-        }
-
-        guard let provider = inferenceProvider else { return "" }
         let imageData: [Data] = observation.jpeg.isEmpty ? [] : [observation.jpeg]
         let request = InferenceChatRequest(
             backend: inferenceBackend,
@@ -388,10 +346,10 @@ final class DriveAgentRun: AgentWorld {
             numCtx: contextWindow,
             temperature: 0.1,
             resetSession: true,
-            turn: OllamaClient.driveTurn
+            turn: InferenceTurnHeader.drive
         )
         do {
-            let (text, metrics) = try await provider.streamChat(request, onToken: { _ in })
+            let (text, metrics) = try await inferenceProvider.streamChat(request, onToken: { _ in })
             onTurnMetrics?(metrics)
             return text
         } catch InferenceError.cancelled, is CancellationError {

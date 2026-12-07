@@ -7,12 +7,12 @@
 LocalClicky is a **fully local, no‑cloud** rebuild of Clicky: a macOS menu‑bar
 companion that you talk to (push‑to‑talk, Control+Option), that sees your screen,
 answers out loud, flies a blue cursor over to point at UI elements, and can open
-and navigate your browser on command. Every inference runs on‑device —
-speech‑to‑text (Apple Speech), reasoning (`llama3.2:3b`), screen *describe*
-(`moondream`), screen *pointing/grounding* (`qwen2.5vl:3b`), and text‑to‑speech (a
-neural **Piper** voice via the in‑process sherpa‑onnx runtime, with
-`AVSpeechSynthesizer` as fallback). Fully‑local traffic is HTTP to a local Ollama
-server on `127.0.0.1:11434`. There is **no telemetry, no auto‑updater, no account,
+and navigate your browser on command. Speech‑to‑text uses Apple Speech on‑device,
+text‑to‑speech uses a neural **Piper** voice via the in‑process sherpa‑onnx runtime
+(with `AVSpeechSynthesizer` as fallback), and LLM / vision / grounding inference runs
+through three local engines: **Studio Broker** (`http://127.0.0.1:8895/v1`, default),
+**T3 Pi** (`~/.local/bin/pi-t3`), and **T3 Maple** (`~/.local/bin/pi-maple`), with
+per‑role mixed backend selection. There is **no telemetry, no auto‑updater, no account,
 no API keys**. The opt‑in exceptions to "no cloud" are the web tool
 (`WebReachTool`, route `.webReach`) — it only runs when the user explicitly asks to
 look something up online, and is clearly flagged ("checking the web…"), and the play‑a‑video
@@ -30,47 +30,37 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   verification CLI), `LocalBrainKitTests`.
 - **App type**: menu‑bar only (`LSUIElement=true`), not sandboxed (needs
   Accessibility + Screen Recording).
-- **Inference**: four local backends behind `InferenceProvider`
-  (`Sources/LocalBrainKit/InferenceProvider.swift`):
-  - **Ollama** over HTTP on `127.0.0.1:11434` (`OllamaClient.swift`), with consistent
-    `num_ctx` (`LocalModels.defaultContextWindow`, 8192) on **every** call — text, vision,
-    and warm‑up — so a screenshot + history can't overrun context *and* a model is never
-    reloaded for a different context size. No MLX, no bundled LLM weights. (The neural
-    TTS model/runtime *are* vendored in `vendor/sherpa/`.)
+- **Inference**: three local engines behind `InferenceProvider`
+  (`Sources/LocalBrainKit/InferenceProvider.swift`), with no MLX, no Ollama, and no
+  bundled LLM weights (the neural TTS model/runtime *are* vendored in `vendor/sherpa/`):
+  - **Studio Broker** (default) over loopback OpenAI‑compatible HTTP at
+    `http://127.0.0.1:8895/v1` (`OpenAICompatClient.swift`, filtering
+    `audio_tts`/`audio_stt`/`embedding` models and classifying turns via `X-Clicky-Turn`).
   - **T3 Pi** via a warm `~/.local/bin/pi-t3 --mode rpc --no-session --no-tools --no-skills`
     JSON‑RPC worker (`PiHarnessClient.swift`, `PiProcessTransport.swift`).
   - **T3 Maple** via a warm `~/.local/bin/pi-maple --mode rpc --no-session --no-tools --no-skills`
     JSON‑RPC worker constrained to an allowed project `cwd`
     (`~/code/*` except `~/code/agent-guards`, `~/maple-projects/*`, `~/wiki/*`,
     `~/mirat/*`, never `/tmp`).
-  - **Studio Broker** over loopback OpenAI‑compatible HTTP at `http://127.0.0.1:8895/v1`
-    (`OpenAICompatClient.swift`, filtering `audio_tts`/`audio_stt`/`embedding` models).
 - **Security boundaries (multi‑backend)**: LocalClicky never reads `~/.pi*`,
   `~/.pi-maple`, or `~/.t3/userdata`, never connects to T3 Code control‑plane ports
   `3773` / `3774`, spawns Pi workers with a stripped allowlist environment
   (`PiSecurityPolicy.sanitizedEnvironment` removes `NODE_OPTIONS`, `MAPLE_LOCAL_KEY`,
   `STUDIO_BROKER_TOKEN`, `PYTHON*`, `PI_SRT_*`, `T3_MCP_*`), and **never** passes
   `--no-extensions` so harness guard extensions stay active.
-- **Models & profiles**: the defaults (`llama3.2:3b` text, `qwen2.5vl:3b`
-  vision) are tuned for 16 GB, but `ModelPreferences` + the panel's Models picker let a
-  user point each role (`chat` / `vision` / `grounding` / `drive`) at any available model
-  or `ModelProfile` (`ModelProfileStore`). `ModelCreatorSheet` creates native Ollama models
-  via `POST /api/create` and saves local role profiles (system prompt, thinking level,
-  screenshot edge cap) for T3 Pi, T3 Maple, and Studio Broker. Ollama vision models are
-  validated via `/api/show` `capabilities` (`vision`), and text models via `completion`.
+- **Models & profiles**: `ModelPreferences` + the panel's Models picker let a user
+  choose per‑role mixed backends (`chat` / `vision` / `grounding` / `drive`) across
+  Studio Broker, T3 Pi, and T3 Maple, selecting any discovered model or custom
+  `ModelProfile` (`ModelProfileStore`). `ModelCreatorSheet` creates and manages local
+  role profiles (system prompt, thinking level, screenshot edge cap) across all three
+  engines. Vision/grounding roles filter by `supportsVision` (and
+  `LocalModels.isLikelyGroundingCapable` for grounding).
 - **Routing**: `ConversationRouter` picks, per turn, among: `copyLastAnswer` /
   `showText` ("give me X in text" → concise blue side‑text) / `webReach` (opt‑in
   internet) / `openApp` / `browserCommand` (deterministic actions) vs `screen`
-  (describe, Moondream) vs `screenPoint` (point, grounding model) vs `text`. A
+  (describe, vision model) vs `screenPoint` (point, grounding model) vs `text`. A
   pointing question ("where do I click to open settings") is detected first so the
   app/browser launcher can't hijack it; it skips the VLM when the screen isn't needed.
-- **Hardware/autotune**: `HardwareAdvisor` (native, always works) recommends per‑role
-  models + the resident set for the machine's RAM; `AutotuneBridge` layers the
-  `autotune` CLI's recommendation when installed. Per‑role `num_ctx` (text 4096 /
-  vision 8192, reload‑safe) + keep‑alive keep the resident pair warm.
-- **Downloads**: `OllamaClient.pullModel` streams `/api/pull`; `OllamaInstaller`
-  detects/installs Ollama. The panel offers a Download‑Ollama button + a fit‑gated
-  one‑click model download (progress → warm into RAM).
 - **Voice**: neural Piper voice loaded once and held resident via the sherpa‑onnx C
   API (`PiperSpeechSynthesisClient`); spoken sentence‑by‑sentence as the answer
   streams (`SpokenTextSegmenter`). Apple voice is the automatic fallback.
@@ -156,12 +146,11 @@ See `docs/ARCHITECTURE.md` for the full pipeline.
 
 | File | Purpose |
 |---|---|
-| `Sources/LocalBrainKit/OllamaClient.swift` | Async client for local Ollama (`/api/chat` streaming + images, health checks, `num_ctx`, installed‑model listing + `/api/show` capabilities, tag‑normalized install matching). |
 | `Sources/LocalBrainKit/InferenceProvider.swift` | Shared `InferenceProvider` protocol, `InferenceBackend` enum, `ProviderCatalog`, `ModelProfile`, and `ModelProfileStore`. |
 | `Sources/LocalBrainKit/PiHarnessClient.swift` | JSON‑RPC client (`PiJSONLFramer`, `PiSecurityPolicy`) for warm `pi-t3` and `pi-maple` subprocesses. |
 | `Sources/LocalBrainKit/OpenAICompatClient.swift` | Loopback OpenAI‑compatible streaming client for Studio Broker (`127.0.0.1:8895/v1`) with `/v1/models` filtering. |
 | `Sources/LocalClicky/Local/PiProcessTransport.swift` | App-layer lifecycle manager (`PiHarnessRuntime`) for warm `pi-t3` / `pi-maple` workers and quit-time shutdown. |
-| `Sources/LocalClicky/Panel/ModelCreatorSheet.swift` | UI sheet for creating native Ollama models (`POST /api/create`) and local `ModelProfile` entries for T3/Studio. |
+| `Sources/LocalClicky/Panel/ModelCreatorSheet.swift` | UI sheet for creating and managing local `ModelProfile` entries across Studio Broker, T3 Pi, and T3 Maple. |
 | `Sources/LocalClicky/Agent/AgentSessionSupport.swift` | Shared UI positioning (`AgentCardMargins`), VoiceOver, and foreground-interlock helpers across agent runs. |
 | `Sources/LocalClicky/App/VoiceSessionController.swift` | Coordinates push-to-talk and drive shortcut transitions, audio power updates, and dictation lifecycle for `CompanionManager`. |
 | `Sources/LocalClicky/App/OverlaySceneCoordinator.swift` | Manages multi-monitor cursor overlay windows, transient fade-out, assistant marks, and kept-sketch windows for `CompanionManager`. |
@@ -180,15 +169,12 @@ See `docs/ARCHITECTURE.md` for the full pipeline.
 | `Sources/LocalBrainKit/SpokenTextSegmenter.swift` | Splits a streaming answer into speakable sentences (skips the `[POINT]` tag). |
 | `Sources/LocalBrainKit/BrowserCommandPlanner.swift`, `CustomSites.swift` | Maps a spoken command → concrete browser URLs (known‑site table, Gmail compose, plus the user's own `ModelPreferences.customSites` name → address table, empty by default, tried first). |
 | `Sources/LocalBrainKit/AppCommandPlanner.swift` | Pure NL → app‑name extraction + deterministic install‑name matching (used by the launcher and unit‑tested). |
-| `Sources/LocalBrainKit/LocalModels.swift` | Default model names (text/vision/grounding), `ModelRole`, per‑role context windows, `isLikelyGroundingCapable`, Ollama endpoint. |
-| `Sources/LocalBrainKit/HardwareAdvisor.swift` | RAM/CPU detection + curated model catalog + per‑machine recommendation + resident‑set decision. Pure, unit‑tested. |
-| `Sources/LocalBrainKit/AutotuneBridge.swift` | Detects + (best‑effort) parses the optional `autotune` CLI to enrich the recommendation. |
+| `Sources/LocalBrainKit/LocalModels.swift` | Default backend (`.studioBroker`), `ModelRole`, per‑role context windows, `isLikelyGroundingCapable`. |
 | `Sources/LocalBrainKit/WebReachTool.swift` | The one opt‑in cloud call: web read + search via Jina Reader (`r.jina.ai`). |
-| `Sources/LocalClicky/System/OllamaInstaller.swift` | Detects/one‑click‑installs Ollama (download + unzip + launch, browser fallback). |
-| `Sources/LocalClicky/App/CompanionManager.swift` | Central state machine; answer pipeline + actions (browser/app/clipboard/give‑text/web‑reach) + model selection/downloads + advisor + blue side‑text (intro/joke) + streaming TTS + warm‑up. |
+| `Sources/LocalClicky/App/CompanionManager.swift` | Central state machine; answer pipeline + actions (browser/app/clipboard/give‑text/web‑reach) + per‑role backend/model selection + blue side‑text (intro/joke) + streaming TTS. |
 | `Sources/LocalClicky/App/LocalClickyApp.swift` | Menu‑bar app entry point. |
 | `Sources/LocalClicky/Actions/LocalAppLauncher.swift` | Resolves a spoken app name to an installed app (Launch Services + Applications scan) and opens it. |
-| `Sources/LocalClicky/Local/ModelPreferences.swift` | Persists the user's chat/vision model choices (defaults baked in). |
+| `Sources/LocalClicky/Local/ModelPreferences.swift` | Persists per‑role engine overrides, Studio Broker URL, Maple working directory, and model/profile selections. |
 | `Sources/LocalClicky/Local/PiperSpeechSynthesisClient.swift` | Neural Piper TTS via sherpa‑onnx C API (in‑process, resident model). |
 | `Sources/LocalClicky/Local/SpeechSynthesizing.swift` | TTS protocol + coordinator (Piper, Apple fallback) + streaming progress. |
 | `Sources/LocalClicky/Local/AppleSpeechSynthesisClient.swift` | Fallback on‑device TTS. |
@@ -204,17 +190,13 @@ See `docs/ARCHITECTURE.md` for the full pipeline.
 ## Build & verify
 
 ```bash
-scripts/bootstrap-ollama.sh        # ensure Ollama + models
 scripts/fetch-tts.sh               # vendor the neural TTS runtime + Piper voice (once)
 swift build                        # compile everything
-swift run localbrain-harness --selftest          # 230+ checks: parser + router + advisor + prompts + safety
-swift run localbrain-harness --providers         # probe Ollama, T3 Pi, T3 Maple, and Studio Broker
+swift run localbrain-harness --selftest          # unit checks: parser + router + prompts + safety
+swift run localbrain-harness --providers         # probe Studio Broker, T3 Pi, and T3 Maple
+swift run localbrain-harness --ping studio-broker # live streaming turn against Studio Broker (or pi-t3 / pi-maple)
 swift run localbrain-harness --drive-sim         # deterministic headless AgentLoop + DriveModelGuard simulation
-swift run localbrain-harness --advise            # hardware profile + recommended models (+ autotune if present)
-swift run localbrain-harness --models            # installed Ollama models + which role each can fill
-swift run localbrain-harness --e2e shot.png      # full pipeline vs real models (text/describe/point/joke)
-swift run localbrain-harness --webreach "latest mars news"      # the opt‑in web tool, end‑to‑end
-swift run localbrain-harness --benchmark-suite shot.png 3 after # before/after report → docs/benchmarks/
+swift run localbrain-harness --webreach "latest mars news" # the opt‑in web tool, end‑to‑end
 scripts/build-app.sh && scripts/package-dmg.sh   # produce .app + DMG
 ```
 
@@ -229,7 +211,7 @@ Command‑Line‑Tools‑only machine do **not** run it: XCTest ships with full 
 - **No cloud.** Do not add any network call to a non‑localhost host (the web tool and the YouTube search
   lookup above are the only exceptions), any
   telemetry/analytics, or any API key. If a feature seems to need the cloud, find
-  the local equivalent (Ollama model, Apple framework, vendored model) instead. The
+  the local equivalent (Studio Broker / T3 Pi / T3 Maple model, Apple framework, vendored model) instead. The
   neural voice runs fully on‑device: the sherpa‑onnx runtime + Piper voice are
   vendored in `vendor/sherpa/` and linked in‑process — no network at speak time.
 - Keep the blue‑cursor overlay's published contract intact:

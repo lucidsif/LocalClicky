@@ -13,9 +13,10 @@ screenshots, and your conversations to cloud services (Claude, AssemblyAI,
 ElevenLabs) through a Cloudflare Worker.
 
 **LocalClicky does all of it on your Mac. No cloud, no API keys, no account, no
-analytics. Nothing you say, see, or ask ever leaves the machine.** The only
-network traffic is HTTP to a local [Ollama](https://ollama.com) server on
-`127.0.0.1`, plus the named exceptions under "Is it safe?" below.
+analytics. Nothing you say, see, or ask ever leaves the machine.** Inference runs
+locally through **Studio Broker** (`http://127.0.0.1:8895/v1`, default), **T3 Pi**
+(`~/.local/bin/pi-t3`), or **T3 Maple** (`~/.local/bin/pi-maple`), plus the named
+exceptions under "Is it safe?" below.
 
 ---
 
@@ -35,7 +36,7 @@ Or do the whole thing — download, install, launch — in **one line** (and ski
 curl -fsSL https://raw.githubusercontent.com/tanavc1/LocalClicky/main/scripts/web-install.sh | bash
 ```
 
-> **First open from the DMG:** the app is signed with a local certificate (not notarized by Apple), so the first launch of the *downloaded* copy needs one click of approval — right-click **LocalClicky** in Applications → **Open** → **Open** (on macOS 15, instead use **System Settings → Privacy & Security → Open Anyway**). The one-line installer above does this for you. After that, click the menu-bar icon, grant the 3 permissions, and hold **Control + Option** to talk — the app's panel installs Ollama + the local models for you.
+> **First open from the DMG:** the app is signed with a local certificate (not notarized by Apple), so the first launch of the *downloaded* copy needs one click of approval — right-click **LocalClicky** in Applications → **Open** → **Open** (on macOS 15, instead use **System Settings → Privacy & Security → Open Anyway**). The one-line installer above does this for you. After that, click the menu-bar icon, grant the 3 permissions, pick your local engine (**Studio Broker**, **T3 Pi**, or **T3 Maple**) in the panel, and hold **Control + Option** to talk.
 
 ---
 
@@ -56,12 +57,11 @@ See [`docs/UNDERSTAND-FOR-BOTH.md`](docs/UNDERSTAND-FOR-BOTH.md) for the full gu
 | Capability | Original Clicky | LocalClicky |
 |---|---|---|
 | Speech-to-text (push-to-talk) | AssemblyAI (cloud) | **Apple Speech, on-device** |
-| Answering / reasoning | Claude (cloud) | **Ollama `llama3.2:3b`, local** |
-| Seeing your screen (vision) | Claude vision (cloud) | **Ollama `moondream`, local** |
-| Pointing the blue cursor | Claude `[POINT]` coords | **local grounding VLM `qwen2.5vl:3b` → same overlay** |
+| Answering / reasoning | Claude (cloud) | **local model via Studio Broker, T3 Pi, or T3 Maple** |
+| Seeing your screen (vision) | Claude vision (cloud) | **local vision model via Studio Broker, T3 Pi, or T3 Maple** |
+| Pointing the blue cursor | Claude `[POINT]` coords | **local grounding VLM `[POINT]` → same overlay** |
 | Text-to-speech | ElevenLabs (cloud) | **neural Piper voice on-device** (Apple voice fallback) |
-| Hardware tuning | — | **autotune-style advisor picks the best models + keeps them warm** |
-| Pick / download models | — | **any model in your Ollama; one-click in-app downloads (fit-gated)** |
+| Per-role routing & profiles | — | **mix engines per role (`chat`, `vision`, `grounding`, `drive`) + custom `ModelProfile`s** |
 | Open apps / browser / clipboard | — | **deterministic, on-device actions** |
 | Play a video on YouTube | none | **looks the video up, asks with its title, opens it after your yes, no model involved** |
 | Internet (opt-in) | — | **on request only** — *"what's the latest… online"* (the one cloud exception) |
@@ -78,10 +78,13 @@ Mac except the single, clearly-flagged, opt-in web lookup.
 
 > Just want to use it? Use the [**Download**](#️-download) above — you don't need any of this.
 
-You need three things first — all free, all one-time:
+You need three things first — all one-time:
 
 1. An **Apple-silicon Mac** (M1/M2/M3/M4), macOS **14.2+**, 16 GB RAM recommended.
-2. **[Ollama](https://ollama.com/download)** installed (`brew install --cask ollama` works too).
+2. At least one local inference engine running or installed:
+   - **Studio Broker** (default) at `http://127.0.0.1:8895/v1`
+   - **T3 Pi** at `~/.local/bin/pi-t3`
+   - **T3 Maple** at `~/.local/bin/pi-maple`
 3. **Xcode Command Line Tools** — `xcode-select --install`. (Full Xcode is *not* required.)
 
 Then clone and run the one-command setup:
@@ -94,11 +97,11 @@ scripts/setup.sh
 
 `setup.sh` is the easy button. It:
 
-1. installs the local models into Ollama (one-time ~5 GB download),
-2. fetches the neural voice + on-device TTS runtime (one-time ~85 MB; optional —
+1. fetches the neural voice + on-device TTS runtime (one-time ~85 MB; optional —
    skip it and the app uses the built-in Apple voice),
-3. builds the app, cleanly removes any old copies, installs it to
-   **`/Applications/LocalClicky.app`**, and launches it.
+2. probes which local engines (Studio Broker, T3 Pi, T3 Maple) are available,
+3. builds the app (`scripts/build-app.sh`), cleanly removes any old copies, installs
+   it to **`/Applications/LocalClicky.app`**, and launches it.
 
 The app appears in your **menu bar** (top-right, no Dock icon). Click the icon,
 grant the three permissions it asks for, then hold **Control + Option** and talk.
@@ -112,11 +115,10 @@ grant the three permissions it asks for, then hold **Control + Option** and talk
 ### Run the steps yourself
 
 ```bash
-scripts/bootstrap-ollama.sh   # ensure Ollama + the default models
 scripts/fetch-tts.sh          # vendor the neural voice + TTS runtime (optional)
+scripts/build-app.sh          # build dist/LocalClicky.app (no install)
 scripts/install.sh            # build + clean-install to /Applications (resets permissions)
 scripts/update.sh             # rebuild + reinstall in place, KEEPING your permissions
-scripts/build-app.sh          # just build dist/LocalClicky.app (no install)
 scripts/package-dmg.sh        # wrap it into a drag-to-Applications DMG
 scripts/release.sh            # build + DMG + publish the GitHub Release (maintainers)
 ```
@@ -137,9 +139,9 @@ scripts/release.sh            # build + DMG + publish the GitHub Release (mainta
 - **It's open source.** Every line that runs is in this repo. The inference, voice,
   vision, and actions are all on-device.
 - **No cloud, no telemetry, no account, no API keys.** The *only* outbound traffic
-  is: (1) localhost to your own Ollama, (2) one-time setup downloads you trigger
-  (Ollama itself + models, from `ollama.com`), (3) the **opt-in** web lookup,
-  which only runs when you explicitly ask it to (and says *"checking the web…"*), and (4) when you
+  is: (1) local inference via Studio Broker (`127.0.0.1:8895/v1`) or your local
+  `pi-t3` / `pi-maple` subprocesses, (2) the **opt-in** web lookup,
+  which only runs when you explicitly ask it to (and says *"checking the web…"*), and (3) when you
   ask it to play something on YouTube, one search request to youtube.com for the words you said (no
   cookies, no account, nothing else sent).
   A `grep` for trackers/keys comes back empty — there's nothing to find.
@@ -364,46 +366,36 @@ have the [`agent-reach`](https://github.com/Panniantong/agent-reach) CLI install
 it's detected; the built-in path needs nothing extra. See
 [`docs/agent-reach-spike.md`](docs/agent-reach-spike.md).)
 
-## Use your own models
+## Use your own models and engines
 
-Out of the box LocalClicky runs `llama3.2:3b` (text), `moondream` (screen describe),
-and `qwen2.5vl:3b` (pointing/grounding) — small, fast, and comfortable on a 16 GB
-Mac. A built-in **autotune-style advisor** detects your RAM and recommends the best
-fit (and, if you have the [`autotune`](https://autotunellm.com) CLI, uses it too),
-keeping the right models warm in memory. On a different Mac it adapts: lighter
-models on 8 GB, stronger ones (e.g. `qwen2.5-coder:7b`, `qwen3-vl:8b`) on 32 GB+.
+LocalClicky supports three local engines and lets you assign a different engine
+and model (or custom `ModelProfile`) to each role from the menu-bar panel's
+**Models** section:
 
-**One-click downloads, in the app.** If Ollama isn't installed, the panel shows a
-**Download Ollama** button. The **Add a model** dropdown lists models that *fit your
-Mac* (with sizes and a "best for your mac" marker); pick one, hit **Download**, and
-it pulls with a progress bar and warms straight into memory — no Terminal needed.
+- **Studio Broker** (default, `http://127.0.0.1:8895/v1`) — loopback OpenAI-compatible
+  server discovered automatically via `/v1/models`.
+- **T3 Pi** (`~/.local/bin/pi-t3`) — warm JSON-RPC worker.
+- **T3 Maple** (`~/.local/bin/pi-maple`) — warm JSON-RPC worker scoped to your
+  configured project directory.
 
-You can also point **either role at any model installed in your own Ollama**, right
-from the panel's **Models** section:
+Per-role pickers:
 
-- **Text model** — the reasoning model used when the screen isn't needed. Any
-  chat model works.
-- **Vision model** — sees the screen and points the cursor. The picker only lists
-  models that can actually accept images, so you can't accidentally wire the
-  screen features to a text-only model.
+- **Text model** — reasoning when the screen isn't needed.
+- **Vision model** — sees the screen (filtered to vision-capable models).
+- **Pointing model** — grounds UI elements (`[POINT]`) and draws sketches (filtered
+  to grounding-capable vision models).
+- **Drive model** — powers Drive mode (requires a vision-capable model or profile).
 
-Pull whatever fits your hardware and it shows up in the picker:
+Use **New Profile** (`ModelCreatorSheet`) in the panel to save custom system
+prompts, thinking levels, and screenshot edge caps per role, and **Reset** to
+restore defaults.
 
-```bash
-ollama pull qwen3-vl:8b     # sharper screen grounding (needs more RAM)
-ollama pull llama3.1:8b     # stronger text reasoning
-ollama pull qwen2.5vl:3b    # the default vision model
-```
-
-See everything you have installed and which role each can fill:
+Inspect discovered engines and models from the terminal:
 
 ```bash
-swift run localbrain-harness --models
+swift run localbrain-harness --providers
+swift run localbrain-harness --ping studio-broker
 ```
-
-**Recommendations:** on 16 GB, the defaults are the sweet spot. With 32 GB+,
-`qwen3-vl:8b` for the vision role noticeably improves pointing on dense UIs. "Reset"
-in the Models section restores the defaults.
 
 ## Permissions (all local)
 
@@ -423,20 +415,18 @@ push-to-talk (⌃⌥, CGEvent tap)
                          ├─► web-reach (opt-in, "…online")                → Jina read → local model summarizes
                          └─► question →
        ScreenCaptureKit screenshot (only if the screen is relevant)
-         → Ollama ──► describe turn → vision model (Moondream)            ◄─ local
-                  ├─► point turn    → grounding model (qwen2.5vl, [POINT]) ◄─ local
-                  └─► text turn     → text model (no screenshot)          ◄─ local
+         → InferenceProvider (Studio Broker / T3 Pi / T3 Maple)
+                  ├─► describe turn → vision model                       ◄─ local
+                  ├─► point turn    → grounding model ([POINT])          ◄─ local
+                  └─► text turn     → text model (no screenshot)         ◄─ local
            → PointingTagParser → screen-coordinate mapping
              → blue cursor overlay flies to the element  +  neural voice speaks
-
-   HardwareAdvisor (+ optional autotune CLI) picks the models, right-sizes each
-   model's KV cache (num_ctx), and keeps the resident set warm in RAM.
 ```
 
-- **`Sources/LocalBrainKit/`** — the no-UI "brain": the Ollama HTTP client (chat +
-  streaming model `pull`), the format-robust `[POINT]` parser, the conversation
-  router, the browser/app command planners, prompts, the `HardwareAdvisor` +
-  `AutotuneBridge` (model recommendation), and `WebReachTool` (the opt-in web
+- **`Sources/LocalBrainKit/`** — the no-UI "brain": `InferenceProvider` clients
+  (`OpenAICompatClient` for Studio Broker, `PiHarnessClient` for T3 Pi / T3 Maple),
+  the format-robust `[POINT]` parser, the conversation router, the browser/app
+  command planners, prompts, `ModelProfileStore`, and `WebReachTool` (the opt-in web
   lookup). Unit-tested and exercisable headless.
 - **`Sources/LocalClickyActions/`**: the action layer for computer use: reads a Chrome page
   through Accessibility and presses a link or button in the background.
@@ -444,20 +434,18 @@ push-to-talk (⌃⌥, CGEvent tap)
   overlay, push-to-talk pipeline, panel UI, screen capture, neural TTS, the app
   launcher, and `CompanionManager` (the state machine that wires it all together).
 - **`Sources/localbrain-harness/`** — a CLI that runs the whole local pipeline
-  against the real models, so you can verify it works without the GUI.
+  against the configured local engines, so you can verify it works without the GUI.
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full pipeline.
 
 ## Verify the brain without the GUI
 
 ```bash
-swift run localbrain-harness --selftest                  # ~90 unit checks: parser, router, advisor, prompts, safety
-swift run localbrain-harness --advise                    # hardware profile + recommended models (+ autotune if present)
-swift run localbrain-harness --models                    # installed models + which role each can fill
-swift run localbrain-harness --e2e some-screenshot.png   # full pipeline vs real models (text, describe, point, joke)
+swift run localbrain-harness --selftest                  # unit checks: parser, router, prompts, safety
+swift run localbrain-harness --providers                 # probe Studio Broker, T3 Pi, and T3 Maple
+swift run localbrain-harness --ping studio-broker        # live streaming turn against Studio Broker
+swift run localbrain-harness --drive-sim                 # headless AgentLoop + DriveModelGuard simulation
 swift run localbrain-harness --webreach "latest mars news"  # the opt-in web tool, end-to-end
-swift run localbrain-harness --benchmark-suite shot.png 3 after   # before/after benchmark report → docs/benchmarks/
-swift run localbrain-harness some-screenshot.png         # one-shot: health + text chat + vision Q&A
 ```
 
 ## Credit & license

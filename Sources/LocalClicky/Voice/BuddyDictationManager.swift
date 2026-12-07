@@ -782,7 +782,9 @@ final class BuddyDictationManager: NSObject, ObservableObject {
         let baseKeyterms = [
             "LocalClicky",
             "Clicky",
-            "Ollama",
+            "Studio Broker",
+            "T3 Pi",
+            "T3 Maple",
             "llama",
             "qwen",
             "SwiftUI",

@@ -24,12 +24,10 @@ final class DraftAgentRun: DraftRunWorld {
 
     private let request: EmailDraftRequest
     private let speak: (String) async -> Void
-    private let client: OllamaClient
-    private let inferenceProvider: (any InferenceProvider)?
+    private let inferenceProvider: any InferenceProvider
     private let inferenceBackend: InferenceBackend
     private let modelProviderName: String?
     private let model: String
-    private let keepAlive: String
     private let contextWindow: Int
     private let onTurnMetrics: (@MainActor (InferenceTurnMetrics) -> Void)?
     private let backend = ActionBackends.current()
@@ -50,22 +48,18 @@ final class DraftAgentRun: DraftRunWorld {
     private var replyButton: WebElement?
 
     init(request: EmailDraftRequest,
-         client: OllamaClient,
-         inferenceProvider: (any InferenceProvider)? = nil,
-         backend: InferenceBackend = .ollama,
+         inferenceProvider: any InferenceProvider,
+         backend: InferenceBackend,
          providerName: String? = nil,
          model: String,
-         keepAlive: String,
          contextWindow: Int,
          speak: @escaping (String) async -> Void,
          onTurnMetrics: (@MainActor (InferenceTurnMetrics) -> Void)? = nil) {
         self.request = request
-        self.client = client
         self.inferenceProvider = inferenceProvider
         self.inferenceBackend = backend
         self.modelProviderName = providerName
         self.model = model
-        self.keepAlive = keepAlive
         self.contextWindow = contextWindow
         self.speak = speak
         self.onTurnMetrics = onTurnMetrics
@@ -151,34 +145,13 @@ final class DraftAgentRun: DraftRunWorld {
     }
 
     func makeGenerator() -> DraftWriter.Generate {
-        let client = client
         let inferenceProvider = inferenceProvider
         let inferenceBackend = inferenceBackend
         let modelProviderName = modelProviderName
         let model = model
-        let keepAlive = keepAlive
         let contextWindow = contextWindow
         let onTurnMetrics = onTurnMetrics
         return { system, user in
-            if inferenceBackend == .ollama {
-                let result = try await client.streamChat(
-                    model: model, messages: [.system(system), .user(user)], temperature: 0.4, maxTokens: 600,
-                    keepAlive: keepAlive, contextWindow: contextWindow, onText: { _ in })
-                await MainActor.run {
-                    onTurnMetrics?(InferenceTurnMetrics(
-                        backend: .ollama,
-                        modelId: model,
-                        ttftMs: result.firstTokenLatencySeconds.map { $0 * 1000 },
-                        totalMs: result.totalDurationSeconds * 1000,
-                        tokensPerSecond: result.tokensPerSecond,
-                        outputCharacters: result.text.count
-                    ))
-                }
-                return result.text
-            }
-            guard let provider = inferenceProvider else {
-                throw InferenceError.providerNotReady(inferenceBackend, "Provider is not configured")
-            }
             let request = InferenceChatRequest(
                 backend: inferenceBackend,
                 provider: modelProviderName,
@@ -189,7 +162,7 @@ final class DraftAgentRun: DraftRunWorld {
                 temperature: 0.4,
                 resetSession: true
             )
-            let (text, metrics) = try await provider.streamChat(request, onToken: { _ in })
+            let (text, metrics) = try await inferenceProvider.streamChat(request, onToken: { _ in })
             await MainActor.run {
                 onTurnMetrics?(metrics)
             }

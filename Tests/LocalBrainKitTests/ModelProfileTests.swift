@@ -93,53 +93,61 @@ final class ModelProfileTests: XCTestCase {
         XCTAssertEqual(store3.load(), [visionProfile])
     }
 
-    // MARK: - ProviderCatalog
+    // MARK: - InferenceBackend & ProviderCatalog
+
+    func testInferenceBackendDefaultAndOrder() {
+        XCTAssertEqual(InferenceBackend.defaultBackend, .studioBroker)
+        XCTAssertEqual(InferenceBackend.allCases, [.studioBroker, .piT3, .piMaple])
+    }
 
     func testProviderCatalogAvailabilityAndRoleFiltering() {
-        let ollamaModels = [
-            InferenceModelDescriptor(id: "llama3.2:3b", name: "llama3.2:3b", backend: .ollama, supportsVision: false),
-            InferenceModelDescriptor(id: "moondream:latest", name: "moondream:latest", backend: .ollama, supportsVision: true),
-            InferenceModelDescriptor(id: "qwen2.5vl:3b", name: "qwen2.5vl:3b", backend: .ollama, supportsVision: true),
+        let studioModels = [
+            InferenceModelDescriptor(id: "llama3.2-3b", name: "Llama 3.2 3B", backend: .studioBroker, supportsVision: false),
+            InferenceModelDescriptor(id: "moondream-2b", name: "Moondream 2B", backend: .studioBroker, supportsVision: true),
+            InferenceModelDescriptor(id: "qwen2.5-vl-7b", name: "Qwen2.5 VL 7B", backend: .studioBroker, supportsVision: true),
         ]
         let piModels = [
             InferenceModelDescriptor(id: "text-only", name: "Text Only", backend: .piT3, provider: "local", supportsVision: false),
             InferenceModelDescriptor(id: "claude-sonnet-4", name: "Claude Sonnet 4", backend: .piT3, provider: "anthropic", supportsVision: true),
         ]
-        let studioOffline = ProviderStatus(
-            backend: .studioBroker,
+        let mapleOffline = ProviderStatus(
+            backend: .piMaple,
             ready: false,
             reason: "Offline",
             models: [
-                InferenceModelDescriptor(id: "vlm-offline", name: "VLM Offline", backend: .studioBroker, supportsVision: true),
+                InferenceModelDescriptor(id: "vlm-offline", name: "VLM Offline", backend: .piMaple, supportsVision: true),
             ]
         )
 
         let catalog = ProviderCatalog(statuses: [
-            .ollama: ProviderStatus(backend: .ollama, ready: true, models: ollamaModels),
+            .studioBroker: ProviderStatus(backend: .studioBroker, ready: true, models: studioModels, defaultModel: "qwen2.5-vl-7b"),
             .piT3: ProviderStatus(backend: .piT3, ready: true, models: piModels),
-            .studioBroker: studioOffline,
+            .piMaple: mapleOffline,
         ])
 
         // Availability
-        XCTAssertTrue(catalog.isModelAvailable(backend: .ollama, modelId: "moondream"))
-        XCTAssertTrue(catalog.isModelAvailable(backend: .ollama, modelId: "qwen2.5vl:3b"))
-        XCTAssertFalse(catalog.isModelAvailable(backend: .ollama, modelId: "missing:7b"))
+        XCTAssertTrue(catalog.isModelAvailable(backend: .studioBroker, modelId: "qwen2.5-vl-7b"))
+        XCTAssertTrue(catalog.isModelAvailable(backend: .studioBroker, modelId: "Qwen2.5 VL 7B"))
+        XCTAssertFalse(catalog.isModelAvailable(backend: .studioBroker, modelId: "missing:7b"))
 
         XCTAssertTrue(catalog.isModelAvailable(backend: .piT3, modelId: "claude-sonnet-4"))
         XCTAssertTrue(catalog.isModelAvailable(backend: .piT3, modelId: "Claude Sonnet 4"))
         XCTAssertFalse(catalog.isModelAvailable(backend: .piT3, modelId: "unknown"))
 
-        XCTAssertFalse(catalog.isModelAvailable(backend: .studioBroker, modelId: "vlm-offline"))
-        XCTAssertFalse(catalog.isModelAvailable(backend: .piMaple, modelId: "anything"))
+        XCTAssertFalse(catalog.isModelAvailable(backend: .piMaple, modelId: "vlm-offline"))
 
         // Role filtering
-        XCTAssertEqual(catalog.models(for: .ollama, role: .chat).map(\.id), ["llama3.2:3b", "moondream:latest", "qwen2.5vl:3b"])
-        XCTAssertEqual(catalog.models(for: .ollama, role: .vision).map(\.id), ["moondream:latest", "qwen2.5vl:3b"])
-        XCTAssertEqual(catalog.models(for: .ollama, role: .grounding).map(\.id), ["qwen2.5vl:3b"])
+        XCTAssertEqual(catalog.models(for: .studioBroker, role: .chat).map(\.id), ["llama3.2-3b", "moondream-2b", "qwen2.5-vl-7b"])
+        XCTAssertEqual(catalog.models(for: .studioBroker, role: .vision).map(\.id), ["moondream-2b", "qwen2.5-vl-7b"])
+        XCTAssertEqual(catalog.models(for: .studioBroker, role: .grounding).map(\.id), ["qwen2.5-vl-7b"])
 
         XCTAssertEqual(catalog.models(for: .piT3, role: .chat).map(\.id), ["text-only", "claude-sonnet-4"])
         XCTAssertEqual(catalog.models(for: .piT3, role: .vision).map(\.id), ["claude-sonnet-4"])
         XCTAssertEqual(catalog.models(for: .piT3, role: .grounding).map(\.id), ["claude-sonnet-4"])
+
+        // defaultVisionModel helper
+        XCTAssertEqual(catalog.defaultVisionModel(for: .studioBroker), "qwen2.5-vl-7b")
+        XCTAssertEqual(catalog.defaultVisionModel(for: .piT3), "claude-sonnet-4")
     }
 
     // MARK: - DriveModelGuard Multi-Backend
@@ -160,18 +168,8 @@ final class ModelProfileTests: XCTestCase {
             supportsVision: false
         )
 
-        // Ollama keeps the strict `drive:` prefix requirement even when vision-capable.
-        XCTAssertTrue(DriveModelGuard.allows(model: "drive:holo35", backend: .ollama, profile: nil, isVisionCapable: true))
-        XCTAssertFalse(DriveModelGuard.allows(model: "qwen2.5vl:3b", backend: .ollama, profile: nil, isVisionCapable: true))
-        XCTAssertFalse(DriveModelGuard.allows(model: "qwen2.5vl:3b", backend: .ollama, profile: piVisionProfile, isVisionCapable: true))
-        XCTAssertEqual(
-            DriveModelGuard.refusalReason(model: "qwen2.5vl:3b", backend: .ollama, isVisionCapable: true),
-            DriveModelGuard.refusalLine
-        )
-        XCTAssertNil(DriveModelGuard.refusalReason(model: "drive:holo35", backend: .ollama, isVisionCapable: false))
-
-        // Pi T3, Pi Maple, and Studio Broker allow explicit vision models or matching vision profiles.
-        for backend in [InferenceBackend.piT3, .piMaple, .studioBroker] {
+        // Studio Broker, Pi T3, and Pi Maple allow explicit vision models or matching vision profiles.
+        for backend in InferenceBackend.allCases {
             XCTAssertTrue(DriveModelGuard.allows(model: "vision-model", backend: backend, profile: nil, isVisionCapable: true))
             XCTAssertFalse(DriveModelGuard.allows(model: "text-model", backend: backend, profile: nil, isVisionCapable: false))
             XCTAssertFalse(DriveModelGuard.allows(model: "   ", backend: backend, profile: nil, isVisionCapable: true))
@@ -187,59 +185,5 @@ final class ModelProfileTests: XCTestCase {
         XCTAssertTrue(DriveModelGuard.allows(model: "claude-sonnet-4", backend: .piT3, profile: piVisionProfile, isVisionCapable: false))
         XCTAssertFalse(DriveModelGuard.allows(model: "text-only", backend: .piT3, profile: piTextProfile, isVisionCapable: true))
         XCTAssertFalse(DriveModelGuard.allows(model: "claude-sonnet-4", backend: .piMaple, profile: piVisionProfile, isVisionCapable: true))
-    }
-
-    // MARK: - OllamaClient /api/create Helpers
-
-    func testBuildCreatePayloadEncodesAllFieldsAndOmitsEmptyOptionalOnes() throws {
-        let data = try OllamaClient.buildCreatePayload(
-            name: "clicky-grounder",
-            from: "qwen2.5vl:3b",
-            system: "  You ground UI elements.  ",
-            parameters: ["temperature": 0.1, "num_ctx": 8192]
-        )
-        let decoded = try JSONDecoder().decode(OllamaCreateRequest.self, from: data)
-        XCTAssertEqual(decoded.model, "clicky-grounder")
-        XCTAssertEqual(decoded.from, "qwen2.5vl:3b")
-        XCTAssertEqual(decoded.system, "You ground UI elements.")
-        XCTAssertEqual(decoded.parameters, ["temperature": 0.1, "num_ctx": 8192])
-        XCTAssertTrue(decoded.stream)
-
-        let minimalData = try OllamaClient.buildCreatePayload(
-            name: "clicky-plain",
-            from: "llama3.2:3b",
-            system: "   \n ",
-            parameters: [:]
-        )
-        let rawObj = try XCTUnwrap(JSONSerialization.jsonObject(with: minimalData) as? [String: Any])
-        XCTAssertEqual(rawObj["model"] as? String, "clicky-plain")
-        XCTAssertEqual(rawObj["from"] as? String, "llama3.2:3b")
-        XCTAssertEqual(rawObj["stream"] as? Bool, true)
-        XCTAssertNil(rawObj["system"])
-        XCTAssertNil(rawObj["parameters"])
-    }
-
-    func testParseCreateLineHandlesStatusSuccessErrorAndMalformedLines() {
-        let reading = OllamaClient.parseCreateLine(#"{"status":"reading model metadata"}"#)
-        XCTAssertEqual(reading.progress, OllamaCreateProgress(status: "reading model metadata"))
-        XCTAssertEqual(reading.progress?.isComplete, false)
-        XCTAssertNil(reading.error)
-
-        let success = OllamaClient.parseCreateLine(#"{"status":"success"}"#)
-        XCTAssertEqual(success.progress, OllamaCreateProgress(status: "success"))
-        XCTAssertEqual(success.progress?.isComplete, true)
-        XCTAssertNil(success.error)
-
-        let failure = OllamaClient.parseCreateLine(#"{"error":"pull model manifest: file does not exist"}"#)
-        XCTAssertNil(failure.progress)
-        XCTAssertEqual(failure.error, "pull model manifest: file does not exist")
-
-        let blank = OllamaClient.parseCreateLine("   ")
-        XCTAssertNil(blank.progress)
-        XCTAssertNil(blank.error)
-
-        let garbage = OllamaClient.parseCreateLine("not-json")
-        XCTAssertNil(garbage.progress)
-        XCTAssertNil(garbage.error)
     }
 }

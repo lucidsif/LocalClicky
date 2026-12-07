@@ -6,7 +6,7 @@
 	     Screen Recording, which the sandbox doesn't grant. -->
 	<key>com.apple.security.app-sandbox</key>
 	<false/>
-	<!-- Talk to the local Ollama server on 127.0.0.1. -->
+	<!-- Talk to the local Studio Broker on 127.0.0.1. -->
 	<key>com.apple.security.network.client</key>
 	<true/>
 	<!-- Microphone for push-to-talk. -->

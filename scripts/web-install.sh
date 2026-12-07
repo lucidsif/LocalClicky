@@ -12,8 +12,8 @@
 # it for malware" block — this app is signed with a local certificate, not
 # notarized), and launches it. No git clone, no Xcode, no build.
 #
-# The app itself then walks you through the rest (installing Ollama + the local
-# models) from its menu-bar panel.
+# Configure your local inference engine (Studio Broker, T3 Pi, or T3 Maple)
+# from the app's menu-bar panel.
 set -euo pipefail
 
 REPO="${LOCALCLICKY_REPO:-lucidsif/LocalClicky}"
@@ -66,8 +66,8 @@ cat <<'DONE'
 
     1. Grant the 3 permissions (Microphone, Accessibility,
        Screen Recording). They stick from here on.
-    2. If you don't have Ollama + models yet, use the panel's
-       one-click buttons to install them.
+    2. Open the menu-bar panel to pick your local engine (Studio
+       Broker, T3 Pi, or T3 Maple) and per-role models.
     3. Hold  Control + Option  to talk; release to send.
 
 DONE

@@ -190,7 +190,7 @@ final class DraftPageRunTests: XCTestCase {
 
     func testAReplyWithTheStudioOffUsesTheGistAsTheBody() async {
         let world = PageFakeWorld()
-        world.generate = { _, _ in throw OllamaError.httpStatus(503, "studio connection is off") }
+        world.generate = { _, _ in throw InferenceError.providerNotReady(.studioBroker, "studio connection is off") }
         _ = await run(reply, world)
         XCTAssertEqual(world.said, ["the studio model is off, so the body is your words."])
         XCTAssertEqual(world.summary?.writer, "fallback")
