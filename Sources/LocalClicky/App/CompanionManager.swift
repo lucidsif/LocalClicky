@@ -1046,8 +1046,34 @@ final class CompanionManager: ObservableObject {
             },
             onDriveReleased: { [weak self] in
                 self?.handleDriveShortcutReleased()
+            },
+            onEscapePressed: { [weak self] in
+                self?.handleEscapePressed()
             }
         )
+    }
+
+    /// Stops LocalClicky talking / cancels an active response when the user taps
+    /// plain Escape. Never runs when LocalClicky is completely idle and silent.
+    private func handleEscapePressed() {
+        let isActive = speechSynthesizer.isPlaying
+            || currentResponseTask != nil
+            || voiceState == .processing
+            || voiceState == .responding
+            || companionSideText != nil
+        guard isActive else { return }
+
+        currentResponseTask?.cancel()
+        currentResponseTask = nil
+        currentResponseIdentifier = nil
+        speechSynthesizer.stopPlayback()
+        cancelPendingMarks()
+        cancelPendingClick()
+        dismissSideText()
+        if !buddyDictationManager.isDictationInProgress {
+            voiceState = .idle
+            scheduleTransientHideIfNeeded()
+        }
     }
 
     private func handleVoiceActivity(isRecording: Bool, isFinalizing: Bool, isPreparing: Bool) {
@@ -1679,7 +1705,7 @@ final class CompanionManager: ObservableObject {
                         // Describe/answer turn: the vision model.
                         switch inkPlan?.kind {
                         case .naming: systemPrompt = LocalPrompts.inkDescribe
-                        case .explain: systemPrompt = LocalPrompts.inkExplain
+                        case .explain: systemPrompt = SelectionContext.inkQuestionSystemPrompt
                         case nil:
                             systemPrompt = LocalPrompts.screenDescribe(
                                 imageWidthInPixels: capture.screenshotWidthInPixels,
@@ -1740,16 +1766,29 @@ final class CompanionManager: ObservableObject {
                 let pointingInfo = PointingTurnInfo(transcript: transcript, substitutedObject: followUp?.substitutedObject,
                                                     object: followUp?.substitutedObject ?? PointingFollowUp.object(in: transcript),
                                                     namesWindow: wantsPointing && windowLine)
-                if let selectedText, !wantsGrounding, !wantsSketch, inkPlan?.kind != .naming {
-                    userText += "\n\n" + SelectionContext.promptBlock(for: selectedText)
-                }
                 if let usableInk {
-                    userText += "\n\n" + LocalPrompts.inkAddendum(
-                        gestureSummary: usableInk.gestureSummary,
-                        markerColourName: usableInk.markerColourName,
-                        hasCloseUp: inkCloseUpAttached,
-                        accessibilityBlock: (inkPlan?.sendsAccessibilityBlock ?? true) ? usableInk.accessibilityBlock : "",
-                        markKind: inkPlan != nil ? usableInk.markKind : nil)
+                    if inkPlan?.kind == .explain {
+                        userText = SelectionContext.inkQuestionUserPrompt(
+                            transcript: transcript,
+                            markerColourName: usableInk.markerColourName,
+                            accessibilityBlock: usableInk.accessibilityBlock,
+                            markKind: usableInk.markKind,
+                            hasCleanCloseUp: inkCloseUpAttached,
+                            selectedText: selectedText
+                        )
+                    } else {
+                        if let selectedText, !wantsGrounding, !wantsSketch, inkPlan?.kind != .naming {
+                            userText += "\n\n" + SelectionContext.promptBlock(for: selectedText)
+                        }
+                        userText += "\n\n" + LocalPrompts.inkAddendum(
+                            gestureSummary: usableInk.gestureSummary,
+                            markerColourName: usableInk.markerColourName,
+                            hasCloseUp: inkCloseUpAttached,
+                            accessibilityBlock: (inkPlan?.sendsAccessibilityBlock ?? true) ? usableInk.accessibilityBlock : "",
+                            markKind: inkPlan != nil ? usableInk.markKind : nil)
+                    }
+                } else if let selectedText, !wantsGrounding, !wantsSketch {
+                    userText += "\n\n" + SelectionContext.promptBlock(for: selectedText)
                 }
                 chatMessages.append(.user(userText, images: userImages))
 

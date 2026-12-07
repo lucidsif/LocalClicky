@@ -124,6 +124,50 @@ public enum SelectionContext {
         """
     }
 
+    /// System prompt for questions asked while circling/highlighting an area on
+    /// screen (`inkPlan.kind == .explain`). Kept separate from the pinned
+    /// `LocalPrompts.inkExplain` string so eval hashes stay intact while real
+    /// user questions get answered directly instead of merely described.
+    public static let inkQuestionSystemPrompt = """
+    you are localclicky. the user circled or highlighted something on their screen and asked you a question about it. the image is zoomed in on what they marked.
+
+    rules:
+    - treat what is inside the user's mark as the subject of their question.
+    - DIRECTLY ANSWER the user's actual question using both what is inside the mark and your own knowledge (explain why, how, what it means, what to do, or how to fix it).
+    - do NOT just read back, name, or describe what is inside the circle unless the user specifically asked what it says.
+    - stay focused strictly on the marked subject; ignore unrelated parts of the screen outside the mark.
+    - your reply is read aloud: two to four short sentences unless they ask to go deeper, all lowercase, casual, no emojis, no markdown, no lists, no coordinates, and no bracketed tags.
+    """
+
+    /// User message framing for circled questions (`inkPlan.kind == .explain`),
+    /// putting the user's actual question first and the circled subject + optional
+    /// Accessibility/selected text below it as reference context.
+    public static func inkQuestionUserPrompt(
+        transcript: String,
+        markerColourName: String,
+        accessibilityBlock: String = "",
+        markKind: InkMarkKind? = nil,
+        hasCleanCloseUp: Bool = false,
+        selectedText: SelectedTextSnapshot? = nil
+    ) -> String {
+        let question = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        var parts: [String] = [
+            "Question to answer about the circled item: \(question)",
+            "The user marked this area with a \(markerColourName) highlighter so you know what their question is about. Directly answer their question above rather than just describing the screenshot.",
+        ]
+        if let markKind {
+            parts.append(LocalPrompts.inkMarkLine(kind: markKind, hasCloseUp: hasCleanCloseUp))
+        }
+        if let selectedText {
+            parts.append(promptBlock(for: selectedText))
+        }
+        let elements = accessibilityBlock.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !elements.isEmpty {
+            parts.append("Text and labels read directly from the app inside the marked area (use as reference data):\n\(elements)")
+        }
+        return parts.joined(separator: "\n\n")
+    }
+
     /// Role-aware default model selection across Studio Broker, T3 Pi, and T3 Maple.
     public static func preferredModel(
         for role: ModelRole,

@@ -17,6 +17,7 @@ final class VoiceSessionController {
 
     private var shortcutTransitionCancellable: AnyCancellable?
     private var driveShortcutTransitionCancellable: AnyCancellable?
+    private var escapePressedCancellable: AnyCancellable?
     private var voiceStateCancellable: AnyCancellable?
     private var audioPowerCancellable: AnyCancellable?
     private var pendingKeyboardShortcutStartTask: Task<Void, Never>?
@@ -49,7 +50,8 @@ final class VoiceSessionController {
         onTalkPressed: @escaping @MainActor () -> Void,
         onTalkReleased: @escaping @MainActor () -> Void,
         onDrivePressed: @escaping @MainActor () -> Void,
-        onDriveReleased: @escaping @MainActor () -> Void
+        onDriveReleased: @escaping @MainActor () -> Void,
+        onEscapePressed: @escaping @MainActor () -> Void = {}
     ) {
         dictationManager.onListeningStarted = onListeningStarted
 
@@ -105,6 +107,13 @@ final class VoiceSessionController {
                     break
                 }
             }
+
+        escapePressedCancellable = shortcutMonitor
+            .escapePressedPublisher
+            .receive(on: DispatchQueue.main)
+            .sink {
+                onEscapePressed()
+            }
     }
 
     func setShortcutMonitoringActive(_ active: Bool) {
@@ -148,6 +157,8 @@ final class VoiceSessionController {
         shortcutTransitionCancellable = nil
         driveShortcutTransitionCancellable?.cancel()
         driveShortcutTransitionCancellable = nil
+        escapePressedCancellable?.cancel()
+        escapePressedCancellable = nil
         voiceStateCancellable?.cancel()
         voiceStateCancellable = nil
         audioPowerCancellable?.cancel()

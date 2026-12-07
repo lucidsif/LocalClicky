@@ -11,10 +11,13 @@ import AppKit
 import Combine
 import CoreGraphics
 import Foundation
+import LocalBrainKit
 
 @MainActor
 final class GlobalPushToTalkShortcutMonitor: ObservableObject {
     let shortcutTransitionPublisher = PassthroughSubject<BuddyPushToTalkShortcut.ShortcutTransition, Never>()
+    /// Emits when the user taps plain Escape (no modifiers, non-synthetic) to stop talking.
+    let escapePressedPublisher = PassthroughSubject<Void, Never>()
     /// The event user data of every key press, so an agent run can tell its own keys from the user's.
     let keyDownPublisher = PassthroughSubject<Int64, Never>()
     /// The same with the modifier flags held (CGEventFlags raw value), for a drive run in the foreground.
@@ -174,13 +177,18 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
             return Unmanaged.passUnretained(event)
         }
 
+        let eventKeyCode = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
         if eventType == .keyDown {
             let userData = event.getIntegerValueField(.eventSourceUserData)
             keyDownPublisher.send(userData)
             keyDownFlagsPublisher.send((userData, event.flags.rawValue))
+            let blockingModifiers: CGEventFlags = [.maskCommand, .maskControl, .maskAlternate, .maskShift]
+            if eventKeyCode == 53,
+               userData != InputInterlock.agentEventTag,
+               event.flags.intersection(blockingModifiers).isEmpty {
+                escapePressedPublisher.send()
+            }
         }
-
-        let eventKeyCode = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
         if !driveShortcutOption.conflicts(with: BuddyPushToTalkShortcut.currentShortcutOption) {
             let driveTransition = BuddyPushToTalkShortcut.shortcutTransition(
                 for: eventType,

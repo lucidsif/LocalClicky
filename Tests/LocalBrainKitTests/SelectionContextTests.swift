@@ -308,4 +308,20 @@ final class SelectionContextTests: XCTestCase {
             )
         }
     }
+
+    func testInkQuestionPromptPrioritizesAnsweringTheUsersQuestion() {
+        XCTAssertTrue(SelectionContext.inkQuestionSystemPrompt.contains("DIRECTLY ANSWER"))
+        XCTAssertTrue(SelectionContext.inkQuestionSystemPrompt.contains("do NOT just read back"))
+
+        let userPrompt = SelectionContext.inkQuestionUserPrompt(
+            transcript: "how do I fix this timeout error?",
+            markerColourName: "yellow",
+            accessibilityBlock: "- static text \"ETIMEDOUT\"",
+            markKind: .circle,
+            hasCleanCloseUp: false
+        )
+        XCTAssertTrue(userPrompt.hasPrefix("Question to answer about the circled item: how do I fix this timeout error?"))
+        XCTAssertTrue(userPrompt.contains("the marked thing is inside the ring."))
+        XCTAssertTrue(userPrompt.contains("ETIMEDOUT"))
+    }
 }
