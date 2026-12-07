@@ -20,8 +20,11 @@ struct InkTurnPackage {
     /// The press-time capture with the ink composited into `imageData`. Every
     /// other field is the original capture's, so coordinate mapping is unchanged.
     let capture: CompanionScreenCapture
-    /// The close-up of the marked area, for describe turns only.
+    /// The close-up of the marked area, clean (without ink), for scribble recovery.
     let cropImageData: Data?
+    /// The close-up of the marked area WITH the user's highlight ring/line drawn on it,
+    /// so describe/explain and ink-to-web turns focus strictly on the circled region.
+    let markedCropImageData: Data?
     let gestureSummary: String
     /// Empty when there was nothing usable under the ink.
     let accessibilityBlock: String
@@ -91,6 +94,7 @@ enum InkTurnPreparer {
             screenshotHeightInPixels: capture.screenshotHeightInPixels)
         return InkTurnPackage(capture: composited,
                               cropImageData: images.cropJPEG,
+                              markedCropImageData: images.markedCropJPEG,
                               gestureSummary: analysis.gestureSummary,
                               accessibilityBlock: AccessibilitySummary.summarize(records),
                               markCount: analysis.markCount,

@@ -117,6 +117,15 @@ final class InkTrailModel: ObservableObject {
         }
     }
 
+    /// Starts a stroke immediately on key-down so quick circles never miss the
+    /// first 16 ms overlay poll tick.
+    func beginStrokeIfNeeded(at point: CGPoint) {
+        if !isHeld {
+            beginStroke()
+        }
+        append(InkSample(point: point, time: ProcessInfo.processInfo.systemUptime))
+    }
+
     /// Ends the stroke (idempotent) and returns its samples. The final sample
     /// is the pointer's position at release, so a pause at the end of the
     /// stroke still counts as a dwell. Starts the hold and fade.

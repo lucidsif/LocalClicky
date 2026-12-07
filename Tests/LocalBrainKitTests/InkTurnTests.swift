@@ -215,4 +215,16 @@ final class InkTurnTests: XCTestCase {
         for offset in stride(from: 0, to: full.count, by: 4) where isCoreYellow(full, at: offset) { yellow += 1 }
         XCTAssertGreaterThan(yellow, 50)
     }
+
+    func testMarkedCloseUpKeepsTheYellowRingInsideTheCroppedArea() throws {
+        let result = try XCTUnwrap(InkTurn.analyze(globalSamples: circle(), mapping: mapping))
+        let images = try XCTUnwrap(InkTurn.render(jpegData: makeJPEG(width: 500, height: 300), analysis: result, style: style))
+        let markedCrop = try XCTUnwrap(images.markedCropJPEG.flatMap(decode))
+        XCTAssertLessThanOrEqual(markedCrop.width, 500)
+        XCTAssertLessThanOrEqual(markedCrop.height, 300)
+        let bytes = pixels(of: markedCrop)
+        var yellow = 0
+        for offset in stride(from: 0, to: bytes.count, by: 4) where isCoreYellow(bytes, at: offset) { yellow += 1 }
+        XCTAssertGreaterThan(yellow, 50, "the marked close-up must carry the highlight ring inside the focused crop")
+    }
 }

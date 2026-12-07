@@ -37,6 +37,15 @@ public struct InkTurnAnalysis: Equatable, Sendable {
 public struct InkTurnImages: Equatable, Sendable {
     public let compositedJPEG: Data
     public let cropJPEG: Data?
+    /// Close-up cropped from `compositedJPEG` so the user's highlight ring/line
+    /// remains visibly drawn right inside the focused crop.
+    public let markedCropJPEG: Data?
+
+    public init(compositedJPEG: Data, cropJPEG: Data?, markedCropJPEG: Data? = nil) {
+        self.compositedJPEG = compositedJPEG
+        self.cropJPEG = cropJPEG
+        self.markedCropJPEG = markedCropJPEG
+    }
 }
 
 public enum InkTurn {
@@ -88,6 +97,13 @@ public enum InkTurn {
                                                      strokesInImagePixels: analysis.strokesInImagePixels,
                                                      style: style.withMinimumCoreWidth(minimumCoreWidthInImagePixels)) else { return nil }
         let crop = InkImage.cropAround(jpegData: jpegData, rectInImagePixels: analysis.boundsInImagePixels)
-        return InkTurnImages(compositedJPEG: composited, cropJPEG: crop?.jpegData)
+        let markedCrop = InkImage.cropAround(jpegData: composited,
+                                             rectInImagePixels: analysis.boundsInImagePixels,
+                                             padding: 0.30,
+                                             minSide: 360,
+                                             maxLongEdge: 1024)
+        return InkTurnImages(compositedJPEG: composited,
+                             cropJPEG: crop?.jpegData,
+                             markedCropJPEG: markedCrop?.jpegData)
     }
 }

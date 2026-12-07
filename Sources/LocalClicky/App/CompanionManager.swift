@@ -1107,6 +1107,7 @@ final class CompanionManager: ObservableObject {
 
     private func handleTalkShortcutPressed() {
         prepareForShortcutPress(recordMarksAtPress: true)
+        inkTrail.beginStrokeIfNeeded(at: NSEvent.mouseLocation)
         beginTurnTimer()
         startPressCapture(timer: turnTimer)
 
@@ -1182,22 +1183,48 @@ final class CompanionManager: ObservableObject {
         pendingSelectionTask = nil
     }
 
-    /// At key up: if the user drew something real on the display the press
-    /// capture is of, start preparing it for the turn. A jiggle, a press with no
-    /// capture, or a capture too old to reuse (the turn takes a fresh one, so the
-    /// ink would no longer match it) means no ink goes to the model; the live
-    /// trail still fades on screen.
+    /// At key up: if the user drew something real, start preparing it for the
+    /// turn. Reuses the press-time capture when it is fresh and covers the ink's
+    /// display; if the user moved to another monitor while holding the shortcut
+    /// or held longer than `PressCapturePolicy.maxReuseAgeSeconds`, captures the
+    /// display where the ink was drawn so real circles are never silently dropped.
     private func startInkPreparation(samples: [InkSample]) {
         pendingInkTask?.cancel()
         pendingInkTask = nil
-        guard let press = pressCapture, !InkStroke(samples: samples).isJiggle else { return }
-        let ageSeconds = Double(DispatchTime.now().uptimeNanoseconds - press.startedAtNanoseconds) / 1_000_000_000
-        guard PressCapturePolicy.shouldReuse(ageSeconds: ageSeconds) else { return }
+        guard !InkStroke(samples: samples).isJiggle,
+              let inkBounds = InkGeometry.boundingBox(samples.map(\.point)),
+              PressCapturePolicy.shouldCapture(
+                  textOnlyMode: isTextOnlyMode,
+                  screenPermissionGranted: hasScreenRecordingPermission
+              ) else { return }
 
-        let captureTask = press.task
+        let press = pressCapture
+        let canReusePress: Bool = {
+            guard let press else { return false }
+            let ageSeconds = Double(DispatchTime.now().uptimeNanoseconds - press.startedAtNanoseconds) / 1_000_000_000
+            return PressCapturePolicy.shouldReuse(ageSeconds: ageSeconds)
+        }()
+        let inkCenter = CGPoint(x: inkBounds.midX, y: inkBounds.midY)
+        let maxLongEdge = effectiveCaptureMaxLongEdge()
         let timer = turnTimer
+
         pendingInkTask = Task { [weak self] in
-            guard let self, let capture = await captureTask.value else { return nil }
+            guard let self else { return nil }
+            var resolvedCapture: CompanionScreenCapture?
+            if canReusePress, let pressCaptureValue = await press?.task.value,
+               samples.contains(where: { pressCaptureValue.displayFrame.contains($0.point) }) {
+                resolvedCapture = pressCaptureValue
+            }
+            if resolvedCapture == nil {
+                resolvedCapture = try? await CompanionScreenCaptureUtility.captureDisplayAsJPEG(
+                    containing: inkCenter,
+                    maxLongEdge: maxLongEdge
+                )
+                if resolvedCapture != nil {
+                    timer?.mark(.screenshotReady)
+                }
+            }
+            guard let capture = resolvedCapture else { return nil }
             return await InkTurnPreparer.prepare(samples: samples, capture: capture,
                                                  trail: self.inkTrail, timer: timer)
         }
@@ -1533,8 +1560,10 @@ final class CompanionManager: ObservableObject {
                 if let inkPlan { timer?.setRoute(String(describing: route) + "+ink-\(inkPlan.kind)") }
 
                 // Determine the role early so any profile-specific screenshot cap applies.
+                // Circled explain questions route to `.grounding` (the stronger 35B
+                // VLM on Studio) so dense UI/code inside the circle is read accurately.
                 if useScreen {
-                    if wantsPointing || wantsSketch || wantsDrawing {
+                    if wantsPointing || wantsSketch || wantsDrawing || inkPlan?.kind == .explain {
                         roleForTurn = .grounding
                     } else {
                         roleForTurn = .vision
@@ -1582,12 +1611,25 @@ final class CompanionManager: ObservableObject {
                         settleAfterAction()
                         return
                     }
-                    userImages = [capture.imageData]
-                    // Describe turns also get the close-up. Pointing, clicking and
-                    // drawing turns must not: their coordinates refer to the full image.
-                    if let usableInk, !wantsGrounding, let closeUp = usableInk.cropImageData {
-                        userImages.append(closeUp)
-                        inkCloseUpAttached = true
+                    if let usableInk, !wantsGrounding, let markedCrop = usableInk.markedCropImageData {
+                        // Send ONLY the zoomed-in close-up with the user's highlight ring/line
+                        // drawn on it so the VLM cannot get distracted by the rest of the screen.
+                        // For a scribble (which covers text), also attach the clean uncovered crop.
+                        if usableInk.markKind == .scribble, let cleanCrop = usableInk.cropImageData {
+                            userImages = [markedCrop, cleanCrop]
+                            inkCloseUpAttached = true
+                        } else {
+                            userImages = [markedCrop]
+                            inkCloseUpAttached = false
+                        }
+                    } else {
+                        userImages = [capture.imageData]
+                        // Fallback when markedCrop is unavailable: full composite + clean close-up.
+                        // Pointing, clicking and drawing turns must stay full-image only.
+                        if let usableInk, !wantsGrounding, let closeUp = usableInk.cropImageData {
+                            userImages.append(closeUp)
+                            inkCloseUpAttached = true
+                        }
                     }
                     if let usableInk {
                         timer?.setInk(marks: usableInk.markCount, crop: inkCloseUpAttached)
@@ -2441,12 +2483,20 @@ final class CompanionManager: ObservableObject {
         } else if let inkPackage {
             streamSideText("reading highlighted screen…", autoDismiss: false)
             if let visionTarget = try? await resolveTargetForTurn(role: .vision, requiresVision: true) {
-                var images = [inkPackage.capture.imageData]
-                if let crop = inkPackage.cropImageData { images.append(crop) }
+                let focusedImages: [Data]
+                if let markedCrop = inkPackage.markedCropImageData {
+                    if inkPackage.markKind == .scribble, let cleanCrop = inkPackage.cropImageData {
+                        focusedImages = [markedCrop, cleanCrop]
+                    } else {
+                        focusedImages = [markedCrop]
+                    }
+                } else {
+                    focusedImages = [inkPackage.cropImageData ?? inkPackage.capture.imageData]
+                }
                 if let (extracted, metrics) = try? await streamInferenceTurn(
                     target: visionTarget,
                     role: .vision,
-                    messages: [.user(SelectionContext.inkWebExtractionPrompt(transcript: transcript), images: images)],
+                    messages: [.user(SelectionContext.inkWebExtractionPrompt(transcript: transcript), images: focusedImages)],
                     temperature: 0.1,
                     maxTokens: 48,
                     thinkingLevel: .off,
