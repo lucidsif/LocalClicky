@@ -1,0 +1,226 @@
+//
+//  SpokenTextSanitizer.swift
+//  LocalBrainKit
+//
+//  Cleans and chunks LLM output before sending it to on-device neural TTS
+//  (Piper / sherpa-onnx VITS + espeak-ng).
+//
+//  Why this exists: Piper VITS has a narrow phoneme vocabulary (English IPA +
+//  basic ASCII punctuation). Feeding it inline <think> tags, markdown tokens
+//  (`**`, `` ``` ``, `---`), URLs, emojis, non-ASCII symbols, punctuation-only
+//  fragments, or huge unsplit paragraphs can cause the stochastic duration
+//  predictor to emit vocalized gibberish noise instead of words.
+//
+
+import Foundation
+
+public enum SpokenTextSanitizer {
+    /// Maximum characters per synthesis chunk so Piper VITS never hits
+    /// long-sequence attention drift.
+    public static let defaultMaxChunkCharacters = 220
+
+    /// Cleans raw LLM text into plain, speakable ASCII-friendly prose.
+    /// Returns an empty string when the input has no meaningful words to say
+    /// (e.g. punctuation-only, markdown divider, or code fence).
+    public static func sanitize(_ raw: String) -> String {
+        var text = raw
+
+        // 1. Strip complete and unclosed <think> / <thought> blocks.
+        text = replacingRegex(text, pattern: #"(?is)<(?:think|thought)\b[^>]*>.*?</(?:think|thought)>"#, with: " ")
+        text = replacingRegex(text, pattern: #"(?is)<(?:think|thought)\b[^>]*>.*$"#, with: " ")
+
+        // 2. Strip fenced code blocks (not meant to be read verbatim).
+        text = replacingRegex(text, pattern: #"(?s)```.*?```"#, with: " ")
+        text = text.replacingOccurrences(of: "```", with: " ")
+
+        // 3. Convert markdown links [label](url) to just their spoken label,
+        //    then remove bare http(s):// and file:// URLs.
+        text = replacingRegex(text, pattern: #"\[([^\]]+)\]\((?:https?|file)://[^\)]+\)"#, with: "$1")
+        text = replacingRegex(text, pattern: #"(?i)\b(?:https?|file)://\S+"#, with: " ")
+
+        // Bail out before expanding symbolic operators ("→", "&") if no words/digits remain.
+        guard text.unicodeScalars.contains(where: { CharacterSet.alphanumerics.contains($0) }) else {
+            return ""
+        }
+
+        // 4. Normalize common Unicode typography and operators into speakable ASCII.
+        let replacements: [(String, String)] = [
+            ("\u{201C}", "\""), ("\u{201D}", "\""),
+            ("\u{2018}", "'"),  ("\u{2019}", "'"),
+            ("\u{2014}", ", "), ("\u{2013}", ", "),
+            ("\u{2026}", "."),
+            ("\u{2192}", " to "), ("=>", " to "), ("->", " to "),
+            ("\u{2022}", " "),
+            ("\u{00A0}", " "),
+        ]
+        for (target, replacement) in replacements {
+            text = text.replacingOccurrences(of: target, with: replacement)
+        }
+
+        // 5. Strip markdown formatting markers (headings, list bullets, quotes, bold/italic/code).
+        text = replacingRegex(text, pattern: #"(?m)^\s{0,3}#{1,6}\s+"#, with: "")
+        text = replacingRegex(text, pattern: #"(?m)^\s*[-*+]\s+"#, with: "")
+        text = replacingRegex(text, pattern: #"(?m)^\s*>\s?"#, with: "")
+        text = replacingRegex(text, pattern: #"(?m)^\s*[-=_*]{3,}\s*$"#, with: " ")
+        text = text.replacingOccurrences(of: "**", with: "")
+        text = text.replacingOccurrences(of: "__", with: "")
+        text = text.replacingOccurrences(of: "~~", with: "")
+        text = text.replacingOccurrences(of: "`", with: "")
+        text = text.replacingOccurrences(of: "*", with: "")
+
+        // 6. Make code-like underscores and symbol pairs speakable.
+        text = replacingRegex(text, pattern: #"(?<=[A-Za-z0-9])_(?=[A-Za-z0-9])"#, with: " ")
+        text = text.replacingOccurrences(of: "::", with: " ")
+        text = text.replacingOccurrences(of: "&", with: " and ")
+
+        // 7. Keep only ASCII letters, digits, whitespace, and basic punctuation
+        //    supported cleanly by espeak-ng + Piper tokens.txt.
+        var filtered = String()
+        filtered.reserveCapacity(text.count)
+        for scalar in text.unicodeScalars {
+            let v = scalar.value
+            let isAllowed =
+                (v >= 0x41 && v <= 0x5A) // A-Z
+                || (v >= 0x61 && v <= 0x7A) // a-z
+                || (v >= 0x30 && v <= 0x39) // 0-9
+                || scalar == " " || scalar == "\n" || scalar == "\t"
+                || scalar == "." || scalar == "," || scalar == "!" || scalar == "?"
+                || scalar == ":" || scalar == ";" || scalar == "'" || scalar == "-"
+                || scalar == "(" || scalar == ")" || scalar == "/" || scalar == "%"
+            if isAllowed {
+                filtered.unicodeScalars.append(scalar)
+            } else {
+                filtered.append(" ")
+            }
+        }
+
+        // 8. Collapse repeated punctuation and whitespace.
+        filtered = replacingRegex(filtered, pattern: #"\.{2,}"#, with: ".")
+        filtered = replacingRegex(filtered, pattern: #"!{2,}"#, with: "!")
+        filtered = replacingRegex(filtered, pattern: #"\?{2,}"#, with: "?")
+        filtered = replacingRegex(filtered, pattern: #"-{2,}"#, with: ", ")
+        filtered = replacingRegex(filtered, pattern: #"\s+"#, with: " ")
+        filtered = filtered.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // 9. Drop punctuation-only / bare single-digit list-marker fragments so
+        //    Piper never synthesizes vocalized noise on empty phoneme inputs.
+        let alnumCount = filtered.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.count
+        guard alnumCount >= 2 else { return "" }
+        let letterCount = filtered.unicodeScalars.filter { CharacterSet.letters.contains($0) }.count
+        if letterCount == 0 {
+            let strippedDigits = filtered.unicodeScalars.filter { CharacterSet.decimalDigits.contains($0) }.count
+            guard strippedDigits >= 2 else { return "" }
+        }
+
+        return filtered
+    }
+
+    /// Sanitizes `text` and splits it into short, clean, punctuated chunks safe
+    /// for Piper VITS synthesis. Returns `[]` when there is nothing speakable.
+    public static func chunkForSynthesis(
+        _ text: String,
+        maxCharacters: Int = defaultMaxChunkCharacters
+    ) -> [String] {
+        let cleaned = sanitize(text)
+        guard !cleaned.isEmpty else { return [] }
+        let limit = max(60, maxCharacters)
+
+        let rawSentences = splitSentences(cleaned)
+        var chunks: [String] = []
+        for sentence in rawSentences {
+            let trimmed = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            if trimmed.count <= limit {
+                if let finalized = finalizeChunk(trimmed) {
+                    chunks.append(finalized)
+                }
+            } else {
+                for piece in splitLongSentence(trimmed, maxCharacters: limit) {
+                    if let finalized = finalizeChunk(piece) {
+                        chunks.append(finalized)
+                    }
+                }
+            }
+        }
+        return chunks
+    }
+
+    /// Upper bound on plausible speech duration (seconds) for a sanitized chunk.
+    /// Used as a safety check against Piper VITS stochastic runaway-babble spikes.
+    public static func maxPlausibleAudioDurationSeconds(for text: String) -> Double {
+        let count = max(1, text.count)
+        // Normal speech is ~12-18 chars/sec. Allowing 4.5 chars/sec + 3.0 s margin
+        // never rejects legitimate slow speech while catching runaway 10+ s babble.
+        return max(4.0, Double(count) / 4.5 + 3.0)
+    }
+
+    // MARK: - Private helpers
+
+    private static func replacingRegex(_ input: String, pattern: String, with template: String) -> String {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else {
+            return input
+        }
+        let range = NSRange(input.startIndex..., in: input)
+        return regex.stringByReplacingMatches(in: input, options: [], range: range, withTemplate: template)
+    }
+
+    private static func splitSentences(_ text: String) -> [String] {
+        let chars = Array(text)
+        var sentences: [String] = []
+        var start = 0
+        var i = 0
+        while i < chars.count {
+            let c = chars[i]
+            if (c == "." || c == "!" || c == "?"),
+               i + 1 < chars.count,
+               chars[i + 1].isWhitespace {
+                let piece = String(chars[start...i]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !piece.isEmpty { sentences.append(piece) }
+                i += 1
+                while i < chars.count && chars[i].isWhitespace { i += 1 }
+                start = i
+                continue
+            }
+            i += 1
+        }
+        if start < chars.count {
+            let tail = String(chars[start...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !tail.isEmpty { sentences.append(tail) }
+        }
+        return sentences
+    }
+
+    private static func splitLongSentence(_ sentence: String, maxCharacters: Int) -> [String] {
+        var remaining = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
+        var result: [String] = []
+        while remaining.count > maxCharacters {
+            let prefix = String(remaining.prefix(maxCharacters))
+            let splitIndex: String.Index
+            if let comma = prefix.lastIndex(where: { $0 == "," || $0 == ";" || $0 == ":" }),
+               prefix.distance(from: prefix.startIndex, to: comma) >= maxCharacters / 3 {
+                splitIndex = prefix.index(after: comma)
+            } else if let space = prefix.lastIndex(of: " "),
+                      prefix.distance(from: prefix.startIndex, to: space) >= maxCharacters / 3 {
+                splitIndex = space
+            } else {
+                splitIndex = prefix.endIndex
+            }
+            let head = String(prefix[..<splitIndex]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !head.isEmpty { result.append(head) }
+            let consumedCount = prefix.distance(from: prefix.startIndex, to: splitIndex)
+            remaining = String(remaining.dropFirst(consumedCount)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if !remaining.isEmpty { result.append(remaining) }
+        return result
+    }
+
+    private static func finalizeChunk(_ chunk: String) -> String? {
+        let trimmed = chunk.trimmingCharacters(in: .whitespacesAndNewlines)
+        let alnum = trimmed.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.count
+        guard alnum >= 2 else { return nil }
+        if let last = trimmed.last, last == "." || last == "!" || last == "?" {
+            return trimmed
+        }
+        return trimmed + "."
+    }
+}

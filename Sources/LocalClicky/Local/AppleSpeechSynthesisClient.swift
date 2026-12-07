@@ -10,6 +10,7 @@
 
 import AVFoundation
 import Foundation
+import LocalBrainKit
 
 @MainActor
 final class AppleSpeechSynthesisClient: NSObject, SpeechSynthesizing {
@@ -42,10 +43,10 @@ final class AppleSpeechSynthesisClient: NSObject, SpeechSynthesizing {
 
         // Nothing to say — return without arming isPlaying, or the empty
         // utterance never fires didFinish and the transient-hide loop hangs.
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        let cleaned = SpokenTextSanitizer.sanitize(text)
+        guard !cleaned.isEmpty else { return }
 
-        let utterance = AVSpeechUtterance(string: trimmed)
+        let utterance = AVSpeechUtterance(string: cleaned)
         utterance.voice = Self.bestAvailableEnglishVoice()
 
         let key = ObjectIdentifier(utterance)

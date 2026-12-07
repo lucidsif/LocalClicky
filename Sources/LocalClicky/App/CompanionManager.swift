@@ -1813,6 +1813,7 @@ final class CompanionManager: ObservableObject {
                         catch { print("⚠️ TTS error: \(error)") }
                     }
                 }
+                defer { speakingTask.cancel() }
 
                 // Pointing/click turns want just a sentence + tag; describe and
                 // text turns get enough room to finish a real thought (the prompt

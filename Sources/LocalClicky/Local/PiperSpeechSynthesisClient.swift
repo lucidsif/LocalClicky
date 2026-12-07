@@ -16,6 +16,7 @@
 import AVFoundation
 import CSherpaOnnx
 import Foundation
+import LocalBrainKit
 
 @MainActor
 final class PiperSpeechSynthesisClient: NSObject, SpeechSynthesizing, AVAudioPlayerDelegate {
@@ -43,6 +44,9 @@ final class PiperSpeechSynthesisClient: NSObject, SpeechSynthesizing, AVAudioPla
     private var clipQueue: [QueuedClip] = []
     private var player: AVAudioPlayer?
     private(set) var isPlaying = false
+    /// Bumped on every `stopPlayback()` so an in-flight synthesis from a
+    /// cancelled turn is discarded instead of playing after Escape / barge-in.
+    private var playbackGeneration: UInt64 = 0
     /// Called when a clip queued with an id starts playing (see SpeechSynthesizing).
     var onClipStart: (@MainActor (SpeechClipStart) -> Void)?
 
@@ -71,14 +75,17 @@ final class PiperSpeechSynthesisClient: NSObject, SpeechSynthesizing, AVAudioPla
         config.model.vits.model = UnsafePointer(cModel)
         config.model.vits.tokens = UnsafePointer(cTokens)
         config.model.vits.data_dir = UnsafePointer(cData)
-        config.model.vits.noise_scale = 0.667
-        config.model.vits.noise_scale_w = 0.8
+        // Slightly tighter stochastic variance than Piper's raw defaults (0.667 / 0.8)
+        // reduces duration-predictor glitches while keeping Ryan natural-sounding.
+        config.model.vits.noise_scale = 0.55
+        config.model.vits.noise_scale_w = 0.60
         config.model.vits.length_scale = 1.0
         // Four threads keeps real-time factor near 0.05 on M-series performance
         // cores while leaving the rest of the machine responsive.
         config.model.num_threads = 4
         config.model.provider = UnsafePointer(cProvider)
         config.max_num_sentences = 1
+        config.silence_scale = 0.2
 
         guard let ttsPointer = withUnsafePointer(to: &config, { SherpaOnnxCreateOfflineTts($0) }) else {
             return nil
@@ -93,28 +100,37 @@ final class PiperSpeechSynthesisClient: NSObject, SpeechSynthesizing, AVAudioPla
 
     func speakText(_ text: String, clipID: Int?) async throws {
         try Task.checkCancellation()
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        let chunks = SpokenTextSanitizer.chunkForSynthesis(text)
+        guard !chunks.isEmpty else { return }
 
-        // When playback is starting from cold (nothing currently playing or
-        // queued), the audio output device takes a moment to spin up and would
-        // otherwise swallow the first ~100ms of speech — the "cut off at the
-        // beginning" problem. Prepend a short silence so the warm-up eats the
-        // silence, not the first word. Mid-answer clips don't need it (the device
-        // is already running), so they stay gapless.
-        let isColdStart = (player == nil && clipQueue.isEmpty)
-        let leadInSilenceSeconds = isColdStart ? 0.18 : 0.0
+        let generation = playbackGeneration
+        for (index, chunk) in chunks.enumerated() {
+            try Task.checkCancellation()
+            guard generation == playbackGeneration else { throw CancellationError() }
 
-        guard let wav = await engine.synthesize(trimmed, leadInSilenceSeconds: leadInSilenceSeconds) else {
-            throw PiperError.synthesisFailed
-        }
-        try Task.checkCancellation()
-        guard enqueue(QueuedClip(wav: wav, id: clipID, leadInSilenceSeconds: leadInSilenceSeconds)) else {
-            throw PiperError.playbackFailed
+            // When playback is starting from cold (nothing currently playing or
+            // queued), the audio output device takes a moment to spin up and would
+            // otherwise swallow the first ~100ms of speech — the "cut off at the
+            // beginning" problem. Prepend a short silence so the warm-up eats the
+            // silence, not the first word. Mid-answer clips don't need it (the device
+            // is already running), so they stay gapless.
+            let isColdStart = (player == nil && clipQueue.isEmpty)
+            let leadInSilenceSeconds = isColdStart ? 0.18 : 0.0
+
+            guard let wav = await engine.synthesize(chunk, leadInSilenceSeconds: leadInSilenceSeconds) else {
+                throw PiperError.synthesisFailed
+            }
+            try Task.checkCancellation()
+            guard generation == playbackGeneration else { throw CancellationError() }
+            let chunkClipID = (index == 0) ? clipID : nil
+            guard enqueue(QueuedClip(wav: wav, id: chunkClipID, leadInSilenceSeconds: leadInSilenceSeconds)) else {
+                throw PiperError.playbackFailed
+            }
         }
     }
 
     func stopPlayback() {
+        playbackGeneration &+= 1
         clipQueue.removeAll()
         player?.stop()
         player = nil
@@ -160,6 +176,13 @@ final class PiperSpeechSynthesisClient: NSObject, SpeechSynthesizing, AVAudioPla
             let generated = audio.pointee
             guard let samples = generated.samples, generated.n > 0 else { return nil }
             let sampleRate = Int(generated.sample_rate)
+            guard sampleRate > 0 else { return nil }
+            let durationSeconds = Double(generated.n) / Double(sampleRate)
+            let maxPlausible = SpokenTextSanitizer.maxPlausibleAudioDurationSeconds(for: text)
+            if durationSeconds > maxPlausible {
+                print("⚠️ Piper runaway audio (\(String(format: "%.1f", durationSeconds))s for \(text.count) chars); rejecting clip.")
+                return nil
+            }
             let leadInSamples = max(0, Int(leadInSilenceSeconds * Double(sampleRate)))
             return PiperSpeechSynthesisClient.makeWAVData(
                 samples: samples, count: Int(generated.n),
@@ -191,7 +214,8 @@ final class PiperSpeechSynthesisClient: NSObject, SpeechSynthesizing, AVAudioPla
 
         var pcm = [Int16](repeating: 0, count: totalSamples)   // leading entries stay 0 (silence)
         for i in 0..<count {
-            let clamped = max(-1.0, min(1.0, samples[i]))
+            let sample = samples[i]
+            let clamped = sample.isFinite ? max(-1.0, min(1.0, sample)) : 0.0
             pcm[leadIn + i] = Int16(clamped * 32767.0)
         }
         pcm.withUnsafeBytes { data.append(contentsOf: $0) }
