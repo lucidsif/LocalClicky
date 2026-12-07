@@ -274,4 +274,38 @@ final class SelectionContextTests: XCTestCase {
             "gemma-3-27b"
         )
     }
+
+    func testPreferredStudioVisionPrefersPinnedOptiQ4BitOverOQ6e() {
+        let models = [
+            model("gemma-4-E4B-it-oQ6e-mtp", backend: .studioBroker, vision: true),
+            model("gemma-4-e4b-it-OptiQ-4bit", backend: .studioBroker, vision: true),
+            model("Qwen4-35B-A3B-oQ8e-mtp", backend: .studioBroker, vision: true),
+        ]
+        XCTAssertEqual(
+            SelectionContext.preferredModel(for: .vision, in: models, backend: .studioBroker)?.id,
+            "gemma-4-e4b-it-OptiQ-4bit"
+        )
+    }
+
+    func testNaturalPointingPhrasesRouteToScreenPoint() {
+        let ctx = ConversationRouter.Context(
+            visionModeSelected: true,
+            screenAvailable: true,
+            previousTurnUsedScreen: false,
+            hasConversationHistory: false
+        )
+        for phrase in [
+            "can you point at the settings button",
+            "could you point over to the search bar",
+            "please point toward the save button",
+            "point it out for me",
+            "move your cursor to the submit button",
+        ] {
+            XCTAssertEqual(
+                ConversationRouter.route(transcript: phrase, context: ctx),
+                .screenPoint,
+                "Expected .screenPoint for: \(phrase)"
+            )
+        }
+    }
 }

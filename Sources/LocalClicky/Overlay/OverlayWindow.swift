@@ -411,15 +411,28 @@ struct BlueCursorView: View {
         .onChange(of: companionManager.detectedElementScreenLocation) { _, newLocation in
             // When a UI element location is detected, navigate the buddy to
             // that position so it points at the element.
-            guard let screenLocation = newLocation,
-                  let displayFrame = companionManager.detectedElementDisplayFrame else {
+            guard let screenLocation = newLocation else {
                 return
             }
 
-            // Only navigate if the target is on THIS screen
-            guard screenFrame.contains(CGPoint(x: displayFrame.midX, y: displayFrame.midY))
-                  || displayFrame == screenFrame else {
-                return
+            // Only navigate if the target is on THIS screen.
+            let targetOnThisScreen: Bool
+            if let displayFrame = companionManager.detectedElementDisplayFrame {
+                targetOnThisScreen = screenFrame.contains(CGPoint(x: displayFrame.midX, y: displayFrame.midY))
+                    || displayFrame == screenFrame
+                    || screenFrame.contains(screenLocation)
+            } else {
+                targetOnThisScreen = screenFrame.contains(screenLocation)
+            }
+            guard targetOnThisScreen else { return }
+
+            // A real pointing request always takes precedence over the welcome animation.
+            if showWelcome {
+                welcomeTimer?.invalidate()
+                welcomeTimer = nil
+                welcomeText = ""
+                showWelcome = false
+                cursorOpacity = 1.0
             }
 
             startNavigatingToElement(screenLocation: screenLocation)

@@ -1969,7 +1969,7 @@ final class CompanionManager: ObservableObject {
                             let target = await snap.value
                             clickLocation = dispatchPointerFlight(toImagePoint: target, label: pointing.label, in: capture)
                         } else if let center = pointing.centerInImagePixels {
-                            clickLocation = globalScreenLocation(forImagePoint: center, in: capture)
+                            clickLocation = dispatchPointerFlight(toImagePoint: center, label: pointing.label, in: capture)
                         }
                     case .dispatchFinal(let center):
                         let target = await snappedImagePoint(center, label: pointing.label, info: pointingInfo, in: capture)
@@ -3137,12 +3137,12 @@ final class CompanionManager: ObservableObject {
         voiceState = .idle
         clickGate.targetChanged()
         let globalLocation = globalScreenLocation(forImagePoint: center, in: capture)
-        // The bubble reads this when the cursor lands, so set it before the
-        // location. A label that is missing or too long leaves it nil and the
-        // overlay keeps its random phrase.
+        // Set bubble text and display frame BEFORE screenLocation so SwiftUI's
+        // .onChange(of: detectedElementScreenLocation) always reads the matching
+        // displayFrame on the first tick.
         detectedElementBubbleText = PointingLabel.bubbleText(from: label)
-        detectedElementScreenLocation = globalLocation
         detectedElementDisplayFrame = capture.displayFrame
+        detectedElementScreenLocation = globalLocation
         print("🎯 Pointing at \"\(label ?? "element")\" → (\(Int(center.x)), \(Int(center.y))) px")
         return globalLocation
     }
@@ -3323,7 +3323,22 @@ final class CompanionManager: ObservableObject {
     }
 
     private func resolveTargetForTurn(role: ModelRole, requiresVision: Bool) async throws -> ResolvedRoleTarget {
-        try await resolveTarget(role: role, backend: roleBackend(for: role), requiresVision: requiresVision)
+        let primaryBackend = roleBackend(for: role)
+        do {
+            return try await resolveTarget(role: role, backend: primaryBackend, requiresVision: requiresVision)
+        } catch InferenceError.visionUnsupported {
+            // If the selected backend has no vision-capable models (e.g. T3 Maple
+            // selected as Default Engine), automatically fall back to a ready
+            // vision-capable backend (Studio Broker first, then T3 Pi).
+            guard requiresVision else { throw InferenceError.visionUnsupported("vision unsupported") }
+            for fallback in [InferenceBackend.studioBroker, .piT3] where fallback != primaryBackend {
+                if let resolved = try? await resolveTarget(role: role, backend: fallback, requiresVision: true) {
+                    print("👁️ \(primaryBackend.displayName) has no vision model; using \(fallback.displayName) (\(resolved.modelId)) for \(role.displayName).")
+                    return resolved
+                }
+            }
+            throw InferenceError.visionUnsupported("No vision-capable model available on \(primaryBackend.displayName) or fallback engines.")
+        }
     }
 
     private func resolveTarget(role: ModelRole, backend: InferenceBackend, requiresVision: Bool) async throws -> ResolvedRoleTarget {

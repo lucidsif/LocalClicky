@@ -149,7 +149,7 @@ public enum SelectionContext {
         switch role {
         case .vision:
             let visionModels = models.filter(\.supportsVision)
-            return firstMatching(["gemma-4-e4b", "gemma-4", "qwen4-35b"], in: visionModels)
+            return firstMatching(["gemma-4-e4b-it-optiq-4bit", "gemma-4-e4b", "gemma-4", "qwen4-35b"], in: visionModels)
                 ?? visionModels.first
 
         case .grounding:

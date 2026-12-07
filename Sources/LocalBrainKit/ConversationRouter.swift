@@ -229,6 +229,9 @@ public enum ConversationRouter {
     static func wantsPointing(_ text: String) -> Bool {
         let pointingPhrases = [
             "point at", "point to", "point me", "point out", "point the",
+            "point it out", "point on ", "point over", "point toward", "point right at",
+            "point your cursor", "move your cursor to", "move the cursor to",
+            "can you point", "could you point", "please point",
             "show me where", "show me how to get to",
             "where do i", "where should i", "where can i", "where to click",
             "where is the", "where's the", "where is it", "where's it", "where are the",
