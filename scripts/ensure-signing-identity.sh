@@ -94,7 +94,14 @@ openssl req -x509 -newkey rsa:2048 -keyout "$TMP/key.pem" -out "$TMP/cert.pem" \
   -days 3650 -nodes -config "$TMP/csign.cnf" >/dev/null 2>&1
 
 # Bundle into a PKCS#12 (a non-empty password avoids macOS's MAC-verify quirk).
-openssl pkcs12 -legacy -export -inkey "$TMP/key.pem" -in "$TMP/cert.pem" \
+# OpenSSL 3 requires `-legacy` for macOS `security import`, while macOS's built-in
+# LibreSSL rejects `-legacy`, so probe support before passing it.
+PKCS12_LEGACY_FLAG=()
+if openssl pkcs12 -help 2>&1 | grep -q -- '-legacy'; then
+  PKCS12_LEGACY_FLAG=(-legacy)
+fi
+openssl pkcs12 ${PKCS12_LEGACY_FLAG[@]+"${PKCS12_LEGACY_FLAG[@]}"} -export \
+  -inkey "$TMP/key.pem" -in "$TMP/cert.pem" \
   -out "$TMP/identity.p12" -name "$IDENTITY_NAME" -passout pass:"$P12_PASSWORD" >/dev/null 2>&1
 
 # Import into the local signing keychain. `-A` plus the partition list below lets
