@@ -2506,7 +2506,7 @@ final class CompanionManager: ObservableObject {
                 onAccumulated: { _ in }
             )
             recordRecentTurn(label: "Text", metrics: metrics, succeeded: true)
-            answer = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            answer = SpokenTextSanitizer.stripThinkingBlocks(text).trimmingCharacters(in: .whitespacesAndNewlines)
         } catch InferenceError.cancelled, is CancellationError {
             return
         } catch let error as InferenceError {
@@ -2520,14 +2520,14 @@ final class CompanionManager: ObservableObject {
             refreshProviders()
         }
 
-        conversationHistory.append((userTranscript: transcript, assistantResponse: answer))
-        if conversationHistory.count > 10 { conversationHistory.removeFirst(conversationHistory.count - 10) }
         previousTurnUsedScreen = false
 
         guard !answer.isEmpty else {
             streamSideText(failureMessage ?? "hmm, i couldn't get that one. try asking again.", holdSeconds: 5, autoDismiss: true)
             return
         }
+        conversationHistory.append((userTranscript: transcript, assistantResponse: answer))
+        if conversationHistory.count > 10 { conversationHistory.removeFirst(conversationHistory.count - 10) }
         lastSpokenAnswer = answer
         // The user explicitly asked for the answer *in text*, so this turn is
         // text-only: render it in the blue side-text and do NOT speak it. (Every
@@ -2595,7 +2595,8 @@ final class CompanionManager: ObservableObject {
                 ) {
                     recordRecentTurn(label: "Vision→Web", metrics: metrics, succeeded: true)
                     let trimSet = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'`"))
-                    let firstLine = extracted
+                    let strippedExtracted = SpokenTextSanitizer.stripThinkingBlocks(extracted)
+                    let firstLine = strippedExtracted
                         .split(whereSeparator: \.isNewline)
                         .map { $0.trimmingCharacters(in: trimSet) }
                         .first { !$0.isEmpty } ?? ""
@@ -2605,10 +2606,13 @@ final class CompanionManager: ObservableObject {
                         extraContext = "Marked screen topic: \(cleaned)"
                     }
                 }
-            } else if let axSnapshot = SelectionContext.clipped(inkPackage.accessibilityBlock) {
-                // Strict Maple mode (no vision model): derive web search query from local AX labels under the circle.
-                searchQuery = SelectionContext.webSearchQuery(transcript: transcript, selectedText: axSnapshot)
-                extraContext = SelectionContext.promptBlock(for: axSnapshot)
+            } else {
+                let trimmedAX = inkPackage.accessibilityBlock.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmedAX.count >= 24, let axSnapshot = SelectionContext.clipped(trimmedAX) {
+                    // Strict Maple mode (no vision model): derive web search query from local AX labels under the circle.
+                    searchQuery = SelectionContext.webSearchQuery(transcript: transcript, selectedText: axSnapshot)
+                    extraContext = SelectionContext.promptBlock(for: axSnapshot)
+                }
             }
             guard !Task.isCancelled else { dismissSideText(); return }
         }
@@ -2667,7 +2671,7 @@ final class CompanionManager: ObservableObject {
                 onAccumulated: { _ in }
             )
             recordRecentTurn(label: "Web", metrics: metrics, succeeded: true)
-            answer = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            answer = SpokenTextSanitizer.stripThinkingBlocks(text).trimmingCharacters(in: .whitespacesAndNewlines)
         } catch InferenceError.cancelled, is CancellationError {
             dismissSideText(); return
         } catch let error as InferenceError {
@@ -2682,8 +2686,6 @@ final class CompanionManager: ObservableObject {
         }
 
         dismissSideText()
-        conversationHistory.append((userTranscript: transcript, assistantResponse: answer))
-        if conversationHistory.count > 10 { conversationHistory.removeFirst(conversationHistory.count - 10) }
         previousTurnUsedScreen = false
 
         guard !answer.isEmpty else {
@@ -2693,6 +2695,8 @@ final class CompanionManager: ObservableObject {
             catch { print("⚠️ TTS error during web-reach: \(error)") }
             return
         }
+        conversationHistory.append((userTranscript: transcript, assistantResponse: answer))
+        if conversationHistory.count > 10 { conversationHistory.removeFirst(conversationHistory.count - 10) }
         lastSpokenAnswer = answer
         voiceState = .responding
         do { try await speechSynthesizer.speakText(answer) }

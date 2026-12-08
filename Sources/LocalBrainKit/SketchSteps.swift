@@ -73,19 +73,21 @@ public final class SketchStepStream: @unchecked Sendable {
     /// The steps that completed with this text and were not returned before. Empty on most calls.
     public func feed(accumulated: String) -> [SketchStep] {
         lock.lock(); defer { lock.unlock() }
-        return completeSteps(in: accumulated)
+        let cleaned = SpokenTextSanitizer.stripThinkingBlocks(accumulated)
+        return completeSteps(in: cleaned)
     }
 
     /// The stream ended: the open step is complete too. Returns it (and any step `feed` has not).
     public func finish(accumulated: String) -> [SketchStep] {
         lock.lock(); defer { lock.unlock() }
         guard !finished else { return [] }
-        var steps = completeSteps(in: accumulated)
+        let cleaned = SpokenTextSanitizer.stripThinkingBlocks(accumulated)
+        var steps = completeSteps(in: cleaned)
         finished = true
-        let markers = Self.markerRegex.matches(in: accumulated, range: NSRange(accumulated.startIndex..., in: accumulated))
+        let markers = Self.markerRegex.matches(in: cleaned, range: NSRange(cleaned.startIndex..., in: cleaned))
         // No marker at all: the whole reply is one step (the old tags-then-sentence shape).
-        let start = markers.last.flatMap { Range($0.range, in: accumulated)?.upperBound } ?? accumulated.startIndex
-        if let step = process(String(accumulated[start...]), isPreamble: false) { steps.append(step) }
+        let start = markers.last.flatMap { Range($0.range, in: cleaned)?.upperBound } ?? cleaned.startIndex
+        if let step = process(String(cleaned[start...]), isPreamble: false) { steps.append(step) }
         return steps
     }
 

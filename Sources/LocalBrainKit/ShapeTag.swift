@@ -71,11 +71,12 @@ public enum ShapeTagParser {
     // MARK: - Parse
 
     public static func parse(from text: String) -> ShapeTagParseResult {
-        let range = NSRange(text.startIndex..., in: text)
-        let drawings: [InkDrawing] = drawingRegex.matches(in: text, range: range).compactMap { match in
-            Range(match.range, in: text).flatMap { parseTag(String(text[$0])) }
+        let cleaned = SpokenTextSanitizer.stripThinkingBlocks(text)
+        let range = NSRange(cleaned.startIndex..., in: cleaned)
+        let drawings: [InkDrawing] = drawingRegex.matches(in: cleaned, range: range).compactMap { match in
+            Range(match.range, in: cleaned).flatMap { parseTag(String(cleaned[$0])) }
         }
-        return ShapeTagParseResult(drawings: drawings, spokenText: stripAllTags(from: text))
+        return ShapeTagParseResult(drawings: drawings, spokenText: stripAllTags(from: cleaned))
     }
 
     /// Parses one complete tag including its brackets. Nil when it is not a

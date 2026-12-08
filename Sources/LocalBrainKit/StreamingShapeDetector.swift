@@ -27,12 +27,13 @@ public final class StreamingShapeDetector: @unchecked Sendable {
     /// most calls; idempotent when the same text is fed again.
     public func feed(accumulated: String) -> [InkDrawing] {
         lock.lock(); defer { lock.unlock() }
-        let matches = ShapeTagParser.drawingRegex.matches(in: accumulated, range: NSRange(accumulated.startIndex..., in: accumulated))
+        let cleaned = SpokenTextSanitizer.stripThinkingBlocks(accumulated)
+        let matches = ShapeTagParser.drawingRegex.matches(in: cleaned, range: NSRange(cleaned.startIndex..., in: cleaned))
         guard matches.count > consumedTagCount else { return [] }
         let fresh = matches[consumedTagCount...]
         consumedTagCount = matches.count
         return fresh.compactMap { match in
-            Range(match.range, in: accumulated).flatMap { ShapeTagParser.parseTag(String(accumulated[$0])) }
+            Range(match.range, in: cleaned).flatMap { ShapeTagParser.parseTag(String(cleaned[$0])) }
         }
     }
 }

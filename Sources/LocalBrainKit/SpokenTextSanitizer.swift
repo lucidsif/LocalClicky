@@ -19,15 +19,106 @@ public enum SpokenTextSanitizer {
     /// long-sequence attention drift.
     public static let defaultMaxChunkCharacters = 220
 
+    private static let completeThinkingRegex = try! NSRegularExpression(
+        pattern: #"(?is)<(?:think|thought)\b[^>]*>.*?</(?:think|thought)>"#,
+        options: []
+    )
+    private static let strayClosingThinkingRegex = try! NSRegularExpression(
+        pattern: #"(?is)</(?:think|thought)>"#,
+        options: []
+    )
+    private static let unclosedThinkingRegex = try! NSRegularExpression(
+        pattern: #"(?is)<(?:think|thought)(?:\b[^>]*)?.*$"#,
+        options: []
+    )
+
+    /// Strips `<think>` / `<thought>` reasoning blocks safely for both completed
+    /// and incremental streaming text:
+    /// - removes all complete `<think>...</think>` / `<thought>...</thought>` blocks,
+    /// - drops everything up through any stray unmatched closing `</think>` / `</thought>`,
+    /// - holds back (strips to end) any unclosed opening `<think` / `<thought` tag,
+    /// - trims leading whitespace left behind after a removed leading thinking block
+    ///   while keeping internal and trailing spacing intact for streaming monotonicity.
+    public static func stripThinkingBlocks(_ raw: String) -> String {
+        guard raw.contains("<") else { return raw }
+
+        var removedLeadingBlock = false
+        var output = ""
+        let completeMatches = completeThinkingRegex.matches(
+            in: raw,
+            range: NSRange(raw.startIndex..., in: raw)
+        )
+        if completeMatches.isEmpty {
+            output = raw
+        } else {
+            var cursor = raw.startIndex
+            for match in completeMatches {
+                guard let range = Range(match.range, in: raw) else { continue }
+                output += raw[cursor..<range.lowerBound]
+                cursor = range.upperBound
+                if output.allSatisfy(\.isWhitespace) {
+                    output.removeAll(keepingCapacity: true)
+                    removedLeadingBlock = true
+                    while cursor < raw.endIndex, raw[cursor].isWhitespace {
+                        cursor = raw.index(after: cursor)
+                    }
+                } else if output.last?.isWhitespace == true {
+                    while cursor < raw.endIndex, raw[cursor].isWhitespace {
+                        cursor = raw.index(after: cursor)
+                    }
+                }
+            }
+            output += raw[cursor...]
+        }
+
+        let strayMatches = strayClosingThinkingRegex.matches(
+            in: output,
+            range: NSRange(output.startIndex..., in: output)
+        )
+        if let lastStray = strayMatches.last,
+           let range = Range(lastStray.range, in: output) {
+            output = String(output[range.upperBound...])
+            removedLeadingBlock = true
+        }
+
+        // Check unclosed opening tag only when preceded by word boundary or end-of-string
+        // (avoids falsely matching words like `<thinking>`).
+        if let unclosedMatch = unclosedThinkingRegex.firstMatch(
+            in: output,
+            range: NSRange(output.startIndex..., in: output)
+        ),
+           let range = Range(unclosedMatch.range, in: output) {
+            let afterOpenTag = String(output[range.lowerBound...])
+            let isTagBoundary = afterOpenTag.range(
+                of: #"(?is)^<(?:think|thought)(?:\b|$)"#,
+                options: .regularExpression
+            ) != nil
+            if isTagBoundary {
+                let prefix = String(output[..<range.lowerBound])
+                if prefix.allSatisfy(\.isWhitespace) {
+                    output = ""
+                    removedLeadingBlock = true
+                } else {
+                    output = prefix
+                }
+            }
+        }
+
+        if removedLeadingBlock {
+            while let first = output.first, first.isWhitespace {
+                output.removeFirst()
+            }
+        }
+
+        return output
+    }
+
     /// Cleans raw LLM text into plain, speakable ASCII-friendly prose.
     /// Returns an empty string when the input has no meaningful words to say
     /// (e.g. punctuation-only, markdown divider, or code fence).
     public static func sanitize(_ raw: String) -> String {
-        var text = raw
-
-        // 1. Strip complete and unclosed <think> / <thought> blocks.
-        text = replacingRegex(text, pattern: #"(?is)<(?:think|thought)\b[^>]*>.*?</(?:think|thought)>"#, with: " ")
-        text = replacingRegex(text, pattern: #"(?is)<(?:think|thought)\b[^>]*>.*$"#, with: " ")
+        // 1. Strip complete, stray, and unclosed <think> / <thought> blocks.
+        var text = stripThinkingBlocks(raw)
 
         // 2. Strip fenced code blocks (not meant to be read verbatim).
         text = replacingRegex(text, pattern: #"(?s)```.*?```"#, with: " ")

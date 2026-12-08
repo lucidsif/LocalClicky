@@ -119,7 +119,8 @@ public enum DraftWriter {
     /// The model's answer made fit to put in a draft: no wrapping quotes or code fence, no "subject:" first
     /// line, trimmed, cut at `maxBodyCharacters` on a word.
     static func clean(modelOutput: String) -> String {
-        var text = modelOutput.trimmingCharacters(in: .whitespacesAndNewlines)
+        var text = SpokenTextSanitizer.stripThinkingBlocks(modelOutput)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         if text.hasPrefix("```") {
             let afterTicks = String(text.drop(while: { $0 == "`" }))
             if let newline = afterTicks.firstIndex(where: \.isNewline) {

@@ -28,11 +28,12 @@ public final class StreamingPointDetector: @unchecked Sendable {
     public func feed(accumulated: String) -> PointingTag? {
         lock.lock(); defer { lock.unlock() }
         guard !hasFired else { return nil }
+        let cleaned = SpokenTextSanitizer.stripThinkingBlocks(accumulated)
         // Only a closed [POINT ...] tag counts. The parser's bare "[x,y:label]"
         // fallback is too loose to act on mid-stream.
-        guard accumulated.range(of: #"\[POINT\b[^\]]*\]"#,
-                                options: [.regularExpression, .caseInsensitive]) != nil else { return nil }
-        let tag = PointingTagParser.parse(from: accumulated)
+        guard cleaned.range(of: #"\[POINT\b[^\]]*\]"#,
+                            options: [.regularExpression, .caseInsensitive]) != nil else { return nil }
+        let tag = PointingTagParser.parse(from: cleaned)
         guard tag.hasPoint else { return nil }
         hasFired = true
         return tag

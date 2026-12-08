@@ -29,23 +29,34 @@ public enum SpokenTextSegmenter {
     /// forbids markdown/code and a "[" otherwise only introduces a tag.
     /// Once text is returned, more streamed text only ever extends it.
     public static func speakablePrefix(_ text: String) -> String {
+        var cleaned = SpokenTextSanitizer.stripThinkingBlocks(text)
+        if let lastLT = cleaned.lastIndex(of: "<") {
+            let tail = cleaned[lastLT...].lowercased()
+            if "<think".hasPrefix(tail) || "<thought".hasPrefix(tail) {
+                cleaned = String(cleaned[..<lastLT])
+            }
+        }
+
         var spoken = ""
-        var cursor = text.startIndex
-        while let bracket = text[cursor...].firstIndex(of: "[") {
-            spoken += text[cursor..<bracket]
-            guard let tag = text.range(of: ShapeTagParser.anyTagPattern,
-                                       options: [.regularExpression, .caseInsensitive, .anchored],
-                                       range: bracket..<text.endIndex) else {
+        var cursor = cleaned.startIndex
+        while cursor < cleaned.endIndex, cleaned[cursor].isWhitespace {
+            cursor = cleaned.index(after: cursor)
+        }
+        while let bracket = cleaned[cursor...].firstIndex(of: "[") {
+            spoken += cleaned[cursor..<bracket]
+            guard let tag = cleaned.range(of: ShapeTagParser.anyTagPattern,
+                                          options: [.regularExpression, .caseInsensitive, .anchored],
+                                          range: bracket..<cleaned.endIndex) else {
                 return spoken
             }
             cursor = tag.upperBound
             // Drop the gap a removed tag leaves, so no double space or stray
             // leading space reaches the speaker.
             if spoken.isEmpty || spoken.last?.isWhitespace == true {
-                while cursor < text.endIndex, text[cursor].isWhitespace { cursor = text.index(after: cursor) }
+                while cursor < cleaned.endIndex, cleaned[cursor].isWhitespace { cursor = cleaned.index(after: cursor) }
             }
         }
-        return spoken + text[cursor...]
+        return spoken + cleaned[cursor...]
     }
 
     /// Given the speakable text so far and how many characters were already

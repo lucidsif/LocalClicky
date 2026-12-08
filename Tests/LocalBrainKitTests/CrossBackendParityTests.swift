@@ -102,11 +102,15 @@ private final class ParityMockPiRPCTransport: PiRPCTransport, @unchecked Sendabl
 private final class ParityTokenCollector: @unchecked Sendable {
     private let lock = NSLock()
     private var tokens: [String] = []
+    private var accumulated = ""
 
-    func append(_ token: String) {
+    func append(_ token: String) -> String {
         lock.lock()
         tokens.append(token)
+        accumulated += token
+        let snapshot = accumulated
         lock.unlock()
+        return snapshot
     }
 
     var text: String {
@@ -168,7 +172,8 @@ final class CrossBackendParityTests: XCTestCase {
         messages: [InferenceChatMessage],
         resetSession: Bool = false,
         turnHeader: String? = nil,
-        replyChunks: [String]
+        replyChunks: [String],
+        onAccumulated: (@Sendable (String) -> Void)? = nil
     ) async throws -> (
         finalText: String,
         streamedText: String,
@@ -198,6 +203,7 @@ final class CrossBackendParityTests: XCTestCase {
                 let sseLine = "data: " + String(decoding: payloadData, as: UTF8.self)
                 if let delta = OpenAICompatClient.parseSSEDelta(line: sseLine) {
                     streamed += delta
+                    onAccumulated?(streamed)
                 }
             }
             XCTAssertNil(OpenAICompatClient.parseSSEDelta(line: "data: [DONE]"))
@@ -249,7 +255,8 @@ final class CrossBackendParityTests: XCTestCase {
             )
             let collector = ParityTokenCollector()
             let result = try await client.streamChat(request) { token in
-                collector.append(token)
+                let snapshot = collector.append(token)
+                onAccumulated?(snapshot)
             }
             let promptCommand = session.sentObjects.first { ($0["type"] as? String) == "prompt" }
             await client.shutdown()
@@ -1076,5 +1083,582 @@ final class CrossBackendParityTests: XCTestCase {
         XCTAssertEqual(sanitizedResults[.piT3], sanitizedResults[.piMaple])
         XCTAssertEqual(streamedSanitizedResults[.studioBroker], streamedSanitizedResults[.piT3])
         XCTAssertEqual(streamedSanitizedResults[.piT3], streamedSanitizedResults[.piMaple])
+    }
+
+    // MARK: - 9. Reasoning <think> blocks never leak into speech, pointing, or history
+
+    func testReasoningThinkBlocksNeverLeakIntoSpeechPointingOrHistoryAcrossAllBackends() async throws {
+        final class StreamTracker: @unchecked Sendable {
+            private let lock = NSLock()
+            var earlyPoints: [(accumulated: String, tag: PointingTag)] = []
+            var emittedSentences: [String] = []
+            var previousPrefix = ""
+            var alreadySpoken = 0
+            var sawEarlyDuringThink = false
+            var sawSentenceDuringThink = false
+
+            func record(accumulated: String, pointDetector: StreamingPointDetector) {
+                lock.lock(); defer { lock.unlock() }
+                let insideThink = !accumulated.contains("</think>")
+                if let tag = pointDetector.feed(accumulated: accumulated) {
+                    if insideThink { sawEarlyDuringThink = true }
+                    earlyPoints.append((accumulated, tag))
+                }
+                let prefix = SpokenTextSegmenter.speakablePrefix(accumulated)
+                XCTAssertTrue(prefix.hasPrefix(previousPrefix), "Non-monotonic prefix: \(prefix) vs \(previousPrefix)")
+                XCTAssertFalse(prefix.contains("<"))
+                XCTAssertFalse(prefix.lowercased().contains("think"))
+                XCTAssertFalse(prefix.contains("example"))
+                previousPrefix = prefix
+                if let (sentence, nextLength) = SpokenTextSegmenter.nextCompleteSentences(
+                    speakable: prefix,
+                    alreadySpoken: alreadySpoken
+                ) {
+                    if insideThink { sawSentenceDuringThink = true }
+                    emittedSentences.append(sentence)
+                    alreadySpoken = nextLength
+                }
+            }
+
+            func finish(finalText: String) -> [String] {
+                lock.lock(); defer { lock.unlock() }
+                let prefix = SpokenTextSegmenter.speakablePrefix(finalText)
+                let rem = SpokenTextSegmenter.remainder(speakable: prefix, alreadySpoken: alreadySpoken)
+                if !rem.isEmpty { emittedSentences.append(rem) }
+                return emittedSentences
+            }
+        }
+
+        let catalog = makeCatalog(mapleHasVision: true)
+        let rawPixelModels: [InferenceBackend: String] = [
+            .studioBroker: "Qwen4-35B-A3B-oQ8e-mtp",
+            .piT3: "claude-sonnet-4",
+            .piMaple: "kimi-k2.5",
+        ]
+        let norm1000Models: [InferenceBackend: String] = [
+            .studioBroker: "gemma-4-e4b-it-OptiQ-4bit",
+            .piT3: "gemma-4-31b",
+            .piMaple: "gemma-4-31b",
+        ]
+        let chunks = [
+            "<th",
+            "ink>Let me check. ",
+            "Example [POINT:1100,42:example]. ",
+            "Now look closely.</th",
+            "ink>",
+            "\nclick the ",
+            "export button. ",
+            "[POINT:750,500:export]",
+        ]
+
+        for backend in allBackends {
+            let status = try XCTUnwrap(catalog.status(for: backend))
+            for isNorm1000 in [false, true] {
+                let modelId = try XCTUnwrap(isNorm1000 ? norm1000Models[backend] : rawPixelModels[backend])
+                let target = try TurnTargetPlanner.resolveVisionAwareTarget(
+                    role: .grounding,
+                    backend: backend,
+                    requiresVision: true,
+                    status: status,
+                    catalog: catalog,
+                    selectedModelId: modelId,
+                    selectedProfile: nil
+                )
+                let planned = TurnPromptPlanner.build(
+                    TurnPromptInput(
+                        transcript: "where is the export button",
+                        wantsPointing: true,
+                        screenshotImageData: fullScreenshotJPEG,
+                        screenshotWidthInPixels: 1920,
+                        screenshotHeightInPixels: 1080,
+                        modelId: target.modelId,
+                        environmentContext: envContext,
+                        baseTurnLabel: "Point"
+                    )
+                )
+
+                let pointDetector = StreamingPointDetector()
+                let tracker = StreamTracker()
+                let dispatched = try await dispatchThroughBackend(
+                    backend: backend,
+                    target: target,
+                    messages: planned.messages,
+                    resetSession: true,
+                    replyChunks: chunks
+                ) { accumulated in
+                    tracker.record(accumulated: accumulated, pointDetector: pointDetector)
+                }
+
+                XCTAssertFalse(tracker.sawEarlyDuringThink, "\(backend) fired early point inside <think>")
+                XCTAssertFalse(tracker.sawSentenceDuringThink, "\(backend) spoke sentence inside <think>")
+                XCTAssertEqual(tracker.earlyPoints.count, 1)
+                XCTAssertEqual(tracker.earlyPoints.first?.tag.centerInImagePixels, CGPoint(x: 750, y: 500))
+                XCTAssertEqual(tracker.earlyPoints.first?.tag.label, "export")
+
+                let spokenSentences = tracker.finish(finalText: dispatched.finalText)
+                XCTAssertEqual(spokenSentences, ["click the export button."])
+
+                let parsed = PointingTagParser.parse(from: dispatched.finalText)
+                XCTAssertEqual(parsed.spokenText, "click the export button.")
+                XCTAssertFalse(parsed.spokenText.contains("<think>"))
+                XCTAssertFalse(parsed.spokenText.contains("Let me check"))
+                let rescaled = PointingTagParser.rescaledIfNeeded(
+                    parsed,
+                    modelId: target.modelId,
+                    imageWidth: 1920,
+                    imageHeight: 1080
+                )
+                let expectedPoint = isNorm1000 ? CGPoint(x: 1440, y: 540) : CGPoint(x: 750, y: 500)
+                XCTAssertEqual(rescaled.centerInImagePixels, expectedPoint, "\(target.modelId) on \(backend)")
+            }
+        }
+    }
+
+    // MARK: - 10. Streaming shapes and step sketches ignore <think> across all backends
+
+    func testStreamingShapesAndStepSketchesIgnoreThinkingAcrossAllBackends() async throws {
+        final class SketchStreamCollector: @unchecked Sendable {
+            private let lock = NSLock()
+            var streamedSteps: [SketchStep] = []
+            var streamedDrawings: [InkDrawing] = []
+            var leakedDuringThink = false
+
+            func feed(accumulated: String, stepStream: SketchStepStream, shapeDetector: StreamingShapeDetector) {
+                lock.lock(); defer { lock.unlock() }
+                let insideThink = !accumulated.contains("</think>")
+                let newSteps = stepStream.feed(accumulated: accumulated)
+                let newDrawings = shapeDetector.feed(accumulated: accumulated)
+                if insideThink && (!newSteps.isEmpty || !newDrawings.isEmpty) {
+                    leakedDuringThink = true
+                }
+                streamedSteps.append(contentsOf: newSteps)
+                streamedDrawings.append(contentsOf: newDrawings)
+            }
+
+            func finish(finalText: String, stepStream: SketchStepStream, shapeDetector: StreamingShapeDetector) {
+                lock.lock(); defer { lock.unlock() }
+                streamedSteps.append(contentsOf: stepStream.finish(accumulated: finalText))
+                streamedDrawings.append(contentsOf: shapeDetector.feed(accumulated: finalText))
+            }
+        }
+
+        let catalog = makeCatalog(mapleHasVision: true)
+        let chunks = [
+            "<th",
+            "ink>[STEP] internal thought\n",
+            "[SHAPE:line:0,0;10,10]</th",
+            "ink>",
+            "[STEP] first draw the box\n",
+            "[SHAPE:polygon:200,200;800,200;800,800;200,800:box]\n",
+            "[STEP] now add the roof\n",
+            "[SHAPE:line:200,200;500,100:roof]",
+        ]
+
+        for backend in allBackends {
+            let status = try XCTUnwrap(catalog.status(for: backend))
+            let target = try TurnTargetPlanner.resolveVisionAwareTarget(
+                role: .grounding,
+                backend: backend,
+                requiresVision: true,
+                status: status,
+                catalog: catalog,
+                selectedModelId: nil,
+                selectedProfile: nil
+            )
+            let planned = TurnPromptPlanner.build(
+                TurnPromptInput(
+                    transcript: "draw a house",
+                    wantsDrawing: true,
+                    wantsSketch: true,
+                    screenshotImageData: fullScreenshotJPEG,
+                    screenshotWidthInPixels: 1920,
+                    screenshotHeightInPixels: 1080,
+                    modelId: target.modelId,
+                    environmentContext: envContext,
+                    baseTurnLabel: "Sketch"
+                )
+            )
+
+            let stepStream = SketchStepStream()
+            let shapeDetector = StreamingShapeDetector()
+            let collector = SketchStreamCollector()
+
+            let dispatched = try await dispatchThroughBackend(
+                backend: backend,
+                target: target,
+                messages: planned.messages,
+                resetSession: true,
+                replyChunks: chunks
+            ) { accumulated in
+                collector.feed(accumulated: accumulated, stepStream: stepStream, shapeDetector: shapeDetector)
+            }
+            collector.finish(finalText: dispatched.finalText, stepStream: stepStream, shapeDetector: shapeDetector)
+
+            XCTAssertFalse(collector.leakedDuringThink, "\(backend) emitted sketch items during <think>")
+            XCTAssertEqual(collector.streamedSteps.count, 2)
+            XCTAssertEqual(collector.streamedSteps.map(\.sentence), ["first draw the box", "now add the roof"])
+            XCTAssertEqual(collector.streamedDrawings.count, 2)
+
+            let parsedReply = SketchStepParser.parse(dispatched.finalText)
+            XCTAssertEqual(parsedReply.steps, collector.streamedSteps)
+            XCTAssertEqual(parsedReply.tagCount, 2)
+            XCTAssertEqual(parsedReply.steps[0].shapes.first?.kind, .polygon)
+            XCTAssertEqual(parsedReply.steps[0].shapes.first?.label, "box")
+            XCTAssertEqual(parsedReply.steps[1].shapes.first?.kind, .line)
+            XCTAssertEqual(parsedReply.steps[1].shapes.first?.label, "roof")
+        }
+    }
+
+    // MARK: - 11. Email DraftWriter strips <think> and falls back cleanly across all backends
+
+    func testEmailDraftWriterStripsThinkingAndFallsBackCleanlyAcrossAllBackends() async throws {
+        let catalog = makeCatalog(mapleHasVision: false)
+        let recipient = Recipient.nameOnly("Bob")
+        let gist = "i will send the deck tonight"
+
+        for backend in allBackends {
+            let status = try XCTUnwrap(catalog.status(for: backend))
+            let target = try TurnTargetPlanner.resolveVisionAwareTarget(
+                role: .chat,
+                backend: backend,
+                requiresVision: false,
+                status: status,
+                catalog: catalog,
+                selectedModelId: nil,
+                selectedProfile: nil
+            )
+
+            let body = await DraftWriter.write(gist: gist, recipient: recipient, userName: "Tawsif") { system, user in
+                let dispatched = try await self.dispatchThroughBackend(
+                    backend: backend,
+                    target: target,
+                    messages: [.system(system), .user(user)],
+                    replyChunks: ["<think>make it brief</think>Hi Bob,\n\n", "I will send the deck tonight."]
+                )
+                return dispatched.finalText
+            }
+            XCTAssertTrue(body.usedModel)
+            XCTAssertNil(body.fallbackReason)
+            XCTAssertEqual(body.text, "Hi Bob,\n\nI will send the deck tonight.")
+            XCTAssertFalse(body.text.contains("<think>"))
+
+            let fallback = await DraftWriter.write(gist: gist, recipient: recipient, userName: "Tawsif") { _, _ in
+                throw InferenceError.providerNotReady(backend, "\(backend.displayName) offline")
+            }
+            XCTAssertFalse(fallback.usedModel)
+            XCTAssertEqual(fallback.fallbackReason, backend == .studioBroker ? .studioOff : .failed)
+            XCTAssertEqual(fallback.text, "I will send the deck tonight.")
+
+            let studioOffFallback = await DraftWriter.write(gist: gist, recipient: recipient, userName: "Tawsif") { _, _ in
+                throw InferenceError.providerNotReady(backend, "studio connection is off")
+            }
+            XCTAssertFalse(studioOffFallback.usedModel)
+            XCTAssertEqual(studioOffFallback.fallbackReason, .studioOff)
+            XCTAssertEqual(studioOffFallback.text, DraftWriter.fallbackBody(gist: gist))
+        }
+    }
+
+    // MARK: - 12. Drive mode action parsing, guard, and RiskGate parity across all backends
+
+    func testDriveModeActionParsingGuardAndRiskGateParityAcrossAllBackends() async throws {
+        let catalog = makeCatalog(mapleHasVision: true)
+        let drivePayloads: [(chunks: [String], expected: Result<AgentAction, ParseError>)] = [
+            (
+                ["<think>need to click next</think>", #"{"action":"click","x":420,"y":610,"label":"Next"}"#],
+                .success(.click(x: 420, y: 610, label: "Next"))
+            ),
+            (
+                ["<thought>use computer_use</thought>", #"<tool_call>{"name":"computer_use","arguments":{"action":"left_click","coordinate":[300,400]}}</tool_call>"#],
+                .success(.click(x: 300, y: 400, label: ""))
+            ),
+            (
+                ["<think>run a script</think>", #"{"name":"bash","arguments":{"action":"run","command":"ls"}}"#],
+                .failure(.refusedChannel("bash"))
+            ),
+        ]
+
+        var parsedByBackend: [InferenceBackend: [Result<AgentAction, ParseError>]] = [:]
+        for backend in allBackends {
+            let status = try XCTUnwrap(catalog.status(for: backend))
+            let target = try TurnTargetPlanner.resolveVisionAwareTarget(
+                role: .vision,
+                backend: backend,
+                requiresVision: true,
+                status: status,
+                catalog: catalog,
+                selectedModelId: nil,
+                selectedProfile: nil
+            )
+
+            XCTAssertTrue(DriveModelGuard.allows(
+                model: target.modelId,
+                backend: backend,
+                profile: nil,
+                isVisionCapable: target.supportsVision
+            ))
+            XCTAssertFalse(DriveModelGuard.allows(
+                model: "",
+                backend: backend,
+                profile: nil,
+                isVisionCapable: true
+            ))
+            XCTAssertFalse(DriveModelGuard.allows(
+                model: "text-only-model",
+                backend: backend,
+                profile: nil,
+                isVisionCapable: false
+            ))
+            let mismatchedBackend: InferenceBackend = backend == .piMaple ? .studioBroker : .piMaple
+            let wrongBackendProfile = ModelProfile(
+                name: "Wrong Backend Vision",
+                backend: mismatchedBackend,
+                provider: "test",
+                baseModelId: target.modelId,
+                roles: [.vision],
+                supportsVision: true
+            )
+            XCTAssertFalse(DriveModelGuard.allows(
+                model: target.modelId,
+                backend: backend,
+                profile: wrongBackendProfile,
+                isVisionCapable: true
+            ))
+
+            var backendResults: [Result<AgentAction, ParseError>] = []
+            for payload in drivePayloads {
+                let dispatched = try await dispatchThroughBackend(
+                    backend: backend,
+                    target: target,
+                    messages: [.system("drive"), .user("click next")],
+                    replyChunks: payload.chunks
+                )
+                let parsed = ActionAdapter.parse(dispatched.finalText)
+                XCTAssertEqual(parsed, payload.expected, "\(backend) mismatch for \(payload.chunks)")
+                backendResults.append(parsed)
+            }
+            parsedByBackend[backend] = backendResults
+
+            // RiskGate parity
+            let safeContext = StepContext(
+                taskText: "go to next page",
+                taskApp: "Safari",
+                frontAppName: "Safari",
+                frontBundleID: "com.apple.Safari",
+                targetRole: "AXButton",
+                targetLabel: "Next",
+                isFirstActionInApp: false
+            )
+            XCTAssertEqual(RiskGate.judge(.click(x: 420, y: 610, label: "Next"), safeContext), .allow)
+
+            let submitContext = StepContext(
+                taskText: "fill the form",
+                taskApp: "Safari",
+                frontAppName: "Safari",
+                frontBundleID: "com.apple.Safari",
+                targetRole: "AXButton",
+                targetLabel: "Submit",
+                isFirstActionInApp: false
+            )
+            if case .ask = RiskGate.judge(.click(x: 420, y: 610, label: "Submit"), submitContext) {
+                // Expected .ask
+            } else {
+                XCTFail("Expected .ask on Submit button")
+            }
+
+            let deleteContext = StepContext(
+                taskText: "clean up",
+                taskApp: "Finder",
+                frontAppName: "Finder",
+                frontBundleID: "com.apple.finder",
+                targetRole: "AXButton",
+                targetLabel: "Delete",
+                isFirstActionInApp: false
+            )
+            if case .refuse = RiskGate.judge(.click(x: 420, y: 610, label: "Delete"), deleteContext) {
+                // Expected .refuse
+            } else {
+                XCTFail("Expected .refuse on Delete button")
+            }
+
+            if case .refuse = RiskGate.judge(.openApp(name: "Terminal"), safeContext) {
+                // Expected .refuse
+            } else {
+                XCTFail("Expected .refuse for Terminal app")
+            }
+        }
+
+        XCTAssertEqual(parsedByBackend[.studioBroker], parsedByBackend[.piT3])
+        XCTAssertEqual(parsedByBackend[.piT3], parsedByBackend[.piMaple])
+    }
+
+    // MARK: - 13. Busy failover to Maple and strict Maple isolation matrix
+
+    func testBusyFailoverToMapleAndStrictMapleIsolationMatrix() {
+        let studioBusyErrors: [InferenceError] = [
+            .providerNotReady(.studioBroker, "busy"),
+            .transportFailure("timed out waiting for studio"),
+        ]
+        for err in studioBusyErrors {
+            XCTAssertTrue(StudioFailoverPolicy.shouldFailoverToMaple(
+                error: err,
+                backend: .studioBroker,
+                enabled: true,
+                receivedAnyToken: false
+            ))
+            XCTAssertFalse(StudioFailoverPolicy.shouldFailoverToMaple(
+                error: err,
+                backend: .studioBroker,
+                enabled: true,
+                receivedAnyToken: true
+            ))
+            XCTAssertFalse(StudioFailoverPolicy.shouldFailoverToMaple(
+                error: err,
+                backend: .studioBroker,
+                enabled: false,
+                receivedAnyToken: false
+            ))
+        }
+
+        let piT3BusyErrors: [InferenceError] = [
+            .providerNotReady(.piT3, "busy"),
+            .transportFailure("pi-t3 RPC timeout"),
+        ]
+        for err in piT3BusyErrors {
+            XCTAssertTrue(StudioFailoverPolicy.shouldFailoverToMaple(
+                error: err,
+                backend: .piT3,
+                enabled: true,
+                receivedAnyToken: false
+            ))
+            XCTAssertFalse(StudioFailoverPolicy.shouldFailoverToMaple(
+                error: err,
+                backend: .piT3,
+                enabled: true,
+                receivedAnyToken: true
+            ))
+        }
+
+        let nonFailoverErrors: [InferenceError] = [
+            .visionUnsupported("no vision"),
+            .modelNotFound(.studioBroker, "missing"),
+            .cancelled,
+            .securityViolation("blocked"),
+        ]
+        for backend in [InferenceBackend.studioBroker, .piT3] {
+            for err in nonFailoverErrors {
+                XCTAssertFalse(StudioFailoverPolicy.shouldFailoverToMaple(
+                    error: err,
+                    backend: backend,
+                    enabled: true,
+                    receivedAnyToken: false
+                ))
+            }
+        }
+
+        // Strict Maple isolation: Maple NEVER fails over or crosses backends for vision.
+        for err in studioBusyErrors + piT3BusyErrors + nonFailoverErrors {
+            XCTAssertFalse(StudioFailoverPolicy.shouldFailoverToMaple(
+                error: err,
+                backend: .piMaple,
+                enabled: true,
+                receivedAnyToken: false
+            ))
+        }
+        XCTAssertTrue(StudioFailoverPolicy.allowsCrossBackendVisionFallback(from: .studioBroker))
+        XCTAssertTrue(StudioFailoverPolicy.allowsCrossBackendVisionFallback(from: .piT3))
+        XCTAssertFalse(StudioFailoverPolicy.allowsCrossBackendVisionFallback(from: .piMaple))
+    }
+
+    // MARK: - 14. Pointing follow-up and negative-origin multi-monitor mapping parity
+
+    func testPointingFollowUpAndNegativeOriginMultiMonitorMappingParityAcrossAllBackends() async throws {
+        let initial = PointingFollowUp.resolve(transcript: "where is the search bar", lastObject: nil)
+        XCTAssertEqual(initial.object, "the search bar")
+        let followUp = PointingFollowUp.resolve(transcript: "point out to me again", lastObject: initial.object)
+        XCTAssertEqual(followUp.transcript, "point out the search bar")
+        XCTAssertEqual(followUp.substitutedObject, "the search bar")
+        XCTAssertEqual(followUp.object, "the search bar")
+
+        let primaryFrame = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let externalFrame = CGRect(x: -2560, y: 126, width: 2560, height: 1415)
+        let mapping = ScreenMapping(
+            displayFrame: externalFrame,
+            displayWidthInPoints: 2560,
+            displayHeightInPoints: 1415,
+            screenshotWidthInPixels: 1440,
+            screenshotHeightInPixels: 796
+        )
+
+        let catalog = makeCatalog(mapleHasVision: true)
+        let rawPixelModels: [InferenceBackend: String] = [
+            .studioBroker: "Qwen4-35B-A3B-oQ8e-mtp",
+            .piT3: "claude-sonnet-4",
+            .piMaple: "kimi-k2.5",
+        ]
+        let norm1000Models: [InferenceBackend: String] = [
+            .studioBroker: "gemma-4-e4b-it-OptiQ-4bit",
+            .piT3: "gemma-4-31b",
+            .piMaple: "gemma-4-31b",
+        ]
+
+        for backend in allBackends {
+            let status = try XCTUnwrap(catalog.status(for: backend))
+            for isNorm1000 in [false, true] {
+                let modelId = try XCTUnwrap(isNorm1000 ? norm1000Models[backend] : rawPixelModels[backend])
+                let target = try TurnTargetPlanner.resolveVisionAwareTarget(
+                    role: .grounding,
+                    backend: backend,
+                    requiresVision: true,
+                    status: status,
+                    catalog: catalog,
+                    selectedModelId: modelId,
+                    selectedProfile: nil
+                )
+                let planned = TurnPromptPlanner.build(
+                    TurnPromptInput(
+                        transcript: followUp.transcript,
+                        wantsPointing: true,
+                        screenshotImageData: fullScreenshotJPEG,
+                        screenshotWidthInPixels: 1440,
+                        screenshotHeightInPixels: 796,
+                        modelId: target.modelId,
+                        environmentContext: envContext,
+                        baseTurnLabel: "Point"
+                    )
+                )
+                XCTAssertEqual(planned.messages.count, 2)
+                XCTAssertTrue(planned.messages[1].content.contains("point out the search bar"))
+
+                // Target center of the external 1440x796 screenshot:
+                // normalized (500, 500) -> pixel (720, 398)
+                let reply = isNorm1000
+                    ? "<think>locating search bar</think>right there. [POINT:500,500:search bar]"
+                    : "<think>locating search bar</think>right there. [POINT:720,398:search bar]"
+
+                let dispatched = try await dispatchThroughBackend(
+                    backend: backend,
+                    target: target,
+                    messages: planned.messages,
+                    resetSession: true,
+                    replyChunks: [reply]
+                )
+
+                let parsed = PointingTagParser.parse(from: dispatched.finalText)
+                let rescaled = PointingTagParser.rescaledIfNeeded(
+                    parsed,
+                    modelId: target.modelId,
+                    imageWidth: 1440,
+                    imageHeight: 796
+                )
+                let imagePoint = try XCTUnwrap(rescaled.centerInImagePixels)
+                XCTAssertEqual(imagePoint, CGPoint(x: 720, y: 398))
+
+                let global = mapping.globalPoint(forImagePoint: imagePoint)
+                XCTAssertTrue(externalFrame.contains(global), "Expected \(global) inside \(externalFrame)")
+                XCTAssertFalse(primaryFrame.contains(global), "Expected \(global) outside primary \(primaryFrame)")
+                XCTAssertEqual(global.x, -1280, accuracy: 0.5)
+                XCTAssertEqual(global.y, 833.5, accuracy: 0.5)
+            }
+        }
     }
 }
