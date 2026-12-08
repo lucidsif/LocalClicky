@@ -72,6 +72,7 @@ struct CompanionPanelView: View {
     @AppStorage(ModelPreferences.driveCardTimeoutKey) private var driveCardTimeout: Int = DriveSettings.defaultTimeoutChoice
     @AppStorage(ModelPreferences.driveSpeakEachStepKey) private var driveSpeakEachStep: Bool = true
     @AppStorage(ModelPreferences.maxScreenshotEdgeKey) private var maxScreenshotEdge: Int = ModelPreferences.defaultMaxScreenshotEdge
+    @AppStorage(ModelPreferences.autoFailoverToPiT3Key) private var autoFailoverToPiT3: Bool = true
 
     private let screenshotEdgeChoices: [Int] = [1280, 1440, 1600, 0]
 
@@ -697,6 +698,10 @@ struct CompanionPanelView: View {
 
             quickSetupRow
 
+            if inUseBackends.contains(.studioBroker) {
+                studioFailoverToggleRow
+            }
+
             // Visible unready reason banner for any selected engine that is unready
             ForEach(unreadyBackends, id: \.0) { item in
                 unreadyReasonBanner(backend: item.0, reason: item.1)
@@ -737,15 +742,18 @@ struct CompanionPanelView: View {
             && companionManager.roleBackend(for: .vision) == .studioBroker
             && companionManager.roleBackend(for: .grounding) == .studioBroker
             && driveBackend == .studioBroker
+        let isPiT3Active = companionManager.activeBackend == .piT3
+            && !companionManager.hasRoleBackendOverrides
+            && driveBackend == .piT3
 
-        return HStack(spacing: 6) {
+        return HStack(spacing: 5) {
             Text("Quick:")
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundColor(DS.Colors.textTertiary)
 
             quickPresetButton(
-                title: "Studio Fast+Deep",
-                tooltip: "Gemma 4 Vision + Qwen4 35B Text, Pointing & Drive on Studio Broker",
+                title: "Studio",
+                tooltip: "Studio Fast+Deep — Gemma 4 Vision + Qwen4 35B Text, Pointing & Drive",
                 isActive: isStudioBestActive
             ) {
                 companionManager.applyStudioBestPreset()
@@ -755,7 +763,7 @@ struct CompanionPanelView: View {
             }
 
             quickPresetButton(
-                title: "Maple + Studio",
+                title: "Maple+Studio",
                 tooltip: "T3 Maple for Text & Web + Studio Broker for Vision, Pointing & Drive",
                 isActive: isMapleStudioActive
             ) {
@@ -765,7 +773,36 @@ struct CompanionPanelView: View {
                 driveSelectionRevision += 1
             }
 
+            quickPresetButton(
+                title: "T3 Pi",
+                tooltip: "Use T3 Pi for Text, Vision, Pointing & Drive (when Mac Studio is under heavy load)",
+                isActive: isPiT3Active
+            ) {
+                companionManager.applyPiT3Preset()
+                driveBackendRaw = ModelPreferences.driveBackend.rawValue
+                selectionRevision += 1
+                driveSelectionRevision += 1
+            }
+
             Spacer(minLength: 0)
+        }
+    }
+
+    private var studioFailoverToggleRow: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Toggle(isOn: $autoFailoverToPiT3) {
+                Text("Auto-fallback to T3 Pi when Studio is busy")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(DS.Colors.textSecondary)
+            }
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            .tint(DS.Colors.accent)
+
+            Text("Switches a turn to T3 Pi if Studio is offline or stalls (>6–9s).")
+                .font(.system(size: 9.5))
+                .foregroundColor(DS.Colors.textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

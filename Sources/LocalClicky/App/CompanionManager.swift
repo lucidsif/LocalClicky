@@ -536,6 +536,33 @@ final class CompanionManager: ObservableObject {
         }
     }
 
+    func applyPiT3Preset() {
+        activeBackend = .piT3
+        ModelPreferences.activeBackend = .piT3
+        ModelPreferences.clearAllRoleBackendOverrides()
+        ModelPreferences.driveBackend = .piT3
+        for role in ModelRole.allCases {
+            let preferredId = SelectionContext.preferredModel(
+                for: role,
+                in: providerCatalog.models(for: .piT3, role: role),
+                backend: .piT3
+            )?.id
+            ModelPreferences.setSelectedProfileID(nil, for: role, backend: .piT3)
+            ModelPreferences.setSelectedModel(preferredId, for: .piT3, role: role)
+        }
+        let driveId = SelectionContext.preferredModel(
+            for: .grounding,
+            in: providerCatalog.models(for: .piT3, role: .vision),
+            backend: .piT3
+        )?.id
+        ModelPreferences.setSelectedDriveProfileID(nil, backend: .piT3)
+        ModelPreferences.setSelectedDriveModel(driveId, for: .piT3)
+        selectionRevision &+= 1
+        if providerCatalog.status(for: .piT3) == nil {
+            refreshProviders()
+        }
+    }
+
     func selectedIdentifier(for role: ModelRole, backend: InferenceBackend? = nil) -> String? {
         let targetBackend = backend ?? roleBackend(for: role)
         if let profileID = ModelPreferences.selectedProfileID(for: role, backend: targetBackend),
@@ -659,6 +686,7 @@ final class CompanionManager: ObservableObject {
                     thinkingLevel: .off,
                     resetSession: true,
                     turnHeader: nil,
+                    allowFailover: false,
                     onAccumulated: { _ in }
                 )
                 self.recordRecentTurn(label: "Ping", metrics: metrics, succeeded: true)
@@ -3428,6 +3456,20 @@ final class CompanionManager: ObservableObject {
                 }
             }
             throw InferenceError.visionUnsupported("No vision-capable model available on \(primaryBackend.displayName) or fallback engines.")
+        } catch let error as InferenceError {
+            if StudioFailoverPolicy.shouldFailoverToPiT3(
+                error: error,
+                backend: primaryBackend,
+                enabled: ModelPreferences.autoFailoverToPiT3,
+                receivedAnyToken: false
+            ), let piTarget = try? await resolveTarget(role: role, backend: .piT3, requiresVision: requiresVision) {
+                print("⚡ Studio Broker unavailable (\(error.localizedDescription)); failing over \(role.displayName) to T3 Pi (\(piTarget.modelId)).")
+                if companionSideText == nil {
+                    streamSideText("studio busy — using t3 pi", holdSeconds: 2.5, autoDismiss: true)
+                }
+                return piTarget
+            }
+            throw error
         }
     }
 
@@ -3481,6 +3523,95 @@ final class CompanionManager: ObservableObject {
         thinkingLevel: ThinkingLevel,
         resetSession: Bool,
         turnHeader: String?,
+        allowFailover: Bool = true,
+        onAccumulated: @escaping @Sendable (String) -> Void
+    ) async throws -> (text: String, metrics: InferenceTurnMetrics) {
+        let failoverEnabled = allowFailover
+            && target.backend == .studioBroker
+            && ModelPreferences.autoFailoverToPiT3
+
+        let accumulator = AccumulatedTextBox()
+        let watchdogTriggered = OneShotFlag()
+        let activeProvider = provider(for: target.backend)
+
+        let watchdogTask: Task<Void, Never>? = failoverEnabled ? Task {
+            let timeout = StudioFailoverPolicy.busyTimeoutSeconds(for: role)
+            try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+            guard !Task.isCancelled, !accumulator.hasTokens else { return }
+            if watchdogTriggered.trip() {
+                await activeProvider.abortActiveRequest()
+            }
+        } : nil
+
+        do {
+            let result = try await streamOnce(
+                target: target,
+                role: role,
+                messages: messages,
+                temperature: temperature,
+                thinkingLevel: thinkingLevel,
+                resetSession: resetSession,
+                turnHeader: turnHeader,
+                accumulator: accumulator,
+                onAccumulated: { accumulated in
+                    watchdogTask?.cancel()
+                    onAccumulated(accumulated)
+                }
+            )
+            watchdogTask?.cancel()
+            return result
+        } catch let error as InferenceError {
+            watchdogTask?.cancel()
+            guard !Task.isCancelled else { throw InferenceError.cancelled }
+
+            let effectiveError: InferenceError = watchdogTriggered.isTripped
+                ? .transportFailure("Studio Broker timed out before first token (busy)")
+                : error
+
+            guard StudioFailoverPolicy.shouldFailoverToPiT3(
+                error: effectiveError,
+                backend: target.backend,
+                enabled: failoverEnabled,
+                receivedAnyToken: accumulator.hasTokens
+            ) else {
+                throw effectiveError
+            }
+
+            let needsVision = (role != .chat) || messages.contains { !$0.images.isEmpty }
+            guard let piTarget = try? await resolveTarget(role: role, backend: .piT3, requiresVision: needsVision) else {
+                throw effectiveError
+            }
+            print("⚡ Studio Broker busy/unavailable (\(effectiveError.localizedDescription)); failing over \(role.displayName) to T3 Pi (\(piTarget.modelId)).")
+            if companionSideText == nil {
+                streamSideText("studio busy — using t3 pi", holdSeconds: 2.5, autoDismiss: true)
+            }
+            let retryAccumulator = AccumulatedTextBox()
+            return try await streamOnce(
+                target: piTarget,
+                role: role,
+                messages: messages,
+                temperature: temperature,
+                thinkingLevel: thinkingLevel,
+                resetSession: resetSession,
+                turnHeader: turnHeader,
+                accumulator: retryAccumulator,
+                onAccumulated: onAccumulated
+            )
+        } catch {
+            watchdogTask?.cancel()
+            throw error
+        }
+    }
+
+    private func streamOnce(
+        target: ResolvedRoleTarget,
+        role: ModelRole,
+        messages: [InferenceChatMessage],
+        temperature: Double,
+        thinkingLevel: ThinkingLevel,
+        resetSession: Bool,
+        turnHeader: String?,
+        accumulator: AccumulatedTextBox,
         onAccumulated: @escaping @Sendable (String) -> Void
     ) async throws -> (text: String, metrics: InferenceTurnMetrics) {
         let activeProvider = provider(for: target.backend)
@@ -3495,7 +3626,6 @@ final class CompanionManager: ObservableObject {
             resetSession: resetSession,
             turn: turnHeader
         )
-        let accumulator = AccumulatedTextBox()
         defer {
             if target.backend == .piT3 || target.backend == .piMaple {
                 refreshWorkerStates()
@@ -3600,6 +3730,12 @@ private final class AccumulatedTextBox: @unchecked Sendable {
     private let lock = NSLock()
     private var text = ""
 
+    var hasTokens: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return !text.isEmpty
+    }
+
     func append(_ delta: String) -> String {
         lock.lock()
         defer { lock.unlock() }
@@ -3623,6 +3759,11 @@ private extension InferenceError {
 private final class OneShotFlag: @unchecked Sendable {
     private let lock = NSLock()
     private var tripped = false
+
+    var isTripped: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return tripped
+    }
 
     func trip() -> Bool {
         lock.lock(); defer { lock.unlock() }
