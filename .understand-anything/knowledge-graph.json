@@ -12,8 +12,8 @@
       "sh",
       "mjs"
     ],
-    "analyzedAt": "2026-12-08T05:58:46.797Z",
-    "gitCommitHash": "44c388f"
+    "analyzedAt": "2026-12-08T20:59:12.133Z",
+    "gitCommitHash": "2568d8d"
   },
   "nodes": [
     {
@@ -460,7 +460,7 @@
       "name": "ConversationRouter.swift",
       "filePath": "Sources/LocalBrainKit/ConversationRouter.swift",
       "layer": "routing-inference",
-      "lines": 524,
+      "lines": 545,
       "exports": [
         "ConversationRoute",
         "ConversationRouter",
@@ -543,7 +543,7 @@
       "name": "DraftWriter.swift",
       "filePath": "Sources/LocalBrainKit/DraftWriter.swift",
       "layer": "agents-actions-safety",
-      "lines": 165,
+      "lines": 166,
       "exports": [
         "DraftFallbackReason",
         "DraftBody",
@@ -684,7 +684,7 @@
       "name": "InferenceProvider.swift",
       "filePath": "Sources/LocalBrainKit/InferenceProvider.swift",
       "layer": "routing-inference",
-      "lines": 451,
+      "lines": 454,
       "exports": [
         "InferenceBackend",
         "InferenceTurnHeader",
@@ -888,7 +888,7 @@
       "name": "LocalModels.swift",
       "filePath": "Sources/LocalBrainKit/LocalModels.swift",
       "layer": "routing-inference",
-      "lines": 68,
+      "lines": 108,
       "exports": [
         "LocalModels",
         "ModelRole"
@@ -898,7 +898,7 @@
         "routing-inference",
         "swift"
       ],
-      "complexity": "low"
+      "complexity": "medium"
     },
     {
       "id": "Sources/LocalBrainKit/LocalPrompts.swift",
@@ -1017,7 +1017,7 @@
       "name": "OpenAICompatClient.swift",
       "filePath": "Sources/LocalBrainKit/OpenAICompatClient.swift",
       "layer": "routing-inference",
-      "lines": 480,
+      "lines": 470,
       "exports": [
         "OpenAICompatClient"
       ],
@@ -1057,7 +1057,7 @@
       "name": "PiHarnessClient.swift",
       "filePath": "Sources/LocalBrainKit/PiHarnessClient.swift",
       "layer": "routing-inference",
-      "lines": 1545,
+      "lines": 1577,
       "exports": [
         "PiLaunchMode",
         "PiSecurityPolicy",
@@ -1160,7 +1160,7 @@
       "name": "PointingTag.swift",
       "filePath": "Sources/LocalBrainKit/PointingTag.swift",
       "layer": "vision-overlays-ui",
-      "lines": 271,
+      "lines": 272,
       "exports": [
         "PointingTag",
         "PointingTagParser"
@@ -1265,7 +1265,7 @@
       "name": "SelectionContext.swift",
       "filePath": "Sources/LocalBrainKit/SelectionContext.swift",
       "layer": "routing-inference",
-      "lines": 334,
+      "lines": 357,
       "exports": [
         "SelectedTextSnapshot",
         "SelectionContext"
@@ -1300,7 +1300,7 @@
       "name": "ShapeTag.swift",
       "filePath": "Sources/LocalBrainKit/ShapeTag.swift",
       "layer": "vision-overlays-ui",
-      "lines": 198,
+      "lines": 199,
       "exports": [
         "ShapeKind",
         "ShapeTag",
@@ -1408,7 +1408,7 @@
       "name": "SketchSteps.swift",
       "filePath": "Sources/LocalBrainKit/SketchSteps.swift",
       "layer": "vision-overlays-ui",
-      "lines": 183,
+      "lines": 185,
       "exports": [
         "SketchStep",
         "SketchReply",
@@ -1465,7 +1465,7 @@
       "name": "SpokenTextSanitizer.swift",
       "filePath": "Sources/LocalBrainKit/SpokenTextSanitizer.swift",
       "layer": "routing-inference",
-      "lines": 227,
+      "lines": 318,
       "exports": [
         "SpokenTextSanitizer"
       ],
@@ -1474,7 +1474,7 @@
         "routing-inference",
         "swift"
       ],
-      "complexity": "medium"
+      "complexity": "high"
     },
     {
       "id": "Sources/LocalBrainKit/SpokenTextSegmenter.swift",
@@ -1482,7 +1482,7 @@
       "name": "SpokenTextSegmenter.swift",
       "filePath": "Sources/LocalBrainKit/SpokenTextSegmenter.swift",
       "layer": "routing-inference",
-      "lines": 90,
+      "lines": 101,
       "exports": [
         "SpokenTextSegmenter"
       ],
@@ -1499,7 +1499,7 @@
       "name": "StreamingPointDetector.swift",
       "filePath": "Sources/LocalBrainKit/StreamingPointDetector.swift",
       "layer": "vision-overlays-ui",
-      "lines": 64,
+      "lines": 65,
       "exports": [
         "StreamingPointDetector",
         "PointReconciliation"
@@ -1517,7 +1517,7 @@
       "name": "StreamingShapeDetector.swift",
       "filePath": "Sources/LocalBrainKit/StreamingShapeDetector.swift",
       "layer": "vision-overlays-ui",
-      "lines": 39,
+      "lines": 40,
       "exports": [
         "StreamingShapeDetector"
       ],
@@ -1562,6 +1562,30 @@
         "swift"
       ],
       "complexity": "low"
+    },
+    {
+      "id": "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
+      "type": "file",
+      "name": "TurnExecutionPlanner.swift",
+      "filePath": "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
+      "layer": "routing-inference",
+      "lines": 504,
+      "exports": [
+        "PlannedRoleTarget",
+        "MapleNoVisionDecision",
+        "TurnTargetPlanner",
+        "TurnInkInput",
+        "TurnHistoryExchange",
+        "TurnPromptInput",
+        "PlannedTurnPrompt",
+        "TurnPromptPlanner"
+      ],
+      "summary": "TurnExecutionPlanner.swift  LocalBrainKit   Pure, backend-agnostic target resolution and prompt assembly shared across  Studio Broker, T3 Pi, and T3 Maple.",
+      "tags": [
+        "routing-inference",
+        "swift"
+      ],
+      "complexity": "high"
     },
     {
       "id": "Sources/LocalBrainKit/TurnTimer.swift",
@@ -1927,7 +1951,7 @@
       "name": "CompanionManager.swift",
       "filePath": "Sources/LocalClicky/App/CompanionManager.swift",
       "layer": "app-shell-voice",
-      "lines": 3943,
+      "lines": 3820,
       "exports": [
         "CompanionVoiceState",
         "RecentTurnSummary",
@@ -2892,6 +2916,25 @@
       "complexity": "low"
     },
     {
+      "id": "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
+      "type": "file",
+      "name": "CrossBackendParityTests.swift",
+      "filePath": "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
+      "layer": "tests-harness-scripts",
+      "lines": 1749,
+      "exports": [
+        "CrossBackendParityTests",
+        "StreamTracker",
+        "SketchStreamCollector"
+      ],
+      "summary": "Exports: CrossBackendParityTests, StreamTracker, SketchStreamCollector",
+      "tags": [
+        "tests-harness-scripts",
+        "swift"
+      ],
+      "complexity": "high"
+    },
+    {
       "id": "Tests/LocalBrainKitTests/CustomSiteRoutingTests.swift",
       "type": "file",
       "name": "CustomSiteRoutingTests.swift",
@@ -3443,7 +3486,7 @@
       "name": "PiHarnessClientTests.swift",
       "filePath": "Tests/LocalBrainKitTests/PiHarnessClientTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 1307,
+      "lines": 1440,
       "exports": [
         "SpawnCall",
         "PiHarnessClientTests"
@@ -3668,7 +3711,7 @@
       "name": "SelectionContextTests.swift",
       "filePath": "Tests/LocalBrainKitTests/SelectionContextTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 328,
+      "lines": 340,
       "exports": [
         "SelectionContextTests"
       ],
@@ -3959,7 +4002,7 @@
       "name": "VoiceRoutingRegressionTests.swift",
       "filePath": "Tests/LocalBrainKitTests/VoiceRoutingRegressionTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 91,
+      "lines": 117,
       "exports": [
         "VoiceRoutingRegressionTests"
       ],
@@ -4573,6 +4616,12 @@
       "description": "references InferenceError"
     },
     {
+      "source": "Sources/LocalBrainKit/DraftWriter.swift",
+      "target": "Sources/LocalBrainKit/SpokenTextSanitizer.swift",
+      "type": "dependency",
+      "description": "references SpokenTextSanitizer"
+    },
+    {
       "source": "Sources/LocalBrainKit/DrawingRouting.swift",
       "target": "Sources/LocalBrainKit/ConversationRouter.swift",
       "type": "dependency",
@@ -4856,6 +4905,12 @@
     },
     {
       "source": "Sources/LocalBrainKit/OpenAICompatClient.swift",
+      "target": "Sources/LocalBrainKit/LocalModels.swift",
+      "type": "dependency",
+      "description": "references LocalModels"
+    },
+    {
+      "source": "Sources/LocalBrainKit/OpenAICompatClient.swift",
       "target": "Sources/LocalBrainKit/PiHarnessClient.swift",
       "type": "dependency",
       "description": "references PiSecurityPolicy"
@@ -4871,6 +4926,12 @@
       "target": "Sources/LocalBrainKit/InferenceProvider.swift",
       "type": "dependency",
       "description": "references InferenceBackend, InferenceModelDescriptor, ThinkingLevel"
+    },
+    {
+      "source": "Sources/LocalBrainKit/PiHarnessClient.swift",
+      "target": "Sources/LocalBrainKit/LocalModels.swift",
+      "type": "dependency",
+      "description": "references LocalModels"
     },
     {
       "source": "Sources/LocalBrainKit/PointSnap.swift",
@@ -4907,6 +4968,12 @@
       "target": "Sources/LocalBrainKit/ShapeTag.swift",
       "type": "dependency",
       "description": "references ShapeTagParser"
+    },
+    {
+      "source": "Sources/LocalBrainKit/PointingTag.swift",
+      "target": "Sources/LocalBrainKit/SpokenTextSanitizer.swift",
+      "type": "dependency",
+      "description": "references SpokenTextSanitizer"
     },
     {
       "source": "Sources/LocalBrainKit/PointingTarget.swift",
@@ -4951,6 +5018,12 @@
       "description": "references LocalPrompts"
     },
     {
+      "source": "Sources/LocalBrainKit/ShapeTag.swift",
+      "target": "Sources/LocalBrainKit/SpokenTextSanitizer.swift",
+      "type": "dependency",
+      "description": "references SpokenTextSanitizer"
+    },
+    {
       "source": "Sources/LocalBrainKit/Sketch.swift",
       "target": "Sources/LocalBrainKit/ShapeTag.swift",
       "type": "dependency",
@@ -4993,6 +5066,12 @@
       "description": "references SketchLimits"
     },
     {
+      "source": "Sources/LocalBrainKit/SketchSteps.swift",
+      "target": "Sources/LocalBrainKit/SpokenTextSanitizer.swift",
+      "type": "dependency",
+      "description": "references SpokenTextSanitizer"
+    },
+    {
       "source": "Sources/LocalBrainKit/SpeechMarkScheduler.swift",
       "target": "Sources/LocalBrainKit/CustomSites.swift",
       "type": "dependency",
@@ -5011,16 +5090,34 @@
       "description": "references ShapeTagParser"
     },
     {
+      "source": "Sources/LocalBrainKit/SpokenTextSegmenter.swift",
+      "target": "Sources/LocalBrainKit/SpokenTextSanitizer.swift",
+      "type": "dependency",
+      "description": "references SpokenTextSanitizer"
+    },
+    {
       "source": "Sources/LocalBrainKit/StreamingPointDetector.swift",
       "target": "Sources/LocalBrainKit/PointingTag.swift",
       "type": "dependency",
       "description": "references PointingTag, PointingTagParser"
     },
     {
+      "source": "Sources/LocalBrainKit/StreamingPointDetector.swift",
+      "target": "Sources/LocalBrainKit/SpokenTextSanitizer.swift",
+      "type": "dependency",
+      "description": "references SpokenTextSanitizer"
+    },
+    {
       "source": "Sources/LocalBrainKit/StreamingShapeDetector.swift",
       "target": "Sources/LocalBrainKit/ShapeTag.swift",
       "type": "dependency",
       "description": "references InkDrawing, ShapeTagParser"
+    },
+    {
+      "source": "Sources/LocalBrainKit/StreamingShapeDetector.swift",
+      "target": "Sources/LocalBrainKit/SpokenTextSanitizer.swift",
+      "type": "dependency",
+      "description": "references SpokenTextSanitizer"
     },
     {
       "source": "Sources/LocalBrainKit/StudioFailoverPolicy.swift",
@@ -5033,6 +5130,66 @@
       "target": "Sources/LocalBrainKit/LocalModels.swift",
       "type": "dependency",
       "description": "references ModelRole"
+    },
+    {
+      "source": "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
+      "target": "Sources/LocalBrainKit/InferenceProvider.swift",
+      "type": "dependency",
+      "description": "references InferenceBackend, ModelProfile, ProviderStatus"
+    },
+    {
+      "source": "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
+      "target": "Sources/LocalBrainKit/InkTurnPolicy.swift",
+      "type": "dependency",
+      "description": "references InkTurnPlan, InkTurnPolicy"
+    },
+    {
+      "source": "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
+      "target": "Sources/LocalBrainKit/LocalModels.swift",
+      "type": "dependency",
+      "description": "references ModelRole, LocalModels"
+    },
+    {
+      "source": "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
+      "target": "Sources/LocalBrainKit/SelectionContext.swift",
+      "type": "dependency",
+      "description": "references SelectionContext, SelectedTextSnapshot"
+    },
+    {
+      "source": "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
+      "target": "Sources/LocalBrainKit/InkStroke.swift",
+      "type": "dependency",
+      "description": "references InkMarkKind"
+    },
+    {
+      "source": "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
+      "target": "Sources/LocalBrainKit/LocalPrompts.swift",
+      "type": "dependency",
+      "description": "references LocalPrompts"
+    },
+    {
+      "source": "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
+      "target": "Sources/LocalBrainKit/PointingTarget.swift",
+      "type": "dependency",
+      "description": "references PointingTarget"
+    },
+    {
+      "source": "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
+      "target": "Sources/LocalBrainKit/PointThenDraw.swift",
+      "type": "dependency",
+      "description": "references PointDrawKind"
+    },
+    {
+      "source": "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
+      "target": "Sources/LocalBrainKit/ShapeTag.swift",
+      "type": "dependency",
+      "description": "references ShapeTag"
+    },
+    {
+      "source": "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
+      "target": "Sources/LocalBrainKit/SketchPrompts.swift",
+      "type": "dependency",
+      "description": "references SketchPrompts"
     },
     {
       "source": "Sources/LocalBrainKit/WebContentAccess.swift",
@@ -5450,6 +5607,12 @@
     },
     {
       "source": "Sources/LocalClicky/App/CompanionManager.swift",
+      "target": "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
+      "type": "dependency",
+      "description": "references TurnTargetPlanner, TurnPromptPlanner, TurnPromptInput"
+    },
+    {
+      "source": "Sources/LocalClicky/App/CompanionManager.swift",
       "target": "Sources/LocalBrainKit/SketchSteps.swift",
       "type": "dependency",
       "description": "references SketchStepStream, SketchStep, SketchReply"
@@ -5483,12 +5646,6 @@
       "target": "Sources/LocalBrainKit/EmailDraftPlanner.swift",
       "type": "dependency",
       "description": "references EmailDraftRequest, EmailDraftPlanner"
-    },
-    {
-      "source": "Sources/LocalClicky/App/CompanionManager.swift",
-      "target": "Sources/LocalBrainKit/LocalModels.swift",
-      "type": "dependency",
-      "description": "references ModelRole, LocalModels"
     },
     {
       "source": "Sources/LocalClicky/App/LocalClickyApp.swift",
@@ -6433,6 +6590,66 @@
       "description": "references ConsentAnswer"
     },
     {
+      "source": "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
+      "target": "Sources/LocalBrainKit/InferenceProvider.swift",
+      "type": "dependency",
+      "description": "references InferenceError, InferenceBackend, ProviderCatalog"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
+      "target": "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
+      "type": "dependency",
+      "description": "references PlannedRoleTarget, TurnTargetPlanner, TurnPromptPlanner"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
+      "target": "Sources/LocalBrainKit/PiHarnessClient.swift",
+      "type": "dependency",
+      "description": "references PiRPCSession, PiRPCTransport, PiHarnessClient"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
+      "target": "Sources/LocalBrainKit/SketchSteps.swift",
+      "type": "dependency",
+      "description": "references SketchStep, SketchStepStream, SketchStepParser"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
+      "target": "Sources/LocalBrainKit/ActionAdapter.swift",
+      "type": "dependency",
+      "description": "references ParseError, ActionAdapter"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
+      "target": "Sources/LocalBrainKit/ConversationRouter.swift",
+      "type": "dependency",
+      "description": "references ConversationRouter, Context"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
+      "target": "Sources/LocalBrainKit/PointingTag.swift",
+      "type": "dependency",
+      "description": "references PointingTagParser, PointingTag"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
+      "target": "Sources/LocalBrainKit/RiskGate.swift",
+      "type": "dependency",
+      "description": "references StepContext, RiskGate"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
+      "target": "Sources/LocalBrainKit/SelectionContext.swift",
+      "type": "dependency",
+      "description": "references SelectionContext, SelectedTextSnapshot"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
+      "target": "Sources/LocalBrainKit/AgentAction.swift",
+      "type": "dependency",
+      "description": "references AgentAction"
+    },
+    {
       "source": "Tests/LocalBrainKitTests/CustomSiteRoutingTests.swift",
       "target": "Sources/LocalBrainKit/ConversationRouter.swift",
       "type": "dependency",
@@ -6983,6 +7200,12 @@
       "target": "Sources/LocalBrainKit/InferenceProvider.swift",
       "type": "dependency",
       "description": "references InferenceError, InferenceChatRequest"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/PiHarnessClientTests.swift",
+      "target": "Sources/LocalBrainKit/SelectionContext.swift",
+      "type": "dependency",
+      "description": "references SelectionContext"
     },
     {
       "source": "Tests/LocalBrainKitTests/PlayMediaRoutingTests.swift",
@@ -7552,6 +7775,7 @@
         "Sources/LocalBrainKit/SpokenTextSanitizer.swift",
         "Sources/LocalBrainKit/SpokenTextSegmenter.swift",
         "Sources/LocalBrainKit/StudioFailoverPolicy.swift",
+        "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
         "Sources/LocalBrainKit/TurnTimer.swift",
         "Sources/LocalBrainKit/WebReachTool.swift"
       ]
@@ -7684,6 +7908,7 @@
         "Tests/LocalBrainKitTests/ClickGateTests.swift",
         "Tests/LocalBrainKitTests/ComposeTargetTests.swift",
         "Tests/LocalBrainKitTests/ConsentAnswerTests.swift",
+        "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
         "Tests/LocalBrainKitTests/CustomSiteRoutingTests.swift",
         "Tests/LocalBrainKitTests/DraftPageRunTests.swift",
         "Tests/LocalBrainKitTests/DraftPromptsTests.swift",
