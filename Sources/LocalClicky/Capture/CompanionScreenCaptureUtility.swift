@@ -12,7 +12,7 @@ import ImageIO
 import ScreenCaptureKit
 import UniformTypeIdentifiers
 
-struct CompanionScreenCapture {
+struct CompanionScreenCapture: Sendable {
     let imageData: Data
     let label: String
     let isCursorScreen: Bool
@@ -60,7 +60,7 @@ enum CompanionScreenCaptureUtility {
     /// Downscales an already-captured `CompanionScreenCapture` if `maxLongEdge > 0`
     /// and its pixel dimensions exceed `maxLongEdge`, updating pixel dimensions to
     /// match the encoded JPEG while preserving `displayFrame` and point dimensions.
-    static func capped(_ capture: CompanionScreenCapture, maxLongEdge: Int) -> CompanionScreenCapture {
+    nonisolated static func capped(_ capture: CompanionScreenCapture, maxLongEdge: Int) -> CompanionScreenCapture {
         guard maxLongEdge > 0,
               max(capture.screenshotWidthInPixels, capture.screenshotHeightInPixels) > maxLongEdge,
               let source = CGImageSourceCreateWithData(capture.imageData as CFData, nil),

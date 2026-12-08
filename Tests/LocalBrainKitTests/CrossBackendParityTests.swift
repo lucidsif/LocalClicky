@@ -1661,4 +1661,88 @@ final class CrossBackendParityTests: XCTestCase {
             }
         }
     }
+
+    // MARK: - 15. Max tokens forwarding, unified vision heuristics, and text-only failover retargeting
+
+    func testMaxTokensForwardedIntoStudioChatRequestBody() throws {
+        for cap in [48, 64, 130] {
+            let request = InferenceChatRequest(
+                backend: .studioBroker,
+                modelId: "gemma-4-e4b-it-OptiQ-4bit",
+                messages: [.user("hi")],
+                temperature: 0.2,
+                maxTokens: cap
+            )
+            let data = try OpenAICompatClient.buildChatRequestBody(request)
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            XCTAssertEqual(json["max_tokens"] as? Int, cap)
+        }
+
+        let uncapped = InferenceChatRequest(
+            backend: .studioBroker,
+            modelId: "gemma-4-e4b-it-OptiQ-4bit",
+            messages: [.user("hi")],
+            maxTokens: nil
+        )
+        let uncappedData = try OpenAICompatClient.buildChatRequestBody(uncapped)
+        let uncappedJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: uncappedData) as? [String: Any])
+        XCTAssertNil(uncappedJSON["max_tokens"])
+    }
+
+    func testUnifiedVisionModelHeuristicsMatchAcrossStudioAndPi() throws {
+        let visionIds = ["gemma4-31b", "kimi-k3-1-pro", "qwen4-35b", "llama-4-maverick"]
+        let textOnlyIds = ["llama-3.3-70b", "deepseek-v4-1-flash"]
+
+        let entriesPayload: [[String: Any]] = (visionIds + textOnlyIds).map { ["id": $0] }
+        let studioData = try JSONSerialization.data(withJSONObject: ["object": "list", "data": entriesPayload])
+        let studioModels = try OpenAICompatClient.parseModelsResponse(studioData)
+        let studioVisionById = Dictionary(uniqueKeysWithValues: studioModels.map { ($0.id, $0.supportsVision) })
+
+        for id in visionIds {
+            XCTAssertTrue(LocalModels.looksLikeVisionModelId(id), "Expected LocalModels vision true for \(id)")
+            XCTAssertEqual(studioVisionById[id], true, "Expected Studio vision true for \(id)")
+            XCTAssertTrue(
+                PiRPCModelEntry(provider: "maple", id: id, input: nil, capabilities: nil).resolvedSupportsVision,
+                "Expected Pi vision true for \(id)"
+            )
+        }
+
+        for id in textOnlyIds {
+            XCTAssertFalse(LocalModels.looksLikeVisionModelId(id), "Expected LocalModels vision false for \(id)")
+            XCTAssertEqual(studioVisionById[id], false, "Expected Studio vision false for \(id)")
+            XCTAssertFalse(
+                PiRPCModelEntry(provider: "maple", id: id, input: nil, capabilities: nil).resolvedSupportsVision,
+                "Expected Pi vision false for \(id)"
+            )
+        }
+    }
+
+    func testTextOnlyFailoverRetargetsVisionSystemPromptAndStripsImages() {
+        let inkMessages: [InferenceChatMessage] = [
+            .system(SelectionContext.inkQuestionSystemPrompt),
+            .user("prior turn"),
+            .assistant("prior answer"),
+            .user("what does this error mean?", images: [markedCropJPEG, cleanCropJPEG]),
+        ]
+        let retargetedInk = TurnPromptPlanner.retargetingForTextOnlyFailover(inkMessages)
+        XCTAssertEqual(retargetedInk.count, 4)
+        XCTAssertEqual(retargetedInk[0].content, SelectionContext.selectedTextQuestionSystemPrompt)
+        XCTAssertTrue(retargetedInk.allSatisfy { $0.images.isEmpty })
+        XCTAssertEqual(retargetedInk[3].content, "what does this error mean?")
+
+        let screenDescribeMessages: [InferenceChatMessage] = [
+            .system(LocalPrompts.screenDescribe(imageWidthInPixels: 1920, imageHeightInPixels: 1080) + "\n\n" + envContext),
+            .user("what is this?", images: [fullScreenshotJPEG]),
+        ]
+        let retargetedScreen = TurnPromptPlanner.retargetingForTextOnlyFailover(screenDescribeMessages)
+        XCTAssertEqual(retargetedScreen[0].content, SelectionContext.selectedTextQuestionSystemPrompt)
+        XCTAssertTrue(retargetedScreen.allSatisfy { $0.images.isEmpty })
+
+        let plainTextMessages: [InferenceChatMessage] = [
+            .system(LocalPrompts.textVoiceResponse + "\n\n" + envContext),
+            .user("hello"),
+        ]
+        let preservedText = TurnPromptPlanner.retargetingForTextOnlyFailover(plainTextMessages)
+        XCTAssertEqual(preservedText, plainTextMessages)
+    }
 }

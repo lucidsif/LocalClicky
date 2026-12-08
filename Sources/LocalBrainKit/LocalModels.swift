@@ -36,6 +36,46 @@ public enum LocalModels {
         let lower = model.lowercased()
         return lower.contains("gemma-4") || lower.contains("gemma4")
     }
+
+    private static let visionModelIdMarkers: [String] = [
+        "claude-",
+        "gpt-4o",
+        "gpt-5",
+        "gemini",
+        "vision",
+        "-vl",
+        "vl-",
+        "2.5vl",
+        "qwen3-vl",
+        "qwen3.5",
+        "qwen4",
+        "llava",
+        "moondream",
+        "minicpm-v",
+        "pixtral",
+        "internvl",
+        "gemma-3",
+        "gemma3",
+        "gemma-4",
+        "gemma4",
+        "kimi-k2.5",
+        "kimi-k3",
+        "llama-4",
+        "llama4",
+        "maverick",
+        "scout",
+        "mistral-small-3",
+        "glm-4.5v",
+        "glm-4v",
+    ]
+
+    /// Shared fallback heuristic for identifying multimodal/vision-capable models
+    /// by ID across Studio Broker, T3 Pi, and T3 Maple when explicit capability
+    /// or input metadata is absent.
+    public static func looksLikeVisionModelId(_ model: String) -> Bool {
+        let lower = model.lowercased()
+        return visionModelIdMarkers.contains(where: lower.contains)
+    }
 }
 
 /// What a model must be able to do to fill a given LocalClicky role.

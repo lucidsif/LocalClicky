@@ -210,18 +210,7 @@ public struct PiRPCModelEntry: Codable, Equatable, Sendable {
             let lowered = capabilities.map { $0.lowercased() }
             return lowered.contains(where: { $0 == "vision" || $0 == "image" || $0 == "multimodal" })
         }
-        let lower = id.lowercased()
-        return lower.contains("claude-") || lower.contains("gpt-4o") || lower.contains("gpt-5")
-            || lower.contains("gemini") || lower.contains("vision") || lower.contains("-vl")
-            || lower.contains("vl-") || lower.contains("2.5vl") || lower.contains("qwen3-vl")
-            || lower.contains("gemma-4") || lower.contains("gemma4")
-            || lower.contains("gemma-3") || lower.contains("gemma3")
-            || lower.contains("kimi-k2.5") || lower.contains("qwen3.5") || lower.contains("qwen4")
-            || lower.contains("llama-4") || lower.contains("llama4")
-            || lower.contains("maverick") || lower.contains("scout")
-            || lower.contains("pixtral") || lower.contains("mistral-small-3")
-            || lower.contains("glm-4.5v") || lower.contains("glm-4v")
-            || lower.contains("internvl") || lower.contains("minicpm-v")
+        return LocalModels.looksLikeVisionModelId(id)
     }
 
     /// True for non-chat utility models (STT, TTS, embeddings, rerankers) that

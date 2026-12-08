@@ -477,4 +477,27 @@ public enum TurnPromptPlanner {
             turnLabel: turnLabel
         )
     }
+
+    /// Strips attached images and retargets any vision/screenshot-specific leading
+    /// system prompt to `SelectionContext.selectedTextQuestionSystemPrompt` so a
+    /// text-only Maple failover answers from extracted text rather than referring
+    /// to a screenshot it cannot see.
+    public static func retargetingForTextOnlyFailover(_ messages: [InferenceChatMessage]) -> [InferenceChatMessage] {
+        messages.enumerated().map { index, message in
+            let updatedContent: String
+            if index == 0, message.role == "system" {
+                let lower = message.content.lowercased()
+                if message.content == SelectionContext.inkQuestionSystemPrompt
+                    || lower.contains("screenshot")
+                    || lower.contains("zoomed in on what they marked") {
+                    updatedContent = SelectionContext.selectedTextQuestionSystemPrompt
+                } else {
+                    updatedContent = message.content
+                }
+            } else {
+                updatedContent = message.content
+            }
+            return InferenceChatMessage(role: message.role, content: updatedContent, images: [])
+        }
+    }
 }

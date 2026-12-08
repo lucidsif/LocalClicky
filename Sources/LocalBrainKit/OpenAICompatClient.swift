@@ -328,7 +328,7 @@ public final class OpenAICompatClient: InferenceProvider, @unchecked Sendable {
                 if rawType == "vlm" { return true }
                 if capabilities.contains("vision") { return true }
                 if rawType == "llm" { return false }
-                return looksLikeVisionModelId(id)
+                return LocalModels.looksLikeVisionModelId(id)
             }()
 
             let supportsReasoning = capabilities.contains("thinking")
@@ -450,20 +450,10 @@ public final class OpenAICompatClient: InferenceProvider, @unchecked Sendable {
         if let temperature = request.temperature {
             body["temperature"] = temperature
         }
+        if let maxTokens = request.maxTokens, maxTokens > 0 {
+            body["max_tokens"] = maxTokens
+        }
         return try JSONSerialization.data(withJSONObject: body, options: [])
-    }
-
-    private static func looksLikeVisionModelId(_ id: String) -> Bool {
-        let lower = id.lowercased()
-        return lower.contains("vl")
-            || lower.contains("vision")
-            || lower.contains("llava")
-            || lower.contains("moondream")
-            || lower.contains("minicpm-v")
-            || lower.contains("pixtral")
-            || lower.contains("internvl")
-            || lower.contains("gemma-3")
-            || lower.contains("gemma-4")
     }
 
     private static func imageMimeType(for data: Data) -> String {

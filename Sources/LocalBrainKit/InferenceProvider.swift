@@ -385,6 +385,7 @@ public struct InferenceChatRequest: Equatable, Sendable {
     public let thinkingLevel: ThinkingLevel
     public let numCtx: Int
     public let temperature: Double?
+    public let maxTokens: Int?
     public let resetSession: Bool
     public let turn: String?
 
@@ -396,6 +397,7 @@ public struct InferenceChatRequest: Equatable, Sendable {
         thinkingLevel: ThinkingLevel = .off,
         numCtx: Int = LocalModels.defaultContextWindow,
         temperature: Double? = nil,
+        maxTokens: Int? = nil,
         resetSession: Bool = false,
         turn: String? = nil
     ) {
@@ -406,6 +408,7 @@ public struct InferenceChatRequest: Equatable, Sendable {
         self.thinkingLevel = thinkingLevel
         self.numCtx = numCtx
         self.temperature = temperature
+        self.maxTokens = maxTokens
         self.resetSession = resetSession
         self.turn = turn
     }

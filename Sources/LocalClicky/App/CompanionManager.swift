@@ -1331,7 +1331,9 @@ final class CompanionManager: ObservableObject {
                let capture = await claimed.task.value {
                 timer?.setScreenshotCapturedAtPress(true)
                 if let maxLongEdge {
-                    return CompanionScreenCaptureUtility.capped(capture, maxLongEdge: maxLongEdge)
+                    return await Task.detached(priority: .userInitiated) {
+                        CompanionScreenCaptureUtility.capped(capture, maxLongEdge: maxLongEdge)
+                    }.value
                 }
                 return capture
             }
@@ -3561,6 +3563,7 @@ final class CompanionManager: ObservableObject {
                 role: role,
                 messages: messages,
                 temperature: temperature,
+                maxTokens: maxTokens,
                 thinkingLevel: thinkingLevel,
                 resetSession: resetSession,
                 turnHeader: turnHeader,
@@ -3608,9 +3611,7 @@ final class CompanionManager: ObservableObject {
                 // Local vision engine is saturated and Maple is text-only, but we
                 // already have local AX/highlighted text — answer from that via Maple.
                 mapleTarget = textMaple
-                retryMessages = messages.map {
-                    InferenceChatMessage(role: $0.role, content: $0.content, images: [])
-                }
+                retryMessages = TurnPromptPlanner.retargetingForTextOnlyFailover(messages)
                 notice = "\(target.backend.shortName.lowercased()) busy — answering from text via maple"
             } else {
                 throw effectiveError
@@ -3626,6 +3627,7 @@ final class CompanionManager: ObservableObject {
                 role: mapleTarget.supportsVision ? role : .chat,
                 messages: retryMessages,
                 temperature: temperature,
+                maxTokens: maxTokens,
                 thinkingLevel: thinkingLevel,
                 resetSession: resetSession,
                 turnHeader: turnHeader,
@@ -3643,6 +3645,7 @@ final class CompanionManager: ObservableObject {
         role: ModelRole,
         messages: [InferenceChatMessage],
         temperature: Double,
+        maxTokens: Int,
         thinkingLevel: ThinkingLevel,
         resetSession: Bool,
         turnHeader: String?,
@@ -3658,6 +3661,7 @@ final class CompanionManager: ObservableObject {
             thinkingLevel: thinkingLevel,
             numCtx: contextWindow(for: role),
             temperature: temperature,
+            maxTokens: maxTokens,
             resetSession: resetSession,
             turn: turnHeader
         )
