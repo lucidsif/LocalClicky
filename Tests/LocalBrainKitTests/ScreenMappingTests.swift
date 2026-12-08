@@ -36,6 +36,10 @@ final class ScreenMappingTests: XCTestCase {
     private let above = ScreenMapping(displayFrame: CGRect(x: 0, y: 982, width: 1512, height: 982),
                                       displayWidthInPoints: 1512, displayHeightInPoints: 982,
                                       screenshotWidthInPixels: 1152, screenshotHeightInPixels: 748)
+    /// A second monitor to the left of primary with a vertical Y-offset (fractional aspect scaling).
+    private let leftOffset = ScreenMapping(displayFrame: CGRect(x: -2560, y: 126, width: 2560, height: 1415),
+                                           displayWidthInPoints: 2560, displayHeightInPoints: 1415,
+                                           screenshotWidthInPixels: 1440, screenshotHeightInPixels: 796)
 
     func testForwardMatchesCompanionManagerMath() {
         let samples = [CGPoint(x: 0, y: 0), CGPoint(x: 576, y: 374), CGPoint(x: 1152, y: 748),
@@ -192,5 +196,79 @@ final class ScreenMappingTests: XCTestCase {
         let expected = primary.cgGlobalPoint(forDisplayLocalPoint: primary.displayLocalPoint(forImagePoint: pixel),
                                              primaryScreenHeight: 982)
         assertPoint(primary.cgGlobalPoint(forNormalizedPoint: CGPoint(x: 500, y: 250), primaryScreenHeight: 982), expected)
+    }
+
+    // MARK: - Multi-monitor negative-origin + Y-offset display
+
+    func testNegativeOriginYOffsetFullRoundTrip() {
+        let primaryHeight: CGFloat = 982
+        let samples = [
+            CGPoint(x: 0, y: 0),
+            CGPoint(x: 720, y: 398),
+            CGPoint(x: 320.5, y: 610.25),
+            CGPoint(x: 1440, y: 796),
+        ]
+
+        for image in samples {
+            let global = leftOffset.globalPoint(forImagePoint: image)
+            assertPoint(leftOffset.imagePoint(forGlobalPoint: global), image, accuracy: 1e-9)
+
+            let overlay = leftOffset.overlayPoint(forImagePoint: image)
+            assertPoint(leftOffset.imagePoint(forOverlayPoint: overlay), image, accuracy: 1e-9)
+            assertPoint(leftOffset.displayLocalPoint(forGlobalPoint: global), overlay, accuracy: 1e-9)
+            assertPoint(leftOffset.globalPoint(forDisplayLocalPoint: overlay), global, accuracy: 1e-9)
+
+            let cg = leftOffset.cgGlobalPoint(forDisplayLocalPoint: overlay, primaryScreenHeight: primaryHeight)
+            assertPoint(leftOffset.displayLocalPoint(forCGGlobalPoint: cg, primaryScreenHeight: primaryHeight),
+                        overlay, accuracy: 1e-9)
+            assertPoint(leftOffset.imagePoint(forCGGlobalPoint: cg, primaryScreenHeight: primaryHeight),
+                        image, accuracy: 1e-9)
+        }
+
+        // Top-left of leftOffset is AppKit (-2560, 126 + 1415) -> CG (-2560, 982 - 1541 = -559).
+        assertPoint(leftOffset.cgGlobalPoint(forDisplayLocalPoint: .zero, primaryScreenHeight: primaryHeight),
+                    CGPoint(x: -2560, y: 982 - (126 + 1415)))
+    }
+
+    func testGemma4NormalizedTagOnNegativeOriginYOffsetDisplay() {
+        let parsed = PointingTagParser.parse(from: "Click Settings. [POINT:500,500:Settings]")
+        let rescaled = PointingTagParser.rescaledIfNeeded(
+            parsed,
+            modelId: "gemma-4-31b-it",
+            imageWidth: leftOffset.screenshotWidthInPixels,
+            imageHeight: leftOffset.screenshotHeightInPixels
+        )
+        guard let imagePoint = rescaled.centerInImagePixels else {
+            return XCTFail("Expected rescaled centerInImagePixels")
+        }
+        assertPoint(imagePoint, CGPoint(x: 720, y: 398))
+
+        let global = leftOffset.globalPoint(forImagePoint: imagePoint)
+        assertPoint(global, CGPoint(x: -1280, y: 126 + 707.5))
+        XCTAssertTrue(leftOffset.containsGlobalPoint(global))
+        XCTAssertFalse(primary.containsGlobalPoint(global))
+    }
+
+    func testOutOfRangeCoordinatesClampToNegativeOriginYOffsetFrame() {
+        let frame = leftOffset.displayFrame
+        let low = leftOffset.globalPoint(forImagePoint: CGPoint(x: -50, y: -50))
+        let high = leftOffset.globalPoint(forImagePoint: CGPoint(x: 5000, y: 5000))
+
+        assertPoint(low, leftOffset.globalPoint(forImagePoint: .zero))
+        assertPoint(low, CGPoint(x: -2560, y: 1541))
+        assertPoint(high, leftOffset.globalPoint(forImagePoint: CGPoint(x: 1440, y: 796)))
+        assertPoint(high, CGPoint(x: 0, y: 126))
+        XCTAssertFalse(primary.containsGlobalPoint(low))
+
+        assertPoint(leftOffset.displayLocalPoint(forImagePoint: CGPoint(x: -50, y: -50)), .zero)
+        assertPoint(leftOffset.displayLocalPoint(forImagePoint: CGPoint(x: 5000, y: 5000)),
+                    CGPoint(x: frame.width, y: frame.height))
+
+        for point in [low, high] {
+            XCTAssertGreaterThanOrEqual(point.x, frame.minX)
+            XCTAssertLessThanOrEqual(point.x, frame.maxX)
+            XCTAssertGreaterThanOrEqual(point.y, frame.minY)
+            XCTAssertLessThanOrEqual(point.y, frame.maxY)
+        }
     }
 }

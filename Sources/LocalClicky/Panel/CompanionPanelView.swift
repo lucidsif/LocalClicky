@@ -1588,6 +1588,17 @@ struct CompanionPanelView: View {
                         }
                     }
                 }
+
+                if let diag = companionManager.lastPointingDiagnostic {
+                    Divider()
+                        .background(DS.Colors.borderSubtle)
+
+                    Text("LAST POINTING")
+                        .font(.system(size: 9, weight: .semibold, design: .rounded))
+                        .foregroundColor(DS.Colors.textTertiary)
+
+                    lastPointingBlock(diag)
+                }
             }
             .padding(.top, 6)
             .padding(.horizontal, 10)
@@ -1681,6 +1692,49 @@ struct CompanionPanelView: View {
                 .foregroundColor(turn.succeeded ? DS.Colors.textSecondary : DS.Colors.destructiveText)
                 .lineLimit(1)
         }
+    }
+
+    private func lastPointingBlock(_ diag: LastPointingDiagnostic) -> some View {
+        let dotColor = diag.succeeded ? DS.Colors.success : DS.Colors.destructiveText
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 6, height: 6)
+
+                Text(diag.modelId)
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundColor(DS.Colors.textPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+
+                Spacer(minLength: 4)
+
+                Text(diag.snapKind)
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundColor(DS.Colors.textSecondary)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(
+                        Capsule()
+                            .fill(DS.Colors.surface2)
+                    )
+            }
+
+            diagnosticRow("Tag", value: diag.rawTagExcerpt)
+            diagnosticRow("Model -> Snap", value: pointingCoordinateSummary(diag))
+            diagnosticRow("Display", value: diag.displaySummary)
+            if let label = diag.matchedLabel, !label.isEmpty {
+                diagnosticRow("Target", value: label)
+            }
+        }
+    }
+
+    private func pointingCoordinateSummary(_ diag: LastPointingDiagnostic) -> String {
+        guard let modelPoint = diag.modelPointPx, let snappedPoint = diag.snappedPointPx else {
+            return "none"
+        }
+        return "(\(Int(modelPoint.x.rounded())), \(Int(modelPoint.y.rounded()))) -> (\(Int(snappedPoint.x.rounded())), \(Int(snappedPoint.y.rounded()))) px"
     }
 
     private func diagnosticRow(_ label: String, value: String) -> some View {

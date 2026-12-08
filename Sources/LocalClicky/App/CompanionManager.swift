@@ -64,6 +64,40 @@ struct RecentTurnSummary: Identifiable, Equatable {
     }
 }
 
+struct LastPointingDiagnostic: Equatable, Sendable {
+    let timestamp: Date
+    let modelId: String
+    let rawTagExcerpt: String
+    let modelPointPx: CGPoint?
+    let snappedPointPx: CGPoint?
+    let snapKind: String
+    let matchedLabel: String?
+    let displaySummary: String
+    let succeeded: Bool
+
+    init(
+        timestamp: Date = Date(),
+        modelId: String,
+        rawTagExcerpt: String,
+        modelPointPx: CGPoint?,
+        snappedPointPx: CGPoint?,
+        snapKind: String,
+        matchedLabel: String?,
+        displaySummary: String,
+        succeeded: Bool
+    ) {
+        self.timestamp = timestamp
+        self.modelId = modelId
+        self.rawTagExcerpt = rawTagExcerpt
+        self.modelPointPx = modelPointPx
+        self.snappedPointPx = snappedPointPx
+        self.snapKind = snapKind
+        self.matchedLabel = matchedLabel
+        self.displaySummary = displaySummary
+        self.succeeded = succeeded
+    }
+}
+
 @MainActor
 final class CompanionManager: ObservableObject {
     @Published private(set) var voiceState: CompanionVoiceState = .idle
@@ -114,6 +148,7 @@ final class CompanionManager: ObservableObject {
     @Published private(set) var isProbingProviders = false
     @Published private(set) var lastTurnMetrics: InferenceTurnMetrics?
     @Published private(set) var recentTurns: [RecentTurnSummary] = []
+    @Published private(set) var lastPointingDiagnostic: LastPointingDiagnostic?
     @Published private(set) var isRunningLatencyPing = false
     @Published private(set) var lastPingStatus: String?
     @Published private(set) var lastAXWalkMs: Double?
@@ -251,6 +286,12 @@ final class CompanionManager: ObservableObject {
     /// Pointing state for one response, touched only on the main actor. It lets
     /// the stream-end path know whether the cursor already left early, and stops
     /// a late early-dispatch from running after the final parse took over.
+    private struct SnappedPointOutcome: Sendable {
+        let imagePoint: CGPoint
+        let snapKind: String
+        let matchedLabel: String?
+    }
+
     @MainActor
     private final class TurnPointingState {
         var earlyDispatchedImagePoint: CGPoint?
@@ -259,7 +300,8 @@ final class CompanionManager: ObservableObject {
         var isFinalized = false
         /// The snap of the early point, running or done. The final path awaits it when the stream ended before
         /// the early flight, so one point is never snapped (harvested) twice.
-        var earlySnap: Task<CGPoint, Never>?
+        var earlySnap: Task<SnappedPointOutcome, Never>?
+        var earlySnapOutcome: SnappedPointOutcome?
     }
 
     /// What the pointing step of one turn knows besides the model's point: the words the model got, the
@@ -1982,13 +2024,14 @@ final class CompanionManager: ObservableObject {
                                     timer?.setPointParsed(true)
                                     // Snapped to the window or control the model named (at most about 150 ms).
                                     let snap = Task { @MainActor in
-                                        await self.snappedImagePoint(center, label: tag.label, info: pointingInfo, in: capture)
+                                        await self.snappedImageOutcome(center, label: tag.label, info: pointingInfo, in: capture)
                                     }
                                     pointingState.earlySnap = snap
-                                    let target = await snap.value
+                                    let outcome = await snap.value
+                                    pointingState.earlySnapOutcome = outcome
                                     guard !pointingState.isFinalized,
                                           self.currentResponseIdentifier == responseIdentifier else { return }
-                                    pointingState.earlyDispatchedLocation = self.dispatchPointerFlight(toImagePoint: target, label: tag.label, in: capture)
+                                    pointingState.earlyDispatchedLocation = self.dispatchPointerFlight(toImagePoint: outcome.imagePoint, label: tag.label, in: capture)
                                 }
                             }
                         }
@@ -2103,6 +2146,10 @@ final class CompanionManager: ObservableObject {
 
                 if drawFromPointKind == nil, !wantsSketch, let capture = cursorScreenCapture {
                     var clickLocation: CGPoint?
+                    var snappedPointPx: CGPoint?
+                    var snapKind = "none"
+                    var matchedLabel: String? = pointing.label
+                    var pointingSucceeded = false
                     switch PointReconciliation.reconcile(
                         early: pointingState.earlyDispatchedImagePoint,
                         final: pointing.centerInImagePixels
@@ -2110,21 +2157,51 @@ final class CompanionManager: ObservableObject {
                     case .nothing:
                         break
                     case .keepEarly:
+                        pointingSucceeded = true
                         // The early flight went to the snapped point; a click goes there too.
                         if let early = pointingState.earlyDispatchedLocation {
                             clickLocation = early
+                            if let outcome = pointingState.earlySnapOutcome {
+                                snappedPointPx = outcome.imagePoint
+                                snapKind = outcome.snapKind
+                                matchedLabel = outcome.matchedLabel ?? pointing.label
+                            } else if let center = pointing.centerInImagePixels {
+                                snappedPointPx = center
+                            }
                         } else if let snap = pointingState.earlySnap {
                             // The stream ended while the early point was being snapped: use that snap.
-                            let target = await snap.value
-                            clickLocation = dispatchPointerFlight(toImagePoint: target, label: pointing.label, in: capture)
+                            let outcome = await snap.value
+                            snappedPointPx = outcome.imagePoint
+                            snapKind = outcome.snapKind
+                            matchedLabel = outcome.matchedLabel ?? pointing.label
+                            clickLocation = dispatchPointerFlight(toImagePoint: outcome.imagePoint, label: pointing.label, in: capture)
                         } else if let center = pointing.centerInImagePixels {
+                            snappedPointPx = center
                             clickLocation = dispatchPointerFlight(toImagePoint: center, label: pointing.label, in: capture)
                         }
                     case .dispatchFinal(let center):
-                        let target = await snappedImagePoint(center, label: pointing.label, info: pointingInfo, in: capture)
-                        clickLocation = dispatchPointerFlight(toImagePoint: target, label: pointing.label, in: capture)
+                        pointingSucceeded = true
+                        let outcome = await snappedImageOutcome(center, label: pointing.label, info: pointingInfo, in: capture)
+                        snappedPointPx = outcome.imagePoint
+                        snapKind = outcome.snapKind
+                        matchedLabel = outcome.matchedLabel ?? pointing.label
+                        clickLocation = dispatchPointerFlight(toImagePoint: outcome.imagePoint, label: pointing.label, in: capture)
                     case .earlyWithdrawn:
                         print("⚠️ The final parse has no point but the cursor already left early; not clicking.")
+                    }
+                    if wantsGrounding {
+                        let frame = capture.displayFrame
+                        let displaySummary = "(\(Int(frame.origin.x.rounded())), \(Int(frame.origin.y.rounded()))) \(Int(frame.width.rounded()))x\(Int(frame.height.rounded()))"
+                        lastPointingDiagnostic = LastPointingDiagnostic(
+                            modelId: turnMetrics.modelId,
+                            rawTagExcerpt: Self.extractPointTagExcerpt(from: responseText),
+                            modelPointPx: pointing.centerInImagePixels,
+                            snappedPointPx: snappedPointPx,
+                            snapKind: snapKind,
+                            matchedLabel: matchedLabel,
+                            displaySummary: displaySummary,
+                            succeeded: pointingSucceeded
+                        )
                     }
                     // On a click turn, let the blue cursor visibly fly to the
                     // target first, then perform a real click there so the user
@@ -3263,8 +3340,8 @@ final class CompanionManager: ObservableObject {
     /// The model's point moved onto the window (a window request) or the control (anything else) it named, in
     /// screenshot pixels; the model's own point when nothing matches (PointSnap, PointSnapper). Waits at most
     /// about PointSnap.budgetSeconds.
-    private func snappedImagePoint(_ point: CGPoint, label: String?, info: PointingTurnInfo,
-                                   in capture: CompanionScreenCapture) async -> CGPoint {
+    private func snappedImageOutcome(_ point: CGPoint, label: String?, info: PointingTurnInfo,
+                                     in capture: CompanionScreenCapture) async -> SnappedPointOutcome {
         // Read here, on the main actor; the snap itself runs off it.
         let primaryHeight = NSScreen.screens.first?.frame.height ?? NSScreen.main?.frame.height ?? 0
         let snapStart = ProcessInfo.processInfo.systemUptime
@@ -3283,7 +3360,24 @@ final class CompanionManager: ObservableObject {
                                          "snap": outcome.result.kind.rawValue,
                                          "snappedScreenPoint": outcome.snappedScreenPoint.map { TempAppDebugLog.point($0) } ?? NSNull(),
                                          "matchedLabel": outcome.result.matchedLabel ?? NSNull()])
-        return outcome.imagePoint
+        return SnappedPointOutcome(
+            imagePoint: outcome.imagePoint,
+            snapKind: outcome.result.kind.rawValue,
+            matchedLabel: outcome.result.matchedLabel
+        )
+    }
+
+    private static func extractPointTagExcerpt(from responseText: String) -> String {
+        guard let range = responseText.range(
+            of: #"\[POINT\b[^\]]*\]"#,
+            options: [.regularExpression, .caseInsensitive, .backwards]
+        ) else {
+            return "(no tag)"
+        }
+        let trimmed = String(responseText[range]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "(no tag)" }
+        if trimmed.count <= 64 { return trimmed }
+        return String(trimmed.prefix(63)) + "…"
     }
 
     /// Sends the blue cursor to a point in the screenshot's pixel space and
