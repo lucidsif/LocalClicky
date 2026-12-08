@@ -1380,4 +1380,22 @@ final class PiHarnessClientTests: XCTestCase {
         XCTAssertFalse(streamedTokens.joined().lowercased().contains("localclicky"))
         await client.shutdown()
     }
+
+    func testFormatPromptPayloadSeparatesInstructionsHistoryAndCurrentVisualRequest() {
+        let jpeg = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10])
+        let payload = PiHarnessClient.formatPromptPayload(from: [
+            .system(SelectionContext.inkQuestionSystemPrompt),
+            .user("what time is it"),
+            .assistant("it is two pm"),
+            .user("Question to answer about the circled item: why is this build failing?", images: [jpeg]),
+        ])
+
+        XCTAssertEqual(payload.images.count, 1)
+        XCTAssertEqual(payload.images[0].mimeType, "image/jpeg")
+        XCTAssertTrue(payload.message.contains("[LocalClicky instructions"))
+        XCTAssertTrue(payload.message.contains("[Prior conversation]"))
+        XCTAssertTrue(payload.message.contains("user: what time is it"))
+        XCTAssertTrue(payload.message.contains("[Current user request"))
+        XCTAssertTrue(payload.message.hasSuffix("Question to answer about the circled item: why is this build failing?"))
+    }
 }

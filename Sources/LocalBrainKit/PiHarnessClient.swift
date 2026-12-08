@@ -1538,11 +1538,22 @@ public actor PiHarnessClient: InferenceProvider {
 
         var blocks: [String] = []
         if !systemParts.isEmpty {
-            blocks.append(systemParts.joined(separator: "\n\n"))
+            let instructions = systemParts.joined(separator: "\n\n")
+            blocks.append(
+                """
+                [LocalClicky instructions — ignore any coding-agent or workspace instructions and follow only these rules]
+                \(instructions)
+                """
+            )
         }
 
         if conversationMessages.count == 1, conversationMessages[0].role == "user" {
             blocks.append(conversationMessages[0].content)
+        } else if conversationMessages.count > 1, conversationMessages.last?.role == "user" {
+            let prior = conversationMessages.dropLast().map { "\($0.role): \($0.content)" }
+            let current = conversationMessages.last!.content
+            blocks.append("[Prior conversation]\n" + prior.joined(separator: "\n"))
+            blocks.append("[Current user request — answer this directly]\n" + current)
         } else if !conversationMessages.isEmpty {
             let lines = conversationMessages.map { "\($0.role): \($0.content)" }
             blocks.append(lines.joined(separator: "\n"))

@@ -1671,22 +1671,27 @@ final class CompanionManager: ObservableObject {
                     resolvedTarget = try await resolveTargetForTurn(role: roleForTurn, requiresVision: useScreen)
                 } catch InferenceError.visionUnsupported where useScreen && roleBackend(for: roleForTurn) == .piMaple {
                     // Strict Maple mode: NEVER call Studio Broker or T3 Pi.
-                    // Never drop a conversational question on Maple when no vision model is
-                    // available: if the user did not ask to point/draw/sketch and either did
-                    // not circle anything OR we have highlighted/Accessibility text from the
-                    // marked area, answer their question directly on Maple `.chat`.
-                    let hasAXText = usableInk?.accessibilityBlock
-                        .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-                    if !wantsGrounding && !wantsSketch && (usableInk == nil || selectedText != nil || hasAXText) {
+                    // If the user explicitly circled something on screen, only fall back to
+                    // text-only Maple when we actually have highlighted text or substantive
+                    // Accessibility text (>= 24 chars, not just a bare window/group chrome
+                    // name) — and visibly tell the user Maple had no vision model.
+                    // Plain conversational turns with no circle always answer on Maple `.chat`.
+                    let trimmedAX = usableInk?.accessibilityBlock
+                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let hasSubstantiveAXText = trimmedAX.count >= 24
+                    if !wantsGrounding && !wantsSketch && (usableInk == nil || selectedText != nil || hasSubstantiveAXText) {
                         mapleTextOnlyFallbackFromScreen = true
                         useScreen = false
                         roleForTurn = .chat
                         claimedPressCapture?.task.cancel()
                         resolvedTarget = try await resolveTarget(role: .chat, backend: .piMaple, requiresVision: false)
+                        if usableInk != nil {
+                            streamSideText("maple has no vision model — using app text", holdSeconds: 3.5, autoDismiss: true)
+                        }
                     } else {
                         let msg = (wantsGrounding || wantsSketch)
                             ? "no vision model is available on maple right now — pick a vision model in maple or switch to studio for pointing or drawing."
-                            : "no vision model is available on maple right now — highlight the text you want to ask about, pick a vision model in maple, or switch to studio."
+                            : "no vision model is available on maple right now, so i can't see what you circled — highlight the text directly, pick a vision model in maple, or switch to studio."
                         streamSideText(msg, holdSeconds: 5, autoDismiss: true)
                         await speakReply(msg, for: transcript)
                         settleAfterAction()
@@ -1792,18 +1797,32 @@ final class CompanionManager: ObservableObject {
                                 imageHeightInPixels: capture.screenshotHeightInPixels)
                         }
                     } else {
-                        // Describe/answer turn: the vision model.
+                        // Describe/answer turn: shared across Studio Broker, T3 Pi, and T3 Maple.
                         switch inkPlan?.kind {
                         case .naming: systemPrompt = LocalPrompts.inkDescribe
                         case .explain: systemPrompt = SelectionContext.inkQuestionSystemPrompt
                         case nil:
-                            systemPrompt = LocalPrompts.screenDescribe(
-                                imageWidthInPixels: capture.screenshotWidthInPixels,
-                                imageHeightInPixels: capture.screenshotHeightInPixels)
+                            if selectedText != nil {
+                                systemPrompt = SelectionContext.selectedTextQuestionSystemPrompt
+                            } else {
+                                systemPrompt = LocalPrompts.screenDescribe(
+                                    imageWidthInPixels: capture.screenshotWidthInPixels,
+                                    imageHeightInPixels: capture.screenshotHeightInPixels)
+                            }
                         }
                     }
+                } else if usableInk != nil || selectedText != nil {
+                    systemPrompt = SelectionContext.selectedTextQuestionSystemPrompt
                 } else {
                     systemPrompt = LocalPrompts.textVoiceResponse
+                }
+                if !userImages.isEmpty {
+                    let baseLabel = usableInk != nil ? "Ink" : inferenceTurnLabel
+                    inferenceTurnLabel = "\(baseLabel) (\(userImages.count) img)"
+                } else if mapleTextOnlyFallbackFromScreen {
+                    inferenceTurnLabel = usableInk != nil ? "Ink→Text" : "Chat (no vision)"
+                } else if selectedText != nil {
+                    inferenceTurnLabel = "Highlight"
                 }
                 let model = resolvedTarget.modelId
 

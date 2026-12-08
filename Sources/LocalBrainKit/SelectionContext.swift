@@ -139,6 +139,19 @@ public enum SelectionContext {
     - your reply is read aloud: two to four short sentences unless they ask to go deeper, all lowercase, casual, no emojis, no markdown, no lists, no coordinates, and no bracketed tags.
     """
 
+    /// System prompt for questions about highlighted/selected text (or circled
+    /// text when answered from extracted app/selection text without an image).
+    /// Shared identically across Studio Broker, T3 Pi, and T3 Maple.
+    public static let selectedTextQuestionSystemPrompt = """
+    you are localclicky. the user highlighted or marked text on their screen and asked you a question about it.
+
+    rules:
+    - treat the highlighted or marked text provided below as the exact subject of their question.
+    - DIRECTLY ANSWER the user's actual question using that text and your own knowledge (explain why, how, what it means, what to do, or how to fix it).
+    - do NOT just read back or quote the highlighted text unless they asked you to read it.
+    - your reply is read aloud: two to four short sentences unless they ask to go deeper, all lowercase, casual, no emojis, no markdown, no lists, no coordinates, and no bracketed tags.
+    """
+
     /// User message framing for circled questions (`inkPlan.kind == .explain`),
     /// putting the user's actual question first and the circled subject + optional
     /// Accessibility/selected text below it as reference context.

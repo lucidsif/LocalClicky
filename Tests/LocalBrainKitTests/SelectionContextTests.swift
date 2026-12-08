@@ -323,5 +323,17 @@ final class SelectionContextTests: XCTestCase {
         XCTAssertTrue(userPrompt.hasPrefix("Question to answer about the circled item: how do I fix this timeout error?"))
         XCTAssertTrue(userPrompt.contains("the marked thing is inside the ring."))
         XCTAssertTrue(userPrompt.contains("ETIMEDOUT"))
+
+        XCTAssertTrue(SelectionContext.selectedTextQuestionSystemPrompt.contains("DIRECTLY ANSWER"))
+        let noShotPrompt = SelectionContext.inkQuestionUserPrompt(
+            transcript: "why does this happen?",
+            markerColourName: "yellow",
+            accessibilityBlock: "- static text \"connection refused\"",
+            markKind: .circle,
+            hasCleanCloseUp: false,
+            hasScreenshot: false
+        )
+        XCTAssertFalse(noShotPrompt.contains("screenshot"))
+        XCTAssertTrue(noShotPrompt.contains("connection refused"))
     }
 }
