@@ -1630,8 +1630,6 @@ final class CompanionManager: ObservableObject {
                     : nil
 
                 var cursorScreenCapture: CompanionScreenCapture?
-                let systemPrompt: String
-                var userImages: [Data] = []
                 var roleForTurn: ModelRole
                 let resolvedTarget: ResolvedRoleTarget
                 var mapleTextOnlyFallbackFromScreen = false
@@ -1671,27 +1669,24 @@ final class CompanionManager: ObservableObject {
                     resolvedTarget = try await resolveTargetForTurn(role: roleForTurn, requiresVision: useScreen)
                 } catch InferenceError.visionUnsupported where useScreen && roleBackend(for: roleForTurn) == .piMaple {
                     // Strict Maple mode: NEVER call Studio Broker or T3 Pi.
-                    // If the user explicitly circled something on screen, only fall back to
-                    // text-only Maple when we actually have highlighted text or substantive
-                    // Accessibility text (>= 24 chars, not just a bare window/group chrome
-                    // name) — and visibly tell the user Maple had no vision model.
-                    // Plain conversational turns with no circle always answer on Maple `.chat`.
-                    let trimmedAX = usableInk?.accessibilityBlock
-                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                    let hasSubstantiveAXText = trimmedAX.count >= 24
-                    if !wantsGrounding && !wantsSketch && (usableInk == nil || selectedText != nil || hasSubstantiveAXText) {
+                    // Delegate the Maple no-vision decision to the pure TurnTargetPlanner.
+                    switch TurnTargetPlanner.decideMapleNoVisionFallback(
+                        wantsGrounding: wantsGrounding,
+                        wantsSketch: wantsSketch,
+                        hasUsableInk: usableInk != nil,
+                        hasSelectedText: selectedText != nil,
+                        inkAccessibilityBlock: usableInk?.accessibilityBlock
+                    ) {
+                    case .answerAsText(let showAppTextNotice):
                         mapleTextOnlyFallbackFromScreen = true
                         useScreen = false
                         roleForTurn = .chat
                         claimedPressCapture?.task.cancel()
                         resolvedTarget = try await resolveTarget(role: .chat, backend: .piMaple, requiresVision: false)
-                        if usableInk != nil {
+                        if showAppTextNotice {
                             streamSideText("maple has no vision model — using app text", holdSeconds: 3.5, autoDismiss: true)
                         }
-                    } else {
-                        let msg = (wantsGrounding || wantsSketch)
-                            ? "no vision model is available on maple right now — pick a vision model in maple or switch to studio for pointing or drawing."
-                            : "no vision model is available on maple right now, so i can't see what you circled — highlight the text directly, pick a vision model in maple, or switch to studio."
+                    case .refuse(let msg):
                         streamSideText(msg, holdSeconds: 5, autoDismiss: true)
                         await speakReply(msg, for: transcript)
                         settleAfterAction()
@@ -1717,7 +1712,6 @@ final class CompanionManager: ObservableObject {
                 } else {
                     screenCapture = nil
                 }
-                var inkCloseUpAttached = false
                 if let capture = screenCapture {
                     cursorScreenCapture = capture
                     // A figure with a template is drawn and spoken by the app, with no model call.
@@ -1732,97 +1726,50 @@ final class CompanionManager: ObservableObject {
                         settleAfterAction()
                         return
                     }
-                    if let usableInk, !wantsGrounding, let markedCrop = usableInk.markedCropImageData {
-                        // Send ONLY the zoomed-in close-up with the user's highlight ring/line
-                        // drawn on it so the VLM cannot get distracted by the rest of the screen.
-                        // For a scribble (which covers text), also attach the clean uncovered crop.
-                        if usableInk.markKind == .scribble, let cleanCrop = usableInk.cropImageData {
-                            userImages = [markedCrop, cleanCrop]
-                            inkCloseUpAttached = true
-                        } else {
-                            userImages = [markedCrop]
-                            inkCloseUpAttached = false
-                        }
-                    } else {
-                        userImages = [capture.imageData]
-                        // Fallback when markedCrop is unavailable: full composite + clean close-up.
-                        // Pointing, clicking and drawing turns must stay full-image only.
-                        if let usableInk, !wantsGrounding, let closeUp = usableInk.cropImageData {
-                            userImages.append(closeUp)
-                            inkCloseUpAttached = true
-                        }
-                    }
-                    if let usableInk {
-                        timer?.setInk(marks: usableInk.markCount, crop: inkCloseUpAttached)
-                    }
-                    if wantsPointing {
-                        // Pointing turn: use the grounding model + the pointing
-                        // prompt. If the resolved model can't ground (e.g. Moondream),
-                        // describe instead of asking it for empty coordinates.
-                        let pointingModel = resolvedTarget.modelId
-                        if LocalModels.isLikelyGroundingCapable(pointingModel) {
-                            systemPrompt = performClick
-                                ? LocalPrompts.screenClickResponse(
-                                    imageWidthInPixels: capture.screenshotWidthInPixels,
-                                    imageHeightInPixels: capture.screenshotHeightInPixels)
-                                : LocalPrompts.screenPointResponse(
-                                    imageWidthInPixels: capture.screenshotWidthInPixels,
-                                    imageHeightInPixels: capture.screenshotHeightInPixels)
-                        } else {
-                            systemPrompt = LocalPrompts.screenDescribe(
-                                imageWidthInPixels: capture.screenshotWidthInPixels,
-                                imageHeightInPixels: capture.screenshotHeightInPixels)
-                        }
-                    } else if wantsSketch {
-                        // Freeform sketch (sketchPlan returned nil, so the grounding
-                        // model can draw): its own step prompt, in the gateway's 0 to 1000 frame.
-                        systemPrompt = wantsExtend ? SketchPrompts.extend : SketchPrompts.stepSketch
-                    } else if wantsDrawing {
-                        // Drawing turn: the grounding model with the shape
-                        // prompt. If the resolved model cannot ground, describe
-                        // instead, the same fallback a pointing turn has.
-                        let drawingModel = resolvedTarget.modelId
-                        if LocalModels.isLikelyGroundingCapable(drawingModel) {
-                            systemPrompt = pointThenDrawKind != nil
-                                ? LocalPrompts.screenPointResponse(
-                                    imageWidthInPixels: capture.screenshotWidthInPixels,
-                                    imageHeightInPixels: capture.screenshotHeightInPixels)
-                                : LocalPrompts.screenDrawResponse(
-                                    imageWidthInPixels: capture.screenshotWidthInPixels,
-                                    imageHeightInPixels: capture.screenshotHeightInPixels)
-                        } else {
-                            pointThenDrawKind = nil
-                            systemPrompt = LocalPrompts.screenDescribe(
-                                imageWidthInPixels: capture.screenshotWidthInPixels,
-                                imageHeightInPixels: capture.screenshotHeightInPixels)
-                        }
-                    } else {
-                        // Describe/answer turn: shared across Studio Broker, T3 Pi, and T3 Maple.
-                        switch inkPlan?.kind {
-                        case .naming: systemPrompt = LocalPrompts.inkDescribe
-                        case .explain: systemPrompt = SelectionContext.inkQuestionSystemPrompt
-                        case nil:
-                            if selectedText != nil {
-                                systemPrompt = SelectionContext.selectedTextQuestionSystemPrompt
-                            } else {
-                                systemPrompt = LocalPrompts.screenDescribe(
-                                    imageWidthInPixels: capture.screenshotWidthInPixels,
-                                    imageHeightInPixels: capture.screenshotHeightInPixels)
-                            }
-                        }
-                    }
-                } else if usableInk != nil || selectedText != nil {
-                    systemPrompt = SelectionContext.selectedTextQuestionSystemPrompt
-                } else {
-                    systemPrompt = LocalPrompts.textVoiceResponse
                 }
-                if !userImages.isEmpty {
-                    let baseLabel = usableInk != nil ? "Ink" : inferenceTurnLabel
-                    inferenceTurnLabel = "\(baseLabel) (\(userImages.count) img)"
-                } else if mapleTextOnlyFallbackFromScreen {
-                    inferenceTurnLabel = usableInk != nil ? "Ink→Text" : "Chat (no vision)"
-                } else if selectedText != nil {
-                    inferenceTurnLabel = "Highlight"
+                let plannedPrompt = TurnPromptPlanner.build(
+                    TurnPromptInput(
+                        transcript: transcript,
+                        groundingTranscript: groundingTranscript,
+                        wantsPointing: wantsPointing,
+                        performClick: performClick,
+                        wantsDrawing: wantsDrawing,
+                        wantsSketch: wantsSketch,
+                        wantsExtend: wantsExtend,
+                        pointThenDrawKind: pointThenDrawKind,
+                        inkPlan: inkPlan,
+                        usableInk: usableInk.map {
+                            TurnInkInput(
+                                markKind: $0.markKind,
+                                markerColourName: $0.markerColourName,
+                                gestureSummary: $0.gestureSummary,
+                                accessibilityBlock: $0.accessibilityBlock,
+                                markedCropImageData: $0.markedCropImageData,
+                                cleanCropImageData: $0.cropImageData
+                            )
+                        },
+                        selectedText: selectedText,
+                        screenshotImageData: screenCapture?.imageData,
+                        screenshotWidthInPixels: screenCapture?.screenshotWidthInPixels ?? 0,
+                        screenshotHeightInPixels: screenCapture?.screenshotHeightInPixels ?? 0,
+                        modelId: resolvedTarget.modelId,
+                        mapleTextOnlyFallbackFromScreen: mapleTextOnlyFallbackFromScreen,
+                        environmentContext: Self.currentEnvironmentContext(),
+                        customSystemPrompt: resolvedTarget.profile?.systemPrompt,
+                        conversationHistory: conversationHistory.map {
+                            TurnHistoryExchange(userTranscript: $0.userTranscript, assistantResponse: $0.assistantResponse)
+                        },
+                        keptSketchGroups: sketchCanvas.groups.map(\.tags),
+                        baseTurnLabel: inferenceTurnLabel
+                    )
+                )
+                let inkCloseUpAttached = plannedPrompt.inkCloseUpAttached
+                pointThenDrawKind = plannedPrompt.resolvedPointThenDrawKind
+                inferenceTurnLabel = plannedPrompt.turnLabel
+                let chatMessages = plannedPrompt.messages
+                let windowLine = plannedPrompt.windowLineIncluded
+                if let usableInk, screenCapture != nil {
+                    timer?.setInk(marks: usableInk.markCount, crop: inkCloseUpAttached)
                 }
                 let model = resolvedTarget.modelId
 
@@ -1834,73 +1781,9 @@ final class CompanionManager: ObservableObject {
                                         height: capture.screenshotHeightInPixels)
                 }
 
-                // Give conversational turns awareness of the real-world clock so
-                // "what time is it / what's today's date / what day is it" work —
-                // the model has no clock of its own. Pointing/click turns get the
-                // tight grounding prompt untouched (time is irrelevant + would only
-                // distract the tag output).
-                var systemWithContext = wantsGrounding || wantsSketch || inkPlan != nil
-                    ? systemPrompt
-                    : systemPrompt + "\n\n" + Self.currentEnvironmentContext()
-                if !(wantsGrounding || wantsSketch || inkPlan?.kind == .naming),
-                   let customSystem = resolvedTarget.profile?.systemPrompt?.trimmingCharacters(in: .whitespacesAndNewlines),
-                   !customSystem.isEmpty {
-                    systemWithContext += "\n\n" + customSystem
-                }
-
-                var chatMessages: [InferenceChatMessage] = [.system(systemWithContext)]
-                // A grounding turn sends no history: the measured pointing request
-                // has none, and after one "i don't see it" every retry was primed
-                // to say it again. A naming turn sends none either, so it is the
-                // measured request on every turn of a session.
-                if InkTurnPolicy.sendsHistory(wantsGrounding: wantsGrounding || wantsSketch, plan: inkPlan) {
-                    for exchange in conversationHistory {
-                        chatMessages.append(.user(exchange.userTranscript))
-                        chatMessages.append(.assistant(exchange.assistantResponse))
-                    }
-                }
-                // The ink text rides after the user's words, so every system
-                // prompt but the ink describe turn's stays as it is with no ink.
-                // An extend quotes the kept sketch as data, then the request (SketchPrompts.extendRequest).
-                var userText = wantsExtend
-                    ? SketchPrompts.extendRequest(keptGroups: sketchCanvas.groups.map(\.tags), request: transcript)
-                    : groundingTranscript
-                // A window or app is not the control the point prompt talks about. A
-                // point-then-draw turn sends the point prompt too, so it gets the line.
-                let windowLine = PointingTarget.wantsWindowLine(transcript: groundingTranscript, wantsPointing: wantsPointing,
-                                                                pointDrawKind: pointThenDrawKind)
-                if windowLine {
-                    userText += "\n\n" + LocalPrompts.windowTargetLine
-                }
                 let pointingInfo = PointingTurnInfo(transcript: transcript, substitutedObject: followUp?.substitutedObject,
                                                     object: followUp?.substitutedObject ?? PointingFollowUp.object(in: transcript),
                                                     namesWindow: wantsPointing && windowLine)
-                if let usableInk {
-                    if inkPlan?.kind == .explain || mapleTextOnlyFallbackFromScreen {
-                        userText = SelectionContext.inkQuestionUserPrompt(
-                            transcript: transcript,
-                            markerColourName: usableInk.markerColourName,
-                            accessibilityBlock: usableInk.accessibilityBlock,
-                            markKind: usableInk.markKind,
-                            hasCleanCloseUp: inkCloseUpAttached,
-                            selectedText: selectedText,
-                            hasScreenshot: !mapleTextOnlyFallbackFromScreen
-                        )
-                    } else {
-                        if let selectedText, !wantsGrounding, !wantsSketch, inkPlan?.kind != .naming {
-                            userText += "\n\n" + SelectionContext.promptBlock(for: selectedText)
-                        }
-                        userText += "\n\n" + LocalPrompts.inkAddendum(
-                            gestureSummary: usableInk.gestureSummary,
-                            markerColourName: usableInk.markerColourName,
-                            hasCloseUp: inkCloseUpAttached,
-                            accessibilityBlock: (inkPlan?.sendsAccessibilityBlock ?? true) ? usableInk.accessibilityBlock : "",
-                            markKind: inkPlan != nil ? usableInk.markKind : nil)
-                    }
-                } else if let selectedText, !wantsGrounding, !wantsSketch {
-                    userText += "\n\n" + SelectionContext.promptBlock(for: selectedText)
-                }
-                chatMessages.append(.user(userText, images: userImages))
 
                 // Stream the answer and speak it sentence-by-sentence as it
                 // arrives, so the companion starts talking before the whole
@@ -3533,13 +3416,7 @@ final class CompanionManager: ObservableObject {
 
     // MARK: - Multi-backend resolution & streaming dispatch
 
-    private struct ResolvedRoleTarget {
-        let backend: InferenceBackend
-        let modelId: String
-        let providerName: String?
-        let profile: ModelProfile?
-        let supportsVision: Bool
-    }
+    private typealias ResolvedRoleTarget = PlannedRoleTarget
 
     private func resolvedProfile(for role: ModelRole, backend: InferenceBackend) -> ModelProfile? {
         guard let profileID = ModelPreferences.selectedProfileID(for: role, backend: backend) else { return nil }
@@ -3559,43 +3436,16 @@ final class CompanionManager: ObservableObject {
     }
 
     private func resolvedStaticTarget(for role: ModelRole, backend: InferenceBackend) throws -> ResolvedRoleTarget {
-        let profile = resolvedProfile(for: role, backend: backend)
-
-        guard let status = providerCatalog.status(for: backend), status.ready else {
-            let reason = providerCatalog.status(for: backend)?.reason ?? "Provider has not been probed yet"
-            throw InferenceError.providerNotReady(backend, reason)
+        guard let status = providerCatalog.status(for: backend) else {
+            throw InferenceError.providerNotReady(backend, "Provider has not been probed yet")
         }
-
-        let explicitId = profile?.baseModelId ?? ModelPreferences.selectedModel(for: backend, role: role)
-        let candidateDescriptor: InferenceModelDescriptor? = {
-            if let explicitId, !explicitId.isEmpty {
-                return status.models.first { $0.id == explicitId || $0.name == explicitId }
-            }
-            let roleMatches = providerCatalog.models(for: backend, role: role)
-            if let preferred = SelectionContext.preferredModel(for: role, in: roleMatches, backend: backend) {
-                return preferred
-            }
-            if let first = roleMatches.first { return first }
-            if role == .grounding {
-                let visionModels = providerCatalog.models(for: backend, role: .vision)
-                return SelectionContext.preferredModel(for: .grounding, in: visionModels, backend: backend)
-                    ?? visionModels.first
-            }
-            return status.models.first
-        }()
-
-        guard let modelId = (explicitId?.isEmpty == false ? explicitId : nil) ?? candidateDescriptor?.id ?? status.defaultModel,
-              !modelId.isEmpty else {
-            throw InferenceError.modelNotFound(backend, "no model available for \(role.displayName)")
-        }
-
-        let supportsVision = profile?.supportsVision ?? candidateDescriptor?.supportsVision ?? false
-        return ResolvedRoleTarget(
+        return try TurnTargetPlanner.resolveStaticTarget(
+            role: role,
             backend: backend,
-            modelId: modelId,
-            providerName: profile?.provider ?? candidateDescriptor?.provider,
-            profile: profile,
-            supportsVision: supportsVision
+            status: status,
+            catalog: providerCatalog,
+            selectedModelId: ModelPreferences.selectedModel(for: backend, role: role),
+            selectedProfile: resolvedProfile(for: role, backend: backend)
         )
     }
 
@@ -3637,38 +3487,15 @@ final class CompanionManager: ObservableObject {
 
     private func resolveTarget(role: ModelRole, backend: InferenceBackend, requiresVision: Bool) async throws -> ResolvedRoleTarget {
         let status = await ensureProviderStatus(for: backend)
-        guard status.ready else {
-            throw InferenceError.providerNotReady(backend, status.reason ?? "Provider is not ready")
-        }
-        let target = try resolvedStaticTarget(for: role, backend: backend)
-        if requiresVision {
-            if let profile = target.profile, !profile.supportsVision {
-                throw InferenceError.visionUnsupported("\(profile.name) does not support vision.")
-            }
-            if !target.supportsVision {
-                // Before declaring this backend lacks vision, check if the SAME backend
-                // exposes any vision-capable model (e.g., when a stale or text-only model
-                // was saved for `.vision`/`.grounding` on Maple). Never crosses backends.
-                let sameBackendRoleVision = providerCatalog.models(for: backend, role: role).filter(\.supportsVision)
-                let sameBackendAnyVision = providerCatalog.models(for: backend, role: .vision)
-                let candidate = SelectionContext.preferredModel(for: role, in: sameBackendRoleVision, backend: backend)
-                    ?? sameBackendRoleVision.first
-                    ?? SelectionContext.preferredModel(for: role, in: sameBackendAnyVision, backend: backend)
-                    ?? sameBackendAnyVision.first
-                if let candidate {
-                    print("👁️ Auto-selecting vision-capable \(candidate.id) on \(backend.displayName) for \(role.displayName) (saved \(target.modelId) is text-only).")
-                    return ResolvedRoleTarget(
-                        backend: backend,
-                        modelId: candidate.id,
-                        providerName: candidate.provider,
-                        profile: nil,
-                        supportsVision: true
-                    )
-                }
-                throw InferenceError.visionUnsupported("\(target.modelId) on \(backend.displayName) does not support vision.")
-            }
-        }
-        return target
+        return try TurnTargetPlanner.resolveVisionAwareTarget(
+            role: role,
+            backend: backend,
+            requiresVision: requiresVision,
+            status: status,
+            catalog: providerCatalog,
+            selectedModelId: ModelPreferences.selectedModel(for: backend, role: role),
+            selectedProfile: resolvedProfile(for: role, backend: backend)
+        )
     }
 
     private func resolvedDriveModelId(backend: InferenceBackend, profile: ModelProfile?) -> String {
@@ -3893,12 +3720,13 @@ final class CompanionManager: ObservableObject {
         wantsSketch: Bool,
         useScreen: Bool
     ) -> String {
-        if performClick { return "Click" }
-        if wantsPointing { return "Point" }
-        if wantsSketch { return "Sketch" }
-        if wantsDrawing { return "Draw" }
-        if useScreen { return "Screen" }
-        return "Chat"
+        TurnPromptPlanner.baseTurnLabel(
+            wantsPointing: wantsPointing,
+            performClick: performClick,
+            wantsDrawing: wantsDrawing,
+            wantsSketch: wantsSketch,
+            useScreen: useScreen
+        )
     }
 
     private func speakableGatewayDetail(_ detail: String) -> String? {
