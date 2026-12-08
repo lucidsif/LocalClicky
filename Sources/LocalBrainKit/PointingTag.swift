@@ -52,6 +52,51 @@ public enum PointingTagParser {
         )
     }
 
+    /// Rescales a parsed `PointingTag` from normalized `0...1000` coordinates to
+    /// screenshot pixel coordinates when `modelId` is a known normalized-coordinate
+    /// model (e.g. Gemma 4) and the parsed point/box lies within `0...1000`.
+    /// Models that already emit raw pixels (e.g. Qwen4, Qwen2.5-VL, Holo) are
+    /// returned untouched.
+    public static func rescaledIfNeeded(
+        _ tag: PointingTag,
+        modelId: String,
+        imageWidth: Int,
+        imageHeight: Int
+    ) -> PointingTag {
+        guard LocalModels.usesNormalized1000PointingCoordinates(modelId),
+              imageWidth > 0,
+              imageHeight > 0,
+              let center = tag.centerInImagePixels,
+              center.x >= 0 && center.x <= 1000 && center.y >= 0 && center.y <= 1000 else {
+            return tag
+        }
+
+        let sx = CGFloat(imageWidth) / 1000.0
+        let sy = CGFloat(imageHeight) / 1000.0
+        let scaledCenter = CGPoint(x: (center.x * sx).rounded(), y: (center.y * sy).rounded())
+
+        var scaledBox: CGRect?
+        if let box = tag.boundingBoxInImagePixels {
+            guard box.minX >= 0 && box.maxX <= 1000 && box.minY >= 0 && box.maxY <= 1000 else {
+                return tag
+            }
+            scaledBox = CGRect(
+                x: (box.origin.x * sx).rounded(),
+                y: (box.origin.y * sy).rounded(),
+                width: (box.size.width * sx).rounded(),
+                height: (box.size.height * sy).rounded()
+            )
+        }
+
+        return PointingTag(
+            spokenText: tag.spokenText,
+            centerInImagePixels: scaledCenter,
+            boundingBoxInImagePixels: scaledBox,
+            label: tag.label,
+            screenNumber: tag.screenNumber
+        )
+    }
+
     // MARK: - [POINT:...] form
 
     private static func parsePointTag(in response: String) -> PointingTag? {

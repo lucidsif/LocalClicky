@@ -55,4 +55,83 @@ final class PointingTagTests: XCTestCase {
         XCTAssertEqual(tag.centerInImagePixels, CGPoint(x: 30, y: 40))
         XCTAssertFalse(tag.spokenText.contains("POINT"))
     }
+
+    func testRescaledIfNeededForGemma4PointAndBox() {
+        let pointTag = PointingTagParser.parse(from: "click settings. [POINT:617,630:open settings:screen2]")
+        let scaledE4B = PointingTagParser.rescaledIfNeeded(
+            pointTag,
+            modelId: "gemma-4-e4b-it-OptiQ-4bit",
+            imageWidth: 1440,
+            imageHeight: 900
+        )
+        XCTAssertEqual(scaledE4B.centerInImagePixels, CGPoint(x: 888, y: 567))
+        XCTAssertEqual(scaledE4B.spokenText, "click settings.")
+        XCTAssertEqual(scaledE4B.label, "open settings")
+        XCTAssertEqual(scaledE4B.screenNumber, 2)
+
+        let scaled31B = PointingTagParser.rescaledIfNeeded(
+            pointTag,
+            modelId: "gemma4-31b",
+            imageWidth: 1440,
+            imageHeight: 900
+        )
+        XCTAssertEqual(scaled31B.centerInImagePixels, CGPoint(x: 888, y: 567))
+
+        let boxTag = PointingTagParser.parse(from: "here [POINT:500,200,700,400:Export]")
+        let scaledBox = PointingTagParser.rescaledIfNeeded(
+            boxTag,
+            modelId: "gemma-4-e4b-it-OptiQ-4bit",
+            imageWidth: 1440,
+            imageHeight: 900
+        )
+        XCTAssertEqual(scaledBox.centerInImagePixels, CGPoint(x: 864, y: 270))
+        XCTAssertEqual(scaledBox.boundingBoxInImagePixels, CGRect(x: 720, y: 180, width: 288, height: 180))
+    }
+
+    func testRescaledIfNeededLeavesPixelModelsUntouched() {
+        let tag = PointingTagParser.parse(from: "click settings. [POINT:617,630:open settings]")
+        for modelId in ["Qwen4-35B-A3B-oQ8e-mtp", "Holo-3.1-35B-A3B-MLX-4bit", "qwen2.5-vl-7b"] {
+            let result = PointingTagParser.rescaledIfNeeded(
+                tag,
+                modelId: modelId,
+                imageWidth: 1440,
+                imageHeight: 900
+            )
+            XCTAssertEqual(result, tag)
+        }
+    }
+
+    func testRescaledIfNeededSkipsOutOfRangeCoordinatesEvenForGemma4() {
+        let outOfRange = PointingTagParser.parse(from: "click here. [POINT:1200,500:export]")
+        let result = PointingTagParser.rescaledIfNeeded(
+            outOfRange,
+            modelId: "gemma-4-e4b-it-OptiQ-4bit",
+            imageWidth: 1440,
+            imageHeight: 900
+        )
+        XCTAssertEqual(result, outOfRange)
+        XCTAssertEqual(result.centerInImagePixels, CGPoint(x: 1200, y: 500))
+
+        let boxOutOfRange = PointingTagParser.parse(from: "click here. [POINT:800,500,1200,600:export]")
+        let boxResult = PointingTagParser.rescaledIfNeeded(
+            boxOutOfRange,
+            modelId: "gemma-4-e4b-it-OptiQ-4bit",
+            imageWidth: 1440,
+            imageHeight: 900
+        )
+        XCTAssertEqual(boxResult, boxOutOfRange)
+    }
+
+    func testRescaledIfNeededKeepsPointNoneAsNil() {
+        let noneTag = PointingTagParser.parse(from: "it isn't on screen. [POINT:none]")
+        let result = PointingTagParser.rescaledIfNeeded(
+            noneTag,
+            modelId: "gemma-4-e4b-it-OptiQ-4bit",
+            imageWidth: 1440,
+            imageHeight: 900
+        )
+        XCTAssertNil(result.centerInImagePixels)
+        XCTAssertFalse(result.hasPoint)
+        XCTAssertEqual(result, noneTag)
+    }
 }

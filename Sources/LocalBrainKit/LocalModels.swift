@@ -29,6 +29,13 @@ public enum LocalModels {
     public static func isLikelyGroundingCapable(_ model: String) -> Bool {
         !model.lowercased().contains("moondream")
     }
+
+    /// True for vision models (currently Gemma 4) that emit `[POINT:x,y]` in a
+    /// normalized `0...1000` coordinate space rather than raw screenshot pixels.
+    public static func usesNormalized1000PointingCoordinates(_ model: String) -> Bool {
+        let lower = model.lowercased()
+        return lower.contains("gemma-4") || lower.contains("gemma4")
+    }
 }
 
 /// What a model must be able to do to fill a given LocalClicky role.

@@ -1963,26 +1963,33 @@ final class CompanionManager: ObservableObject {
                             }
                         }
                         if let capture = pointingCapture,
-                           let tag = pointDetector.feed(accumulated: accumulated),
-                           let center = tag.centerInImagePixels {
-                            Task { @MainActor [weak self] in
-                                guard let self,
-                                      !pointingState.isFinalized,
-                                      self.currentResponseIdentifier == responseIdentifier else { return }
-                                // The tag is parsed now, so the timing is marked before the snap. The reconcile below
-                                // compares the model's own points, so it gets `center`.
-                                pointingState.earlyDispatchedImagePoint = center
-                                timer?.mark(.tagParsed)
-                                timer?.setPointParsed(true)
-                                // Snapped to the window or control the model named (at most about 150 ms).
-                                let snap = Task { @MainActor in
-                                    await self.snappedImagePoint(center, label: tag.label, info: pointingInfo, in: capture)
+                           let rawTag = pointDetector.feed(accumulated: accumulated) {
+                            let tag = PointingTagParser.rescaledIfNeeded(
+                                rawTag,
+                                modelId: model,
+                                imageWidth: capture.screenshotWidthInPixels,
+                                imageHeight: capture.screenshotHeightInPixels
+                            )
+                            if let center = tag.centerInImagePixels {
+                                Task { @MainActor [weak self] in
+                                    guard let self,
+                                          !pointingState.isFinalized,
+                                          self.currentResponseIdentifier == responseIdentifier else { return }
+                                    // The tag is parsed now, so the timing is marked before the snap. The reconcile below
+                                    // compares the model's own points, so it gets `center`.
+                                    pointingState.earlyDispatchedImagePoint = center
+                                    timer?.mark(.tagParsed)
+                                    timer?.setPointParsed(true)
+                                    // Snapped to the window or control the model named (at most about 150 ms).
+                                    let snap = Task { @MainActor in
+                                        await self.snappedImagePoint(center, label: tag.label, info: pointingInfo, in: capture)
+                                    }
+                                    pointingState.earlySnap = snap
+                                    let target = await snap.value
+                                    guard !pointingState.isFinalized,
+                                          self.currentResponseIdentifier == responseIdentifier else { return }
+                                    pointingState.earlyDispatchedLocation = self.dispatchPointerFlight(toImagePoint: target, label: tag.label, in: capture)
                                 }
-                                pointingState.earlySnap = snap
-                                let target = await snap.value
-                                guard !pointingState.isFinalized,
-                                      self.currentResponseIdentifier == responseIdentifier else { return }
-                                pointingState.earlyDispatchedLocation = self.dispatchPointerFlight(toImagePoint: target, label: tag.label, in: capture)
                             }
                         }
                     }
@@ -1996,7 +2003,13 @@ final class CompanionManager: ObservableObject {
                 // model's own sentence is spoken and nothing is drawn.
                 var drawnFromPointSentence: String?
                 if let kind = drawFromPointKind, let scheduler, let capture = cursorScreenCapture, !Task.isCancelled {
-                    let reply = PointingTagParser.parse(from: responseText)
+                    let rawReply = PointingTagParser.parse(from: responseText)
+                    let reply = PointingTagParser.rescaledIfNeeded(
+                        rawReply,
+                        modelId: turnMetrics.modelId,
+                        imageWidth: capture.screenshotWidthInPixels,
+                        imageHeight: capture.screenshotHeightInPixels
+                    )
                     if let centre = reply.centerInImagePixels {
                         let plan = PointThenDraw.plan(
                             kind: kind,
@@ -2036,7 +2049,15 @@ final class CompanionManager: ObservableObject {
                     return
                 }
 
-                let pointing = PointingTagParser.parse(from: responseText)
+                let rawPointing = PointingTagParser.parse(from: responseText)
+                let pointing = cursorScreenCapture.map { capture in
+                    PointingTagParser.rescaledIfNeeded(
+                        rawPointing,
+                        modelId: turnMetrics.modelId,
+                        imageWidth: capture.screenshotWidthInPixels,
+                        imageHeight: capture.screenshotHeightInPixels
+                    )
+                } ?? rawPointing
                 // A drawing turn's words carry SHAPE and HIGHLIGHT tags too; none goes into the history.
                 let spokenText = drawnFromPointSentence
                     ?? (sketchReply.map { $0.steps.map(\.sentence).filter { !$0.isEmpty }.joined(separator: " ") })
