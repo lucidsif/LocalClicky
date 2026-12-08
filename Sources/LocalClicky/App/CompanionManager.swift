@@ -3457,17 +3457,17 @@ final class CompanionManager: ObservableObject {
             }
             throw InferenceError.visionUnsupported("No vision-capable model available on \(primaryBackend.displayName) or fallback engines.")
         } catch let error as InferenceError {
-            if StudioFailoverPolicy.shouldFailoverToPiT3(
+            if StudioFailoverPolicy.shouldFailoverToMaple(
                 error: error,
                 backend: primaryBackend,
-                enabled: ModelPreferences.autoFailoverToPiT3,
+                enabled: ModelPreferences.autoFailoverToMaple,
                 receivedAnyToken: false
-            ), let piTarget = try? await resolveTarget(role: role, backend: .piT3, requiresVision: requiresVision) {
-                print("⚡ Studio Broker unavailable (\(error.localizedDescription)); failing over \(role.displayName) to T3 Pi (\(piTarget.modelId)).")
+            ), let mapleTarget = try? await resolveTarget(role: role, backend: .piMaple, requiresVision: requiresVision) {
+                print("⚡ \(primaryBackend.displayName) unavailable (\(error.localizedDescription)); failing over \(role.displayName) to T3 Maple (\(mapleTarget.modelId)).")
                 if companionSideText == nil {
-                    streamSideText("studio busy — using t3 pi", holdSeconds: 2.5, autoDismiss: true)
+                    streamSideText("\(primaryBackend.shortName.lowercased()) busy — using maple", holdSeconds: 2.5, autoDismiss: true)
                 }
-                return piTarget
+                return mapleTarget
             }
             throw error
         }
@@ -3527,8 +3527,8 @@ final class CompanionManager: ObservableObject {
         onAccumulated: @escaping @Sendable (String) -> Void
     ) async throws -> (text: String, metrics: InferenceTurnMetrics) {
         let failoverEnabled = allowFailover
-            && target.backend == .studioBroker
-            && ModelPreferences.autoFailoverToPiT3
+            && (target.backend == .studioBroker || target.backend == .piT3)
+            && ModelPreferences.autoFailoverToMaple
 
         let accumulator = AccumulatedTextBox()
         let watchdogTriggered = OneShotFlag()
@@ -3565,10 +3565,10 @@ final class CompanionManager: ObservableObject {
             guard !Task.isCancelled else { throw InferenceError.cancelled }
 
             let effectiveError: InferenceError = watchdogTriggered.isTripped
-                ? .transportFailure("Studio Broker timed out before first token (busy)")
+                ? .transportFailure("\(target.backend.displayName) timed out before first token (busy)")
                 : error
 
-            guard StudioFailoverPolicy.shouldFailoverToPiT3(
+            guard StudioFailoverPolicy.shouldFailoverToMaple(
                 error: effectiveError,
                 backend: target.backend,
                 enabled: failoverEnabled,
@@ -3577,19 +3577,42 @@ final class CompanionManager: ObservableObject {
                 throw effectiveError
             }
 
-            let needsVision = (role != .chat) || messages.contains { !$0.images.isEmpty }
-            guard let piTarget = try? await resolveTarget(role: role, backend: .piT3, requiresVision: needsVision) else {
+            let needsVision = messages.contains { !$0.images.isEmpty }
+            let mapleTarget: ResolvedRoleTarget
+            let retryMessages: [InferenceChatMessage]
+            let notice: String
+
+            if let directMaple = try? await resolveTarget(role: role, backend: .piMaple, requiresVision: needsVision) {
+                mapleTarget = directMaple
+                retryMessages = messages
+                notice = "\(target.backend.shortName.lowercased()) busy — using maple"
+            } else if needsVision,
+                      role != .grounding || turnHeader == InferenceTurnHeader.inkExplain,
+                      messages.contains(where: {
+                          $0.content.contains("Highlighted text (from ")
+                              || $0.content.contains("Text and labels read directly from the app")
+                      }),
+                      let textMaple = try? await resolveTarget(role: .chat, backend: .piMaple, requiresVision: false) {
+                // Local vision engine is saturated and Maple is text-only, but we
+                // already have local AX/highlighted text — answer from that via Maple.
+                mapleTarget = textMaple
+                retryMessages = messages.map {
+                    InferenceChatMessage(role: $0.role, content: $0.content, images: [])
+                }
+                notice = "\(target.backend.shortName.lowercased()) busy — answering from text via maple"
+            } else {
                 throw effectiveError
             }
-            print("⚡ Studio Broker busy/unavailable (\(effectiveError.localizedDescription)); failing over \(role.displayName) to T3 Pi (\(piTarget.modelId)).")
+
+            print("⚡ \(target.backend.displayName) busy/unavailable (\(effectiveError.localizedDescription)); failing over \(role.displayName) to T3 Maple (\(mapleTarget.modelId)).")
             if companionSideText == nil {
-                streamSideText("studio busy — using t3 pi", holdSeconds: 2.5, autoDismiss: true)
+                streamSideText(notice, holdSeconds: 2.5, autoDismiss: true)
             }
             let retryAccumulator = AccumulatedTextBox()
             return try await streamOnce(
-                target: piTarget,
-                role: role,
-                messages: messages,
+                target: mapleTarget,
+                role: mapleTarget.supportsVision ? role : .chat,
+                messages: retryMessages,
                 temperature: temperature,
                 thinkingLevel: thinkingLevel,
                 resetSession: resetSession,

@@ -2,19 +2,21 @@
 //  StudioFailoverPolicy.swift
 //  LocalBrainKit
 //
-//  Pure failover rules for automatically falling back from Studio Broker to
-//  T3 Pi on a single turn when Mac Studio is saturated, stalled, or offline.
+//  Pure failover rules for automatically falling back from local Mac Studio
+//  engines (Studio Broker or T3 Pi) to T3 Maple on a single turn when local
+//  inference is saturated, stalled, or offline.
 //
 
 import Foundation
 
 public enum StudioFailoverPolicy {
-    /// If Studio Broker hasn't emitted a first token within this many seconds on
-    /// a text turn (normal Studio TTFT is ~0.3-0.6s), treat Studio as overloaded.
+    /// If Studio Broker or T3 Pi hasn't emitted a first token within this many
+    /// seconds on a text turn, treat local inference as overloaded and fail over
+    /// to T3 Maple for that turn.
     public static let defaultTextBusyTimeoutSeconds: Double = 6.0
 
-    /// Vision and grounding turns prefill an image (normal Studio TTFT is ~0.6-2.5s),
-    /// so give them a slightly wider window before declaring Studio saturated.
+    /// Vision and grounding turns prefill an image, so give them a wider window
+    /// before declaring local inference saturated.
     public static let defaultVisionBusyTimeoutSeconds: Double = 9.0
 
     public static func busyTimeoutSeconds(for role: ModelRole) -> Double {
@@ -26,22 +28,27 @@ public enum StudioFailoverPolicy {
         }
     }
 
-    /// True when a failed Studio Broker turn should transparently retry on T3 Pi.
-    /// Never triggers after tokens have already streamed, never triggers on
-    /// user cancellation or security violations, and never loops from non-Studio engines.
-    public static func shouldFailoverToPiT3(
+    /// True when a failed Studio Broker or T3 Pi turn should transparently retry
+    /// on T3 Maple. Never triggers after tokens have already streamed, never
+    /// triggers on user cancellation or security violations, and never loops
+    /// when already running on T3 Maple.
+    public static func shouldFailoverToMaple(
         error: InferenceError,
         backend: InferenceBackend,
         enabled: Bool,
         receivedAnyToken: Bool
     ) -> Bool {
-        guard enabled, backend == .studioBroker, !receivedAnyToken else {
+        guard enabled,
+              (backend == .studioBroker || backend == .piT3),
+              !receivedAnyToken else {
             return false
         }
         switch error {
-        case .providerNotReady(.studioBroker, _), .transportFailure:
+        case .providerNotReady(let failedBackend, _):
+            return failedBackend == .studioBroker || failedBackend == .piT3
+        case .transportFailure:
             return true
-        case .providerNotReady, .modelNotFound, .visionUnsupported, .cancelled, .securityViolation:
+        case .modelNotFound, .visionUnsupported, .cancelled, .securityViolation:
             return false
         }
     }

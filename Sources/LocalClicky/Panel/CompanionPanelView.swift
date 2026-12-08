@@ -72,7 +72,7 @@ struct CompanionPanelView: View {
     @AppStorage(ModelPreferences.driveCardTimeoutKey) private var driveCardTimeout: Int = DriveSettings.defaultTimeoutChoice
     @AppStorage(ModelPreferences.driveSpeakEachStepKey) private var driveSpeakEachStep: Bool = true
     @AppStorage(ModelPreferences.maxScreenshotEdgeKey) private var maxScreenshotEdge: Int = ModelPreferences.defaultMaxScreenshotEdge
-    @AppStorage(ModelPreferences.autoFailoverToPiT3Key) private var autoFailoverToPiT3: Bool = true
+    @AppStorage(ModelPreferences.autoFailoverToMapleKey) private var autoFailoverToMaple: Bool = true
 
     private let screenshotEdgeChoices: [Int] = [1280, 1440, 1600, 0]
 
@@ -698,8 +698,8 @@ struct CompanionPanelView: View {
 
             quickSetupRow
 
-            if inUseBackends.contains(.studioBroker) {
-                studioFailoverToggleRow
+            if inUseBackends.contains(.studioBroker) || inUseBackends.contains(.piT3) {
+                mapleFailoverToggleRow
             }
 
             // Visible unready reason banner for any selected engine that is unready
@@ -753,7 +753,7 @@ struct CompanionPanelView: View {
 
             quickPresetButton(
                 title: "Studio",
-                tooltip: "Studio Fast+Deep — Gemma 4 Vision + Qwen4 35B Text, Pointing & Drive",
+                tooltip: "Studio Fast+Deep — Gemma 4 Vision + Qwen4 35B Text, Pointing & Drive (default)",
                 isActive: isStudioBestActive
             ) {
                 companionManager.applyStudioBestPreset()
@@ -763,22 +763,22 @@ struct CompanionPanelView: View {
             }
 
             quickPresetButton(
-                title: "Maple+Studio",
-                tooltip: "T3 Maple for Text & Web + Studio Broker for Vision, Pointing & Drive",
-                isActive: isMapleStudioActive
+                title: "T3 Pi",
+                tooltip: "Use T3 Pi for Text, Vision, Pointing & Drive",
+                isActive: isPiT3Active
             ) {
-                companionManager.applyMaplePlusStudioPreset()
+                companionManager.applyPiT3Preset()
                 driveBackendRaw = ModelPreferences.driveBackend.rawValue
                 selectionRevision += 1
                 driveSelectionRevision += 1
             }
 
             quickPresetButton(
-                title: "T3 Pi",
-                tooltip: "Use T3 Pi for Text, Vision, Pointing & Drive (when Mac Studio is under heavy load)",
-                isActive: isPiT3Active
+                title: "Maple",
+                tooltip: "Use T3 Maple for Text & Web (e.g. while Studio is pegged), Studio for Vision & Pointing",
+                isActive: isMapleStudioActive
             ) {
-                companionManager.applyPiT3Preset()
+                companionManager.applyMaplePlusStudioPreset()
                 driveBackendRaw = ModelPreferences.driveBackend.rawValue
                 selectionRevision += 1
                 driveSelectionRevision += 1
@@ -788,10 +788,10 @@ struct CompanionPanelView: View {
         }
     }
 
-    private var studioFailoverToggleRow: some View {
+    private var mapleFailoverToggleRow: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Toggle(isOn: $autoFailoverToPiT3) {
-                Text("Auto-fallback to T3 Pi when Studio is busy")
+            Toggle(isOn: $autoFailoverToMaple) {
+                Text("Auto-fallback to Maple when busy")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundColor(DS.Colors.textSecondary)
             }
@@ -799,7 +799,7 @@ struct CompanionPanelView: View {
             .controlSize(.mini)
             .tint(DS.Colors.accent)
 
-            Text("Switches a turn to T3 Pi if Studio is offline or stalls (>6–9s).")
+            Text("Only uses Maple if Studio or T3 Pi is offline or stalls (>6s).")
                 .font(.system(size: 9.5))
                 .foregroundColor(DS.Colors.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)

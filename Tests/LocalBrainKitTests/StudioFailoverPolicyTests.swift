@@ -2,9 +2,9 @@ import XCTest
 @testable import LocalBrainKit
 
 final class StudioFailoverPolicyTests: XCTestCase {
-    func testFailsOverOnStudioUnreachableOrTransportFailureBeforeFirstToken() {
+    func testFailsOverFromStudioOrPiT3OnUnreachableOrTransportFailureBeforeFirstToken() {
         XCTAssertTrue(
-            StudioFailoverPolicy.shouldFailoverToPiT3(
+            StudioFailoverPolicy.shouldFailoverToMaple(
                 error: .providerNotReady(.studioBroker, "connection refused"),
                 backend: .studioBroker,
                 enabled: true,
@@ -12,9 +12,25 @@ final class StudioFailoverPolicyTests: XCTestCase {
             )
         )
         XCTAssertTrue(
-            StudioFailoverPolicy.shouldFailoverToPiT3(
+            StudioFailoverPolicy.shouldFailoverToMaple(
+                error: .providerNotReady(.piT3, "worker busy"),
+                backend: .piT3,
+                enabled: true,
+                receivedAnyToken: false
+            )
+        )
+        XCTAssertTrue(
+            StudioFailoverPolicy.shouldFailoverToMaple(
                 error: .transportFailure("HTTP 503: Studio overloaded"),
                 backend: .studioBroker,
+                enabled: true,
+                receivedAnyToken: false
+            )
+        )
+        XCTAssertTrue(
+            StudioFailoverPolicy.shouldFailoverToMaple(
+                error: .transportFailure("timed out"),
+                backend: .piT3,
                 enabled: true,
                 receivedAnyToken: false
             )
@@ -23,7 +39,7 @@ final class StudioFailoverPolicyTests: XCTestCase {
 
     func testDoesNotFailOverWhenDisabledOrAfterTokensStarted() {
         XCTAssertFalse(
-            StudioFailoverPolicy.shouldFailoverToPiT3(
+            StudioFailoverPolicy.shouldFailoverToMaple(
                 error: .transportFailure("HTTP 503"),
                 backend: .studioBroker,
                 enabled: false,
@@ -31,7 +47,7 @@ final class StudioFailoverPolicyTests: XCTestCase {
             )
         )
         XCTAssertFalse(
-            StudioFailoverPolicy.shouldFailoverToPiT3(
+            StudioFailoverPolicy.shouldFailoverToMaple(
                 error: .transportFailure("stream reset"),
                 backend: .studioBroker,
                 enabled: true,
@@ -40,9 +56,9 @@ final class StudioFailoverPolicyTests: XCTestCase {
         )
     }
 
-    func testDoesNotFailOverOnCancelSecurityOrOtherBackends() {
+    func testDoesNotFailOverOnCancelSecurityOrAlreadyOnMaple() {
         XCTAssertFalse(
-            StudioFailoverPolicy.shouldFailoverToPiT3(
+            StudioFailoverPolicy.shouldFailoverToMaple(
                 error: .cancelled,
                 backend: .studioBroker,
                 enabled: true,
@@ -50,23 +66,15 @@ final class StudioFailoverPolicyTests: XCTestCase {
             )
         )
         XCTAssertFalse(
-            StudioFailoverPolicy.shouldFailoverToPiT3(
+            StudioFailoverPolicy.shouldFailoverToMaple(
                 error: .securityViolation("blocked"),
-                backend: .studioBroker,
-                enabled: true,
-                receivedAnyToken: false
-            )
-        )
-        XCTAssertFalse(
-            StudioFailoverPolicy.shouldFailoverToPiT3(
-                error: .transportFailure("timeout"),
                 backend: .piT3,
                 enabled: true,
                 receivedAnyToken: false
             )
         )
         XCTAssertFalse(
-            StudioFailoverPolicy.shouldFailoverToPiT3(
+            StudioFailoverPolicy.shouldFailoverToMaple(
                 error: .transportFailure("timeout"),
                 backend: .piMaple,
                 enabled: true,

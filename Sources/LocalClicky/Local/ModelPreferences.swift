@@ -26,7 +26,7 @@ enum ModelPreferences {
     static let studioBrokerURLKey = "localClicky.studioBrokerURL"
     static let mapleWorkingDirectoryKey = "localClicky.mapleWorkingDirectory"
     static let maxScreenshotEdgeKey = "localClicky.maxScreenshotEdge"
-    static let autoFailoverToPiT3Key = "localClicky.autoFailoverToPiT3"
+    static let autoFailoverToMapleKey = "localClicky.autoFailoverToMaple"
     static let defaultMapleWorkingDirectory = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
         .appendingPathComponent("code/LocalClicky", isDirectory: true).path
     static let defaultMaxScreenshotEdge = 1440
@@ -141,15 +141,15 @@ enum ModelPreferences {
         set { UserDefaults.standard.set(max(0, newValue), forKey: maxScreenshotEdgeKey) }
     }
 
-    /// When enabled (default `true`), a Studio Broker turn that is offline, returns
-    /// an overload/transport error, or stalls before its first token transparently
-    /// fails over to T3 Pi for that turn without changing saved Studio defaults.
-    static var autoFailoverToPiT3: Bool {
+    /// When enabled (default `true`), a Studio Broker or T3 Pi turn that is offline,
+    /// returns an overload/transport error, or stalls before its first token
+    /// transparently fails over to T3 Maple for that turn without changing saved defaults.
+    static var autoFailoverToMaple: Bool {
         get {
-            UserDefaults.standard.object(forKey: autoFailoverToPiT3Key) == nil
-                ? true : UserDefaults.standard.bool(forKey: autoFailoverToPiT3Key)
+            UserDefaults.standard.object(forKey: autoFailoverToMapleKey) == nil
+                ? true : UserDefaults.standard.bool(forKey: autoFailoverToMapleKey)
         }
-        set { UserDefaults.standard.set(newValue, forKey: autoFailoverToPiT3Key) }
+        set { UserDefaults.standard.set(newValue, forKey: autoFailoverToMapleKey) }
     }
 
     static var driveBackend: InferenceBackend {
