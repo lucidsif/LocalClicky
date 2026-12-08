@@ -224,6 +224,14 @@ public struct PiRPCModelEntry: Codable, Equatable, Sendable {
             || lower.contains("internvl") || lower.contains("minicpm-v")
     }
 
+    /// True for non-chat utility models (STT, TTS, embeddings, rerankers) that
+    /// should not appear in text/vision/grounding pickers, matching Studio Broker's filter.
+    public var isNonChatUtilityModel: Bool {
+        let lower = id.lowercased()
+        let markers = ["whisper", "voxtral", "nomic-embed", "embed", "embedding", "-tts", "_tts", "tts-", "-stt", "_stt", "rerank"]
+        return markers.contains(where: lower.contains)
+    }
+
     public func toDescriptor(backend: InferenceBackend) -> InferenceModelDescriptor {
         InferenceModelDescriptor(
             id: id,
@@ -1358,7 +1366,9 @@ public actor PiHarnessClient: InferenceProvider {
         guard success else {
             throw InferenceError.transportFailure(error ?? "get_available_models failed")
         }
-        return (entries ?? []).map { $0.toDescriptor(backend: backend) }
+        return (entries ?? [])
+            .filter { !$0.isNonChatUtilityModel }
+            .map { $0.toDescriptor(backend: backend) }
     }
 
     private final class TimeoutFlag: @unchecked Sendable {
@@ -1414,7 +1424,9 @@ public actor PiHarnessClient: InferenceProvider {
                                 if !success {
                                     throw InferenceError.transportFailure(error ?? "get_available_models failed")
                                 }
-                                return (entries ?? []).map { $0.toDescriptor(backend: self.backend) }
+                                return (entries ?? [])
+                                    .filter { !$0.isNonChatUtilityModel }
+                                    .map { $0.toDescriptor(backend: self.backend) }
                             }
                         }
                         if timeoutFlag.isTimedOut {

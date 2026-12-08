@@ -1398,4 +1398,42 @@ final class PiHarnessClientTests: XCTestCase {
         XCTAssertTrue(payload.message.contains("[Current user request"))
         XCTAssertTrue(payload.message.hasSuffix("Question to answer about the circled item: why is this build failing?"))
     }
+
+    func testMapleDiscoveryFiltersAudioAndEmbeddingModelsAndRanksGemma4AndKimiK3() async {
+        let session = MockPiRPCSession { cmd, session in
+            guard (cmd["type"] as? String) == "get_available_models",
+                  let id = cmd["id"] as? String else { return }
+            session.emitJSON([
+                "type": "response",
+                "id": id,
+                "command": "get_available_models",
+                "success": true,
+                "data": [
+                    "models": [
+                        ["provider": "maple", "id": "kimi-k3-1-pro", "input": ["text"]],
+                        ["provider": "maple", "id": "gemma4-31b", "input": ["text", "image"]],
+                        ["provider": "maple", "id": "glm-5-3", "input": ["text"]],
+                        ["provider": "maple", "id": "whisper-large-v3", "input": ["text"]],
+                        ["provider": "maple", "id": "voxtral-small-24b", "input": ["text"]],
+                        ["provider": "maple", "id": "nomic-embed-text", "input": ["text"]],
+                        ["provider": "maple", "id": "voxtral-tts", "input": ["text"]],
+                    ]
+                ],
+            ])
+        }
+        let transport = MockPiRPCTransport { _ in session }
+        let client = PiHarnessClient(
+            backend: .piMaple,
+            transport: transport,
+            workingDirectory: "/Users/tester/code/LocalClicky",
+            homeDirectory: "/Users/tester"
+        )
+        let status = await client.probe()
+        XCTAssertTrue(status.ready)
+        XCTAssertEqual(status.models.map(\.id), ["kimi-k3-1-pro", "gemma4-31b", "glm-5-3"])
+        XCTAssertEqual(SelectionContext.preferredModel(for: .vision, in: status.models, backend: .piMaple)?.id, "gemma4-31b")
+        XCTAssertEqual(SelectionContext.preferredModel(for: .grounding, in: status.models, backend: .piMaple)?.id, "gemma4-31b")
+        XCTAssertEqual(SelectionContext.preferredModel(for: .chat, in: status.models, backend: .piMaple)?.id, "kimi-k3-1-pro")
+        await client.shutdown()
+    }
 }

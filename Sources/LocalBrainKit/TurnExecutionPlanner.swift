@@ -153,8 +153,8 @@ public enum TurnTargetPlanner {
             return .answerAsText(showAppTextNotice: hasUsableInk)
         }
         let message = (wantsGrounding || wantsSketch)
-            ? "no vision model is available on maple right now — pick a vision model in maple or switch to studio for pointing or drawing."
-            : "no vision model is available on maple right now, so i can't see what you circled — highlight the text directly, pick a vision model in maple, or switch to studio."
+            ? "pi-maple lists all models as text-only — add image input in pi-maple config for vision, or switch to studio for pointing or drawing."
+            : "pi-maple lists all models as text-only, so i can't see what you circled — add image input in pi-maple config, highlight the text directly, or switch to studio."
         return .refuse(message: message)
     }
 }

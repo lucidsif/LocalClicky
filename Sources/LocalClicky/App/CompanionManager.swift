@@ -1684,7 +1684,7 @@ final class CompanionManager: ObservableObject {
                         claimedPressCapture?.task.cancel()
                         resolvedTarget = try await resolveTarget(role: .chat, backend: .piMaple, requiresVision: false)
                         if showAppTextNotice {
-                            streamSideText("maple has no vision model — using app text", holdSeconds: 3.5, autoDismiss: true)
+                            streamSideText("pi-maple lists text-only — using app text", holdSeconds: 3.5, autoDismiss: true)
                         }
                     case .refuse(let msg):
                         streamSideText(msg, holdSeconds: 5, autoDismiss: true)
