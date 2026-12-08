@@ -925,7 +925,13 @@ public actor PiHarnessClient: InferenceProvider {
                             accumulatedText += delta
                             onToken(delta)
                         }
-                    case .messageEnd(_, let text, let stopReason, let errorMessage):
+                    case .messageEnd(let role, let text, let stopReason, let errorMessage):
+                        // Pi RPC emits `message_end` for every message in the turn, starting
+                        // with the `"user"` prompt echo (which contains the system prompt).
+                        // Only `"assistant"` messages carry the model's reply.
+                        if let role, role.lowercased() != "assistant" {
+                            break
+                        }
                         seenMessageEnd = true
                         if let errorMessage, !errorMessage.isEmpty {
                             throw InferenceError.transportFailure(errorMessage)

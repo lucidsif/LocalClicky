@@ -148,15 +148,20 @@ public enum SelectionContext {
         accessibilityBlock: String = "",
         markKind: InkMarkKind? = nil,
         hasCleanCloseUp: Bool = false,
-        selectedText: SelectedTextSnapshot? = nil
+        selectedText: SelectedTextSnapshot? = nil,
+        hasScreenshot: Bool = true
     ) -> String {
         let question = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         var parts: [String] = [
             "Question to answer about the circled item: \(question)",
-            "The user marked this area with a \(markerColourName) highlighter so you know what their question is about. Directly answer their question above rather than just describing the screenshot.",
         ]
-        if let markKind {
-            parts.append(LocalPrompts.inkMarkLine(kind: markKind, hasCloseUp: hasCleanCloseUp))
+        if hasScreenshot {
+            parts.append("The user marked this area with a \(markerColourName) highlighter so you know what their question is about. Directly answer their question above rather than just describing the screenshot.")
+            if let markKind {
+                parts.append(LocalPrompts.inkMarkLine(kind: markKind, hasCloseUp: hasCleanCloseUp))
+            }
+        } else {
+            parts.append("The user circled or highlighted an area on their screen, and below is the text extracted from that area. Directly answer their question above using that text and your own knowledge.")
         }
         if let selectedText {
             parts.append(promptBlock(for: selectedText))

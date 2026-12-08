@@ -1862,7 +1862,8 @@ final class CompanionManager: ObservableObject {
                             accessibilityBlock: usableInk.accessibilityBlock,
                             markKind: usableInk.markKind,
                             hasCleanCloseUp: inkCloseUpAttached,
-                            selectedText: selectedText
+                            selectedText: selectedText,
+                            hasScreenshot: !mapleTextOnlyFallbackFromScreen
                         )
                     } else {
                         if let selectedText, !wantsGrounding, !wantsSketch, inkPlan?.kind != .naming {

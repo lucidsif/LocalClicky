@@ -1303,4 +1303,69 @@ final class PiHarnessClientTests: XCTestCase {
         XCTAssertFalse(status.ready)
         XCTAssertGreaterThanOrEqual(discoverySession.terminateCount, 1)
     }
+
+    func testUserMessageEndEchoIsIgnoredBeforeAssistantReply() async throws {
+        // Real `pi-maple` / `pi-t3` emits `message_end` with `role: "user"` containing
+        // the full prompt (starting with "you are localclicky...") before the assistant
+        // streams its reply. That user echo must never reach `onToken` or `finalText`.
+        let session = MockPiRPCSession { cmd, session in
+            let type = cmd["type"] as? String
+            let id = cmd["id"] as? String
+            switch type {
+            case "set_model", "set_thinking_level", "new_session":
+                session.emitJSON(["type": "response", "id": id as Any, "command": type as Any, "success": true])
+            case "prompt":
+                let promptBody = cmd["message"] as? String ?? ""
+                session.emitJSON(["type": "response", "id": id as Any, "command": "prompt", "success": true])
+                // 1. User message echo (must be ignored!)
+                session.emitJSON([
+                    "type": "message_end",
+                    "message": ["role": "user", "content": promptBody],
+                ])
+                // 2. Real assistant reply
+                session.emitJSON([
+                    "type": "message_update",
+                    "assistantMessageEvent": ["type": "text_delta", "delta": "that error means "],
+                ])
+                session.emitJSON([
+                    "type": "message_update",
+                    "assistantMessageEvent": ["type": "text_delta", "delta": "the port is busy."],
+                ])
+                session.emitJSON([
+                    "type": "message_end",
+                    "message": ["role": "assistant", "content": "that error means the port is busy.", "stopReason": "stop"],
+                ])
+                session.emitJSON(["type": "agent_settled"])
+            default:
+                break
+            }
+        }
+        let transport = MockPiRPCTransport { _ in session }
+        let client = PiHarnessClient(
+            backend: .piMaple,
+            transport: transport,
+            workingDirectory: "/Users/tester/code/LocalClicky",
+            homeDirectory: "/Users/tester"
+        )
+
+        let lock = NSLock()
+        var streamedTokens: [String] = []
+        let result = try await client.streamChat(
+            InferenceChatRequest(
+                backend: .piMaple,
+                modelId: "maple-model",
+                messages: [
+                    .system("you are localclicky, a warm, calm voice companion."),
+                    .user("what does EADDRINUSE mean?"),
+                ]
+            )
+        ) { token in
+            lock.lock(); streamedTokens.append(token); lock.unlock()
+        }
+
+        XCTAssertEqual(result.text, "that error means the port is busy.")
+        XCTAssertEqual(streamedTokens.joined(), "that error means the port is busy.")
+        XCTAssertFalse(streamedTokens.joined().lowercased().contains("localclicky"))
+        await client.shutdown()
+    }
 }
