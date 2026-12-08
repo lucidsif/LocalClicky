@@ -52,4 +52,11 @@ public enum StudioFailoverPolicy {
             return false
         }
     }
+
+    /// Strict Maple isolation: when a role is explicitly configured for T3 Maple,
+    /// LocalClicky must NEVER silently route vision or pointing turns to Studio
+    /// Broker or T3 Pi behind the user's back.
+    public static func allowsCrossBackendVisionFallback(from primaryBackend: InferenceBackend) -> Bool {
+        primaryBackend != .piMaple
+    }
 }

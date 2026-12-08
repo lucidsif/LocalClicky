@@ -497,41 +497,33 @@ final class CompanionManager: ObservableObject {
         }
     }
 
-    func applyMaplePlusStudioPreset() {
-        activeBackend = .studioBroker
-        ModelPreferences.activeBackend = .studioBroker
+    /// Strict Maple-only mode: routes all roles through T3 Maple and clears any
+    /// Studio Broker / T3 Pi overrides so local Mac Studio engines are never called.
+    func applyMapleOnlyPreset() {
+        activeBackend = .piMaple
+        ModelPreferences.activeBackend = .piMaple
         ModelPreferences.clearAllRoleBackendOverrides()
-        ModelPreferences.setBackend(.piMaple, for: .chat)
-        ModelPreferences.driveBackend = .studioBroker
+        ModelPreferences.driveBackend = .piMaple
 
         let mapleChatId = SelectionContext.preferredModel(
             for: .chat,
             in: providerCatalog.models(for: .piMaple, role: .chat),
             backend: .piMaple
         )?.id
-        ModelPreferences.setSelectedProfileID(nil, for: .chat, backend: .piMaple)
-        ModelPreferences.setSelectedModel(mapleChatId, for: .piMaple, role: .chat)
-
-        for role in [ModelRole.vision, ModelRole.grounding] {
-            let preferredId = SelectionContext.preferredModel(
+        for role in ModelRole.allCases {
+            ModelPreferences.setSelectedProfileID(nil, for: role, backend: .piMaple)
+            let preferred = SelectionContext.preferredModel(
                 for: role,
-                in: providerCatalog.models(for: .studioBroker, role: role),
-                backend: .studioBroker
-            )?.id
-            ModelPreferences.setSelectedProfileID(nil, for: role, backend: .studioBroker)
-            ModelPreferences.setSelectedModel(preferredId, for: .studioBroker, role: role)
+                in: providerCatalog.models(for: .piMaple, role: role),
+                backend: .piMaple
+            )?.id ?? (role == .chat ? mapleChatId : nil)
+            ModelPreferences.setSelectedModel(preferred, for: .piMaple, role: role)
         }
-
-        let driveId = SelectionContext.preferredModel(
-            for: .grounding,
-            in: providerCatalog.models(for: .studioBroker, role: .vision),
-            backend: .studioBroker
-        )?.id
-        ModelPreferences.setSelectedDriveProfileID(nil, backend: .studioBroker)
-        ModelPreferences.setSelectedDriveModel(driveId, for: .studioBroker)
+        ModelPreferences.setSelectedDriveProfileID(nil, backend: .piMaple)
+        ModelPreferences.setSelectedDriveModel(nil, for: .piMaple)
 
         selectionRevision &+= 1
-        if providerCatalog.status(for: .studioBroker) == nil || providerCatalog.status(for: .piMaple) == nil {
+        if providerCatalog.status(for: .piMaple) == nil {
             refreshProviders()
         }
     }
@@ -1577,7 +1569,7 @@ final class CompanionManager: ObservableObject {
                 }
                 // However the turn ends, an extend that did not record a group is over.
                 defer { sketchCanvas.finishExtend(with: nil) }
-                let useScreen = (route == .screen || route == .screenPoint || route == .screenClick || wantsDrawing || wantsSketch)
+                var useScreen = (route == .screen || route == .screenPoint || route == .screenClick || wantsDrawing || wantsSketch)
                 let wantsPointing = (route == .screenPoint || route == .screenClick)
                 // A drawing turn grounds like a pointing turn: the model's
                 // coordinates are in the full image, so no close-up, a tight
@@ -1598,8 +1590,9 @@ final class CompanionManager: ObservableObject {
                 var cursorScreenCapture: CompanionScreenCapture?
                 let systemPrompt: String
                 var userImages: [Data] = []
-                let roleForTurn: ModelRole
+                var roleForTurn: ModelRole
                 let resolvedTarget: ResolvedRoleTarget
+                var mapleTextOnlyFallbackFromScreen = false
 
                 if !useScreen { claimedPressCapture?.task.cancel() }
                 // With ink, the turn's screenshot is the press-time capture with
@@ -1632,13 +1625,38 @@ final class CompanionManager: ObservableObject {
                     wantsSketch: wantsSketch,
                     useScreen: useScreen
                 )
-                resolvedTarget = try await resolveTargetForTurn(role: roleForTurn, requiresVision: useScreen)
+                do {
+                    resolvedTarget = try await resolveTargetForTurn(role: roleForTurn, requiresVision: useScreen)
+                } catch InferenceError.visionUnsupported where useScreen && roleBackend(for: roleForTurn) == .piMaple {
+                    // Strict Maple mode: NEVER call Studio Broker or T3 Pi.
+                    // If we have local highlighted text or Accessibility text from the
+                    // circled area on a non-grounding turn, answer cleanly on Maple text.
+                    let hasAXText = usableInk?.accessibilityBlock
+                        .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                    if !wantsGrounding && !wantsSketch && (selectedText != nil || hasAXText) {
+                        mapleTextOnlyFallbackFromScreen = true
+                        useScreen = false
+                        roleForTurn = .chat
+                        claimedPressCapture?.task.cancel()
+                        resolvedTarget = try await resolveTarget(role: .chat, backend: .piMaple, requiresVision: false)
+                    } else {
+                        let msg = (wantsGrounding || wantsSketch)
+                            ? "maple mode is text-only and won't call studio or t3 pi — switch to studio for pointing or drawing."
+                            : "maple mode is text-only and won't call studio or t3 pi — highlight the text you want to ask about, or switch to studio for screen vision."
+                        streamSideText(msg, holdSeconds: 5, autoDismiss: true)
+                        await speakReply(msg, for: transcript)
+                        settleAfterAction()
+                        return
+                    }
+                }
                 inferenceTurnBackend = resolvedTarget.backend
                 inferenceTurnModelId = resolvedTarget.modelId
                 let captureEdgeCap = effectiveCaptureMaxLongEdge(profile: resolvedTarget.profile)
 
                 let screenCapture: CompanionScreenCapture?
-                if let usableInk {
+                if mapleTextOnlyFallbackFromScreen {
+                    screenCapture = nil
+                } else if let usableInk {
                     timer?.setScreenshotCapturedAtPress(true)
                     screenCapture = usableInk.capture
                 } else if useScreen {
@@ -1795,7 +1813,7 @@ final class CompanionManager: ObservableObject {
                                                     object: followUp?.substitutedObject ?? PointingFollowUp.object(in: transcript),
                                                     namesWindow: wantsPointing && windowLine)
                 if let usableInk {
-                    if inkPlan?.kind == .explain {
+                    if inkPlan?.kind == .explain || mapleTextOnlyFallbackFromScreen {
                         userText = SelectionContext.inkQuestionUserPrompt(
                             transcript: transcript,
                             markerColourName: usableInk.markerColourName,
@@ -2549,8 +2567,8 @@ final class CompanionManager: ObservableObject {
             searchQuery = SelectionContext.webSearchQuery(transcript: transcript, selectedText: selectedText)
             extraContext = SelectionContext.promptBlock(for: selectedText)
         } else if let inkPackage {
-            streamSideText("reading highlighted screen…", autoDismiss: false)
             if let visionTarget = try? await resolveTargetForTurn(role: .vision, requiresVision: true) {
+                streamSideText("reading highlighted screen…", autoDismiss: false)
                 let focusedImages: [Data]
                 if let markedCrop = inkPackage.markedCropImageData {
                     if inkPackage.markKind == .scribble, let cleanCrop = inkPackage.cropImageData {
@@ -2584,6 +2602,10 @@ final class CompanionManager: ObservableObject {
                         extraContext = "Marked screen topic: \(cleaned)"
                     }
                 }
+            } else if let axSnapshot = SelectionContext.clipped(inkPackage.accessibilityBlock) {
+                // Strict Maple mode (no vision model): derive web search query from local AX labels under the circle.
+                searchQuery = SelectionContext.webSearchQuery(transcript: transcript, selectedText: axSnapshot)
+                extraContext = SelectionContext.promptBlock(for: axSnapshot)
             }
             guard !Task.isCancelled else { dismissSideText(); return }
         }
@@ -3444,18 +3466,21 @@ final class CompanionManager: ObservableObject {
         let primaryBackend = roleBackend(for: role)
         do {
             return try await resolveTarget(role: role, backend: primaryBackend, requiresVision: requiresVision)
-        } catch InferenceError.visionUnsupported {
-            // If the selected backend has no vision-capable models (e.g. T3 Maple
-            // selected as Default Engine), automatically fall back to a ready
-            // vision-capable backend (Studio Broker first, then T3 Pi).
-            guard requiresVision else { throw InferenceError.visionUnsupported("vision unsupported") }
+        } catch let error as InferenceError where error.isVisionUnsupported {
+            // Strict Maple isolation: when Maple is selected, NEVER silently route to
+            // Studio Broker or T3 Pi. Only allow vision fallback when a non-Maple engine
+            // has no vision-capable model.
+            guard requiresVision,
+                  StudioFailoverPolicy.allowsCrossBackendVisionFallback(from: primaryBackend) else {
+                throw error
+            }
             for fallback in [InferenceBackend.studioBroker, .piT3] where fallback != primaryBackend {
                 if let resolved = try? await resolveTarget(role: role, backend: fallback, requiresVision: true) {
                     print("👁️ \(primaryBackend.displayName) has no vision model; using \(fallback.displayName) (\(resolved.modelId)) for \(role.displayName).")
                     return resolved
                 }
             }
-            throw InferenceError.visionUnsupported("No vision-capable model available on \(primaryBackend.displayName) or fallback engines.")
+            throw error
         } catch let error as InferenceError {
             if StudioFailoverPolicy.shouldFailoverToMaple(
                 error: error,
@@ -3768,6 +3793,11 @@ private final class AccumulatedTextBox: @unchecked Sendable {
 }
 
 private extension InferenceError {
+    var isVisionUnsupported: Bool {
+        if case .visionUnsupported = self { return true }
+        return false
+    }
+
     var isProviderOrModelIssue: Bool {
         switch self {
         case .providerNotReady, .modelNotFound, .transportFailure:

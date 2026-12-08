@@ -700,6 +700,11 @@ struct CompanionPanelView: View {
 
             if inUseBackends.contains(.studioBroker) || inUseBackends.contains(.piT3) {
                 mapleFailoverToggleRow
+            } else if companionManager.activeBackend == .piMaple {
+                Text("Strict Maple mode: Studio and T3 Pi are never called.")
+                    .font(.system(size: 9.5))
+                    .foregroundColor(DS.Colors.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             // Visible unready reason banner for any selected engine that is unready
@@ -738,10 +743,9 @@ struct CompanionPanelView: View {
         let isStudioBestActive = companionManager.activeBackend == .studioBroker
             && !companionManager.hasRoleBackendOverrides
             && driveBackend == .studioBroker
-        let isMapleStudioActive = companionManager.roleBackend(for: .chat) == .piMaple
-            && companionManager.roleBackend(for: .vision) == .studioBroker
-            && companionManager.roleBackend(for: .grounding) == .studioBroker
-            && driveBackend == .studioBroker
+        let isMapleOnlyActive = companionManager.activeBackend == .piMaple
+            && !companionManager.hasRoleBackendOverrides
+            && driveBackend == .piMaple
         let isPiT3Active = companionManager.activeBackend == .piT3
             && !companionManager.hasRoleBackendOverrides
             && driveBackend == .piT3
@@ -775,10 +779,10 @@ struct CompanionPanelView: View {
 
             quickPresetButton(
                 title: "Maple",
-                tooltip: "Use T3 Maple for Text & Web (e.g. while Studio is pegged), Studio for Vision & Pointing",
-                isActive: isMapleStudioActive
+                tooltip: "Strict Maple-only mode — never calls Studio Broker or T3 Pi",
+                isActive: isMapleOnlyActive
             ) {
-                companionManager.applyMaplePlusStudioPreset()
+                companionManager.applyMapleOnlyPreset()
                 driveBackendRaw = ModelPreferences.driveBackend.rawValue
                 selectionRevision += 1
                 driveSelectionRevision += 1

@@ -88,4 +88,10 @@ final class StudioFailoverPolicyTests: XCTestCase {
         XCTAssertEqual(StudioFailoverPolicy.busyTimeoutSeconds(for: .vision), 9.0)
         XCTAssertEqual(StudioFailoverPolicy.busyTimeoutSeconds(for: .grounding), 9.0)
     }
+
+    func testMapleStrictModeNeverFallsBackToStudioOrPiT3ForVision() {
+        XCTAssertFalse(StudioFailoverPolicy.allowsCrossBackendVisionFallback(from: .piMaple))
+        XCTAssertTrue(StudioFailoverPolicy.allowsCrossBackendVisionFallback(from: .studioBroker))
+        XCTAssertTrue(StudioFailoverPolicy.allowsCrossBackendVisionFallback(from: .piT3))
+    }
 }
