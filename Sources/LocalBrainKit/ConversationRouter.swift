@@ -460,7 +460,24 @@ public enum ConversationRouter {
     }
 
     /// Words that mean "look at what's on my screen" or "point at it".
+    /// Uses whole-word matching so words like "there", "where", "whether",
+    /// "atmosphere", "iconic", or "magnetic field" never hijack plain text
+    /// questions into the screen pipeline.
     static func hasScreenDeixis(_ text: String) -> Bool {
+        // Mask out common non-screen temporal/idiomatic phrases containing
+        // "this" or "here" before checking bare deictic words.
+        var masked = text
+        let nonScreenPhrases = [
+            "this morning", "this afternoon", "this evening", "this night",
+            "this week", "this weekend", "this month", "this year", "this season",
+            "this century", "this decade", "this country", "this world",
+            "this city", "this state", "this planet", "this time",
+            "here's a", "here is a",
+        ]
+        for phrase in nonScreenPhrases {
+            masked = masked.replacingOccurrences(of: phrase, with: " ")
+        }
+
         let deictic = [
             "this", "here", "on screen", "on my screen", "on the screen",
             "where do i", "where should i", "where is the", "where's the", "where can i",
@@ -469,10 +486,14 @@ public enum ConversationRouter {
             "screenshot", "cursor", "selected", "which button", "which one",
         ]
         // UI nouns strongly imply the screen ("the settings button", "that menu").
-        let uiNouns = [" button", " menu", " icon", " toolbar", " field", " checkbox",
-                       " dropdown", " text box", " text field", " slider", " the screen"]
-        if deictic.contains(where: text.contains) { return true }
-        if uiNouns.contains(where: text.contains) { return true }
+        // Use specific field phrases so "magnetic field" / "field of study" stay text.
+        let uiNouns = [
+            "button", "menu", "icon", "toolbar", "checkbox",
+            "dropdown", "text box", "text field", "input field",
+            "search field", "form field", "slider", "the screen",
+        ]
+        if deictic.contains(where: { containsWholePhrase($0, in: masked) }) { return true }
+        if uiNouns.contains(where: { containsWholePhrase($0, in: masked) }) { return true }
         return false
     }
 

@@ -87,4 +87,30 @@ final class VoiceRoutingRegressionTests: XCTestCase {
         XCTAssertEqual(drawingRoute("John in the email"), .text)
         XCTAssertEqual(route("what am i looking at"), .screen)
     }
+
+    func testPlainQuestionsWithSubstringsOfHereThisFieldOrIconStayText() {
+        let plainTextQuestions = [
+            "is there a quick way to learn rust",
+            "where do penguins live",
+            "can you explain whether gravity bends light",
+            "how does the earth's atmosphere work",
+            "why are there leap years",
+            "what is a magnetic field",
+            "what makes the beatles iconic",
+            "help me plan this week",
+            "what should i cook this evening",
+            "tell me something interesting about this world",
+        ]
+        for words in plainTextQuestions {
+            XCTAssertEqual(route(words), .text, "expected .text for: \(words)")
+        }
+
+        // Genuine screen references still route to .screen / .screenClick.
+        XCTAssertEqual(route("what is this"), .screen)
+        XCTAssertEqual(route("explain this error"), .screen)
+        XCTAssertEqual(route("what does this button do"), .screen)
+        XCTAssertEqual(route("look here on my screen"), .screen)
+        XCTAssertEqual(route("read this page"), .screen)
+        XCTAssertEqual(route("click the text field"), .screenClick)
+    }
 }

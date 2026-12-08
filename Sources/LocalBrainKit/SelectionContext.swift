@@ -226,17 +226,22 @@ public enum SelectionContext {
         switch role {
         case .vision:
             let visionModels = models.filter(\.supportsVision)
-            return firstMatching(["claude-sonnet", "gpt-5", "gemini"], in: visionModels)
-                ?? visionModels.first
+            return firstMatching(
+                ["claude-sonnet", "gpt-5", "gemini", "kimi-k2.5", "gemma-4", "gemma-3", "qwen4", "qwen3.5", "qwen3-vl", "llama-4"],
+                in: visionModels
+            ) ?? visionModels.first
 
         case .grounding:
             let visionModels = models.filter(\.supportsVision)
-            return firstMatching(["claude-sonnet", "gpt-5", "gemini"], in: visionModels)
+            return firstMatching(
+                ["claude-sonnet", "gpt-5", "gemini", "kimi-k2.5", "qwen4", "qwen3.5", "qwen3-vl", "gemma-4", "gemma-3", "llama-4"],
+                in: visionModels
+            )
                 ?? visionModels.first(where: { LocalModels.isLikelyGroundingCapable($0.id) })
                 ?? visionModels.first
 
         case .chat:
-            return firstMatching(["claude-sonnet", "qwen", "gemma", "gpt"], in: models)
+            return firstMatching(["claude-sonnet", "kimi-k2.5", "qwen", "gemma", "gpt", "llama"], in: models)
                 ?? models.first
         }
     }

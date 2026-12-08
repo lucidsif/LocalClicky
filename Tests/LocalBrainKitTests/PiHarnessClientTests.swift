@@ -715,6 +715,18 @@ final class PiHarnessClientTests: XCTestCase {
         XCTAssertTrue(
             PiRPCModelEntry(provider: "anthropic", id: "claude-sonnet-4", input: nil, capabilities: []).resolvedSupportsVision
         )
+        XCTAssertTrue(
+            PiRPCModelEntry(provider: "maple", id: "kimi-k2.5", input: nil, capabilities: nil).resolvedSupportsVision
+        )
+        XCTAssertTrue(
+            PiRPCModelEntry(provider: "maple", id: "gemma-4-e4b-it", input: nil, capabilities: nil).resolvedSupportsVision
+        )
+        XCTAssertTrue(
+            PiRPCModelEntry(provider: "maple", id: "llama-4-maverick", input: nil, capabilities: nil).resolvedSupportsVision
+        )
+        XCTAssertTrue(
+            PiRPCModelEntry(provider: "maple", id: "custom-model", input: ["TEXT", "IMAGE"]).resolvedSupportsVision
+        )
     }
 
     func testOfflineDiscoveryIgnoresNonBlockingExtensionUIRequestsAndCancelsConfirm() async {

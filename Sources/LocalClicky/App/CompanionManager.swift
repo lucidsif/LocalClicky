@@ -565,7 +565,7 @@ final class CompanionManager: ObservableObject {
         ModelPreferences.setSelectedDriveModel(nil, for: .piMaple)
 
         selectionRevision &+= 1
-        if providerCatalog.status(for: .piMaple) == nil {
+        if providerCatalog.status(for: .piMaple)?.ready != true {
             refreshProviders()
         }
     }
@@ -1671,11 +1671,13 @@ final class CompanionManager: ObservableObject {
                     resolvedTarget = try await resolveTargetForTurn(role: roleForTurn, requiresVision: useScreen)
                 } catch InferenceError.visionUnsupported where useScreen && roleBackend(for: roleForTurn) == .piMaple {
                     // Strict Maple mode: NEVER call Studio Broker or T3 Pi.
-                    // If we have local highlighted text or Accessibility text from the
-                    // circled area on a non-grounding turn, answer cleanly on Maple text.
+                    // Never drop a conversational question on Maple when no vision model is
+                    // available: if the user did not ask to point/draw/sketch and either did
+                    // not circle anything OR we have highlighted/Accessibility text from the
+                    // marked area, answer their question directly on Maple `.chat`.
                     let hasAXText = usableInk?.accessibilityBlock
                         .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-                    if !wantsGrounding && !wantsSketch && (selectedText != nil || hasAXText) {
+                    if !wantsGrounding && !wantsSketch && (usableInk == nil || selectedText != nil || hasAXText) {
                         mapleTextOnlyFallbackFromScreen = true
                         useScreen = false
                         roleForTurn = .chat
@@ -1683,8 +1685,8 @@ final class CompanionManager: ObservableObject {
                         resolvedTarget = try await resolveTarget(role: .chat, backend: .piMaple, requiresVision: false)
                     } else {
                         let msg = (wantsGrounding || wantsSketch)
-                            ? "maple mode is text-only and won't call studio or t3 pi — switch to studio for pointing or drawing."
-                            : "maple mode is text-only and won't call studio or t3 pi — highlight the text you want to ask about, or switch to studio for screen vision."
+                            ? "no vision model is available on maple right now — pick a vision model in maple or switch to studio for pointing or drawing."
+                            : "no vision model is available on maple right now — highlight the text you want to ask about, pick a vision model in maple, or switch to studio."
                         streamSideText(msg, holdSeconds: 5, autoDismiss: true)
                         await speakReply(msg, for: transcript)
                         settleAfterAction()
@@ -3625,6 +3627,25 @@ final class CompanionManager: ObservableObject {
                 throw InferenceError.visionUnsupported("\(profile.name) does not support vision.")
             }
             if !target.supportsVision {
+                // Before declaring this backend lacks vision, check if the SAME backend
+                // exposes any vision-capable model (e.g., when a stale or text-only model
+                // was saved for `.vision`/`.grounding` on Maple). Never crosses backends.
+                let sameBackendRoleVision = providerCatalog.models(for: backend, role: role).filter(\.supportsVision)
+                let sameBackendAnyVision = providerCatalog.models(for: backend, role: .vision)
+                let candidate = SelectionContext.preferredModel(for: role, in: sameBackendRoleVision, backend: backend)
+                    ?? sameBackendRoleVision.first
+                    ?? SelectionContext.preferredModel(for: role, in: sameBackendAnyVision, backend: backend)
+                    ?? sameBackendAnyVision.first
+                if let candidate {
+                    print("👁️ Auto-selecting vision-capable \(candidate.id) on \(backend.displayName) for \(role.displayName) (saved \(target.modelId) is text-only).")
+                    return ResolvedRoleTarget(
+                        backend: backend,
+                        modelId: candidate.id,
+                        providerName: candidate.provider,
+                        profile: nil,
+                        supportsVision: true
+                    )
+                }
                 throw InferenceError.visionUnsupported("\(target.modelId) on \(backend.displayName) does not support vision.")
             }
         }
