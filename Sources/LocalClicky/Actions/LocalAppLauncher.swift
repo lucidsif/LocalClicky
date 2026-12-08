@@ -32,12 +32,64 @@ enum LocalAppLauncher {
             "/Applications/Utilities",
             "/System/Applications",
             "/System/Applications/Utilities",
+            "/System/Cryptexes/App/System/Applications",
             "/System/Library/CoreServices/Applications",
         ].map { URL(fileURLWithPath: $0) }
         let home = FileManager.default.homeDirectoryForCurrentUser
         roots.append(home.appendingPathComponent("Applications"))
         return roots
     }()
+
+    /// Bundle-ID lookup for built-in and well-known apps so Launch Services can
+    /// locate apps behind Cryptex firmlinks or CoreServices without deprecated APIs.
+    private static let knownBundleIdentifiers: [String: String] = [
+        "finder": "com.apple.finder",
+        "terminal": "com.apple.Terminal",
+        "notes": "com.apple.Notes",
+        "calculator": "com.apple.calculator",
+        "calendar": "com.apple.iCal",
+        "reminders": "com.apple.reminders",
+        "messages": "com.apple.MobileSMS",
+        "mail": "com.apple.mail",
+        "facetime": "com.apple.FaceTime",
+        "contacts": "com.apple.AddressBook",
+        "photos": "com.apple.Photos",
+        "music": "com.apple.Music",
+        "podcasts": "com.apple.podcasts",
+        "preview": "com.apple.Preview",
+        "textedit": "com.apple.TextEdit",
+        "system settings": "com.apple.systempreferences",
+        "activity monitor": "com.apple.ActivityMonitor",
+        "app store": "com.apple.AppStore",
+        "disk utility": "com.apple.DiskUtility",
+        "quicktime player": "com.apple.QuickTimePlayerX",
+        "stickies": "com.apple.Stickies",
+        "weather": "com.apple.weather",
+        "clock": "com.apple.clock",
+        "stocks": "com.apple.stocks",
+        "voice memos": "com.apple.VoiceMemos",
+        "freeform": "com.apple.freeform",
+        "books": "com.apple.iBooksX",
+        "find my": "com.apple.findmy",
+        "shortcuts": "com.apple.shortcuts",
+        "automator": "com.apple.Automator",
+        "console": "com.apple.Console",
+        "home": "com.apple.Home",
+        "passwords": "com.apple.Passwords",
+        "safari": "com.apple.Safari",
+        "xcode": "com.apple.dt.Xcode",
+        "slack": "com.tinyspeck.slackmacgap",
+        "discord": "com.hnc.Discord",
+        "zoom": "us.zoom.xos",
+        "telegram": "ru.keepcoder.Telegram",
+        "whatsapp": "net.whatsapp.WhatsApp",
+        "obsidian": "md.obsidian",
+        "visual studio code": "com.microsoft.VSCode",
+        "google chrome": "com.google.Chrome",
+        "firefox": "org.mozilla.firefox",
+        "arc": "company.thebrowser.Browser",
+        "spotify": "com.spotify.client",
+    ]
 
     /// Cached index of installed apps (lowercased display name → bundle URL).
     /// Apps rarely change during a session; we refresh lazily after a few minutes.
@@ -74,19 +126,20 @@ enum LocalAppLauncher {
         // Resolve common shorthands ("vs code" → "visual studio code") up front.
         let aliased = AppCommandPlanner.appNameAliases[query] ?? query
 
-        // 1) Launch Services by display name. This is case-insensitive and, unlike
-        //    a plain /Applications scan, also finds system apps that live behind
-        //    the read-only/Cryptex firmlinks (e.g. Safari). Try the aliased name
-        //    first, then the raw spoken name.
+        // 1) Launch Services by known bundle identifier. Unlike a plain /Applications
+        //    scan, this also finds system apps behind read-only/Cryptex firmlinks
+        //    or in CoreServices (e.g. Safari, Finder). Try the aliased name first,
+        //    then the raw spoken name.
         for candidate in [aliased, query] where !candidate.isEmpty {
-            if let path = NSWorkspace.shared.fullPath(forApplication: candidate) {
-                return URL(fileURLWithPath: path)
+            if let bundleIdentifier = knownBundleIdentifiers[candidate],
+               let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) {
+                return url
             }
         }
 
-        // 2) Fall back to a scan + fuzzy match for partial names and third-party
-        //    apps Launch Services didn't resolve by exact name ("calc",
-        //    "activity mon", etc.).
+        // 2) Fall back to scanning the standard Applications folders + deterministic
+        //    exact/alias/partial matching in AppCommandPlanner (handles third-party
+        //    apps and partial names like "calc" or "activity mon").
         let index = appIndex()
         if let matched = AppCommandPlanner.resolveAppName(spokenName, installedNames: Array(index.keys)) {
             return index[matched]

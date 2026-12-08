@@ -23,7 +23,7 @@ final class PiperSpeechSynthesisClient: NSObject, SpeechSynthesizing, AVAudioPla
 
     /// Opaque `const SherpaOnnxOfflineTts *`. Wrapped so it can cross to the
     /// synthesis background task; owned by `SynthesisEngine` so it is never
-    /// freed while `SherpaOnnxOfflineTtsGenerate` is running.
+    /// freed while `SherpaOnnxOfflineTtsGenerateWithConfig` is running.
     private struct TTSHandle: @unchecked Sendable { let pointer: OpaquePointer }
     private let sampleRate: Int
 
@@ -169,8 +169,15 @@ final class PiperSpeechSynthesisClient: NSObject, SpeechSynthesizing, AVAudioPla
         /// `leadInSilenceSeconds` prepends that much silence so a cold audio
         /// device doesn't clip the first word.
         func synthesize(_ text: String, leadInSilenceSeconds: Double = 0) -> Data? {
-            guard let audio = text.withCString({
-                SherpaOnnxOfflineTtsGenerate(handle.pointer, $0, 0, 1.0)
+            var generationConfig = SherpaOnnxGenerationConfig()
+            generationConfig.silence_scale = 0.2
+            generationConfig.speed = 1.0
+            generationConfig.sid = 0
+
+            guard let audio = text.withCString({ cText in
+                withUnsafePointer(to: &generationConfig) { configPtr in
+                    SherpaOnnxOfflineTtsGenerateWithConfig(handle.pointer, cText, configPtr, nil, nil)
+                }
             }) else { return nil }
             defer { SherpaOnnxDestroyOfflineTtsGeneratedAudio(audio) }
             let generated = audio.pointee
