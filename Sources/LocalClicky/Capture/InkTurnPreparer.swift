@@ -49,6 +49,7 @@ enum InkTurnPreparer {
                                     screenshotWidthInPixels: capture.screenshotWidthInPixels,
                                     screenshotHeightInPixels: capture.screenshotHeightInPixels)
         guard let analysis = InkTurn.analyze(globalSamples: samples, mapping: mapping) else { return nil }
+        guard analysis.hasIntentionalSelectionMark else { return nil }
 
         // Widths are in points on the overlay; the screenshot is smaller or
         // larger than the display, so scale them to its pixels.

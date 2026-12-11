@@ -1745,4 +1745,232 @@ final class CrossBackendParityTests: XCTestCase {
         let preservedText = TurnPromptPlanner.retargetingForTextOnlyFailover(plainTextMessages)
         XCTAssertEqual(preservedText, plainTextMessages)
     }
+
+    // MARK: - 16. Incidental mouse movement vs intentional selection marks
+
+    func testIncidentalMouseMovementDoesNotHijackSpokenQuestionsWhileCirclesOutlinesAndUnderlinesDo() async throws {
+        let mapping = ScreenMapping(
+            displayFrame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+            displayWidthInPoints: 1440,
+            displayHeightInPoints: 900,
+            screenshotWidthInPixels: 1440,
+            screenshotHeightInPixels: 900
+        )
+
+        // Incidental movements that InkTurn.analyze returns non-nil for, but must NOT be treated as selection ink.
+        var wanderingDrift = InkFixtures.line(from: CGPoint(x: 200, y: 300), to: CGPoint(x: 250, y: 380), steps: 10, wobble: 0, startTime: 0)
+        wanderingDrift += InkFixtures.line(from: CGPoint(x: 250, y: 380), to: CGPoint(x: 310, y: 260), steps: 10, wobble: 0, startTime: 0.2)
+        wanderingDrift += InkFixtures.line(from: CGPoint(x: 310, y: 260), to: CGPoint(x: 360, y: 340), steps: 10, wobble: 0, startTime: 0.4)
+        let steepTrackpadSlide = InkFixtures.line(
+            from: CGPoint(x: 200, y: 100),
+            to: CGPoint(x: 260, y: 420),
+            steps: 24,
+            wobble: 0.5
+        )
+        let tinyTwitchLine = InkFixtures.line(
+            from: CGPoint(x: 200, y: 300),
+            to: CGPoint(x: 235, y: 300),
+            steps: 10,
+            wobble: 0
+        )
+        var dwellOnlyPause: [InkSample] = (0...8).map { step in
+            InkSample(point: CGPoint(x: 300 + Double(step) * 2, y: 300), time: Double(step) * 0.016)
+        }
+        dwellOnlyPause += (1...30).map { step in
+            InkSample(point: CGPoint(x: 316 + Double(step % 2), y: 300), time: 0.2 + Double(step) * 0.05)
+        }
+        dwellOnlyPause += (1...8).map { step in
+            InkSample(point: CGPoint(x: 316 + Double(step) * 2, y: 300), time: 1.8 + Double(step) * 0.016)
+        }
+
+        let incidentalCases: [(name: String, samples: [InkSample], expectedMarkKind: InkMarkKind?)] = [
+            ("wandering-drift", wanderingDrift, .scribble),
+            ("steep-slide", steepTrackpadSlide, .line),
+            ("tiny-twitch", tinyTwitchLine, .line),
+            ("dwell-only", dwellOnlyPause, nil),
+        ]
+
+        // Even with text-only Maple, spoken questions with incidental mouse movement stay .text with zero vision warning.
+        let textOnlyMapleCatalog = makeCatalog(mapleHasVision: false)
+        for scenario in incidentalCases {
+            let analyzed = try XCTUnwrap(InkTurn.analyze(globalSamples: scenario.samples, mapping: mapping), scenario.name)
+            XCTAssertEqual(analyzed.singleMarkKind, scenario.expectedMarkKind, scenario.name)
+            XCTAssertFalse(analyzed.hasIntentionalSelectionMark, "Expected no intentional mark for \(scenario.name)")
+
+            let transcript = "how does tcp work"
+            let route = DrawingRouting.route(
+                transcript: transcript,
+                context: screenContext,
+                hasUsableInk: analyzed.hasIntentionalSelectionMark,
+                drawingEnabled: true
+            )
+            XCTAssertEqual(route, .text, "Expected .text for \(scenario.name)")
+
+            for backend in allBackends {
+                let status = try XCTUnwrap(textOnlyMapleCatalog.status(for: backend))
+                let target = try TurnTargetPlanner.resolveVisionAwareTarget(
+                    role: .chat,
+                    backend: backend,
+                    requiresVision: false,
+                    status: status,
+                    catalog: textOnlyMapleCatalog,
+                    selectedModelId: nil,
+                    selectedProfile: nil
+                )
+                XCTAssertEqual(
+                    TurnTargetPlanner.decideMapleNoVisionFallback(
+                        wantsGrounding: false,
+                        wantsSketch: false,
+                        hasUsableInk: analyzed.hasIntentionalSelectionMark,
+                        hasSelectedText: false,
+                        inkAccessibilityBlock: nil
+                    ),
+                    .answerAsText(showAppTextNotice: false)
+                )
+
+                let planned = TurnPromptPlanner.build(
+                    TurnPromptInput(
+                        transcript: transcript,
+                        modelId: target.modelId,
+                        environmentContext: envContext,
+                        baseTurnLabel: TurnPromptPlanner.baseTurnLabel(
+                            wantsPointing: false,
+                            performClick: false,
+                            wantsDrawing: false,
+                            wantsSketch: false,
+                            useScreen: false
+                        )
+                    )
+                )
+                XCTAssertTrue(planned.userImages.isEmpty)
+                XCTAssertEqual(planned.turnLabel, "Chat")
+
+                let dispatched = try await dispatchThroughBackend(
+                    backend: backend,
+                    target: target,
+                    messages: planned.messages,
+                    replyChunks: ["tcp uses ", "a three-way handshake."]
+                )
+                XCTAssertEqual(speakableFromStream(dispatched.finalText), "tcp uses a three-way handshake.")
+            }
+        }
+
+        // Deliberate selection marks must still trigger .screen + .explain with markedCrop across all 3 backends.
+        let deliberateCircle = InkFixtures.circle(center: CGPoint(x: 450, y: 400), radius: 60, degrees: 360)
+        // Quick hand-drawn ~285° nearly-closed oval outline (classified as .scribble since turning < 300° and gap >= 25%, yet intentional).
+        let outlineVertices: [CGPoint] = [
+            CGPoint(x: 425, y: 360),
+            CGPoint(x: 500, y: 360),
+            CGPoint(x: 540, y: 380),
+            CGPoint(x: 540, y: 420),
+            CGPoint(x: 500, y: 440),
+            CGPoint(x: 400, y: 440),
+            CGPoint(x: 360, y: 420),
+            CGPoint(x: 369, y: 380),
+        ]
+        var deliberateOutline: [InkSample] = []
+        var outlineTime = 0.0
+        for index in 1..<outlineVertices.count {
+            let segment = InkFixtures.line(
+                from: outlineVertices[index - 1],
+                to: outlineVertices[index],
+                steps: 6,
+                wobble: 0,
+                startTime: outlineTime
+            )
+            deliberateOutline.append(contentsOf: index == 1 ? segment : Array(segment.dropFirst()))
+            outlineTime += 0.1
+        }
+        let deliberateUnderline = InkFixtures.line(
+            from: CGPoint(x: 300, y: 420),
+            to: CGPoint(x: 480, y: 420),
+            steps: 24,
+            wobble: 0.5
+        )
+
+        let deliberateCases: [(name: String, samples: [InkSample], expectedKind: InkMarkKind)] = [
+            ("circle-360", deliberateCircle, .circle),
+            ("oval-outline-285", deliberateOutline, .scribble),
+            ("horizontal-underline-180", deliberateUnderline, .line),
+        ]
+
+        let visionCatalog = makeCatalog(mapleHasVision: true)
+        for scenario in deliberateCases {
+            let analyzed = try XCTUnwrap(InkTurn.analyze(globalSamples: scenario.samples, mapping: mapping), scenario.name)
+            XCTAssertEqual(analyzed.singleMarkKind, scenario.expectedKind, scenario.name)
+            XCTAssertTrue(analyzed.hasIntentionalSelectionMark, "Expected intentional mark for \(scenario.name)")
+
+            let transcript = "what does this error mean?"
+            let route = DrawingRouting.route(
+                transcript: transcript,
+                context: screenContext,
+                hasUsableInk: analyzed.hasIntentionalSelectionMark,
+                drawingEnabled: true
+            )
+            XCTAssertEqual(route, .screen, scenario.name)
+
+            let inkPlan = try XCTUnwrap(
+                InkTurnPolicy.plan(
+                    transcript: transcript,
+                    hasUsableInk: analyzed.hasIntentionalSelectionMark,
+                    wantsGrounding: false
+                ),
+                scenario.name
+            )
+            XCTAssertEqual(inkPlan.kind, .explain, scenario.name)
+
+            let inkInput = TurnInkInput(
+                markKind: analyzed.singleMarkKind,
+                markerColourName: "yellow",
+                gestureSummary: analyzed.gestureSummary,
+                accessibilityBlock: "- static text \"Connection refused\"",
+                markedCropImageData: markedCropJPEG,
+                cleanCropImageData: scenario.expectedKind == .scribble ? cleanCropJPEG : nil
+            )
+
+            for backend in allBackends {
+                let status = try XCTUnwrap(visionCatalog.status(for: backend))
+                let target = try TurnTargetPlanner.resolveVisionAwareTarget(
+                    role: .vision,
+                    backend: backend,
+                    requiresVision: true,
+                    status: status,
+                    catalog: visionCatalog,
+                    selectedModelId: nil,
+                    selectedProfile: nil
+                )
+                let planned = TurnPromptPlanner.build(
+                    TurnPromptInput(
+                        transcript: transcript,
+                        inkPlan: inkPlan,
+                        usableInk: inkInput,
+                        screenshotImageData: fullScreenshotJPEG,
+                        screenshotWidthInPixels: 1440,
+                        screenshotHeightInPixels: 900,
+                        modelId: target.modelId,
+                        environmentContext: envContext,
+                        baseTurnLabel: "Screen"
+                    )
+                )
+                XCTAssertEqual(planned.userImages.first, markedCropJPEG, "\(scenario.name) on \(backend)")
+
+                let dispatched = try await dispatchThroughBackend(
+                    backend: backend,
+                    target: target,
+                    messages: planned.messages,
+                    resetSession: true,
+                    turnHeader: inkPlan.turnHeader,
+                    replyChunks: ["the server ", "isn't listening on that port."]
+                )
+                if let urlRequest = dispatched.studioURLRequest {
+                    XCTAssertEqual(urlRequest.value(forHTTPHeaderField: InferenceTurnHeader.headerName), "ink-explain")
+                }
+                if let promptCmd = dispatched.piPromptCommand {
+                    let images = try XCTUnwrap(promptCmd["images"] as? [[String: Any]])
+                    XCTAssertEqual(images.first?["data"] as? String, markedCropJPEG.base64EncodedString())
+                }
+                XCTAssertEqual(speakableFromStream(dispatched.finalText), "the server isn't listening on that port.")
+            }
+        }
+    }
 }

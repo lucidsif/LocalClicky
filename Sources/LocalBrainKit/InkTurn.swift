@@ -32,6 +32,47 @@ public struct InkTurnAnalysis: Equatable, Sendable {
     public let boundsInImagePixels: CGRect
     /// Where to hit-test for Accessibility, in display-local points.
     public let probePointsInDisplayPoints: [CGPoint]
+
+    public static let minimumUnderlineLength: CGFloat = 45
+    /// Within ~24 degrees of horizontal (|dy| / |dx| <= 0.45).
+    public static let maximumUnderlineSlopeRatio: CGFloat = 0.45
+    public static let minimumCircleSpan: CGFloat = 18
+    public static let minimumOutlineSpan: CGFloat = 24
+    public static let outlineClosureFraction: CGFloat = 0.35
+    public static let outlineMinimumTurning: CGFloat = 270 * .pi / 180
+
+    /// True when the ink contains at least one deliberate selection mark
+    /// (a circle, a mostly horizontal underline, or a nearly-closed hand-drawn
+    /// outline), filtering out incidental mouse drift, steep slides, twitches,
+    /// and dwell-only pauses.
+    public var hasIntentionalSelectionMark: Bool {
+        analysis.marks.contains(where: Self.isIntentionalSelectionMark)
+    }
+
+    public static func isIntentionalSelectionMark(_ mark: InkMark) -> Bool {
+        switch mark.kind {
+        case .circle:
+            return max(mark.boundingBox.width, mark.boundingBox.height) >= minimumCircleSpan
+        case .line:
+            guard mark.pathLength >= minimumUnderlineLength else { return false }
+            let dx = abs(mark.end.x - mark.start.x)
+            let dy = abs(mark.end.y - mark.start.y)
+            return dx > 0 && dy <= dx * maximumUnderlineSlopeRatio
+        case .scribble:
+            guard mark.points.count >= 2,
+                  mark.boundingBox.width >= minimumOutlineSpan,
+                  mark.boundingBox.height >= minimumOutlineSpan else {
+                return false
+            }
+            let diagonal = hypot(mark.boundingBox.width, mark.boundingBox.height)
+            guard diagonal > 0 else { return false }
+            let gap = InkGeometry.distance(mark.start, mark.end)
+            let tolerance = max(2, diagonal * 0.02)
+            let simplified = InkGeometry.simplify(mark.points, tolerance: tolerance)
+            return gap < diagonal * outlineClosureFraction
+                && abs(InkGeometry.netTurning(simplified)) >= outlineMinimumTurning
+        }
+    }
 }
 
 public struct InkTurnImages: Equatable, Sendable {
