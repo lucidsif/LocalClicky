@@ -303,10 +303,12 @@ public enum TurnPromptPlanner {
         performClick: Bool,
         wantsDrawing: Bool,
         wantsSketch: Bool,
+        wantsVisualStage: Bool = false,
         useScreen: Bool
     ) -> String {
         if performClick { return "Click" }
         if wantsPointing { return "Point" }
+        if wantsVisualStage { return "Stage" }
         if wantsSketch { return "Sketch" }
         if wantsDrawing { return "Draw" }
         if useScreen { return "Screen" }

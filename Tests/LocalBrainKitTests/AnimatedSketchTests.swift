@@ -156,11 +156,15 @@ final class AnimatedSketchTests: XCTestCase {
         let noScreen = ConversationRouter.Context(visionModeSelected: true, screenAvailable: false,
                                                   previousTurnUsedScreen: false, hasConversationHistory: false)
 
-        for phrase in ["visualize how a TLS handshake works", "animate a linked list", "map out client cache database", "draw tic tac toe"] {
+        for phrase in ["visualize how a TLS handshake works", "map out client cache database", "draw tic tac toe"] {
             XCTAssertEqual(DrawingRouting.route(transcript: phrase, context: noVision, hasUsableInk: false, drawingEnabled: true), .screenSketch, phrase)
             XCTAssertEqual(DrawingRouting.route(transcript: phrase, context: noScreen, hasUsableInk: false, drawingEnabled: true), .screenSketch, phrase)
             XCTAssertEqual(DrawingRouting.route(transcript: phrase, context: noVision, hasUsableInk: false, drawingEnabled: false), .text, phrase)
         }
+        // Explicit "animate ..." routes to Phase 2 .visualStage when drawing is enabled (even without vision/screen).
+        XCTAssertEqual(DrawingRouting.route(transcript: "animate a linked list", context: noVision, hasUsableInk: false, drawingEnabled: true), .visualStage)
+        XCTAssertEqual(DrawingRouting.route(transcript: "animate a linked list", context: noScreen, hasUsableInk: false, drawingEnabled: true), .visualStage)
+        XCTAssertEqual(DrawingRouting.route(transcript: "animate a linked list", context: noVision, hasUsableInk: false, drawingEnabled: false), .text)
 
         XCTAssertEqual(DrawingRouting.route(transcript: "circle the save button", context: noVision, hasUsableInk: false, drawingEnabled: true), .text)
         XCTAssertEqual(DrawingRouting.route(transcript: "circle the save button", context: noScreen, hasUsableInk: false, drawingEnabled: true), .text)

@@ -179,6 +179,8 @@ final class CompanionManager: ObservableObject {
     /// `assistantMarks` and leaves these; "clear" clears both.
     let keptMarks = AssistantMarksModel()
     private let keptSketchWindows = KeptSketchWindowManager()
+    private let visualStageWindowManager = VisualStageWindowManager()
+    private var activeVisualStageResponseIdentifier: UUID?
     private lazy var voiceSessionController = VoiceSessionController(
         dictationManager: buddyDictationManager,
         shortcutMonitor: globalPushToTalkShortcutMonitor
@@ -1135,6 +1137,7 @@ final class CompanionManager: ObservableObject {
             || voiceState == .responding
             || companionSideText != nil
             || overlaySceneCoordinator.assistantMarks.isShowing
+            || visualStageWindowManager.isShowing
         guard isActive else { return }
 
         pendingKeepFromPill = false
@@ -1146,6 +1149,7 @@ final class CompanionManager: ObservableObject {
         overlaySceneCoordinator.cancelScheduledMarksClear()
         overlaySceneCoordinator.clearAssistantMarksNow()
         discardUnkeptSketch()
+        visualStageWindowManager.hide()
         cancelPendingClick()
         dismissSideText()
         if !buddyDictationManager.isDictationInProgress {
@@ -1602,8 +1606,19 @@ final class CompanionManager: ObservableObject {
                     settleAfterAction()
                     return
                 }
-                if route == .clearMarks {
+                if route == .clearMarks || (visualStageWindowManager.isShowing && VisualStageIntent.wantsClose(transcript)) {
                     await handleClearMarks(transcript: transcript, drawnAtPress: drawnAtPress)
+                    settleAfterAction()
+                    return
+                }
+                if route == .visualStage {
+                    claimedPressCapture?.task.cancel()
+                    await handleVisualStage(
+                        transcript: transcript,
+                        responseIdentifier: responseIdentifier,
+                        timer: timer,
+                        startedAt: inferenceStartedAt
+                    )
                     settleAfterAction()
                     return
                 }
@@ -2514,16 +2529,182 @@ final class CompanionManager: ObservableObject {
     /// goes too: this is how it is removed.
     private func handleClearMarks(transcript: String, drawnAtPress: Bool) async {
         let cleared = drawnAtPress || assistantMarks.isShowing || markScheduler?.hasPending == true
-            || keptMarks.isShowing || !sketchCanvas.isEmpty
+            || keptMarks.isShowing || !sketchCanvas.isEmpty || visualStageWindowManager.isShowing
         overlaySceneCoordinator.cancelScheduledMarksClear()
         cancelPendingMarks()
         overlaySceneCoordinator.clearAssistantMarksNow()
         clearSketchCanvas()
+        visualStageWindowManager.hide()
         // TEMP debug logger (remove at project end)
         TempAppDebugLog.append("clear", ["transcript": transcript, "cleared": cleared])
         voiceState = .responding
         do { try await speechSynthesizer.speakText(cleared ? "cleared." : SketchLimits.nothingDrawnSentence) }
         catch { print("⚠️ TTS error during clear: \(error)") }
+    }
+
+    /// Renders a Phase 2 offline SVG/CSS/Canvas2D interactive visual explanation on the chat role
+    /// so Studio Broker, T3 Pi, and text-only T3 Maple all behave identically.
+    private func handleVisualStage(
+        transcript: String,
+        responseIdentifier: UUID,
+        timer: TurnTimer?,
+        startedAt: Date
+    ) async {
+        let stageTitle = VisualStageIntent.title(from: transcript)
+        let mouse = NSEvent.mouseLocation
+        let activeScreen = NSScreen.screens.first(where: { $0.frame.contains(mouse) })
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+        let stageLabel = TurnPromptPlanner.baseTurnLabel(
+            wantsPointing: false,
+            performClick: false,
+            wantsDrawing: false,
+            wantsSketch: false,
+            wantsVisualStage: true,
+            useScreen: false
+        )
+
+        activeVisualStageResponseIdentifier = responseIdentifier
+        defer {
+            if activeVisualStageResponseIdentifier == responseIdentifier {
+                activeVisualStageResponseIdentifier = nil
+            }
+        }
+
+        let onClose: @MainActor () -> Void = { [weak self] in
+            self?.closeVisualStage()
+        }
+        visualStageWindowManager.showLoading(title: stageTitle, screen: activeScreen, onClose: onClose)
+
+        var turnBackend = roleBackend(for: .chat)
+        var turnModelId = selectedIdentifier(for: .chat, backend: turnBackend) ?? turnBackend.shortName
+
+        let (speechStream, speechContinuation) = AsyncStream<String>.makeStream()
+        let speakingTask = Task { @MainActor [weak self] in
+            for await line in speechStream {
+                if Task.isCancelled { break }
+                guard let self else { break }
+                self.voiceState = .responding
+                do {
+                    try await self.speechSynthesizer.speakText(line)
+                    timer?.mark(.firstAudio)
+                } catch is CancellationError {
+                    break
+                } catch {
+                    print("⚠️ TTS error during visual stage: \(error)")
+                }
+            }
+        }
+        defer {
+            speechContinuation.finish()
+            speakingTask.cancel()
+        }
+
+        do {
+            let target = try await resolveTargetForTurn(role: .chat, requiresVision: false)
+            turnBackend = target.backend
+            turnModelId = target.modelId
+            timer?.setModel(target.modelId)
+            timer?.mark(.requestSent)
+
+            let earlySpeechFlag = OneShotFlag()
+            let (responseText, turnMetrics) = try await streamInferenceTurn(
+                target: target,
+                role: .chat,
+                messages: [.system(VisualStagePrompts.systemPrompt), .user(transcript)],
+                temperature: 0.35,
+                maxTokens: 2400,
+                thinkingLevel: .off,
+                resetSession: true,
+                turnHeader: nil,
+                onAccumulated: { accumulated in
+                    timer?.mark(.firstToken)
+                    if let earlyNarration = VisualStageParser.extractEarlyNarration(from: accumulated),
+                       earlySpeechFlag.trip() {
+                        speechContinuation.yield(earlyNarration)
+                    }
+                }
+            )
+            recordRecentTurn(label: stageLabel, metrics: turnMetrics, succeeded: true)
+
+            guard !Task.isCancelled else {
+                visualStageWindowManager.hide()
+                speechContinuation.finish()
+                speakingTask.cancel()
+                return
+            }
+
+            if let parsed = VisualStageParser.parse(responseText) {
+                visualStageWindowManager.render(
+                    title: stageTitle,
+                    htmlBody: parsed.htmlBody,
+                    reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+                    screen: activeScreen,
+                    onClose: onClose
+                )
+                if earlySpeechFlag.trip(), !parsed.narration.isEmpty {
+                    speechContinuation.yield(parsed.narration)
+                }
+                conversationHistory.append((userTranscript: transcript, assistantResponse: "(showed interactive visual: \(stageTitle))"))
+                if conversationHistory.count > 10 {
+                    conversationHistory.removeFirst(conversationHistory.count - 10)
+                }
+                if !parsed.narration.isEmpty {
+                    lastSpokenAnswer = parsed.narration
+                }
+                previousTurnUsedScreen = false
+                lastResponseLatencyDescription = formatLatencyBadge(metrics: turnMetrics)
+            } else {
+                visualStageWindowManager.hide()
+                if earlySpeechFlag.isTripped {
+                    speechSynthesizer.stopPlayback()
+                }
+                previousTurnUsedScreen = false
+                speechContinuation.yield("i could not build that animation right now.")
+            }
+            speechContinuation.finish()
+            await speakingTask.value
+        } catch InferenceError.cancelled, is CancellationError {
+            visualStageWindowManager.hide()
+            speechContinuation.finish()
+            speakingTask.cancel()
+            if !buddyDictationManager.isDictationInProgress {
+                voiceState = .idle
+                scheduleTransientHideIfNeeded()
+            }
+        } catch let error as InferenceError {
+            visualStageWindowManager.hide()
+            speechContinuation.finish()
+            speakingTask.cancel()
+            recordFailedTurn(label: stageLabel, backend: turnBackend, modelId: turnModelId, startedAt: startedAt)
+            print("⚠️ Visual stage error: \(error.localizedDescription)")
+            if error.isProviderOrModelIssue { refreshProviders() }
+            let reason = speakableInferenceError(error, backend: turnBackend)
+            streamSideText(reason, holdSeconds: 6, autoDismiss: true)
+            speakErrorFallback(reason: reason, backend: turnBackend)
+        } catch {
+            visualStageWindowManager.hide()
+            speechContinuation.finish()
+            speakingTask.cancel()
+            recordFailedTurn(label: stageLabel, backend: turnBackend, modelId: turnModelId, startedAt: startedAt)
+            print("⚠️ Visual stage error: \(error)")
+            speakErrorFallback(backend: turnBackend)
+        }
+    }
+
+    private func closeVisualStage() {
+        visualStageWindowManager.hide()
+        if let activeId = activeVisualStageResponseIdentifier, activeId == currentResponseIdentifier {
+            activeVisualStageResponseIdentifier = nil
+            currentResponseTask?.cancel()
+            currentResponseTask = nil
+            currentResponseIdentifier = nil
+            speechSynthesizer.stopPlayback()
+            if !buddyDictationManager.isDictationInProgress {
+                voiceState = .idle
+                scheduleTransientHideIfNeeded()
+            }
+        }
     }
 
     /// Returns the companion to idle after a deterministic action (browser, app

@@ -1,0 +1,529 @@
+//
+//  VisualStagePanel.swift
+//  LocalClicky
+//
+//  Floating non-activating dark-glass stage window for Phase 2 offline
+//  SVG/CSS/Canvas2D visual explanations. Runs in an isolated WKWebView with
+//  non-persistent storage, strict CSP, a WKContentRuleList network blocker,
+//  and a navigation delegate that allows only `about:blank`.
+//
+
+import AppKit
+import LocalBrainKit
+import SwiftUI
+import WebKit
+
+final class VisualStageNSPanel: NSPanel {
+    init(contentRect: CGRect) {
+        super.init(
+            contentRect: contentRect,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        level = .floating
+        sharingType = .none
+        isOpaque = false
+        backgroundColor = .clear
+        isMovableByWindowBackground = true
+        hidesOnDeactivate = false
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        isReleasedWhenClosed = false
+        hasShadow = false
+    }
+
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+@MainActor
+private final class VisualStageModel: ObservableObject {
+    @Published var title: String = "Interactive Visual"
+    @Published var isLoading: Bool = true
+    @Published var htmlDocument: String = ""
+    @Published var isPaused: Bool = false
+    @Published var speed: Double = 1.0
+    @Published var replayToken: Int = 0
+    @Published var compiledRuleList: WKContentRuleList?
+}
+
+private struct OfflineStageWebView: NSViewRepresentable {
+    let htmlDocument: String
+    let isPaused: Bool
+    let speed: Double
+    let replayToken: Int
+    let compiledRuleList: WKContentRuleList?
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(
+            isPaused: isPaused,
+            speed: speed,
+            replayToken: replayToken
+        )
+    }
+
+    func makeNSView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        config.defaultWebpagePreferences.allowsContentJavaScript = true
+
+        if let compiledRuleList {
+            config.userContentController.add(compiledRuleList)
+            context.coordinator.installedRuleList = true
+        }
+
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.navigationDelegate = context.coordinator
+        webView.uiDelegate = context.coordinator
+        webView.underPageBackgroundColor = NSColor(red: 13.0 / 255.0, green: 19.0 / 255.0, blue: 30.0 / 255.0, alpha: 1.0)
+
+        if compiledRuleList == nil {
+            context.coordinator.compileRulesAndLoad(into: webView, htmlDocument: htmlDocument)
+        } else {
+            context.coordinator.loadIfChanged(htmlDocument, into: webView)
+        }
+
+        return webView
+    }
+
+    func updateNSView(_ webView: WKWebView, context: Context) {
+        if let compiledRuleList, !context.coordinator.installedRuleList {
+            webView.configuration.userContentController.add(compiledRuleList)
+            context.coordinator.installedRuleList = true
+        }
+
+        context.coordinator.desiredPaused = isPaused
+        context.coordinator.desiredSpeed = speed
+
+        guard !context.coordinator.isWaitingForRuleCompilation else {
+            context.coordinator.pendingDocument = htmlDocument
+            return
+        }
+
+        let didLoadNewDocument = context.coordinator.loadIfChanged(htmlDocument, into: webView)
+        if didLoadNewDocument {
+            context.coordinator.lastReplayToken = replayToken
+            return
+        }
+
+        if context.coordinator.lastPaused != isPaused {
+            context.coordinator.lastPaused = isPaused
+            webView.evaluateJavaScript(
+                "window.__lcControl?.setPaused(\(isPaused ? "true" : "false"));",
+                completionHandler: nil
+            )
+        }
+
+        if abs(context.coordinator.lastSpeed - speed) > 0.001 {
+            context.coordinator.lastSpeed = speed
+            webView.evaluateJavaScript(
+                "window.__lcControl?.setSpeed(\(speed));",
+                completionHandler: nil
+            )
+        }
+
+        if context.coordinator.lastReplayToken != replayToken {
+            context.coordinator.lastReplayToken = replayToken
+            webView.evaluateJavaScript(
+                "window.__lcControl?.replay();",
+                completionHandler: nil
+            )
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+        var loadedDocument: String = ""
+        var pendingDocument: String = ""
+        var installedRuleList = false
+        var isWaitingForRuleCompilation = false
+        var lastPaused: Bool
+        var lastSpeed: Double
+        var lastReplayToken: Int
+        var desiredPaused: Bool
+        var desiredSpeed: Double
+
+        init(isPaused: Bool, speed: Double, replayToken: Int) {
+            self.lastPaused = isPaused
+            self.lastSpeed = speed
+            self.lastReplayToken = replayToken
+            self.desiredPaused = isPaused
+            self.desiredSpeed = speed
+        }
+
+        func compileRulesAndLoad(into webView: WKWebView, htmlDocument: String) {
+            pendingDocument = htmlDocument
+            guard let store = WKContentRuleListStore.default() else {
+                loadIfChanged(pendingDocument, into: webView)
+                return
+            }
+            isWaitingForRuleCompilation = true
+            store.compileContentRuleList(
+                forIdentifier: "localclicky-visual-stage-block-all",
+                encodedContentRuleList: VisualStageSandbox.blockAllNetworkRuleListJSON
+            ) { [weak self, weak webView] ruleList, _ in
+                Task { @MainActor [weak self, weak webView] in
+                    guard let self, let webView else { return }
+                    self.isWaitingForRuleCompilation = false
+                    if let ruleList, !self.installedRuleList {
+                        webView.configuration.userContentController.add(ruleList)
+                        self.installedRuleList = true
+                    }
+                    self.loadIfChanged(self.pendingDocument, into: webView)
+                }
+            }
+        }
+
+        @discardableResult
+        func loadIfChanged(_ document: String, into webView: WKWebView) -> Bool {
+            guard !document.isEmpty, document != loadedDocument else { return false }
+            loadedDocument = document
+            lastPaused = desiredPaused
+            lastSpeed = desiredSpeed
+            webView.loadHTMLString(document, baseURL: URL(string: "about:blank"))
+            return true
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            decidePolicyFor navigationAction: WKNavigationAction,
+            decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
+        ) {
+            if navigationAction.request.url?.absoluteString == "about:blank" {
+                decisionHandler(.allow)
+            } else {
+                decisionHandler(.cancel)
+            }
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            createWebViewWith configuration: WKWebViewConfiguration,
+            for navigationAction: WKNavigationAction,
+            windowFeatures: WKWindowFeatures
+        ) -> WKWebView? {
+            nil
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            lastPaused = desiredPaused
+            lastSpeed = desiredSpeed
+            let js = "window.__lcControl?.setSpeed(\(desiredSpeed));window.__lcControl?.setPaused(\(desiredPaused ? "true" : "false"));"
+            webView.evaluateJavaScript(js, completionHandler: nil)
+        }
+    }
+}
+
+private struct VisualStageView: View {
+    @ObservedObject var model: VisualStageModel
+    let onClose: () -> Void
+
+    private static let contentWidth: CGFloat = 660
+    private static let contentHeight: CGFloat = 380
+
+    private var stageBackground: Color {
+        Color(red: 13.0 / 255.0, green: 19.0 / 255.0, blue: 30.0 / 255.0)
+    }
+
+    private var accentBlue: Color {
+        Color(red: 88.0 / 255.0, green: 166.0 / 255.0, blue: 1.0)
+    }
+
+    private var offlineGreen: Color {
+        Color(red: 92.0 / 255.0, green: 224.0 / 255.0, blue: 168.0 / 255.0)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            headerBar
+            Divider().background(Color.white.opacity(0.08))
+            stageContent
+            Divider().background(Color.white.opacity(0.08))
+            footerToolbar
+        }
+        .frame(width: Self.contentWidth)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(stageBackground.opacity(0.96))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(accentBlue.opacity(0.28), lineWidth: 1.2)
+                )
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .shadow(color: Color.black.opacity(0.45), radius: 22, x: 0, y: 10)
+        .padding(18)
+    }
+
+    private var headerBar: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "sparkles.rectangle.stack")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(accentBlue)
+
+            Text(model.title)
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundColor(Color(red: 232.0 / 255.0, green: 237.0 / 255.0, blue: 245.0 / 255.0))
+                .lineLimit(1)
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(offlineGreen)
+                    .frame(width: 6, height: 6)
+                Text("100% Offline")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(offlineGreen)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3.5)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(offlineGreen.opacity(0.12))
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .stroke(offlineGreen.opacity(0.26), lineWidth: 1)
+                    )
+            )
+
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(Color.white.opacity(0.72))
+                    .frame(width: 24, height: 24)
+                    .background(Circle().fill(Color.white.opacity(0.08)))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help("Close visual stage (Esc)")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+    }
+
+    @ViewBuilder
+    private var stageContent: some View {
+        if model.isLoading {
+            ZStack {
+                stageBackground
+                VStack(spacing: 12) {
+                    ProgressView()
+                        .controlSize(.regular)
+                        .tint(accentBlue)
+                    Text("Building interactive visual...")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(Color.white.opacity(0.75))
+                }
+            }
+            .frame(width: Self.contentWidth, height: Self.contentHeight)
+        } else {
+            OfflineStageWebView(
+                htmlDocument: model.htmlDocument,
+                isPaused: model.isPaused,
+                speed: model.speed,
+                replayToken: model.replayToken,
+                compiledRuleList: model.compiledRuleList
+            )
+            .frame(width: Self.contentWidth, height: Self.contentHeight)
+        }
+    }
+
+    private var footerToolbar: some View {
+        HStack(spacing: 8) {
+            toolbarButton(
+                title: model.isPaused ? "Play" : "Pause",
+                systemImage: model.isPaused ? "play.fill" : "pause.fill",
+                isActive: model.isPaused,
+                disabled: model.isLoading
+            ) {
+                model.isPaused.toggle()
+            }
+
+            HStack(spacing: 4) {
+                ForEach([0.5, 1.0, 2.0], id: \.self) { rate in
+                    let isSelected = abs(model.speed - rate) < 0.01
+                    Button {
+                        model.speed = rate
+                    } label: {
+                        Text(rate == 0.5 ? "0.5×" : (rate == 1.0 ? "1×" : "2×"))
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(isSelected ? accentBlue : Color.white.opacity(0.8))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(isSelected ? accentBlue.opacity(0.18) : Color.white.opacity(0.08))
+                            )
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(model.isLoading)
+                }
+            }
+
+            toolbarButton(
+                title: "Replay",
+                systemImage: "arrow.counterclockwise",
+                isActive: false,
+                disabled: model.isLoading
+            ) {
+                model.replayToken += 1
+            }
+
+            Spacer()
+
+            toolbarButton(
+                title: "Esc",
+                systemImage: "xmark",
+                isActive: false,
+                disabled: false,
+                isSecondary: true,
+                action: onClose
+            )
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+    }
+
+    private func toolbarButton(
+        title: String,
+        systemImage: String,
+        isActive: Bool,
+        disabled: Bool,
+        isSecondary: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 11, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 11.5, weight: .semibold))
+            }
+            .foregroundColor(
+                isActive
+                    ? accentBlue
+                    : (isSecondary ? Color.white.opacity(0.75) : Color.white.opacity(disabled ? 0.45 : 0.95))
+            )
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(
+                        isActive
+                            ? accentBlue.opacity(0.18)
+                            : Color.white.opacity(isSecondary ? 0.07 : 0.11)
+                    )
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+    }
+}
+
+@MainActor
+final class VisualStageWindowManager {
+    private var panel: VisualStageNSPanel?
+    private var hostingView: NSHostingView<VisualStageView>?
+    private let model = VisualStageModel()
+    private var isCompilingRules = false
+
+    var isShowing: Bool {
+        panel?.isVisible == true
+    }
+
+    func showLoading(
+        title: String,
+        screen: NSScreen?,
+        onClose: @escaping @MainActor () -> Void
+    ) {
+        precompileRuleListIfNeeded()
+        model.title = title
+        model.isLoading = true
+        model.htmlDocument = ""
+        model.isPaused = false
+        model.speed = 1.0
+        model.replayToken = 0
+        presentPanel(screen: screen, onClose: onClose)
+    }
+
+    func render(
+        title: String,
+        htmlBody: String,
+        reduceMotion: Bool,
+        screen: NSScreen?,
+        onClose: @escaping @MainActor () -> Void
+    ) {
+        precompileRuleListIfNeeded()
+        model.title = title
+        model.isPaused = reduceMotion
+        model.speed = 1.0
+        model.replayToken = 0
+        model.htmlDocument = VisualStageSandbox.wrapOfflineDocument(
+            body: htmlBody,
+            reduceMotion: reduceMotion
+        )
+        model.isLoading = false
+        presentPanel(screen: screen, onClose: onClose)
+    }
+
+    func hide() {
+        panel?.orderOut(nil)
+        panel?.contentView = nil
+        panel = nil
+        hostingView = nil
+        model.isLoading = true
+        model.htmlDocument = ""
+    }
+
+    private func precompileRuleListIfNeeded() {
+        guard model.compiledRuleList == nil, !isCompilingRules,
+              let store = WKContentRuleListStore.default() else { return }
+        isCompilingRules = true
+        store.compileContentRuleList(
+            forIdentifier: "localclicky-visual-stage-block-all",
+            encodedContentRuleList: VisualStageSandbox.blockAllNetworkRuleListJSON
+        ) { [weak self] ruleList, _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.isCompilingRules = false
+                if let ruleList {
+                    self.model.compiledRuleList = ruleList
+                }
+            }
+        }
+    }
+
+    private func presentPanel(
+        screen: NSScreen?,
+        onClose: @escaping @MainActor () -> Void
+    ) {
+        let rootView = VisualStageView(model: model, onClose: onClose)
+
+        if let panel, let hostingView {
+            hostingView.rootView = rootView
+            panel.orderFrontRegardless()
+            return
+        }
+
+        let hosting = NSHostingView(rootView: rootView)
+        let size = hosting.fittingSize
+        let visibleFrame = AgentCardMargins.visibleFrame(for: screen)
+        let desiredOrigin = CGPoint(
+            x: visibleFrame.midX - size.width / 2,
+            y: visibleFrame.midY - size.height / 2
+        )
+        let clampedOrigin = AgentCardMargins.clampedOrigin(desiredOrigin, size: size, in: visibleFrame)
+        let frame = CGRect(origin: clampedOrigin, size: size)
+
+        let newPanel = VisualStageNSPanel(contentRect: frame)
+        hosting.frame = CGRect(origin: .zero, size: size)
+        newPanel.contentView = hosting
+        self.hostingView = hosting
+        self.panel = newPanel
+        newPanel.orderFrontRegardless()
+    }
+}

@@ -75,6 +75,10 @@ public enum DrawingRouting {
             if SketchCanvasIntent.wantsUndo(text) { return .undoSketch }
             if SketchCanvasIntent.wantsExtend(text) { return .extendSketch }
         }
+        // Rich 2D/3D simulations, physics, easing curves, sorting/algorithm animations,
+        // and explicit "animate ..." requests go to the offline stage without needing
+        // vision mode or a screen capture.
+        if VisualStageIntent.wantsSimulation(text) { return .visualStage }
         // A sketch is tested before the marks: DrawingIntent matches "draw ... box|arrow|circle"
         // and would turn "draw a box in the middle of the screen" into a mark of some control.
         // Conceptual sketches do not need vision mode or a screen capture.

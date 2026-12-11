@@ -404,7 +404,8 @@ public enum ClearMarksIntent {
         let ticTacToe = verb + #"(?:(?:the|that|your|my)\s+)?\#(SketchIntent.ticTacToeWords)(?:\s+(?:board|grid|game|drawing|sketch))?"# + tail
         let namedFigure = verb + #"(?:the|that|your)\s+(?:\#(figures))(?:\s+(?:drawing|sketch|figure))?"# + tail
         let bareThat = #"\b(?:clear|erase|wipe)\s+that"# + tail
-        return [withObject, ticTacToe, namedFigure, bareThat].contains { text.range(of: $0, options: .regularExpression) != nil }
+        let closeStage = #"\b(?:close|dismiss|hide)\s+(?:the|that|your)?\s*(?:stage|visual|animation|simulation)"# + tail
+        return [withObject, ticTacToe, namedFigure, bareThat, closeStage].contains { text.range(of: $0, options: .regularExpression) != nil }
     }
 }
 

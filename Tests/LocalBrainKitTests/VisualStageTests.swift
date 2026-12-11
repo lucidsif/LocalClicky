@@ -1,0 +1,306 @@
+import Foundation
+import XCTest
+@testable import LocalBrainKit
+
+final class VisualStageTests: XCTestCase {
+    private let screenContext = ConversationRouter.Context(
+        visionModeSelected: true,
+        screenAvailable: true,
+        previousTurnUsedScreen: false,
+        hasConversationHistory: false
+    )
+    private let noVisionContext = ConversationRouter.Context(
+        visionModeSelected: false,
+        screenAvailable: false,
+        previousTurnUsedScreen: false,
+        hasConversationHistory: false
+    )
+
+    // MARK: - 1. Intent & Hybrid Routing
+
+    func testExplicitSimulationVerbsAndDomainCombinationsTriggerVisualStage() {
+        let simulationRequests = [
+            "simulate spring physics",
+            "can you show a simulation of wave interference",
+            "animate a damped pendulum",
+            "animate bubble sort",
+            "animate a linked list",
+            "visualize bubble sort",
+            "visualise a fourier transform",
+            "explain easing curves visually",
+            "show visually how gradient descent backprop works",
+            "draw a sine wave",
+            "sketch a bezier curve",
+            "diagram a projectile trajectory",
+            "illustrate neural attention",
+            "map out a 3d cube",
+        ]
+
+        for phrase in simulationRequests {
+            XCTAssertTrue(VisualStageIntent.wantsSimulation(phrase), "Expected simulation intent for: \(phrase)")
+            XCTAssertEqual(
+                DrawingRouting.route(transcript: phrase, context: screenContext, hasUsableInk: false, drawingEnabled: true),
+                .visualStage,
+                "Expected .visualStage for: \(phrase)"
+            )
+            XCTAssertEqual(
+                DrawingRouting.route(transcript: phrase, context: noVisionContext, hasUsableInk: false, drawingEnabled: true),
+                .visualStage,
+                "Expected .visualStage without vision/screen for: \(phrase)"
+            )
+            XCTAssertNotEqual(
+                DrawingRouting.route(transcript: phrase, context: noVisionContext, hasUsableInk: false, drawingEnabled: false),
+                .visualStage,
+                "Drawing off must not route to .visualStage for: \(phrase)"
+            )
+        }
+    }
+
+    func testPlainQuestionsStayTextAndStepDiagramsStayScreenSketch() {
+        let plainQuestions = [
+            "what is spring physics?",
+            "how does bubble sort work?",
+            "explain easing curves",
+            "what is a sine wave?",
+            "how do neural networks work?",
+            "define fourier transform",
+        ]
+        for phrase in plainQuestions {
+            XCTAssertFalse(VisualStageIntent.wantsSimulation(phrase), "Plain question must not trigger simulation: \(phrase)")
+            XCTAssertEqual(
+                DrawingRouting.route(transcript: phrase, context: screenContext, hasUsableInk: false, drawingEnabled: true),
+                .text,
+                "Plain question must stay .text: \(phrase)"
+            )
+        }
+
+        let stepDiagrams = [
+            "visualize how a TLS handshake works",
+            "sketch how DNS works",
+            "draw tic tac toe",
+            "animate tic tac toe",
+            "animate a smiley face",
+            "animate a star",
+            "animate a check mark",
+            "animate a cross",
+            "draw a box in the middle of the screen",
+            "diagram my morning routine",
+        ]
+        for phrase in stepDiagrams {
+            XCTAssertFalse(VisualStageIntent.wantsSimulation(phrase), "Step diagram / template must not trigger simulation: \(phrase)")
+            XCTAssertEqual(
+                DrawingRouting.route(transcript: phrase, context: screenContext, hasUsableInk: false, drawingEnabled: true),
+                .screenSketch,
+                "Expected .screenSketch for: \(phrase)"
+            )
+        }
+
+        // Screen-marking turns must never hijack into visual stage.
+        XCTAssertFalse(VisualStageIntent.wantsSimulation("animate around the save button"))
+        XCTAssertFalse(VisualStageIntent.wantsSimulation("draw a circle around this button"))
+        XCTAssertEqual(
+            DrawingRouting.route(transcript: "draw a circle around this button", context: screenContext, hasUsableInk: false, drawingEnabled: true),
+            .screenDraw
+        )
+        XCTAssertEqual(
+            DrawingRouting.route(transcript: "click the animate button", context: screenContext, hasUsableInk: false, drawingEnabled: true),
+            .screenClick
+        )
+    }
+
+    func testTitleExtractionStripsLeadingCommandsAndCapsAt48Chars() {
+        XCTAssertEqual(VisualStageIntent.title(from: "can you simulate spring physics?"), "Spring physics")
+        XCTAssertEqual(VisualStageIntent.title(from: "please visualize how bubble sort works"), "Bubble sort works")
+        XCTAssertEqual(VisualStageIntent.title(from: "explain easing curves visually"), "Easing curves")
+        XCTAssertEqual(VisualStageIntent.title(from: "show me a simulation of wave interference"), "Wave interference")
+
+        let longPrompt = "can you animate a very detailed multi-body gravitational orbital physics simulation across three planets"
+        let title = VisualStageIntent.title(from: longPrompt)
+        XCTAssertLessThanOrEqual(title.count, 48)
+        XCTAssertTrue(title.hasSuffix("…"))
+    }
+
+    func testClearAndCloseStageIntent() {
+        XCTAssertTrue(ClearMarksIntent.wants("clear that"))
+        XCTAssertTrue(ClearMarksIntent.wants("close the visual"))
+        XCTAssertTrue(ClearMarksIntent.wants("close the stage"))
+        XCTAssertTrue(VisualStageIntent.wantsClose("close that"))
+        XCTAssertTrue(VisualStageIntent.wantsClose("close the animation"))
+        XCTAssertFalse(VisualStageIntent.wantsClose("close the browser tab"))
+    }
+
+    // MARK: - 2. VisualStageParser & Early Narration
+
+    func testParserStripsThinkingBlocksAndMarkdownFences() throws {
+        let raw = """
+            <think>Let me think about a clean SVG wave.</think>
+            [SAY] watch the blue sine wave oscillate smoothly across the axis.
+            [STAGE]
+            ```html
+            <style>svg { background: #0d131e; }</style>
+            <svg viewBox="0 0 640 360"><circle cx="320" cy="180" r="40" fill="#58a6ff"/></svg>
+            ```
+            """
+        let parsed = try XCTUnwrap(VisualStageParser.parse(raw))
+        XCTAssertEqual(parsed.narration, "watch the blue sine wave oscillate smoothly across the axis.")
+        XCTAssertFalse(parsed.htmlBody.contains("```"))
+        XCTAssertFalse(parsed.htmlBody.contains("<think>"))
+        XCTAssertTrue(parsed.htmlBody.contains("<svg viewBox=\"0 0 640 360\">"))
+        XCTAssertTrue(parsed.htmlBody.contains("<style>"))
+    }
+
+    func testParserExtractsEarlyNarrationWhenStageBeginsOrHTMLFollowsSay() {
+        XCTAssertNil(VisualStageParser.extractEarlyNarration(from: "<think>planning"))
+        XCTAssertNil(VisualStageParser.extractEarlyNarration(from: "[SAY] watch the spring"))
+
+        let withStageMarker = "<think>ok</think>[SAY] watch the spring bounce smoothly.\n[STAGE]\n<svg"
+        XCTAssertEqual(
+            VisualStageParser.extractEarlyNarration(from: withStageMarker),
+            "watch the spring bounce smoothly."
+        )
+
+        let withHTMLAfterNewline = "[SAY] watch the bars swap in bubble sort.\n<canvas id=\"stage\""
+        XCTAssertEqual(
+            VisualStageParser.extractEarlyNarration(from: withHTMLAfterNewline),
+            "watch the bars swap in bubble sort."
+        )
+
+        let withFenceAfterNewline = "[SAY] watch the pendulum swing.\n```html\n<svg"
+        XCTAssertEqual(
+            VisualStageParser.extractEarlyNarration(from: withFenceAfterNewline),
+            "watch the pendulum swing."
+        )
+    }
+
+    func testParserReturnsNilForEmptyOrTaglessReplies() {
+        XCTAssertNil(VisualStageParser.parse(""))
+        XCTAssertNil(VisualStageParser.parse("<think>just thoughts</think>"))
+        XCTAssertNil(VisualStageParser.parse("[SAY] hello.\n[STAGE]\nno html tags here"))
+        XCTAssertNil(VisualStageParser.parse("[SAY] hello.\n[STAGE]\n   "))
+    }
+
+    // MARK: - 3. Offline Sandbox
+
+    func testBlockAllNetworkRuleListJSONIsValidAndBlocksAllExceptAboutBlank() throws {
+        let data = try XCTUnwrap(VisualStageSandbox.blockAllNetworkRuleListJSON.data(using: .utf8))
+        let rules = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+        XCTAssertEqual(rules.count, 2)
+
+        let firstTrigger = try XCTUnwrap(rules[0]["trigger"] as? [String: Any])
+        let firstAction = try XCTUnwrap(rules[0]["action"] as? [String: Any])
+        XCTAssertEqual(firstTrigger["url-filter"] as? String, ".*")
+        XCTAssertEqual(firstAction["type"] as? String, "block")
+
+        let secondTrigger = try XCTUnwrap(rules[1]["trigger"] as? [String: Any])
+        let secondAction = try XCTUnwrap(rules[1]["action"] as? [String: Any])
+        XCTAssertEqual(secondTrigger["url-filter"] as? String, "^about:blank")
+        XCTAssertEqual(secondAction["type"] as? String, "ignore-previous-rules")
+    }
+
+    func testSanitizeExternalReferencesStripsNetworkTagsWhilePreservingInlineStage() {
+        let dirty = """
+            <link rel="stylesheet" href="https://cdn.example.com/app.css">
+            <script src="https://cdn.example.com/rough.js"></script>
+            <style>
+              @import url("https://fonts.googleapis.com/css2?family=Inter");
+              .bg { background: url("https://evil.example/a.png"); }
+              .box { color: #58a6ff; }
+            </style>
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360">
+              <image href="https://evil.example/tracker.png" width="10" height="10"/>
+              <circle cx="100" cy="100" r="20" fill="#5ce0a8"/>
+            </svg>
+            <canvas id="stage" width="640" height="360"></canvas>
+            <script>
+              const c = document.getElementById('stage').getContext('2d');
+              requestAnimationFrame(() => {});
+            </script>
+            """
+        let clean = VisualStageSandbox.sanitizeExternalReferences(in: dirty)
+        XCTAssertFalse(clean.contains("cdn.example.com"))
+        XCTAssertFalse(clean.contains("fonts.googleapis.com"))
+        XCTAssertFalse(clean.contains("evil.example"))
+        XCTAssertFalse(clean.contains("@import"))
+        XCTAssertTrue(clean.contains("xmlns=\"http://www.w3.org/2000/svg\""))
+        XCTAssertTrue(clean.contains("<style>"))
+        XCTAssertTrue(clean.contains("<canvas id=\"stage\""))
+        XCTAssertTrue(clean.contains("requestAnimationFrame"))
+    }
+
+    func testWrapOfflineDocumentInjectsCSPAndLCControlBridge() {
+        let html = "<svg viewBox=\"0 0 640 360\"><circle cx=\"50\" cy=\"50\" r=\"10\"/></svg><script src=\"https://cdn.example.com/x.js\"></script>"
+        let wrapped = VisualStageSandbox.wrapOfflineDocument(body: html, reduceMotion: true)
+
+        XCTAssertTrue(wrapped.contains(VisualStageSandbox.cspHeader))
+        XCTAssertTrue(wrapped.contains("window.__lcControl"))
+        XCTAssertTrue(wrapped.contains("setPaused"))
+        XCTAssertTrue(wrapped.contains("setSpeed"))
+        XCTAssertTrue(wrapped.contains("replay"))
+        XCTAssertTrue(wrapped.contains("document.getAnimations"))
+        XCTAssertTrue(wrapped.contains("var paused = true;"))
+        XCTAssertFalse(wrapped.contains("cdn.example.com"))
+        XCTAssertTrue(wrapped.contains("#0d131e"))
+    }
+
+    // MARK: - 4. Cross-Backend Parity & Turn Label
+
+    func testVisualStageCrossBackendParityStudioPiAndTextOnlyMaple() throws {
+        let transcript = "simulate spring physics"
+        let catalog = ProviderCatalog(statuses: [
+            .studioBroker: ProviderStatus(
+                backend: .studioBroker,
+                ready: true,
+                models: [InferenceModelDescriptor(id: "gemma-4-e4b", name: "Gemma 4 E4B", backend: .studioBroker, provider: "omlx", supportsVision: true)],
+                defaultModel: "gemma-4-e4b"
+            ),
+            .piT3: ProviderStatus(
+                backend: .piT3,
+                ready: true,
+                models: [InferenceModelDescriptor(id: "claude-sonnet-4", name: "Claude Sonnet 4", backend: .piT3, provider: "anthropic", supportsVision: true)],
+                defaultModel: "claude-sonnet-4"
+            ),
+            .piMaple: ProviderStatus(
+                backend: .piMaple,
+                ready: true,
+                models: [InferenceModelDescriptor(id: "llama-3.3-70b", name: "Llama 3.3 70B", backend: .piMaple, provider: "maple", supportsVision: false)],
+                defaultModel: "llama-3.3-70b"
+            ),
+        ])
+
+        XCTAssertEqual(
+            DrawingRouting.route(transcript: transcript, context: noVisionContext, hasUsableInk: false, drawingEnabled: true),
+            .visualStage
+        )
+        XCTAssertEqual(
+            TurnPromptPlanner.baseTurnLabel(
+                wantsPointing: false,
+                performClick: false,
+                wantsDrawing: false,
+                wantsSketch: false,
+                wantsVisualStage: true,
+                useScreen: false
+            ),
+            "Stage"
+        )
+
+        for backend in [InferenceBackend.studioBroker, .piT3, .piMaple] {
+            let status = try XCTUnwrap(catalog.status(for: backend))
+            let target = try TurnTargetPlanner.resolveVisionAwareTarget(
+                role: .chat,
+                backend: backend,
+                requiresVision: false,
+                status: status,
+                catalog: catalog,
+                selectedModelId: nil,
+                selectedProfile: nil
+            )
+            XCTAssertFalse(target.modelId.isEmpty)
+
+            let messages: [InferenceChatMessage] = [
+                .system(VisualStagePrompts.systemPrompt),
+                .user(transcript),
+            ]
+            XCTAssertTrue(messages.allSatisfy { $0.images.isEmpty }, "Visual stage on \(backend) must attach 0 images")
+        }
+    }
+}

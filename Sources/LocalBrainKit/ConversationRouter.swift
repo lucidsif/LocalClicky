@@ -45,6 +45,10 @@ public enum ConversationRoute: Equatable, Sendable {
     /// tic tac toe board, a box, a smiley. Only produced by DrawingRouting, and
     /// only while the drawing setting is on.
     case screenSketch
+    /// Render an offline interactive SVG/CSS/Canvas2D visual explanation or
+    /// simulation in a floating stage window. Only produced by DrawingRouting
+    /// when drawing is on.
+    case visualStage
     /// Clear what the assistant drew ("clear that"). Only produced by
     /// DrawingRouting, and only while the drawing setting is on.
     case clearMarks
