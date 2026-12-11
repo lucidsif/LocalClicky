@@ -20,6 +20,22 @@ import Foundation
 
 public enum ShapeKind: String, Equatable, Sendable, CaseIterable {
     case line, arrow, circle, curve, polygon, box
+
+    /// Parses canonical shape names and common LLM aliases (`rect`, `oval`, etc.).
+    public static func parse(_ raw: String) -> ShapeKind? {
+        let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let exact = ShapeKind(rawValue: normalized) {
+            return exact
+        }
+        switch normalized {
+        case "rect", "rectangle", "square", "node", "card":
+            return .box
+        case "oval", "ring":
+            return .circle
+        default:
+            return nil
+        }
+    }
 }
 
 public struct ShapeTag: Equatable, Sendable {
@@ -146,8 +162,8 @@ public enum ShapeTagParser {
 
     private static func parseShape(_ parts: [String]) -> InkDrawing? {
         // parts: kind, points, then optional label, optional color, and optional screenN.
-        guard parts.count >= 2, let kind = ShapeKind(rawValue: parts[0].lowercased()),
-              let points = parsePoints(parts[1]) else { return nil }
+        guard parts.count >= 2, let kind = ShapeKind.parse(parts[0]),
+              let points = parseCoordinateList(parts[1]) else { return nil }
         switch kind {
         case .line, .arrow, .circle:
             guard points.count == 2 else { return nil }
@@ -161,7 +177,7 @@ public enum ShapeTagParser {
     }
 
     /// "x,y;x,y;..." into points. Nil on any malformed point.
-    private static func parsePoints(_ text: String) -> [CGPoint]? {
+    internal static func parseCoordinateList(_ text: String) -> [CGPoint]? {
         let chunks = text.split(separator: ";", omittingEmptySubsequences: false)
         var points: [CGPoint] = []
         for chunk in chunks {
@@ -184,7 +200,7 @@ public enum ShapeTagParser {
             if let number = screenNumber(in: part) {
                 guard screen == nil else { return nil }
                 screen = number
-            } else if let parsedColor = SketchColor(rawValue: part.lowercased()) {
+            } else if let parsedColor = SketchColor.parse(part) {
                 guard color == nil else { return nil }
                 color = parsedColor
             } else if !part.isEmpty {

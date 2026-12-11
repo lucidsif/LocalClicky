@@ -156,6 +156,19 @@ final class OpenAICompatClientTests: XCTestCase {
         XCTAssertEqual(json["stream"] as? Bool, true)
         XCTAssertEqual(json["temperature"] as? Double, 0.25)
         XCTAssertNil(json["max_tokens"])
+        let templateKwargs = try XCTUnwrap(json["chat_template_kwargs"] as? [String: Any])
+        XCTAssertEqual(templateKwargs["enable_thinking"] as? Bool, false)
+
+        let thinkingRequest = InferenceChatRequest(
+            backend: .studioBroker,
+            modelId: "omlx/qwen4",
+            messages: [.user("Reason carefully")],
+            thinkingLevel: .medium
+        )
+        let thinkingBody = try OpenAICompatClient.buildChatRequestBody(thinkingRequest)
+        let thinkingJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: thinkingBody) as? [String: Any])
+        let thinkingKwargs = try XCTUnwrap(thinkingJSON["chat_template_kwargs"] as? [String: Any])
+        XCTAssertEqual(thinkingKwargs["enable_thinking"] as? Bool, true)
 
         let messages = try XCTUnwrap(json["messages"] as? [[String: Any]])
         XCTAssertEqual(messages.count, 2)

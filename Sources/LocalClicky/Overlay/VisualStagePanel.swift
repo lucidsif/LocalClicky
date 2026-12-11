@@ -125,10 +125,7 @@ private struct OfflineStageWebView: NSViewRepresentable {
 
         if context.coordinator.lastReplayToken != replayToken {
             context.coordinator.lastReplayToken = replayToken
-            webView.evaluateJavaScript(
-                "window.__lcControl?.replay();",
-                completionHandler: nil
-            )
+            context.coordinator.reloadCurrentDocument(into: webView)
         }
     }
 
@@ -183,6 +180,13 @@ private struct OfflineStageWebView: NSViewRepresentable {
             lastSpeed = desiredSpeed
             webView.loadHTMLString(document, baseURL: URL(string: "about:blank"))
             return true
+        }
+
+        func reloadCurrentDocument(into webView: WKWebView) {
+            guard !loadedDocument.isEmpty else { return }
+            lastPaused = desiredPaused
+            lastSpeed = desiredSpeed
+            webView.loadHTMLString(loadedDocument, baseURL: URL(string: "about:blank"))
         }
 
         func webView(
@@ -430,6 +434,7 @@ final class VisualStageWindowManager {
     private var hostingView: NSHostingView<VisualStageView>?
     private let model = VisualStageModel()
     private var isCompilingRules = false
+    private var lastScreenFrame: CGRect?
 
     var isShowing: Bool {
         panel?.isVisible == true
@@ -447,7 +452,7 @@ final class VisualStageWindowManager {
         model.isPaused = false
         model.speed = 1.0
         model.replayToken = 0
-        presentPanel(screen: screen, onClose: onClose)
+        presentPanel(screen: screen, repositionIfScreenChanged: true, onClose: onClose)
     }
 
     func render(
@@ -467,7 +472,7 @@ final class VisualStageWindowManager {
             reduceMotion: reduceMotion
         )
         model.isLoading = false
-        presentPanel(screen: screen, onClose: onClose)
+        presentPanel(screen: screen, repositionIfScreenChanged: false, onClose: onClose)
     }
 
     func hide() {
@@ -475,6 +480,7 @@ final class VisualStageWindowManager {
         panel?.contentView = nil
         panel = nil
         hostingView = nil
+        lastScreenFrame = nil
         model.isLoading = true
         model.htmlDocument = ""
     }
@@ -497,26 +503,37 @@ final class VisualStageWindowManager {
         }
     }
 
+    private func centeredOrigin(for size: CGSize, on screen: NSScreen?) -> CGPoint {
+        let visibleFrame = AgentCardMargins.visibleFrame(for: screen)
+        let desiredOrigin = CGPoint(
+            x: visibleFrame.midX - size.width / 2,
+            y: visibleFrame.midY - size.height / 2
+        )
+        return AgentCardMargins.clampedOrigin(desiredOrigin, size: size, in: visibleFrame)
+    }
+
     private func presentPanel(
         screen: NSScreen?,
+        repositionIfScreenChanged: Bool,
         onClose: @escaping @MainActor () -> Void
     ) {
         let rootView = VisualStageView(model: model, onClose: onClose)
+        let screenFrame = screen?.frame
 
         if let panel, let hostingView {
             hostingView.rootView = rootView
+            if repositionIfScreenChanged, screenFrame != lastScreenFrame {
+                let origin = centeredOrigin(for: panel.frame.size, on: screen)
+                panel.setFrameOrigin(origin)
+                lastScreenFrame = screenFrame
+            }
             panel.orderFrontRegardless()
             return
         }
 
         let hosting = NSHostingView(rootView: rootView)
         let size = hosting.fittingSize
-        let visibleFrame = AgentCardMargins.visibleFrame(for: screen)
-        let desiredOrigin = CGPoint(
-            x: visibleFrame.midX - size.width / 2,
-            y: visibleFrame.midY - size.height / 2
-        )
-        let clampedOrigin = AgentCardMargins.clampedOrigin(desiredOrigin, size: size, in: visibleFrame)
+        let clampedOrigin = centeredOrigin(for: size, on: screen)
         let frame = CGRect(origin: clampedOrigin, size: size)
 
         let newPanel = VisualStageNSPanel(contentRect: frame)
@@ -524,6 +541,7 @@ final class VisualStageWindowManager {
         newPanel.contentView = hosting
         self.hostingView = hosting
         self.panel = newPanel
+        self.lastScreenFrame = screenFrame
         newPanel.orderFrontRegardless()
     }
 }

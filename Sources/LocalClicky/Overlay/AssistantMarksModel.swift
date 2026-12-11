@@ -62,7 +62,6 @@ final class AssistantMarksModel: ObservableObject {
     /// The whole group's opacity. 1 except during a group fade.
     @Published private(set) var groupOpacity: Double = 1
     @Published private(set) var isPaused: Bool = false
-    @Published private(set) var activeDrawTip: (displayFrame: CGRect, point: CGPoint)? = nil
 
     var onAutoCleared: (() -> Void)?
 
@@ -315,7 +314,6 @@ final class AssistantMarksModel: ObservableObject {
             self.groupOpacity = 1
             self.isPaused = false
             self.pausedAt = nil
-            self.activeDrawTip = nil
             self.activeClearHoldRemaining = nil
             self.activeClearFade = nil
             self.lastScheduledHold = nil
@@ -335,12 +333,11 @@ final class AssistantMarksModel: ObservableObject {
         lastScheduledHold = nil
         lastScheduledFade = nil
         pausedAt = nil
-        let hadState = isShowing || groupOpacity != 1 || isPaused || activeDrawTip != nil
+        let hadState = isShowing || groupOpacity != 1 || isPaused
         guard hadState else { return }
         marks = []
         motions = []
         groupOpacity = 1
         isPaused = false
-        activeDrawTip = nil
     }
 }

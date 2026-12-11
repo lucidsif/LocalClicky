@@ -453,6 +453,12 @@ public final class OpenAICompatClient: InferenceProvider, @unchecked Sendable {
         if let maxTokens = request.maxTokens, maxTokens > 0 {
             body["max_tokens"] = maxTokens
         }
+        // Honor thinkingLevel on OpenAI-compatible local servers (oMLX / llama.cpp / vLLM)
+        // so thinking models (e.g. Qwen3/4) don't burn the entire max_tokens budget inside
+        // reasoning_content when structured or fast turns request thinkingLevel == .off.
+        body["chat_template_kwargs"] = [
+            "enable_thinking": request.thinkingLevel != .off,
+        ]
         return try JSONSerialization.data(withJSONObject: body, options: [])
     }
 

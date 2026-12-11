@@ -428,8 +428,13 @@ public enum TurnPromptPlanner {
         }
 
         var chatMessages: [InferenceChatMessage] = [.system(systemWithContext)]
-        if InkTurnPolicy.sendsHistory(wantsGrounding: wantsGrounding || input.wantsSketch, plan: input.inkPlan) {
-            for exchange in input.conversationHistory {
+        let includeHistoryForSketchFollowUp = input.wantsSketch && !input.wantsExtend
+            && SketchIntent.isConversationalReference(input.transcript)
+        if InkTurnPolicy.sendsHistory(wantsGrounding: wantsGrounding || (input.wantsSketch && !includeHistoryForSketchFollowUp), plan: input.inkPlan) {
+            let exchanges = includeHistoryForSketchFollowUp
+                ? Array(input.conversationHistory.suffix(2))
+                : input.conversationHistory
+            for exchange in exchanges {
                 chatMessages.append(.user(exchange.userTranscript))
                 chatMessages.append(.assistant(exchange.assistantResponse))
             }

@@ -10,7 +10,7 @@ import Foundation
 
 public enum VisualStageIntent {
     private static let screenMarkingCues: [String] = [
-        #"\baround\s+(?:the|this|that|my|it)\b"#,
+        #"\baround\s+(?:this|that|it|(?:the|my)\s+(?:[a-z]+\s+)?(?:button|menu|icon|field|tab|link|element|error|title|total|price|word|text))\b"#,
         #"\b(?:this|that|the)\s+(?:button|menu|icon|field|tab|link|element)\b"#,
         #"\bto\s+the\s+(?:menu|button)\b"#,
     ]
@@ -392,6 +392,22 @@ public enum VisualStageSandbox {
         pattern: #"(?is)<link\b[^>]*\bhref\s*=\s*(?:"(?:https?:)?//[^"]*"|'(?:https?:)?//[^']*'|(?:https?:)?//[^\s>]+)[^>]*/?>"#,
         options: []
     )
+    private static let iframeTagRegex = try! NSRegularExpression(
+        pattern: #"(?is)<iframe\b[^>]*>(?:[\s\S]*?</iframe>)?"#,
+        options: []
+    )
+    private static let objectTagRegex = try! NSRegularExpression(
+        pattern: #"(?is)<object\b[^>]*>(?:[\s\S]*?</object>)?"#,
+        options: []
+    )
+    private static let embedTagRegex = try! NSRegularExpression(
+        pattern: #"(?is)<embed\b[^>]*>(?:[\s\S]*?</embed>)?"#,
+        options: []
+    )
+    private static let metaRefreshTagRegex = try! NSRegularExpression(
+        pattern: #"(?is)<meta\b[^>]*\bhttp-equiv\s*=\s*(?:"\s*refresh\s*"|'\s*refresh\s*'|refresh\b)[^>]*/?>"#,
+        options: []
+    )
     private static let cssImportRegex = try! NSRegularExpression(
         pattern: #"(?is)@import\b[^;]*;"#,
         options: []
@@ -404,21 +420,36 @@ public enum VisualStageSandbox {
         pattern: #"(?is)(\b(?:src|href)\s*=\s*)(?:https?:)?//[^\s>]+"#,
         options: []
     )
+    private static let dangerousUriAttributeRegex = try! NSRegularExpression(
+        pattern: #"(?is)(\b(?:src|href)\s*=\s*)(?:"\s*(?:javascript:|data\s*:\s*text/html)[^"]*"|'\s*(?:javascript:|data\s*:\s*text/html)[^']*')"#,
+        options: []
+    )
+    private static let dangerousUriUnquotedAttributeRegex = try! NSRegularExpression(
+        pattern: #"(?is)(\b(?:src|href)\s*=\s*)(?:javascript:|data\s*:\s*text/html)[^\s>]+"#,
+        options: []
+    )
     private static let externalCSSUrlRegex = try! NSRegularExpression(
         pattern: #"(?is)url\(\s*['"]?(?:https?:)?//[^)'"]*['"]?\s*\)"#,
         options: []
     )
 
-    /// Removes external `<script src=...>`, `<link href="http...">`, `@import`, and external
-    /// `http(s)://` / `//` `src=`/`href=` attributes while preserving inline `<svg>`, `<style>`,
-    /// `<canvas>`, and inline `<script>`.
+    /// Removes external `<script src=...>`, `<link href="http...">`, `<iframe>`, `<object>`,
+    /// `<embed>`, `<meta http-equiv="refresh">`, `@import`, external `http(s)://` / `//`, and
+    /// `javascript:` / `data:text/html` `src=`/`href=` attributes while preserving inline
+    /// `<svg>`, `<style>`, `<canvas>`, and inline `<script>`.
     public static func sanitizeExternalReferences(in html: String) -> String {
         var result = html
         result = replace(externalScriptTagRegex, in: result, with: "")
         result = replace(externalLinkTagRegex, in: result, with: "")
+        result = replace(iframeTagRegex, in: result, with: "")
+        result = replace(objectTagRegex, in: result, with: "")
+        result = replace(embedTagRegex, in: result, with: "")
+        result = replace(metaRefreshTagRegex, in: result, with: "")
         result = replace(cssImportRegex, in: result, with: "")
         result = replace(externalAttributeRegex, in: result, with: "$1\"\"")
         result = replace(externalUnquotedAttributeRegex, in: result, with: "$1\"\"")
+        result = replace(dangerousUriAttributeRegex, in: result, with: "$1\"\"")
+        result = replace(dangerousUriUnquotedAttributeRegex, in: result, with: "$1\"\"")
         result = replace(externalCSSUrlRegex, in: result, with: "none")
         return result
     }
@@ -469,13 +500,42 @@ public enum VisualStageSandbox {
         </style>
         <script>
         (function() {
+          try {
+            window.fetch = function() {
+              return Promise.reject(new Error("offline"));
+            };
+          } catch (_) {}
+          try {
+            window.XMLHttpRequest = function() {
+              throw new Error("offline");
+            };
+          } catch (_) {}
+          try {
+            window.WebSocket = function() {
+              throw new Error("offline");
+            };
+          } catch (_) {}
+          try {
+            if (typeof navigator !== "undefined") {
+              Object.defineProperty(navigator, "sendBeacon", {
+                value: function() { return false; },
+                configurable: true
+              });
+            }
+          } catch (_) {
+            try {
+              if (typeof navigator !== "undefined") {
+                navigator.sendBeacon = function() { return false; };
+              }
+            } catch (_) {}
+          }
+
           var nativeRAF = window.requestAnimationFrame.bind(window);
           var nativeCAF = window.cancelAnimationFrame.bind(window);
           var paused = \(initialPaused);
           var speed = 1.0;
           var virtualTime = 0;
           var lastRealTime = performance.now();
-          var frameCredit = 0;
           var nextId = 1;
           var queue = new Map();
           var scheduled = false;
@@ -488,14 +548,6 @@ public enum VisualStageSandbox {
             lastRealTime = realNow;
             if (paused) {
               return;
-            }
-            if (speed < 1.0) {
-              frameCredit += speed;
-              if (frameCredit < 1.0) {
-                if (queue.size > 0) schedule();
-                return;
-              }
-              frameCredit -= 1.0;
             }
             virtualTime += dt * speed;
             var batch = Array.from(queue.entries());
@@ -555,12 +607,10 @@ public enum VisualStageSandbox {
               var val = Number(r);
               if (!isFinite(val) || val <= 0) val = 1.0;
               speed = val;
-              frameCredit = 0;
               syncCSSAnimations();
             },
             replay: function() {
               virtualTime = 0;
-              frameCredit = 0;
               lastRealTime = performance.now();
               if (document.getAnimations) {
                 var anims = document.getAnimations();

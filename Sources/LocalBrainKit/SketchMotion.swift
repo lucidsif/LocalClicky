@@ -18,6 +18,28 @@ import Foundation
 /// Semantic stroke colors shared by SHAPE and MOTION tags.
 public enum SketchColor: String, Equatable, Sendable, CaseIterable {
     case blue, amber, green, coral, violet
+
+    /// Parses canonical palette names and common LLM color aliases (`red`, `purple`, etc.).
+    public static func parse(_ raw: String) -> SketchColor? {
+        let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let exact = SketchColor(rawValue: normalized) {
+            return exact
+        }
+        switch normalized {
+        case "red", "pink", "rose", "crimson":
+            return .coral
+        case "purple", "magenta", "indigo", "lavender":
+            return .violet
+        case "orange", "yellow", "gold":
+            return .amber
+        case "cyan", "sky", "azure", "indigo-blue":
+            return .blue
+        case "teal", "emerald", "mint", "lime":
+            return .green
+        default:
+            return nil
+        }
+    }
 }
 
 /// Supported motion effects for animated visual explanations.
@@ -78,7 +100,7 @@ public enum SketchMotionParser {
         let rest = Array(parts.dropFirst())
         guard rest.count >= 2,
               let kind = SketchMotionKind(rawValue: rest[0].lowercased()),
-              let points = parsePoints(rest[1]) else { return nil }
+              let points = ShapeTagParser.parseCoordinateList(rest[1]) else { return nil }
 
         switch kind {
         case .pulse:
@@ -91,7 +113,7 @@ public enum SketchMotionParser {
         var duration: Double?
         for part in rest.dropFirst(2) {
             if part.isEmpty { continue }
-            if let parsedColor = SketchColor(rawValue: part.lowercased()) {
+            if let parsedColor = SketchColor.parse(part) {
                 guard color == nil else { return nil }
                 color = parsedColor
             } else if let parsedDuration = Double(part), parsedDuration.isFinite {
@@ -150,20 +172,6 @@ public enum SketchMotionParser {
                 durationSeconds: tag.durationSeconds
             )
         }
-    }
-
-    private static func parsePoints(_ text: String) -> [CGPoint]? {
-        let chunks = text.split(separator: ";", omittingEmptySubsequences: false)
-        var points: [CGPoint] = []
-        for chunk in chunks {
-            let numbers = chunk.split(separator: ",", omittingEmptySubsequences: false)
-                .map { Double($0.trimmingCharacters(in: .whitespaces)) }
-            guard numbers.count == 2,
-                  let x = numbers[0], let y = numbers[1],
-                  x.isFinite, y.isFinite else { return nil }
-            points.append(CGPoint(x: x, y: y))
-        }
-        return points.isEmpty ? nil : points
     }
 }
 

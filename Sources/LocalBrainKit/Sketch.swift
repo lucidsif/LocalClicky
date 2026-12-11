@@ -214,8 +214,15 @@ public enum SketchIntent {
         }
         text = text.replacingOccurrences(of: #"\b(?:big|large|huge|small|tiny|little|quick|simple)\b"#, with: " ", options: .regularExpression)
         text = text.replacingOccurrences(of: #"\bfor me\b|\bme\b"#, with: " ", options: .regularExpression)
-        // A target cue means the words draw at something on the screen: a mark turn.
-        guard targetCues.allSatisfy({ text.range(of: $0, options: .regularExpression) == nil }) else { return nil }
+        // Conceptual sketch/diagram verbs ("sketch this out", "draw out how DNS works under the hood",
+        // "draw a diagram of the earth going around the sun", "diagram error handling") are only
+        // rejected when they explicitly target an on-screen UI element, whereas plain "draw ..."
+        // primitives ("draw a box around the error", "draw it") keep the strict target-cue guard.
+        let isConceptualPhrasing = conceptualPhrasingPatterns.contains {
+            text.range(of: $0, options: .regularExpression) != nil
+        }
+        let activeTargetCues = isConceptualPhrasing ? screenUITargetCues : targetCues
+        guard activeTargetCues.allSatisfy({ text.range(of: $0, options: .regularExpression) == nil }) else { return nil }
 
         // Normalize multi-word explicit visual phrasing into single drawing verbs before matching.
         text = text.replacingOccurrences(of: #"\bmap\s+out\b"#, with: "visualize", options: .regularExpression)
@@ -365,6 +372,28 @@ public enum SketchIntent {
     private static let placements: [String] = anchorPatterns + [
         #"\b(?:in|on|at|across|over|onto|to)\s+(?:the|my)\s+(?:screen|display|desktop|monitor|corner)\b"#,
         #"\bof\s+(?:the|my)\s+(?:screen|display|desktop|monitor)\b"#,
+    ]
+
+    /// True when the sketch request relies on conversational back-reference ("sketch this out",
+    /// "draw that out", "sketch out how it works") so recent chat history should be attached.
+    public static func isConversationalReference(_ transcript: String) -> Bool {
+        let text = transcript.lowercased()
+        return text.range(of: #"\b(?:this|that|it|them|these|those)\b"#, options: .regularExpression) != nil
+    }
+
+    private static let conceptualPhrasingPatterns: [String] = [
+        #"\b(?:sketch|doodle|diagram|illustrate|visualize|visualise)\b"#,
+        #"\b(?:map\s+out|draw\s+out)\b"#,
+        #"\bdraw\s+(?:this|that|it|something)\s+out\b"#,
+        #"\b(?:explain|show(?:\s+me)?)\b.*?\bvisually\b"#,
+        #"\bdraw\s+(?:(?:me|us)\s+)?(?:a|an|the)?\s*(?:diagram|flowchart|flow\s+chart|architecture|system|workflow|pipeline|timeline|cycle|concept|process|mind\s*map|map|tree|graph|network|schema|stack|model|chart)\b"#,
+    ]
+
+    /// Explicit screen-marking targets that still keep a request on `.screenDraw` even when
+    /// phrased with a conceptual verb ("sketch a box around the error", "sketch an arrow to the menu").
+    private static let screenUITargetCues: [String] = [
+        #"\b(?:around|under|underneath|over|above|below|beside|next to|near|at|to|toward|towards|on|onto|pointing (?:at|to))\s+(?:the|this|that|my|those|these)\s+(?:[a-z]+\s+)?(?:button|menu|icon|field|tab|link|word|line|error|title|total|price|element|text|widget|toolbar|sidebar)\b"#,
+        #"\b(?:around|on|onto|pointing (?:at|to))\s+(?:it|this|that|these|those)\b"#,
     ]
 
     private static let targetCues: [String] = [

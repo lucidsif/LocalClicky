@@ -13,6 +13,7 @@
 //    localbrain-harness --drive-sim             # headless AgentLoop + DriveModelGuard simulation
 //    localbrain-harness --eval [options]        # run LocalClicky Role Eval Suite (26 tasks)
 //    localbrain-harness --eval-dryrun           # render scenes & verify all 26 tasks/graders offline
+//    localbrain-harness --visual-probe [modelId] # live Phase 1 & Phase 2 visual probes on Studio Broker
 //    localbrain-harness --webreach "<query>"    # opt-in web reach end-to-end via Studio Broker
 //    localbrain-harness --help                  # print CLI usage
 //
@@ -753,6 +754,7 @@ func printUsage() {
              [--base-url <loopback-url>] [--label <name>]
                                                 Run deterministic Role Eval Suite (26 tasks)
       --eval-dryrun                             Render 4 synthetic 1440x900 UIs & verify 26 graders
+      --visual-probe [backend] [modelId]        Run live Phase 1 & Phase 2 visual probes (studio-broker|pi-maple|pi-t3)
       --webreach "<query>"                      Opt-in web reach end-to-end test via Studio Broker
       --help, -h                                Show this help message
     """)
@@ -1106,6 +1108,136 @@ func runDriveSim() async -> Never {
     exit(failures == 0 ? 0 : 1)
 }
 
+/// Runs live Phase 1 Step Sketch and Phase 2 Visual Stage streaming probes against a local backend.
+func runVisualProbe(backend: InferenceBackend = .studioBroker, requestedModelId: String?) async {
+    print("=== LocalClicky visual probe (\(backend.displayName)) ===")
+    let provider = makeProvider(for: backend)
+    let piClient = provider as? PiHarnessClient
+    func cleanup() async {
+        if let piClient { await piClient.shutdown() }
+    }
+    let status = await provider.probe()
+    guard status.ready else {
+        print("❌ \(backend.displayName) is not ready: \(status.reason ?? "unknown error")")
+        await cleanup()
+        exit(1)
+    }
+
+    let chosenDescriptor: InferenceModelDescriptor? = {
+        if let requestedModelId {
+            return status.models.first { $0.id == requestedModelId || $0.name == requestedModelId }
+        }
+        if let preferred = SelectionContext.preferredModel(for: .chat, in: status.models, backend: backend) {
+            return preferred
+        }
+        if let defaultModel = status.defaultModel,
+           let match = status.models.first(where: { $0.id == defaultModel }) {
+            return match
+        }
+        return status.models.first
+    }()
+
+    guard let modelId = requestedModelId ?? chosenDescriptor?.id else {
+        print("❌ No models discovered on \(backend.displayName)")
+        await cleanup()
+        exit(1)
+    }
+    let resolvedModelId = chosenDescriptor?.id ?? modelId
+    let resolvedProvider = chosenDescriptor?.provider
+    print("  model: \(resolvedModelId)" + (resolvedProvider.map { " (provider: \($0))" } ?? ""))
+
+    var probe1Passed = false
+    var probe2Passed = false
+
+    print("\n--- Probe 1: Phase 1 Step Sketch ---")
+    let sketchRequest = InferenceChatRequest(
+        backend: backend,
+        provider: resolvedProvider,
+        modelId: resolvedModelId,
+        messages: [
+            .system(SketchPrompts.stepSketch),
+            .user("visualize how a TLS handshake works"),
+        ],
+        thinkingLevel: .off,
+        numCtx: LocalModels.textContextWindow,
+        temperature: 0.35,
+        maxTokens: 1600,
+        resetSession: true
+    )
+    do {
+        let (rawReply, metrics) = try await provider.streamChat(sketchRequest) { _ in }
+        let reply = SketchStepParser.parse(rawReply)
+        let scaledShapes = SketchCanvas.pixelTags(
+            from: reply.steps.flatMap(\.shapes),
+            imageWidth: 1440,
+            imageHeight: 900
+        )
+        let ttftStr = metrics.ttftMs.map { String(format: "%.1f ms", $0) } ?? "n/a"
+        let firstSentence = reply.steps.first?.sentence ?? "(none)"
+        print("  TTFT: \(ttftStr) | total: \(String(format: "%.1f ms", metrics.totalMs))")
+        print("  steps: \(reply.steps.count) | shapes: \(reply.tagCount) (scaled 1440x900: \(scaledShapes.count)) | motions: \(reply.motionCount) | dropped: \(reply.droppedTags)")
+        print("  first step sentence: \(firstSentence)")
+
+        if reply.tagCount > 0 && scaledShapes.count == reply.tagCount {
+            probe1Passed = true
+            print("  ✅ Probe 1 passed")
+        } else {
+            print("  ❌ Probe 1 failed: tagCount=\(reply.tagCount) scaledShapes=\(scaledShapes.count)")
+            print("  --- Raw Probe 1 Dump ---\n\(rawReply)\n  --- End Dump ---")
+        }
+    } catch {
+        print("  ❌ Probe 1 request failed: \(error.localizedDescription)")
+    }
+
+    print("\n--- Probe 2: Phase 2 Visual Stage ---")
+    let stageRequest = InferenceChatRequest(
+        backend: backend,
+        provider: resolvedProvider,
+        modelId: resolvedModelId,
+        messages: [
+            .system(VisualStagePrompts.systemPrompt),
+            .user("animate spring physics vs ease-in-out"),
+        ],
+        thinkingLevel: .off,
+        numCtx: LocalModels.textContextWindow,
+        temperature: 0.35,
+        maxTokens: 2400,
+        resetSession: true
+    )
+    do {
+        let (rawReply, metrics) = try await provider.streamChat(stageRequest) { _ in }
+        let ttftStr = metrics.ttftMs.map { String(format: "%.1f ms", $0) } ?? "n/a"
+        if let parsed = VisualStageParser.parse(rawReply) {
+            let wrapped = VisualStageSandbox.wrapOfflineDocument(body: parsed.htmlBody)
+            let hasCSP = wrapped.contains(VisualStageSandbox.cspHeader)
+            let hasHTTP = wrapped.range(of: "https?://", options: [.regularExpression, .caseInsensitive]) != nil
+            print("  TTFT: \(ttftStr) | total: \(String(format: "%.1f ms", metrics.totalMs))")
+            print("  narration: \(parsed.narration.isEmpty ? "(empty)" : parsed.narration)")
+            print("  html length: \(parsed.htmlBody.count) chars (wrapped: \(wrapped.count) chars)")
+            print("  csp present: \(hasCSP) | zero http(s)://: \(!hasHTTP)")
+
+            if hasCSP && !hasHTTP {
+                probe2Passed = true
+                print("  ✅ Probe 2 passed")
+            } else {
+                print("  ❌ Probe 2 failed: hasCSP=\(hasCSP) hasHTTP=\(hasHTTP)")
+                print("  --- Wrapped Probe 2 Dump ---\n\(wrapped)\n  --- End Dump ---")
+            }
+        } else {
+            print("  TTFT: \(ttftStr) | total: \(String(format: "%.1f ms", metrics.totalMs))")
+            print("  ❌ Probe 2 failed: VisualStageParser.parse returned nil")
+            print("  --- Raw Probe 2 Dump ---\n\(rawReply)\n  --- End Dump ---")
+        }
+    } catch {
+        print("  ❌ Probe 2 request failed: \(error.localizedDescription)")
+    }
+
+    let bothPassed = probe1Passed && probe2Passed
+    print(bothPassed ? "\nVISUAL PROBE PASSED" : "\nVISUAL PROBE FAILED")
+    await cleanup()
+    exit(bothPassed ? 0 : 1)
+}
+
 func runHarness() async {
     let arguments = Array(CommandLine.arguments.dropFirst())
     if arguments.first == "--help" || arguments.first == "-h" {
@@ -1140,6 +1272,16 @@ func runHarness() async {
             printUsage()
             exit(1)
         }
+    }
+    if arguments.first == "--visual-probe" {
+        if arguments.count >= 2, let explicitBackend = InferenceBackend(rawValue: arguments[1]) {
+            let requestedModel = arguments.count >= 3 ? arguments[2] : nil
+            await runVisualProbe(backend: explicitBackend, requestedModelId: requestedModel)
+        } else {
+            let requestedModel = arguments.count >= 2 ? arguments[1] : nil
+            await runVisualProbe(backend: .studioBroker, requestedModelId: requestedModel)
+        }
+        return
     }
     if arguments.first == "--webreach" {
         guard arguments.count >= 2 else { print("usage: localbrain-harness --webreach \"<query>\""); exit(1) }

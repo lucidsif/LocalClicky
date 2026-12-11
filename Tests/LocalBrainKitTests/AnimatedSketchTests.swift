@@ -387,4 +387,170 @@ final class AnimatedSketchTests: XCTestCase {
         XCTAssertEqual(tipEnd.x, 100, accuracy: 1e-6)
         XCTAssertEqual(tipEnd.y, 100, accuracy: 1e-6)
     }
+
+    // MARK: - LLM Alias Resilience
+
+    func testSketchColorAliasesParseInBothShapeAndMotionTags() throws {
+        let colorCases: [(alias: String, expected: SketchColor)] = [
+            ("red", .coral),
+            ("pink", .coral),
+            ("rose", .coral),
+            ("crimson", .coral),
+            ("purple", .violet),
+            ("magenta", .violet),
+            ("indigo", .violet),
+            ("lavender", .violet),
+            ("orange", .amber),
+            ("yellow", .amber),
+            ("gold", .amber),
+            ("cyan", .blue),
+            ("sky", .blue),
+            ("azure", .blue),
+            ("indigo-blue", .blue),
+            ("teal", .green),
+            ("emerald", .green),
+            ("mint", .green),
+            ("lime", .green),
+        ]
+
+        for (alias, expected) in colorCases {
+            XCTAssertEqual(SketchColor.parse(alias), expected, "Direct parse failed for \(alias)")
+            XCTAssertEqual(SketchColor.parse("  \(alias.uppercased())  "), expected, "Case/whitespace parse failed for \(alias)")
+
+            guard case .shape(let shapeTag)? = ShapeTagParser.parseTag("[SHAPE:box:100,100;300,200:Node:\(alias)]") else {
+                XCTFail("Expected SHAPE tag to parse with color alias \(alias)")
+                continue
+            }
+            XCTAssertEqual(shapeTag.color, expected, "SHAPE color mismatch for \(alias)")
+            XCTAssertEqual(shapeTag.label, "Node")
+
+            let motionTag = try XCTUnwrap(
+                SketchMotionParser.parseTag("[MOTION:flow:100,100;300,200:\(alias):1.5]"),
+                "Expected MOTION tag to parse with color alias \(alias)"
+            )
+            XCTAssertEqual(motionTag.color, expected, "MOTION color mismatch for \(alias)")
+        }
+
+        XCTAssertNil(SketchColor.parse("unknowncolor"))
+    }
+
+    func testShapeKindAliasesParseIntoCanonicalKinds() {
+        let boxAliases = ["box", "rect", "rectangle", "square", "node", "card", " RECTANGLE "]
+        for alias in boxAliases {
+            XCTAssertEqual(ShapeKind.parse(alias), .box, "Expected .box for \(alias)")
+            guard case .shape(let parsed)? = ShapeTagParser.parseTag("[SHAPE:\(alias):100,100;300,220:Node]") else {
+                XCTFail("Expected SHAPE tag to parse for kind alias \(alias)")
+                continue
+            }
+            XCTAssertEqual(parsed.kind, .box)
+            XCTAssertEqual(parsed.label, "Node")
+        }
+
+        let circleAliases = ["circle", "oval", "ring", " OVAL "]
+        for alias in circleAliases {
+            XCTAssertEqual(ShapeKind.parse(alias), .circle, "Expected .circle for \(alias)")
+            guard case .shape(let parsed)? = ShapeTagParser.parseTag("[SHAPE:\(alias):400,400;460,400:Ring]") else {
+                XCTFail("Expected SHAPE tag to parse for kind alias \(alias)")
+                continue
+            }
+            XCTAssertEqual(parsed.kind, .circle)
+        }
+
+        XCTAssertNil(ShapeKind.parse("blob"))
+    }
+
+    func testConceptualSketchPhrasingsWithPronounsPrepositionsAndTechWordsNeverFallBackToScreenDraw() throws {
+        let visionOn = ConversationRouter.Context(
+            visionModeSelected: true,
+            screenAvailable: true,
+            previousTurnUsedScreen: false,
+            hasConversationHistory: true
+        )
+        let visionOff = ConversationRouter.Context(
+            visionModeSelected: false,
+            screenAvailable: false,
+            previousTurnUsedScreen: false,
+            hasConversationHistory: true
+        )
+
+        let conceptualSketches = [
+            "sketch something out",
+            "sketch this out",
+            "sketch that out",
+            "sketch it out",
+            "draw this out",
+            "draw that out",
+            "draw it out",
+            "draw out how this works",
+            "sketch out how this works",
+            "sketch out how DNS works under the hood",
+            "sketch a flowchart with arrows to the database",
+            "draw a diagram with boxes and arrows pointing to the server",
+            "draw a diagram of the earth going around the sun",
+            "sketch how an HTTP request goes through the load balancer to the server",
+            "sketch out how error handling works",
+            "diagram a name server",
+            "sketch a word embedding",
+        ]
+        for phrase in conceptualSketches {
+            XCTAssertEqual(
+                DrawingRouting.route(transcript: phrase, context: visionOn, hasUsableInk: false, drawingEnabled: true),
+                .screenSketch,
+                "Expected .screenSketch (not .screenDraw) with vision on for: \(phrase)"
+            )
+            XCTAssertEqual(
+                DrawingRouting.route(transcript: phrase, context: visionOff, hasUsableInk: false, drawingEnabled: true),
+                .screenSketch,
+                "Expected .screenSketch with vision off for: \(phrase)"
+            )
+        }
+
+        // Explicit screen-marking commands still stay .screenDraw (never hijacked as conceptual sketches).
+        let screenMarks = [
+            "draw a box around the error",
+            "draw an arrow to the menu",
+            "draw a circle around it",
+            "draw a circle around this button",
+            "draw it",
+            "draw that",
+            "draw on this",
+            "draw it on my screen",
+            "sketch a box around the error",
+            "sketch an arrow to the menu",
+        ]
+        for phrase in screenMarks {
+            XCTAssertNil(SketchIntent.figure(phrase), "Expected nil SketchIntent for screen mark: \(phrase)")
+        }
+
+        // Conversational back-reference sketches attach recent chat history (capped to 2 exchanges);
+        // standalone sketches still send zero history.
+        let history = [
+            TurnHistoryExchange(userTranscript: "turn 1", assistantResponse: "reply 1"),
+            TurnHistoryExchange(userTranscript: "explain tls handshakes", assistantResponse: "client hello then server hello"),
+            TurnHistoryExchange(userTranscript: "what about certificates", assistantResponse: "the server sends its certificate"),
+        ]
+        let followUpPrompt = TurnPromptPlanner.build(
+            TurnPromptInput(
+                transcript: "sketch that out",
+                wantsSketch: true,
+                modelId: "llama-3.3-70b",
+                conversationHistory: history,
+                baseTurnLabel: "Sketch"
+            )
+        )
+        XCTAssertTrue(followUpPrompt.userImages.isEmpty)
+        XCTAssertEqual(followUpPrompt.messages.count, 1 + 4 + 1, "System + last 2 exchanges (4 msgs) + user")
+        XCTAssertEqual(followUpPrompt.messages[1].content, "explain tls handshakes")
+
+        let standalonePrompt = TurnPromptPlanner.build(
+            TurnPromptInput(
+                transcript: "visualize how DNS works",
+                wantsSketch: true,
+                modelId: "llama-3.3-70b",
+                conversationHistory: history,
+                baseTurnLabel: "Sketch"
+            )
+        )
+        XCTAssertEqual(standalonePrompt.messages.count, 2, "Standalone sketch sends only system + user")
+    }
 }

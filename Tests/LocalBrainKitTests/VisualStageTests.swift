@@ -242,6 +242,52 @@ final class VisualStageTests: XCTestCase {
         XCTAssertTrue(wrapped.contains("#0d131e"))
     }
 
+    func testWrapOfflineDocumentUsesSmoothVirtualTimeWithoutFrameDroppingAndNeutralizesNetworkAPIs() {
+        let html = "<canvas id=\"stage\" width=\"640\" height=\"360\"></canvas>"
+        let wrapped = VisualStageSandbox.wrapOfflineDocument(body: html, reduceMotion: false)
+
+        XCTAssertTrue(wrapped.contains("virtualTime += dt * speed;"))
+        XCTAssertFalse(wrapped.contains("frameCredit"))
+        XCTAssertTrue(wrapped.contains("window.fetch"))
+        XCTAssertTrue(wrapped.contains("XMLHttpRequest"))
+        XCTAssertTrue(wrapped.contains("WebSocket"))
+        XCTAssertTrue(wrapped.contains("navigator") && wrapped.contains("sendBeacon"))
+    }
+
+    func testSanitizeExternalReferencesStripsFramesObjectsEmbedsMetaRefreshAndDangerousURIs() {
+        let dirty = """
+            <meta http-equiv="refresh" content="0;url=https://evil.example">
+            <iframe src="https://evil.example/frame.html">fallback</iframe>
+            <iframe src="https://evil.example/self" />
+            <object data="https://evil.example/plugin.swf"><param name="a" value="b"></object>
+            <embed src="https://evil.example/embed.swf" type="application/x-shockwave-flash">
+            <a href="javascript:alert(1)">bad</a>
+            <a href="data:text/html,<script>alert(2)</script>">bad2</a>
+            <img src="data:image/png;base64,iVBORw0KGgo=" alt="ok">
+            <style>.ok { color: #58a6ff; }</style>
+            <svg viewBox="0 0 640 360"><circle cx="50" cy="50" r="10"/></svg>
+            <canvas id="stage" width="640" height="360"></canvas>
+            <script>const x = 1;</script>
+            """
+        let clean = VisualStageSandbox.sanitizeExternalReferences(in: dirty)
+
+        XCTAssertFalse(clean.lowercased().contains("<iframe"))
+        XCTAssertFalse(clean.lowercased().contains("</iframe>"))
+        XCTAssertFalse(clean.lowercased().contains("<object"))
+        XCTAssertFalse(clean.lowercased().contains("</object>"))
+        XCTAssertFalse(clean.lowercased().contains("<embed"))
+        XCTAssertFalse(clean.lowercased().contains("http-equiv=\"refresh\""))
+        XCTAssertFalse(clean.lowercased().contains("javascript:"))
+        XCTAssertFalse(clean.lowercased().contains("data:text/html"))
+        XCTAssertFalse(clean.contains("evil.example"))
+
+        XCTAssertTrue(clean.contains("data:image/png;base64"))
+        XCTAssertTrue(clean.contains("<style>.ok { color: #58a6ff; }</style>"))
+        XCTAssertTrue(clean.contains("<svg viewBox=\"0 0 640 360\">"))
+        XCTAssertTrue(clean.contains("<canvas id=\"stage\""))
+        XCTAssertTrue(clean.contains("<script>const x = 1;</script>"))
+    }
+
     // MARK: - 4. Cross-Backend Parity & Turn Label
 
     func testVisualStageCrossBackendParityStudioPiAndTextOnlyMaple() throws {
@@ -301,6 +347,35 @@ final class VisualStageTests: XCTestCase {
                 .user(transcript),
             ]
             XCTAssertTrue(messages.allSatisfy { $0.images.isEmpty }, "Visual stage on \(backend) must attach 0 images")
+        }
+    }
+
+    func testOrbitAroundTheSunRoutesToVisualStageWhileScreenMarkingAroundButtonStaysOffStage() {
+        for phrase in [
+            "animate the earth orbiting around the sun",
+            "simulate planets orbiting around the sun",
+            "draw a diagram of the earth orbiting around the sun",
+        ] {
+            XCTAssertTrue(VisualStageIntent.wantsSimulation(phrase), "Expected visual stage for: \(phrase)")
+            XCTAssertEqual(
+                DrawingRouting.route(transcript: phrase, context: screenContext, hasUsableInk: false, drawingEnabled: true),
+                .visualStage,
+                phrase
+            )
+            XCTAssertEqual(
+                DrawingRouting.route(transcript: phrase, context: noVisionContext, hasUsableInk: false, drawingEnabled: true),
+                .visualStage,
+                phrase
+            )
+        }
+
+        for screenMark in [
+            "draw a circle around this button",
+            "animate around the button",
+            "animate around it",
+            "draw a box around the error",
+        ] {
+            XCTAssertFalse(VisualStageIntent.wantsSimulation(screenMark), "Must not hijack screen mark: \(screenMark)")
         }
     }
 }
