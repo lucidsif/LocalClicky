@@ -60,6 +60,7 @@ See [`docs/UNDERSTAND-FOR-BOTH.md`](docs/UNDERSTAND-FOR-BOTH.md) for the full gu
 | Answering / reasoning | Claude (cloud) | **local model via Studio Broker, T3 Pi, or T3 Maple** |
 | Seeing your screen (vision) | Claude vision (cloud) | **local vision model via Studio Broker, T3 Pi, or T3 Maple** |
 | Pointing the blue cursor | Claude `[POINT]` coords | **local grounding VLM `[POINT]` → same overlay** |
+| Animated sketches & visual stage | — | **smooth hand-drawn 120 FPS sketches + 100% offline interactive SVG/Canvas2D stage** |
 | Text-to-speech | ElevenLabs (cloud) | **neural Piper voice on-device** (Apple voice fallback) |
 | Per-role routing & profiles | — | **mix engines per role (`chat`, `vision`, `grounding`, `drive`) + custom `ModelProfile`s** |
 | Open apps / browser / clipboard | — | **deterministic, on-device actions** |
@@ -193,17 +194,25 @@ scripts/release.sh            # build + DMG + publish the GitHub Release (mainta
   left"*, *"x top right and o bottom left"*); *"a game in progress"* or *"with some
   moves"* brings back the old demo board. It also draws a box, line, arrow, circle,
   triangle, star, smiley, cross or check mark (*"draw a smiley face"*); anything else is
-  drawn by the grounding model as a sketch in steps: *"draw a house"* is one step, and
-  *"sketch out how to do parallel parking"*, *"diagram my morning routine"* or
-  *"illustrate how a heart pumps blood"* take up to six, each one short sentence spoken
-  while its own marks appear (step 1 is spoken and drawn while the model is still writing step 2), at most 24 marks in all, with short labels (up to four
-  words) next to the parts that need a name. Without a drawing word, *"how do i parallel
+  drawn by your **Text (chat) model** with no screenshot needed — so it works identically
+  across **Studio Broker**, **T3 Pi**, and text-only **T3 Maple** — as an animated step
+  sketch: *"draw a house"* is one step, while *"sketch this out"*, *"draw this out"*,
+  *"visualize how DNS works under the hood"*, *"map out my morning routine"*, or
+  *"illustrate how a heart pumps blood"* take up to six (conversational follow-ups like
+  *"sketch that out"* automatically carry your last two chat exchanges). Each step speaks
+  one short sentence while its strokes draw sequentially in smooth, organic hand-drawn
+  curves with a trailing second ink pass, 5 semantic colors, delayed glass fills/labels,
+  120 FPS motion effects (`flow`, `pulse`, `move`, `orbit`), an auto-framed dark-glass
+  backdrop, the blue cursor tracing the active pen tip, and a floating controls pill
+  (**Pause/Play**, **Replay**, **Keep**, **Esc**). At most 24 shapes and 12 motions in
+  all, with short labels (up to four words). Without a drawing word, *"how do i parallel
   park"* and *"show me how to reset my password"* stay ordinary questions. Besides
-  draw, sketch, doodle, diagram and illustrate, the verbs put, place, make, show me, give me, add and
-  create work when what follows is just one of those figures, with at most a board word,
-  a placement, a size or a move (*"put a tic tac toe on the bottom left of my screen"*);
-  *"make a note"*, *"add a reminder"*, *"show me the box score"* and *"show me the star
-  wars trailer"* are never a drawing.
+  draw, sketch, doodle, diagram, illustrate, visualize and map out, the verbs put, place,
+  make, show me, give me, add and create work when what follows is just one of those
+  named template figures, with at most a board word, a placement, a size or a move
+  (*"put a tic tac toe on the bottom left of my screen"*); *"make a note"*, *"add a
+  reminder"*, *"show me the box score"* and *"show me the star wars trailer"* are never
+  a drawing.
   Placement and size are read from the words: one of nine regions (top left, top, top
   right, left, middle, right, bottom left, bottom, bottom right, with corner, upper,
   lower and centre/center accepted) and small or big, kept fully on screen, and the
@@ -231,6 +240,16 @@ scripts/release.sh            # build + DMG + publish the GitHub Release (mainta
   pill under the sketch that reads *"Kept. Say clear to remove."* (it goes with the sketch and is
   not read out; VoiceOver already hears the spoken confirmation). With no sketch kept,
   these words do what they always did, and *"keep it"* says *"nothing is drawn right now."*
+- **Interactive Visual Stage (100% offline)** (drawing on): ask for a dynamic simulation
+  or animation — *"simulate a double pendulum"*, *"animate bubble sort"*, *"visualize
+  easing curves"*, *"simulate planetary orbits"* — and LocalClicky opens a floating,
+  non-activating dark-glass stage window centered on your active display. Your local
+  **Text model** narrates what is happening out loud while rendering a self-contained
+  SVG/CSS/Canvas2D simulation (with a built-in offline `window.LCInk` Rough-style
+  hand-drawn helper) inside a zero-network `WKWebView` locked down by strict CSP,
+  static HTML sanitization, content-rule blocking, and neutralized network APIs. Use the
+  toolbar to **Play/Pause**, switch speed (**0.5× / 1× / 2×**), **Replay** from scratch,
+  or press **Esc** / say *"close the visual"* to dismiss it.
 - **Get an answer as text** beside the cursor: *"give me Martin Luther King's
   birthday in text"*, *"give text."* — a tight, honest answer in the blue bubble.
 - **Look something up online** (the one opt-in internet feature): *"what's the
@@ -380,9 +399,10 @@ and model (or custom `ModelProfile`) to each role from the menu-bar panel's
 
 Per-role pickers:
 
-- **Text model** — reasoning when the screen isn't needed.
+- **Text model** — reasoning when the screen isn't needed, plus conceptual sketches
+  and the offline Visual Stage (no screenshot required).
 - **Vision model** — sees the screen (filtered to vision-capable models).
-- **Pointing model** — grounds UI elements (`[POINT]`) and draws sketches (filtered
+- **Pointing model** — grounds UI elements (`[POINT]`) and on-screen marks (filtered
   to grounding-capable vision models).
 - **Drive model** — powers Drive mode (requires a vision-capable model or profile).
 
@@ -445,6 +465,7 @@ swift run localbrain-harness --selftest                  # unit checks: parser, 
 swift run localbrain-harness --providers                 # probe Studio Broker, T3 Pi, and T3 Maple
 swift run localbrain-harness --ping studio-broker        # live streaming turn against Studio Broker
 swift run localbrain-harness --drive-sim                 # headless AgentLoop + DriveModelGuard simulation
+swift run localbrain-harness --visual-probe studio-broker # live Phase 1 & Phase 2 visual probes (or pi-maple / pi-t3)
 swift run localbrain-harness --webreach "latest mars news"  # the opt-in web tool, end-to-end
 ```
 

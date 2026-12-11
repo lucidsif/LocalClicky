@@ -254,6 +254,23 @@ final class VisualStageTests: XCTestCase {
         XCTAssertTrue(wrapped.contains("navigator") && wrapped.contains("sendBeacon"))
     }
 
+    func testWrapOfflineDocumentInjectsOfflineLCInkHelperWithStrictCSPAndZeroExternalURLs() {
+        let html = "<svg viewBox=\"0 0 640 360\"><path id=\"p\" fill=\"none\" stroke=\"#58a6ff\" stroke-width=\"2\"/></svg>"
+        let wrapped = VisualStageSandbox.wrapOfflineDocument(body: html, reduceMotion: false)
+
+        XCTAssertTrue(wrapped.contains(VisualStageSandbox.cspHeader))
+        XCTAssertTrue(wrapped.contains("window.LCInk"))
+        XCTAssertTrue(wrapped.contains("seed: function"))
+        XCTAssertTrue(wrapped.contains("line: function"))
+        XCTAssertTrue(wrapped.contains("rect: function"))
+        XCTAssertTrue(wrapped.contains("circle: function"))
+        XCTAssertTrue(wrapped.contains("arrow: function"))
+        XCTAssertTrue(wrapped.contains("animateStroke: function"))
+        XCTAssertFalse(wrapped.lowercased().contains("http://"))
+        XCTAssertFalse(wrapped.lowercased().contains("https://"))
+        XCTAssertTrue(VisualStagePrompts.systemPrompt.contains("window.LCInk"))
+    }
+
     func testSanitizeExternalReferencesStripsFramesObjectsEmbedsMetaRefreshAndDangerousURIs() {
         let dirty = """
             <meta http-equiv="refresh" content="0;url=https://evil.example">

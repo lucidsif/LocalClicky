@@ -206,6 +206,7 @@ public enum VisualStagePrompts {
         - do not wrap output in markdown code fences.
         - dark glass palette: background `#0d131e`, primary text `#e8edf5`, secondary text `#9fb0c7`, blue `#58a6ff`, green `#5ce0a8`, amber `#ffc757`, coral `#ff7e8a`, violet `#c49bff`.
         - fit inside 640x360 with clean spacing, crisp readable labels (`system-ui, sans-serif`, >= 12px), and smooth looping animation via CSS `@keyframes` or `requestAnimationFrame(tick)` using the timestamp argument.
+        - for organic hand-drawn SVG diagrams or sketches, use the built-in offline `window.LCInk` helper (`LCInk.line/rect/circle/arrow` for hand-drawn SVG path `d` strings + `LCInk.animateStroke(el, durationMs, delayMs)` to draw strokes fluidly).
 
         example:
         [SAY] watch how a sine wave traces the vertical height of a point moving around the unit circle.
@@ -596,6 +597,156 @@ public enum VisualStageSandbox {
             }
           }
 
+          var reduceMotion = \(initialPaused);
+          var inkAnimations = [];
+
+          var inkState = 0x13579bdf;
+          function inkSeed(n) {
+            var v = Number(n);
+            inkState = (isFinite(v) ? (v >>> 0) : 0x13579bdf) || 1;
+          }
+          function inkRand() {
+            inkState = (inkState + 0x6D2B79F5) >>> 0;
+            var t = Math.imul(inkState ^ (inkState >>> 15), 1 | inkState);
+            t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+            return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+          }
+          function inkSigned() {
+            return inkRand() * 2 - 1;
+          }
+          function inkFmt(v) {
+            return Math.round(v * 100) / 100;
+          }
+          function inkLinePass(x1, y1, x2, y2, roughness, bowing, passScale) {
+            var dx = x2 - x1;
+            var dy = y2 - y1;
+            var len = Math.hypot(dx, dy);
+            var r = (roughness == null ? 1.2 : Number(roughness)) * passScale;
+            var b = bowing == null ? 1.0 : Number(bowing);
+            var maxOff = Math.min(len * 0.12, 2.2 * r);
+            var nx = len > 0.001 ? -dy / len : 0;
+            var ny = len > 0.001 ? dx / len : 0;
+            var bow = inkSigned() * b * Math.min(len * 0.04, 4.5) * r;
+            var sx = x1 + inkSigned() * maxOff;
+            var sy = y1 + inkSigned() * maxOff;
+            var ex = x2 + inkSigned() * maxOff;
+            var ey = y2 + inkSigned() * maxOff;
+            var c1x = x1 + dx * 0.33 + nx * bow + inkSigned() * maxOff;
+            var c1y = y1 + dy * 0.33 + ny * bow + inkSigned() * maxOff;
+            var c2x = x1 + dx * 0.68 + nx * bow * 0.85 + inkSigned() * maxOff;
+            var c2y = y1 + dy * 0.68 + ny * bow * 0.85 + inkSigned() * maxOff;
+            return "M" + inkFmt(sx) + " " + inkFmt(sy) +
+              " C" + inkFmt(c1x) + " " + inkFmt(c1y) +
+              " " + inkFmt(c2x) + " " + inkFmt(c2y) +
+              " " + inkFmt(ex) + " " + inkFmt(ey);
+          }
+          function inkLoopPass(cx, cy, r, roughness, startOffset, sweep, passScale) {
+            var steps = 12;
+            var rough = (roughness == null ? 1.2 : Number(roughness)) * passScale;
+            var wobble = Math.min(r * 0.09, 2.6 * rough);
+            var rx = r + inkSigned() * wobble * 0.6;
+            var ry = r + inkSigned() * wobble * 0.6;
+            var pts = [];
+            for (var i = 0; i <= steps; i++) {
+              var a = startOffset + sweep * (i / steps);
+              var dr = inkSigned() * wobble;
+              pts.push([
+                cx + (rx + dr) * Math.cos(a),
+                cy + (ry + dr) * Math.sin(a)
+              ]);
+            }
+            var d = "M" + inkFmt(pts[0][0]) + " " + inkFmt(pts[0][1]);
+            for (var j = 1; j < pts.length - 1; j++) {
+              var mx = (pts[j][0] + pts[j + 1][0]) * 0.5;
+              var my = (pts[j][1] + pts[j + 1][1]) * 0.5;
+              d += " Q" + inkFmt(pts[j][0]) + " " + inkFmt(pts[j][1]) + " " + inkFmt(mx) + " " + inkFmt(my);
+            }
+            var last = pts[pts.length - 1];
+            d += " L" + inkFmt(last[0]) + " " + inkFmt(last[1]);
+            return d;
+          }
+
+          window.LCInk = {
+            seed: function(n) {
+              inkSeed(n);
+            },
+            line: function(x1, y1, x2, y2, opts) {
+              var o = opts || {};
+              return inkLinePass(x1, y1, x2, y2, o.roughness, o.bowing, 1.0) + " " +
+                inkLinePass(x1, y1, x2, y2, o.roughness, o.bowing, 1.35);
+            },
+            rect: function(x, y, w, h, opts) {
+              var o = opts || {};
+              return window.LCInk.line(x, y, x + w, y, o) + " " +
+                window.LCInk.line(x + w, y, x + w, y + h, o) + " " +
+                window.LCInk.line(x + w, y + h, x, y + h, o) + " " +
+                window.LCInk.line(x, y + h, x, y, o);
+            },
+            circle: function(cx, cy, r, opts) {
+              var o = opts || {};
+              var radius = Math.max(1, Number(r) || 1);
+              var baseAngle = inkRand() * Math.PI * 2;
+              return inkLoopPass(cx, cy, radius, o.roughness, baseAngle, Math.PI * 2.12, 1.0) + " " +
+                inkLoopPass(cx, cy, radius, o.roughness, baseAngle + 0.2, Math.PI * 2.06, 1.3);
+            },
+            arrow: function(x1, y1, x2, y2, opts) {
+              var o = opts || {};
+              var shaft = window.LCInk.line(x1, y1, x2, y2, o);
+              var len = Math.hypot(x2 - x1, y2 - y1);
+              if (len < 0.001) return shaft;
+              var head = o.headSize != null ? Number(o.headSize) : Math.min(22, Math.max(9, len * 0.22));
+              var back = Math.atan2(y1 - y2, x1 - x2);
+              var spread = 0.48;
+              var bx1 = x2 + Math.cos(back + spread) * head;
+              var by1 = y2 + Math.sin(back + spread) * head;
+              var bx2 = x2 + Math.cos(back - spread) * head;
+              var by2 = y2 + Math.sin(back - spread) * head;
+              return shaft + " " +
+                inkLinePass(bx1, by1, x2, y2, o.roughness, o.bowing, 0.9) + " " +
+                inkLinePass(x2, y2, bx2, by2, o.roughness, o.bowing, 0.9);
+            },
+            animateStroke: function(svgPathEl, durationMs, delayMs) {
+              if (!svgPathEl || typeof svgPathEl.getTotalLength !== "function") return;
+              var len = svgPathEl.getTotalLength();
+              if (!isFinite(len) || len <= 0) return;
+              var dur = Math.max(1, Number(durationMs) || 600);
+              var delay = Math.max(0, Number(delayMs) || 0);
+              svgPathEl.style.strokeDasharray = String(len);
+              if (reduceMotion) {
+                svgPathEl.style.strokeDashoffset = "0";
+                return;
+              }
+              svgPathEl.style.strokeDashoffset = String(len);
+              var anim = {
+                el: svgPathEl,
+                len: len,
+                dur: dur,
+                delay: delay,
+                start: virtualTime + delay,
+                active: true
+              };
+              anim.step = function(now) {
+                if (!anim.active) return;
+                var elapsed = now - anim.start;
+                if (elapsed <= 0) {
+                  anim.el.style.strokeDashoffset = String(anim.len);
+                  window.requestAnimationFrame(anim.step);
+                  return;
+                }
+                var u = Math.min(1, elapsed / anim.dur);
+                var eased = u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
+                anim.el.style.strokeDashoffset = String(anim.len * (1 - eased));
+                if (u < 1) {
+                  window.requestAnimationFrame(anim.step);
+                } else {
+                  anim.active = false;
+                }
+              };
+              inkAnimations.push(anim);
+              window.requestAnimationFrame(anim.step);
+            }
+          };
+
           window.__lcControl = {
             setPaused: function(p) {
               paused = !!p;
@@ -612,6 +763,15 @@ public enum VisualStageSandbox {
             replay: function() {
               virtualTime = 0;
               lastRealTime = performance.now();
+              for (var k = 0; k < inkAnimations.length; k++) {
+                var a = inkAnimations[k];
+                a.start = a.delay;
+                a.el.style.strokeDashoffset = String(a.len);
+                if (!a.active) {
+                  a.active = true;
+                  window.requestAnimationFrame(a.step);
+                }
+              }
               if (document.getAnimations) {
                 var anims = document.getAnimations();
                 for (var i = 0; i < anims.length; i++) {

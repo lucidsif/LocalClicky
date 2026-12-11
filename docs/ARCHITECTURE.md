@@ -136,7 +136,11 @@ Three refinements ride on the routes above; each decision is a pure function in
   `SketchIntent.parse` returns a `SketchRequest` (figure, `SketchAnchor`, `SketchSize`,
   board) for words that ask for a figure that marks nothing; it is tested before the
   mark patterns and returns nil when the words name a target ("around the error",
-  "it"). draw, sketch, doodle, diagram and illustrate also reach a freeform figure (diagram and
+  "it"). Conceptual phrasing (`sketch this/that/it out`, `draw this out`, `visualize`,
+  `map out`, `under the hood`, `explain/show visually`, `draw a diagram/flowchart/...`)
+  relaxes the generic pronoun cue to `screenUITargetCues` so conversational requests stay
+  sketches unless they explicitly target an on-screen UI element. draw, sketch, doodle,
+  diagram, illustrate, visualize and map out also reach a freeform figure (diagram and
   illustrate only where a command starts, so "the diagram of the heart shows" is not one; a
   leading "out", "how to" and "how do i" are dropped from the phrase after a drawing verb, so
   "sketch out how to do parallel parking" is "parallel parking", and the same words after
@@ -155,35 +159,39 @@ Three refinements ride on the routes above; each decision is a pure function in
   an edge margin, and the one sentence it speaks names the figure, the real place
   ("in the bottom left of your screen") and every tic tac toe move (or "empty") for
   anyone who cannot see the overlay. Freeform keeps the middle and the usual size: the
-  prompt has no placement. Any other figure is a freeform step sketch: the grounding model
-  writes up to `SketchLimits.maxSteps` (6) steps with `SketchPrompts.stepSketch` (0 to 1000
-  frame, rescaled by the gateway; `LocalPrompts.screenSketchResponse` stays pinned and
-  unused). A step is `[STEP]`, one short sentence, then its SHAPE tags; a label rides in the
-  tag's own label field (`[SHAPE:polygon:...:car in front]`), so the gateway, which rescales
-  SHAPE tags only, needs no change. The reply is read as it streams by
-  `SketchStepStream` (`SketchStepParser.parse` is that stream fed the whole reply, so the two
-  cannot differ): a step is handed over once the next `[STEP]` marker has fully arrived, or
-  at the end of the stream for the last one, so a tag or marker cut off at a chunk boundary is
-  never read early and step 1 is spoken and drawn while step 2 is still being written. At most `maxStepTags` (24) tags over all steps, labels
-  cut to `maxLabelWords` (4) words, a tag that does not validate, a HIGHLIGHT, and anything
-  past a limit dropped and counted, never guessed. A reply with no marker is one step. With
-  no valid tag the turn says `failureSentence`; tags with no sentence get `drawnSentence`.
-  Step marks bind to their sentence: the app closes a step's marks, then queues its
-  sentence (`SpeechMarkScheduler` binds every mark closed since the last sentence), step
-  by step as each completes (in `onText`; the canvas record is written when the stream
-  ends, and the previous kept layer is cleared when the first step starts), and the scheduler runs in hold mode (`holdsBoundMarks`): a bound mark has no
-  1.5 s timeout, because step 3 closes while step 1's clip is still playing and would
-  otherwise appear during step 1. It shows when its clip starts (or any later clip
-  starts); once every sentence has gone to the speech client and nothing has played for
-  `SketchTiming.flushGraceSeconds`, the mark driver flushes what is left. A step with no
-  sentence binds its marks to the next step's. A shape's label is drawn by
-  `AssistantMarksLayer` (`SketchLabelPlacement`: above the top edge of a closed shape or
-  curve, at the centre of a line or arrow, kept on screen) as white 15 pt text on a 0.85 black
-  backing (worst-case contrast about 15:1, tested against 4.5:1); only a sketch carries
-  labels, a circle drawn at a button has none. `SketchLimits.freeformEnabled` turns the
-  model path off with one line. `freeformAnswerMaxTokens` (1600) is derived in its comment. An unkept sketch holds `SketchTiming.holdSeconds` (20 s, so there is time to say
-  "keep it") after its speech instead of the 1.5 s of a mark; a key press or "clear that"
-  (`.clearMarks`) ends it.
+  prompt has no placement. Any other figure is a freeform conceptual step sketch: it runs on
+  the **`.chat` role with no screenshot** (working identically across Studio Broker, T3 Pi,
+  and text-only `pi-maple`; conversational back-references matched by
+  `SketchIntent.isConversationalReference` attach the last 2 chat exchanges in
+  `TurnExecutionPlanner`). The model writes up to `SketchLimits.maxSteps` (6) steps with
+  `SketchPrompts.stepSketch` on the 0 to 1000 grid (`LocalPrompts.screenSketchResponse` stays
+  pinned and unused). A step is `[STEP]`, one short sentence, then its `SHAPE` and optional
+  `MOTION` tags; a label rides in the tag's own label field (`[SHAPE:polygon:...:car in front]`).
+  The reply is read as it streams by `SketchStepStream` (`SketchStepParser.parse` is that
+  stream fed the whole reply, so the two cannot differ): a step is handed over once the next
+  `[STEP]` marker has fully arrived, or at the end of the stream for the last one, so a tag
+  or marker cut off at a chunk boundary is never read early and step 1 is spoken and drawn
+  while step 2 is still being written. At most `maxStepTags` (24) shape tags and
+  `maxStepMotions` (12) motion tags over all steps, labels cut to `maxLabelWords` (4) words,
+  and invalid or over-cap tags are dropped and counted, never guessed. A reply with no marker
+  is one step. With no valid tag the turn says `failureSentence`; tags with no sentence get
+  `drawnSentence`. Step marks bind to their sentence: the app closes a step's marks, then
+  queues its sentence (`SpeechMarkScheduler` binds every mark closed since the last sentence),
+  step by step as each completes (in `onText`; the canvas record is written when the stream
+  ends, and the previous kept layer is cleared when the first step starts), and the scheduler
+  runs in hold mode (`holdsBoundMarks`): a bound mark has no 1.5 s timeout, because step 3
+  closes while step 1's clip is still playing and would otherwise appear during step 1. It
+  shows when its clip starts (or any later clip starts); once every sentence has gone to the
+  speech client and nothing has played for `SketchTiming.flushGraceSeconds`, the mark driver
+  flushes what is left. A step with no sentence binds its marks to the next step's. A shape's
+  label is drawn by `AssistantMarksLayer` (`SketchLabelPlacement`: above the top edge of a
+  closed shape or curve, at the centre of a line or arrow, kept on screen) as white 15 pt text
+  on a 0.85 black backing (worst-case contrast about 15:1, tested against 4.5:1); only a sketch
+  carries labels, a circle drawn at a button has none. `SketchLimits.freeformEnabled` turns the
+  model path off with one line. `freeformAnswerMaxTokens` (1600) is derived in its comment. An
+  unkept sketch holds `SketchTiming.holdSeconds` (20 s, so there is time to say "keep it")
+  after its speech instead of the 1.5 s of a mark; a key press or "clear that" (`.clearMarks`)
+  ends it.
 - **The sketch record and keeping** (`SketchCanvas`, pure; `CompanionManager.sketchCanvas`): every
   sketch, template or freeform, is recorded when it is drawn: groups of (step sentences, SHAPE tags
   on the 0 to 1000 grid, converted from screenshot pixels with the screenshot size), a `kept` flag,
@@ -231,6 +239,76 @@ Three refinements ride on the routes above; each decision is a pure function in
   board)" in the conversation history instead of its sentence, for template and freeform
   turns alike, so a later chat turn has nothing to recite. `lastSpokenAnswer` keeps the
   real sentence for "copy your answer".
+
+### Animated hand-drawn sketching (Phase 1A/1B)
+
+Conceptual step sketches render through a dedicated hand-drawn stroke and 120 FPS motion pipeline
+while keeping quick screen marks snappy and Reduce Motion instant with fade-in:
+
+- **Organic stroke engine & sequential pacing** (`Sources/LocalBrainKit/HandDrawnStroke.swift`):
+  `HandDrawnStrokeBuilder` generates deterministic, Rough.js/Excalidraw-inspired bowed cubic and
+  quadratic two-pass ink subpaths for `line`, `arrow`, `box`, `circle`, `curve`, `polygon`, and
+  `highlight`. `SketchDrawPacing` computes length-proportional stroke durations, sequential queue
+  start delays with backlog compression, human pen ease-in-out curves, trailing Pass 2 echo
+  progress, and delayed glass fill and label reveal curves.
+- **Semantic colors, motion & framing** (`Sources/LocalBrainKit/SketchMotion.swift`):
+  `SketchColor` defines 5 semantic colors (`blue`, `amber`, `green`, `coral`, `violet`, plus
+  common LLM aliases). `SketchMotionParser` parses `[MOTION:kind:x,y;...(:color)(:duration)]`
+  tags for `flow`, `pulse`, `move`, and `orbit` (duration clamped to `0.4...8.0` s, up to
+  `SketchLimits.maxStepMotions` = 12) and scales 0..1000 coordinates into pixels.
+  `SketchBackdropBounds.plateRect` computes the auto-framed dark-glass backdrop plate inset
+  `16 pt` from display bounds. `SketchPathSampler` provides arc-length sampling, circular orbits,
+  cubic ease-in-out, and `activeStrokeTip(in:progress:)` for cursor-traces-stroke-tip tracking.
+- **Native overlay & hover controls** (`AssistantMarksModel.swift`, `AssistantMarksLayer.swift`,
+  `OverlaySceneCoordinator.swift`, `SketchControlsPillWindow.swift`):
+  `AssistantMarksLayer` renders the dark-glass backdrop, tinted rounded box fills, smooth curved
+  two-pass ink strokes, labels, and continuous motions inside a pause-safe `TimelineView(.animation)`.
+  `AssistantMarksModel` coordinates sequential draw-on, pause/resume (freezing draw-on, motion,
+  and the hold-clear timer), replay, and `activeTip(for:at:)` so the blue cursor traces the active
+  pen tip without per-frame `@Published` churn. Because `OverlayWindow` is click-through
+  (`ignoresMouseEvents = true`), `SketchControlsPillWindowManager` hosts a non-activating
+  `SketchControlsPanel` (`sharingType = .none`) below the backdrop plate with `Pause`/`Play`,
+  `Replay`, `Keep`, and `Esc` (`Clear`).
+
+### Offline interactive Visual Stage (Phase 2)
+
+Dynamic simulations, physics, sorting algorithms, curves, and orbits route to a 100% offline
+interactive HTML/SVG/CSS/Canvas2D stage window (`.visualStage` on the `.chat` role, no screenshot):
+
+- **Intent, prompt & streaming parser** (`Sources/LocalBrainKit/VisualStage.swift`):
+  `VisualStageIntent.wantsSimulation` triggers on direct simulation/animation verbs (`simulate`,
+  `simulation of`, `animate`) or explicit visual verbs paired with simulation domains (physics,
+  springs, pendulums, orbits, waves, sorting, graphs, easing/Bezier curves, neural/attention,
+  particles, fractals, etc.) while rejecting screen-marking cues, static template figures, and
+  plain informational questions. `VisualStagePrompts.systemPrompt` requests `[SAY]` (1–2 spoken
+  sentences) followed by `[STAGE]` (640×360 dark-glass HTML/SVG/Canvas2D fragment).
+  `VisualStageParser.extractEarlyNarration` extracts `[SAY]` as soon as `[STAGE]` starts so TTS
+  speaks while the HTML finishes streaming; `parse` strips code fences and validates HTML tags.
+- **Zero-network sandbox & built-in `window.LCInk`** (`VisualStageSandbox`):
+  `sanitizeExternalReferences` strips external `<script src>`, `<link href>`, `<iframe>`,
+  `<object>`, `<embed>`, `<meta http-equiv="refresh">`, CSS `@import`, external `http(s)://`/`//`
+  attributes, `javascript:`/`data:text/html` URIs, and external CSS `url(...)`.
+  `wrapOfflineDocument` wraps the fragment with strict CSP (`default-src 'none'; script-src
+  'unsafe-inline'; style-src 'unsafe-inline'; img-src data:;`), neutralizes `fetch`,
+  `XMLHttpRequest`, `WebSocket`, and `navigator.sendBeacon`, installs the virtual-time
+  `requestAnimationFrame` + Web Animations bridge (`window.__lcControl` for `setPaused`,
+  `setSpeed`, `replay`), and embeds the zero-dependency offline `window.LCInk` Rough-style SVG
+  hand-drawn helper.
+- **Floating stage panel** (`Sources/LocalClicky/Overlay/VisualStagePanel.swift`):
+  `VisualStageWindowManager` presents a non-activating floating dark-glass `VisualStageNSPanel`
+  (`sharingType = .none`) centered on the active monitor via `AgentCardMargins`. Its `WKWebView`
+  uses `.nonPersistent()` website data, compiles and attaches `VisualStageSandbox.blockAllNetworkRuleListJSON`
+  as a `WKContentRuleList`, and enforces a `WKNavigationDelegate`/`WKUIDelegate` that allows only
+  `about:blank` and blocks popups. The toolbar exposes `Play`/`Pause`, `0.5×`/`1×`/`2×` virtual
+  time speed, full document reload on `Replay`, and `Esc` (plus voice dismiss via
+  `VisualStageIntent.wantsClose`); Reduce Motion starts paused.
+- **Studio Broker `thinkingLevel` forwarding & verification**:
+  `OpenAICompatClient.buildChatRequestBody` forwards
+  `chat_template_kwargs: {"enable_thinking": request.thinkingLevel != .off}` to local
+  OpenAI-compatible servers (Studio Broker / oMLX) so thinking models do not spend their
+  `max_tokens` budget inside reasoning blocks on structured sketch, visual stage, or fast turns.
+  Both Phase 1 and Phase 2 prompts can be exercised live across `studio-broker`, `pi-maple`, or
+  `pi-t3` with `swift run localbrain-harness --visual-probe [backend] [modelId]`.
 
 ## Computer use: play a video
 

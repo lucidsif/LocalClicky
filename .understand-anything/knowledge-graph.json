@@ -12,8 +12,8 @@
       "sh",
       "mjs"
     ],
-    "analyzedAt": "2026-12-08T20:59:12.133Z",
-    "gitCommitHash": "2568d8d"
+    "analyzedAt": "2026-12-11T06:47:33.165Z",
+    "gitCommitHash": "6626846"
   },
   "nodes": [
     {
@@ -37,9 +37,9 @@
       "name": "AGENTS.md",
       "filePath": "AGENTS.md",
       "layer": "config-docs",
-      "lines": 220,
+      "lines": 247,
       "exports": [],
-      "summary": "AGENTS.md (220 lines)",
+      "summary": "AGENTS.md (247 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -52,9 +52,9 @@
       "name": "README.md",
       "filePath": "README.md",
       "layer": "config-docs",
-      "lines": 457,
+      "lines": 478,
       "exports": [],
-      "summary": "README.md (457 lines)",
+      "summary": "README.md (478 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -67,9 +67,9 @@
       "name": "ARCHITECTURE.md",
       "filePath": "docs/ARCHITECTURE.md",
       "layer": "config-docs",
-      "lines": 574,
+      "lines": 652,
       "exports": [],
-      "summary": "docs/ARCHITECTURE.md (574 lines)",
+      "summary": "docs/ARCHITECTURE.md (652 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -460,7 +460,7 @@
       "name": "ConversationRouter.swift",
       "filePath": "Sources/LocalBrainKit/ConversationRouter.swift",
       "layer": "routing-inference",
-      "lines": 545,
+      "lines": 549,
       "exports": [
         "ConversationRoute",
         "ConversationRouter",
@@ -563,7 +563,7 @@
       "name": "DrawingRouting.swift",
       "filePath": "Sources/LocalBrainKit/DrawingRouting.swift",
       "layer": "vision-overlays-ui",
-      "lines": 85,
+      "lines": 90,
       "exports": [
         "DrawingIntent",
         "DrawingRouting"
@@ -677,6 +677,24 @@
         "swift"
       ],
       "complexity": "medium"
+    },
+    {
+      "id": "Sources/LocalBrainKit/HandDrawnStroke.swift",
+      "type": "file",
+      "name": "HandDrawnStroke.swift",
+      "filePath": "Sources/LocalBrainKit/HandDrawnStroke.swift",
+      "layer": "routing-inference",
+      "lines": 799,
+      "exports": [
+        "HandDrawnStrokeBuilder",
+        "SketchDrawPacing"
+      ],
+      "summary": "HandDrawnStroke.swift  LocalBrainKit   Deterministic Rough.js / Excalidraw-inspired hand-drawn ink geometry and  sequential pen-drawing pacing for conceptual sketches.   Unlike MarkGeometryBuilder (which keeps screen marks snappy and close ",
+      "tags": [
+        "routing-inference",
+        "swift"
+      ],
+      "complexity": "high"
     },
     {
       "id": "Sources/LocalBrainKit/InferenceProvider.swift",
@@ -812,7 +830,7 @@
       "name": "InkTurn.swift",
       "filePath": "Sources/LocalBrainKit/InkTurn.swift",
       "layer": "vision-overlays-ui",
-      "lines": 110,
+      "lines": 151,
       "exports": [
         "InkTurnAnalysis",
         "InkTurnImages",
@@ -923,7 +941,7 @@
       "name": "MarkGeometry.swift",
       "filePath": "Sources/LocalBrainKit/MarkGeometry.swift",
       "layer": "vision-overlays-ui",
-      "lines": 300,
+      "lines": 322,
       "exports": [
         "MarkSubpath",
         "MarkGeometry",
@@ -1017,7 +1035,7 @@
       "name": "OpenAICompatClient.swift",
       "filePath": "Sources/LocalBrainKit/OpenAICompatClient.swift",
       "layer": "routing-inference",
-      "lines": 470,
+      "lines": 476,
       "exports": [
         "OpenAICompatClient"
       ],
@@ -1300,7 +1318,7 @@
       "name": "ShapeTag.swift",
       "filePath": "Sources/LocalBrainKit/ShapeTag.swift",
       "layer": "vision-overlays-ui",
-      "lines": 199,
+      "lines": 236,
       "exports": [
         "ShapeKind",
         "ShapeTag",
@@ -1322,7 +1340,7 @@
       "name": "Sketch.swift",
       "filePath": "Sources/LocalBrainKit/Sketch.swift",
       "layer": "vision-overlays-ui",
-      "lines": 547,
+      "lines": 584,
       "exports": [
         "SketchFigure",
         "SketchLimits",
@@ -1349,7 +1367,7 @@
       "name": "SketchCanvas.swift",
       "filePath": "Sources/LocalBrainKit/SketchCanvas.swift",
       "layer": "vision-overlays-ui",
-      "lines": 242,
+      "lines": 268,
       "exports": [
         "SketchCanvasStatus",
         "SketchCanvas",
@@ -1363,7 +1381,7 @@
         "vision-overlays-ui",
         "swift"
       ],
-      "complexity": "medium"
+      "complexity": "high"
     },
     {
       "id": "Sources/LocalBrainKit/SketchLabel.swift",
@@ -1386,12 +1404,35 @@
       "complexity": "medium"
     },
     {
+      "id": "Sources/LocalBrainKit/SketchMotion.swift",
+      "type": "file",
+      "name": "SketchMotion.swift",
+      "filePath": "Sources/LocalBrainKit/SketchMotion.swift",
+      "layer": "vision-overlays-ui",
+      "lines": 333,
+      "exports": [
+        "SketchColor",
+        "SketchMotionKind",
+        "SketchMotionTag",
+        "SketchMotionParser",
+        "ScheduledSketchItem",
+        "SketchBackdropBounds",
+        "SketchPathSampler"
+      ],
+      "summary": "SketchMotion.swift  LocalBrainKit   Semantic colors and animated motion tags for conceptual sketches:    [MOTION:kind:x,y;x,y;...(:color)(:duration)]    kind: flow | pulse | move | orbit    color: blue | amber | green | coral | violet (defa",
+      "tags": [
+        "vision-overlays-ui",
+        "swift"
+      ],
+      "complexity": "high"
+    },
+    {
       "id": "Sources/LocalBrainKit/SketchPrompts.swift",
       "type": "file",
       "name": "SketchPrompts.swift",
       "filePath": "Sources/LocalBrainKit/SketchPrompts.swift",
       "layer": "vision-overlays-ui",
-      "lines": 118,
+      "lines": 130,
       "exports": [
         "SketchPrompts"
       ],
@@ -1408,7 +1449,7 @@
       "name": "SketchSteps.swift",
       "filePath": "Sources/LocalBrainKit/SketchSteps.swift",
       "layer": "vision-overlays-ui",
-      "lines": 185,
+      "lines": 215,
       "exports": [
         "SketchStep",
         "SketchReply",
@@ -1569,7 +1610,7 @@
       "name": "TurnExecutionPlanner.swift",
       "filePath": "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
       "layer": "routing-inference",
-      "lines": 504,
+      "lines": 516,
       "exports": [
         "PlannedRoleTarget",
         "MapleNoVisionDecision",
@@ -1601,6 +1642,27 @@
         "TurnTimingLog"
       ],
       "summary": "TurnTimer.swift  LocalBrainKit   A per-turn timing record for the push-to-talk loop: how long each stage took  from key down to the cursor landing. It exists so latency work is measured  in the real app instead of guessed (the old latency b",
+      "tags": [
+        "routing-inference",
+        "swift"
+      ],
+      "complexity": "high"
+    },
+    {
+      "id": "Sources/LocalBrainKit/VisualStage.swift",
+      "type": "file",
+      "name": "VisualStage.swift",
+      "filePath": "Sources/LocalBrainKit/VisualStage.swift",
+      "layer": "routing-inference",
+      "lines": 811,
+      "exports": [
+        "VisualStageIntent",
+        "VisualStagePrompts",
+        "ParsedVisualStage",
+        "VisualStageParser",
+        "VisualStageSandbox"
+      ],
+      "summary": "VisualStage.swift  LocalBrainKit   Pure intent detection, prompt, streaming parser, and offline HTML sandbox  for Phase 2 interactive SVG/CSS/Canvas2D visual explanations.",
       "tags": [
         "routing-inference",
         "swift"
@@ -1951,7 +2013,7 @@
       "name": "CompanionManager.swift",
       "filePath": "Sources/LocalClicky/App/CompanionManager.swift",
       "layer": "app-shell-voice",
-      "lines": 3820,
+      "lines": 4155,
       "exports": [
         "CompanionVoiceState",
         "RecentTurnSummary",
@@ -1989,7 +2051,7 @@
       "name": "OverlaySceneCoordinator.swift",
       "filePath": "Sources/LocalClicky/App/OverlaySceneCoordinator.swift",
       "layer": "app-shell-voice",
-      "lines": 168,
+      "lines": 277,
       "exports": [
         "OverlaySceneCoordinator"
       ],
@@ -1998,7 +2060,7 @@
         "app-shell-voice",
         "swift"
       ],
-      "complexity": "medium"
+      "complexity": "high"
     },
     {
       "id": "Sources/LocalClicky/App/VoiceSessionController.swift",
@@ -2075,7 +2137,7 @@
       "name": "InkTurnPreparer.swift",
       "filePath": "Sources/LocalClicky/Capture/InkTurnPreparer.swift",
       "layer": "vision-overlays-ui",
-      "lines": 106,
+      "lines": 107,
       "exports": [
         "InkTurnPackage",
         "InkTurnPreparer"
@@ -2176,7 +2238,7 @@
       "name": "ModelPreferences.swift",
       "filePath": "Sources/LocalClicky/Local/ModelPreferences.swift",
       "layer": "app-shell-voice",
-      "lines": 307,
+      "lines": 310,
       "exports": [
         "ModelPreferences"
       ],
@@ -2249,7 +2311,7 @@
       "name": "AssistantMarksLayer.swift",
       "filePath": "Sources/LocalClicky/Overlay/AssistantMarksLayer.swift",
       "layer": "vision-overlays-ui",
-      "lines": 109,
+      "lines": 330,
       "exports": [
         "MarkShape",
         "AssistantMarksLayer",
@@ -2260,7 +2322,7 @@
         "vision-overlays-ui",
         "swift"
       ],
-      "complexity": "medium"
+      "complexity": "high"
     },
     {
       "id": "Sources/LocalClicky/Overlay/AssistantMarksModel.swift",
@@ -2268,17 +2330,18 @@
       "name": "AssistantMarksModel.swift",
       "filePath": "Sources/LocalClicky/Overlay/AssistantMarksModel.swift",
       "layer": "vision-overlays-ui",
-      "lines": 109,
+      "lines": 488,
       "exports": [
         "AssistantMarksModel",
-        "Mark"
+        "Mark",
+        "Motion"
       ],
       "summary": "AssistantMarksModel.swift  LocalClicky   The marks the assistant has drawn this turn (ink out): circles, arrows,  lines, curves, polygons and highlight boxes. The response pipeline adds a  mark the moment its tag closes in the stream; each ",
       "tags": [
         "vision-overlays-ui",
         "swift"
       ],
-      "complexity": "medium"
+      "complexity": "high"
     },
     {
       "id": "Sources/LocalClicky/Overlay/CompanionResponseOverlay.swift",
@@ -2343,7 +2406,7 @@
       "name": "OverlayWindow.swift",
       "filePath": "Sources/LocalClicky/Overlay/OverlayWindow.swift",
       "layer": "vision-overlays-ui",
-      "lines": 994,
+      "lines": 1006,
       "exports": [
         "OverlayWindow",
         "Triangle",
@@ -2354,6 +2417,43 @@
         "OverlayWindowManager"
       ],
       "summary": "OverlayWindow.swift  leanring-buddy   System-wide transparent overlay window for blue glowing cursor.  One OverlayWindow is created per screen so the cursor buddy  seamlessly follows the cursor across multiple monitors.",
+      "tags": [
+        "vision-overlays-ui",
+        "swift"
+      ],
+      "complexity": "high"
+    },
+    {
+      "id": "Sources/LocalClicky/Overlay/SketchControlsPillWindow.swift",
+      "type": "file",
+      "name": "SketchControlsPillWindow.swift",
+      "filePath": "Sources/LocalClicky/Overlay/SketchControlsPillWindow.swift",
+      "layer": "vision-overlays-ui",
+      "lines": 171,
+      "exports": [
+        "SketchControlsPanel",
+        "SketchControlsPillWindowManager"
+      ],
+      "summary": "SketchControlsPillWindow.swift  LocalClicky   Floating non-activating dark-glass controls pill shown just below an  unkept conceptual step-sketch's backdrop plate: Pause / Play, Replay, Keep,  and Esc (Clear). Lives in its own NSPanel becau",
+      "tags": [
+        "vision-overlays-ui",
+        "swift"
+      ],
+      "complexity": "medium"
+    },
+    {
+      "id": "Sources/LocalClicky/Overlay/VisualStagePanel.swift",
+      "type": "file",
+      "name": "VisualStagePanel.swift",
+      "filePath": "Sources/LocalClicky/Overlay/VisualStagePanel.swift",
+      "layer": "vision-overlays-ui",
+      "lines": 548,
+      "exports": [
+        "VisualStageNSPanel",
+        "Coordinator",
+        "VisualStageWindowManager"
+      ],
+      "summary": "VisualStagePanel.swift  LocalClicky   Floating non-activating dark-glass stage window for Phase 2 offline  SVG/CSS/Canvas2D visual explanations. Runs in an isolated WKWebView with  non-persistent storage, strict CSP, a WKContentRuleList net",
       "tags": [
         "vision-overlays-ui",
         "swift"
@@ -2659,7 +2759,7 @@
       "name": "main.swift",
       "filePath": "Sources/localbrain-harness/main.swift",
       "layer": "tests-harness-scripts",
-      "lines": 1155,
+      "lines": 1297,
       "exports": [
         "inkJPEG",
         "runSelfTest",
@@ -2668,6 +2768,7 @@
         "runPing",
         "runProviders",
         "runDriveSim",
+        "runVisualProbe",
         "runHarness"
       ],
       "summary": "localbrain-harness   A command-line harness that exercises LocalClicky's local inference  pipeline end-to-end across Studio Broker, T3 Pi, and T3 Maple — no GUI,  no mic, no screen permissions needed.   Usage:    localbrain-harness         ",
@@ -2814,6 +2915,23 @@
       "complexity": "medium"
     },
     {
+      "id": "Tests/LocalBrainKitTests/AnimatedSketchTests.swift",
+      "type": "file",
+      "name": "AnimatedSketchTests.swift",
+      "filePath": "Tests/LocalBrainKitTests/AnimatedSketchTests.swift",
+      "layer": "tests-harness-scripts",
+      "lines": 557,
+      "exports": [
+        "AnimatedSketchTests"
+      ],
+      "summary": "Exports: AnimatedSketchTests",
+      "tags": [
+        "tests-harness-scripts",
+        "swift"
+      ],
+      "complexity": "high"
+    },
+    {
       "id": "Tests/LocalBrainKitTests/AttemptGateTests.swift",
       "type": "file",
       "name": "AttemptGateTests.swift",
@@ -2921,7 +3039,7 @@
       "name": "CrossBackendParityTests.swift",
       "filePath": "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 1749,
+      "lines": 1978,
       "exports": [
         "CrossBackendParityTests",
         "StreamTracker",
@@ -3060,7 +3178,7 @@
       "name": "DrawingRoutingTests.swift",
       "filePath": "Tests/LocalBrainKitTests/DrawingRoutingTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 203,
+      "lines": 211,
       "exports": [
         "DrawingRoutingTests"
       ],
@@ -3155,6 +3273,23 @@
         "swift"
       ],
       "complexity": "medium"
+    },
+    {
+      "id": "Tests/LocalBrainKitTests/HandDrawnStrokeTests.swift",
+      "type": "file",
+      "name": "HandDrawnStrokeTests.swift",
+      "filePath": "Tests/LocalBrainKitTests/HandDrawnStrokeTests.swift",
+      "layer": "tests-harness-scripts",
+      "lines": 392,
+      "exports": [
+        "HandDrawnStrokeTests"
+      ],
+      "summary": "Exports: HandDrawnStrokeTests",
+      "tags": [
+        "tests-harness-scripts",
+        "swift"
+      ],
+      "complexity": "high"
     },
     {
       "id": "Tests/LocalBrainKitTests/InkAccessibilityGridTests.swift",
@@ -3452,7 +3587,7 @@
       "name": "OpenAICompatClientTests.swift",
       "filePath": "Tests/LocalBrainKitTests/OpenAICompatClientTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 254,
+      "lines": 267,
       "exports": [
         "OpenAICompatClientTests"
       ],
@@ -3995,6 +4130,23 @@
         "swift"
       ],
       "complexity": "medium"
+    },
+    {
+      "id": "Tests/LocalBrainKitTests/VisualStageTests.swift",
+      "type": "file",
+      "name": "VisualStageTests.swift",
+      "filePath": "Tests/LocalBrainKitTests/VisualStageTests.swift",
+      "layer": "tests-harness-scripts",
+      "lines": 399,
+      "exports": [
+        "VisualStageTests"
+      ],
+      "summary": "Exports: VisualStageTests",
+      "tags": [
+        "tests-harness-scripts",
+        "swift"
+      ],
+      "complexity": "high"
     },
     {
       "id": "Tests/LocalBrainKitTests/VoiceRoutingRegressionTests.swift",
@@ -4646,6 +4798,12 @@
       "description": "references InkRouting"
     },
     {
+      "source": "Sources/LocalBrainKit/DrawingRouting.swift",
+      "target": "Sources/LocalBrainKit/VisualStage.swift",
+      "type": "dependency",
+      "description": "references VisualStageIntent"
+    },
+    {
       "source": "Sources/LocalBrainKit/DriveCards.swift",
       "target": "Sources/LocalBrainKit/AgentLoop.swift",
       "type": "dependency",
@@ -4718,6 +4876,18 @@
       "description": "references InkAnalysis, InkRegion, InkMark"
     },
     {
+      "source": "Sources/LocalBrainKit/HandDrawnStroke.swift",
+      "target": "Sources/LocalBrainKit/MarkGeometry.swift",
+      "type": "dependency",
+      "description": "references OverlayDrawing, MarkGeometry, MarkGeometryBuilder"
+    },
+    {
+      "source": "Sources/LocalBrainKit/HandDrawnStroke.swift",
+      "target": "Sources/LocalBrainKit/InkStroke.swift",
+      "type": "dependency",
+      "description": "references InkGeometry"
+    },
+    {
       "source": "Sources/LocalBrainKit/InferenceProvider.swift",
       "target": "Sources/LocalBrainKit/LocalModels.swift",
       "type": "dependency",
@@ -4745,7 +4915,7 @@
       "source": "Sources/LocalBrainKit/InkTurn.swift",
       "target": "Sources/LocalBrainKit/InkStroke.swift",
       "type": "dependency",
-      "description": "references InkAnalysis, InkMarkKind, InkSample"
+      "description": "references InkAnalysis, InkMarkKind, InkMark"
     },
     {
       "source": "Sources/LocalBrainKit/InkTurn.swift",
@@ -4824,6 +4994,12 @@
       "target": "Sources/LocalBrainKit/ScreenMapping.swift",
       "type": "dependency",
       "description": "references ScreenMapping"
+    },
+    {
+      "source": "Sources/LocalBrainKit/MarkGeometry.swift",
+      "target": "Sources/LocalBrainKit/SketchMotion.swift",
+      "type": "dependency",
+      "description": "references SketchColor"
     },
     {
       "source": "Sources/LocalBrainKit/MediaResultPicker.swift",
@@ -5019,6 +5195,12 @@
     },
     {
       "source": "Sources/LocalBrainKit/ShapeTag.swift",
+      "target": "Sources/LocalBrainKit/SketchMotion.swift",
+      "type": "dependency",
+      "description": "references SketchColor"
+    },
+    {
+      "source": "Sources/LocalBrainKit/ShapeTag.swift",
       "target": "Sources/LocalBrainKit/SpokenTextSanitizer.swift",
       "type": "dependency",
       "description": "references SpokenTextSanitizer"
@@ -5036,6 +5218,12 @@
       "description": "references ShapeTag, InkDrawing"
     },
     {
+      "source": "Sources/LocalBrainKit/SketchCanvas.swift",
+      "target": "Sources/LocalBrainKit/SketchMotion.swift",
+      "type": "dependency",
+      "description": "references SketchMotionTag, SketchMotionParser"
+    },
+    {
       "source": "Sources/LocalBrainKit/SketchLabel.swift",
       "target": "Sources/LocalBrainKit/MarkGeometry.swift",
       "type": "dependency",
@@ -5048,6 +5236,24 @@
       "description": "references InkGeometry"
     },
     {
+      "source": "Sources/LocalBrainKit/SketchMotion.swift",
+      "target": "Sources/LocalBrainKit/ShapeTag.swift",
+      "type": "dependency",
+      "description": "references ShapeTagParser, InkDrawing"
+    },
+    {
+      "source": "Sources/LocalBrainKit/SketchMotion.swift",
+      "target": "Sources/LocalBrainKit/MarkGeometry.swift",
+      "type": "dependency",
+      "description": "references MarkGeometry"
+    },
+    {
+      "source": "Sources/LocalBrainKit/SketchMotion.swift",
+      "target": "Sources/LocalBrainKit/SpokenTextSanitizer.swift",
+      "type": "dependency",
+      "description": "references SpokenTextSanitizer"
+    },
+    {
       "source": "Sources/LocalBrainKit/SketchPrompts.swift",
       "target": "Sources/LocalBrainKit/ShapeTag.swift",
       "type": "dependency",
@@ -5058,6 +5264,12 @@
       "target": "Sources/LocalBrainKit/ShapeTag.swift",
       "type": "dependency",
       "description": "references ShapeTag, ShapeTagParser"
+    },
+    {
+      "source": "Sources/LocalBrainKit/SketchSteps.swift",
+      "target": "Sources/LocalBrainKit/SketchMotion.swift",
+      "type": "dependency",
+      "description": "references SketchMotionTag, SketchMotionParser"
     },
     {
       "source": "Sources/LocalBrainKit/SketchSteps.swift",
@@ -5187,9 +5399,15 @@
     },
     {
       "source": "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
-      "target": "Sources/LocalBrainKit/SketchPrompts.swift",
+      "target": "Sources/LocalBrainKit/Sketch.swift",
       "type": "dependency",
-      "description": "references SketchPrompts"
+      "description": "references SketchIntent"
+    },
+    {
+      "source": "Sources/LocalBrainKit/VisualStage.swift",
+      "target": "Sources/LocalBrainKit/SpokenTextSanitizer.swift",
+      "type": "dependency",
+      "description": "references SpokenTextSanitizer"
     },
     {
       "source": "Sources/LocalBrainKit/WebContentAccess.swift",
@@ -5627,7 +5845,13 @@
       "source": "Sources/LocalClicky/App/CompanionManager.swift",
       "target": "Sources/LocalBrainKit/ShapeTag.swift",
       "type": "dependency",
-      "description": "references InkDrawing, ShapeTagParser, ShapeTag"
+      "description": "references ShapeTagParser, ShapeTag, InkDrawing"
+    },
+    {
+      "source": "Sources/LocalClicky/App/CompanionManager.swift",
+      "target": "Sources/LocalBrainKit/VisualStage.swift",
+      "type": "dependency",
+      "description": "references VisualStageIntent, VisualStagePrompts, VisualStageParser"
     },
     {
       "source": "Sources/LocalClicky/App/CompanionManager.swift",
@@ -5640,12 +5864,6 @@
       "target": "Sources/LocalBrainKit/DriveMode.swift",
       "type": "dependency",
       "description": "references DriveTask, DriveModelGuard"
-    },
-    {
-      "source": "Sources/LocalClicky/App/CompanionManager.swift",
-      "target": "Sources/LocalBrainKit/EmailDraftPlanner.swift",
-      "type": "dependency",
-      "description": "references EmailDraftRequest, EmailDraftPlanner"
     },
     {
       "source": "Sources/LocalClicky/App/LocalClickyApp.swift",
@@ -5664,6 +5882,30 @@
       "target": "Sources/LocalBrainKit/SketchLabel.swift",
       "type": "dependency",
       "description": "references MarkLabel, SketchLabelPlacement"
+    },
+    {
+      "source": "Sources/LocalClicky/App/OverlaySceneCoordinator.swift",
+      "target": "Sources/LocalBrainKit/SketchMotion.swift",
+      "type": "dependency",
+      "description": "references SketchMotionTag, SketchBackdropBounds"
+    },
+    {
+      "source": "Sources/LocalClicky/App/OverlaySceneCoordinator.swift",
+      "target": "Sources/LocalClicky/Overlay/InkTrailModel.swift",
+      "type": "dependency",
+      "description": "references InkTrailModel, InkDisplayOptions"
+    },
+    {
+      "source": "Sources/LocalClicky/App/OverlaySceneCoordinator.swift",
+      "target": "Sources/LocalBrainKit/HandDrawnStroke.swift",
+      "type": "dependency",
+      "description": "references HandDrawnStrokeBuilder"
+    },
+    {
+      "source": "Sources/LocalClicky/App/OverlaySceneCoordinator.swift",
+      "target": "Sources/LocalBrainKit/InkStroke.swift",
+      "type": "dependency",
+      "description": "references InkGeometry"
     },
     {
       "source": "Sources/LocalClicky/App/OverlaySceneCoordinator.swift",
@@ -5694,24 +5936,6 @@
       "target": "Sources/LocalClicky/Overlay/AssistantMarksModel.swift",
       "type": "dependency",
       "description": "references AssistantMarksModel"
-    },
-    {
-      "source": "Sources/LocalClicky/App/OverlaySceneCoordinator.swift",
-      "target": "Sources/LocalClicky/Overlay/InkTrailModel.swift",
-      "type": "dependency",
-      "description": "references InkTrailModel"
-    },
-    {
-      "source": "Sources/LocalClicky/App/OverlaySceneCoordinator.swift",
-      "target": "Sources/LocalClicky/Overlay/KeptSketchWindows.swift",
-      "type": "dependency",
-      "description": "references KeptSketchWindowManager"
-    },
-    {
-      "source": "Sources/LocalClicky/App/OverlaySceneCoordinator.swift",
-      "target": "Sources/LocalClicky/Overlay/OverlayWindow.swift",
-      "type": "dependency",
-      "description": "references OverlayWindowManager"
     },
     {
       "source": "Sources/LocalClicky/App/VoiceSessionController.swift",
@@ -5949,6 +6173,30 @@
     },
     {
       "source": "Sources/LocalClicky/Overlay/AssistantMarksLayer.swift",
+      "target": "Sources/LocalBrainKit/SketchMotion.swift",
+      "type": "dependency",
+      "description": "references SketchColor, SketchBackdropBounds, SketchPathSampler"
+    },
+    {
+      "source": "Sources/LocalClicky/Overlay/AssistantMarksLayer.swift",
+      "target": "Sources/LocalBrainKit/MarkGeometry.swift",
+      "type": "dependency",
+      "description": "references MarkSubpath, MarkGeometryBuilder"
+    },
+    {
+      "source": "Sources/LocalClicky/Overlay/AssistantMarksLayer.swift",
+      "target": "Sources/LocalClicky/Overlay/AssistantMarksModel.swift",
+      "type": "dependency",
+      "description": "references AssistantMarksModel, Motion"
+    },
+    {
+      "source": "Sources/LocalClicky/Overlay/AssistantMarksLayer.swift",
+      "target": "Sources/LocalBrainKit/HandDrawnStroke.swift",
+      "type": "dependency",
+      "description": "references SketchDrawPacing"
+    },
+    {
+      "source": "Sources/LocalClicky/Overlay/AssistantMarksLayer.swift",
       "target": "Sources/LocalBrainKit/InkImage.swift",
       "type": "dependency",
       "description": "references InkStrokeLayer"
@@ -5960,16 +6208,16 @@
       "description": "references ResolvedInkStyle"
     },
     {
-      "source": "Sources/LocalClicky/Overlay/AssistantMarksLayer.swift",
-      "target": "Sources/LocalBrainKit/MarkGeometry.swift",
+      "source": "Sources/LocalClicky/Overlay/AssistantMarksModel.swift",
+      "target": "Sources/LocalBrainKit/SketchMotion.swift",
       "type": "dependency",
-      "description": "references MarkSubpath"
+      "description": "references SketchColor, SketchMotionKind, SketchPathSampler"
     },
     {
-      "source": "Sources/LocalClicky/Overlay/AssistantMarksLayer.swift",
-      "target": "Sources/LocalClicky/Overlay/AssistantMarksModel.swift",
+      "source": "Sources/LocalClicky/Overlay/AssistantMarksModel.swift",
+      "target": "Sources/LocalBrainKit/HandDrawnStroke.swift",
       "type": "dependency",
-      "description": "references AssistantMarksModel"
+      "description": "references SketchDrawPacing"
     },
     {
       "source": "Sources/LocalClicky/Overlay/AssistantMarksModel.swift",
@@ -6060,6 +6308,36 @@
       "target": "Sources/LocalClicky/Overlay/AssistantMarksModel.swift",
       "type": "dependency",
       "description": "references AssistantMarksModel"
+    },
+    {
+      "source": "Sources/LocalClicky/Overlay/SketchControlsPillWindow.swift",
+      "target": "Sources/LocalClicky/Agent/AgentSessionSupport.swift",
+      "type": "dependency",
+      "description": "references AgentCardMargins"
+    },
+    {
+      "source": "Sources/LocalClicky/Overlay/SketchControlsPillWindow.swift",
+      "target": "Sources/LocalClicky/Overlay/AssistantMarksModel.swift",
+      "type": "dependency",
+      "description": "references AssistantMarksModel"
+    },
+    {
+      "source": "Sources/LocalClicky/Overlay/VisualStagePanel.swift",
+      "target": "Sources/LocalBrainKit/ConversationRouter.swift",
+      "type": "dependency",
+      "description": "references Context"
+    },
+    {
+      "source": "Sources/LocalClicky/Overlay/VisualStagePanel.swift",
+      "target": "Sources/LocalBrainKit/VisualStage.swift",
+      "type": "dependency",
+      "description": "references VisualStageSandbox"
+    },
+    {
+      "source": "Sources/LocalClicky/Overlay/VisualStagePanel.swift",
+      "target": "Sources/LocalClicky/Agent/AgentSessionSupport.swift",
+      "type": "dependency",
+      "description": "references AgentCardMargins"
     },
     {
       "source": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
@@ -6405,6 +6683,12 @@
     },
     {
       "source": "Sources/localbrain-harness/main.swift",
+      "target": "Sources/LocalBrainKit/VisualStage.swift",
+      "type": "dependency",
+      "description": "references VisualStagePrompts, VisualStageParser, VisualStageSandbox"
+    },
+    {
+      "source": "Sources/localbrain-harness/main.swift",
       "target": "Sources/localbrain-harness/EvalSuite.swift",
       "type": "dependency",
       "description": "references EvalOptions, EvalRunner"
@@ -6426,12 +6710,6 @@
       "target": "Sources/LocalBrainKit/AccessibilityTreeWalk.swift",
       "type": "dependency",
       "description": "references AccessibilityTreeWalk, AccessibilityLinkResolver"
-    },
-    {
-      "source": "Sources/localbrain-harness/main.swift",
-      "target": "Sources/LocalBrainKit/AgentRun.swift",
-      "type": "dependency",
-      "description": "references StepRecord, ActionEffect"
     },
     {
       "source": "Tests/LocalBrainKitTests/AccessibilitySummaryTests.swift",
@@ -6548,6 +6826,66 @@
       "description": "references BrowserCommandPlanner"
     },
     {
+      "source": "Tests/LocalBrainKitTests/AnimatedSketchTests.swift",
+      "target": "Sources/LocalBrainKit/SketchMotion.swift",
+      "type": "dependency",
+      "description": "references SketchMotionParser, SketchMotionTag, SketchBackdropBounds"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/AnimatedSketchTests.swift",
+      "target": "Sources/LocalBrainKit/InferenceProvider.swift",
+      "type": "dependency",
+      "description": "references ProviderCatalog, ProviderStatus, InferenceModelDescriptor"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/AnimatedSketchTests.swift",
+      "target": "Sources/LocalBrainKit/MarkGeometry.swift",
+      "type": "dependency",
+      "description": "references OverlayDrawing, MarkGeometryBuilder, MarkGeometry"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/AnimatedSketchTests.swift",
+      "target": "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
+      "type": "dependency",
+      "description": "references TurnTargetPlanner, TurnPromptPlanner, TurnPromptInput"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/AnimatedSketchTests.swift",
+      "target": "Sources/LocalBrainKit/ConversationRouter.swift",
+      "type": "dependency",
+      "description": "references ConversationRouter, Context"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/AnimatedSketchTests.swift",
+      "target": "Sources/LocalBrainKit/ShapeTag.swift",
+      "type": "dependency",
+      "description": "references ShapeTagParser, ShapeKind"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/AnimatedSketchTests.swift",
+      "target": "Sources/LocalBrainKit/DrawingRouting.swift",
+      "type": "dependency",
+      "description": "references DrawingRouting"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/AnimatedSketchTests.swift",
+      "target": "Sources/LocalBrainKit/Sketch.swift",
+      "type": "dependency",
+      "description": "references SketchIntent"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/AnimatedSketchTests.swift",
+      "target": "Sources/LocalBrainKit/SketchCanvas.swift",
+      "type": "dependency",
+      "description": "references SketchCanvas"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/AnimatedSketchTests.swift",
+      "target": "Sources/LocalBrainKit/SketchLabel.swift",
+      "type": "dependency",
+      "description": "references SketchLabelPlacement"
+    },
+    {
       "source": "Tests/LocalBrainKitTests/AttemptGateTests.swift",
       "target": "Sources/LocalBrainKit/AttemptGate.swift",
       "type": "dependency",
@@ -6627,6 +6965,12 @@
     },
     {
       "source": "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
+      "target": "Sources/LocalBrainKit/InkStroke.swift",
+      "type": "dependency",
+      "description": "references InkSample, InkMarkKind"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
       "target": "Sources/LocalBrainKit/PointingTag.swift",
       "type": "dependency",
       "description": "references PointingTagParser, PointingTag"
@@ -6642,12 +6986,6 @@
       "target": "Sources/LocalBrainKit/SelectionContext.swift",
       "type": "dependency",
       "description": "references SelectionContext, SelectedTextSnapshot"
-    },
-    {
-      "source": "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
-      "target": "Sources/LocalBrainKit/AgentAction.swift",
-      "type": "dependency",
-      "description": "references AgentAction"
     },
     {
       "source": "Tests/LocalBrainKitTests/CustomSiteRoutingTests.swift",
@@ -6936,6 +7274,18 @@
       "target": "Sources/LocalBrainKit/GestureSummary.swift",
       "type": "dependency",
       "description": "references GestureSummary"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/HandDrawnStrokeTests.swift",
+      "target": "Sources/LocalBrainKit/MarkGeometry.swift",
+      "type": "dependency",
+      "description": "references OverlayDrawing, MarkGeometry, MarkSubpath"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/HandDrawnStrokeTests.swift",
+      "target": "Sources/LocalBrainKit/HandDrawnStroke.swift",
+      "type": "dependency",
+      "description": "references HandDrawnStrokeBuilder, SketchDrawPacing"
     },
     {
       "source": "Tests/LocalBrainKitTests/InkAccessibilityGridTests.swift",
@@ -7688,6 +8038,42 @@
       "description": "references TurnTimer, TurnStage, TurnTimingRecord"
     },
     {
+      "source": "Tests/LocalBrainKitTests/VisualStageTests.swift",
+      "target": "Sources/LocalBrainKit/InferenceProvider.swift",
+      "type": "dependency",
+      "description": "references ProviderCatalog, ProviderStatus, InferenceModelDescriptor"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/VisualStageTests.swift",
+      "target": "Sources/LocalBrainKit/VisualStage.swift",
+      "type": "dependency",
+      "description": "references VisualStageIntent, VisualStageParser, VisualStageSandbox"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/VisualStageTests.swift",
+      "target": "Sources/LocalBrainKit/ConversationRouter.swift",
+      "type": "dependency",
+      "description": "references ConversationRouter, Context"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/VisualStageTests.swift",
+      "target": "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
+      "type": "dependency",
+      "description": "references TurnPromptPlanner, TurnTargetPlanner"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/VisualStageTests.swift",
+      "target": "Sources/LocalBrainKit/DrawingRouting.swift",
+      "type": "dependency",
+      "description": "references DrawingRouting"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/VisualStageTests.swift",
+      "target": "Sources/LocalBrainKit/Sketch.swift",
+      "type": "dependency",
+      "description": "references ClearMarksIntent"
+    },
+    {
       "source": "Tests/LocalBrainKitTests/VoiceRoutingRegressionTests.swift",
       "target": "Sources/LocalBrainKit/ConversationRouter.swift",
       "type": "dependency",
@@ -7766,6 +8152,7 @@
         "Sources/LocalBrainKit/ConversationRouter.swift",
         "Sources/LocalBrainKit/CustomSites.swift",
         "Sources/LocalBrainKit/GatewayErrorSpeech.swift",
+        "Sources/LocalBrainKit/HandDrawnStroke.swift",
         "Sources/LocalBrainKit/InferenceProvider.swift",
         "Sources/LocalBrainKit/LocalModels.swift",
         "Sources/LocalBrainKit/LocalPrompts.swift",
@@ -7777,6 +8164,7 @@
         "Sources/LocalBrainKit/StudioFailoverPolicy.swift",
         "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
         "Sources/LocalBrainKit/TurnTimer.swift",
+        "Sources/LocalBrainKit/VisualStage.swift",
         "Sources/LocalBrainKit/WebReachTool.swift"
       ]
     },
@@ -7807,6 +8195,7 @@
         "Sources/LocalBrainKit/Sketch.swift",
         "Sources/LocalBrainKit/SketchCanvas.swift",
         "Sources/LocalBrainKit/SketchLabel.swift",
+        "Sources/LocalBrainKit/SketchMotion.swift",
         "Sources/LocalBrainKit/SketchPrompts.swift",
         "Sources/LocalBrainKit/SketchSteps.swift",
         "Sources/LocalBrainKit/SpeechMarkScheduler.swift",
@@ -7824,6 +8213,8 @@
         "Sources/LocalClicky/Overlay/InkTrailModel.swift",
         "Sources/LocalClicky/Overlay/KeptSketchWindows.swift",
         "Sources/LocalClicky/Overlay/OverlayWindow.swift",
+        "Sources/LocalClicky/Overlay/SketchControlsPillWindow.swift",
+        "Sources/LocalClicky/Overlay/VisualStagePanel.swift",
         "Sources/LocalClicky/Panel/CompanionPanelView.swift",
         "Sources/LocalClicky/Panel/MenuBarPanelManager.swift",
         "Sources/LocalClicky/Panel/ModelCreatorSheet.swift"
@@ -7902,6 +8293,7 @@
         "Tests/LocalBrainKitTests/AgentNarrationTests.swift",
         "Tests/LocalBrainKitTests/AgentRunTests.swift",
         "Tests/LocalBrainKitTests/AgentTaskPlannerTests.swift",
+        "Tests/LocalBrainKitTests/AnimatedSketchTests.swift",
         "Tests/LocalBrainKitTests/AttemptGateTests.swift",
         "Tests/LocalBrainKitTests/BearNotePlannerTests.swift",
         "Tests/LocalBrainKitTests/ChatTurnHeaderTests.swift",
@@ -7922,6 +8314,7 @@
         "Tests/LocalBrainKitTests/EmailDraftPlannerTests.swift",
         "Tests/LocalBrainKitTests/GatewayErrorSpeechTests.swift",
         "Tests/LocalBrainKitTests/GestureSummaryTests.swift",
+        "Tests/LocalBrainKitTests/HandDrawnStrokeTests.swift",
         "Tests/LocalBrainKitTests/InkAccessibilityGridTests.swift",
         "Tests/LocalBrainKitTests/InkImageTests.swift",
         "Tests/LocalBrainKitTests/InkPaletteTests.swift",
@@ -7971,6 +8364,7 @@
         "Tests/LocalBrainKitTests/StrictURLEncoderTests.swift",
         "Tests/LocalBrainKitTests/StudioFailoverPolicyTests.swift",
         "Tests/LocalBrainKitTests/TurnTimerTests.swift",
+        "Tests/LocalBrainKitTests/VisualStageTests.swift",
         "Tests/LocalBrainKitTests/VoiceRoutingRegressionTests.swift",
         "Tests/LocalBrainKitTests/WebContentAccessTests.swift",
         "Tests/LocalBrainKitTests/WebPageReadingTests.swift",

@@ -35,7 +35,8 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   bundled LLM weights (the neural TTS model/runtime *are* vendored in `vendor/sherpa/`):
   - **Studio Broker** (default) over loopback OpenAI‑compatible HTTP at
     `http://127.0.0.1:8895/v1` (`OpenAICompatClient.swift`, filtering
-    `audio_tts`/`audio_stt`/`embedding` models and classifying turns via `X-Clicky-Turn`).
+    `audio_tts`/`audio_stt`/`embedding` models, classifying turns via `X-Clicky-Turn`,
+    and forwarding `chat_template_kwargs: {"enable_thinking": ...}` from `thinkingLevel`).
   - **T3 Pi** via a warm `~/.local/bin/pi-t3 --mode rpc --no-session --no-tools --no-skills`
     JSON‑RPC worker (`PiHarnessClient.swift`, `PiProcessTransport.swift`).
   - **T3 Maple** via a warm `~/.local/bin/pi-maple --mode rpc --no-session --no-tools --no-skills`
@@ -79,14 +80,24 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
 - **Sketches**: with drawing on, `DrawingRouting` sends "draw tic tac toe on the screen"
   to `.screenSketch` (and "clear that" to `.clearMarks`) before the mark patterns.
   `SketchIntent.parse` reads the figure, placement (nine regions), size and tic tac toe
-  moves; the verbs put, place, make, show me, give me, add and create count only for a
-  template figure. `SketchTemplate` draws named figures with no model call, an empty
-  board unless moves or "game in progress" are said, and speaks the real position; other
-  figures (draw, sketch, doodle, diagram, illustrate) go to the grounding model as a step sketch
-  (`SketchPrompts.stepSketch`, up to 6 steps and 24 tags, labels in the SHAPE label field, read as it streams by
-  `SketchStepStream`, so step 1 is spoken and drawn while step 2 is written; each step's marks bind to
-  its sentence in a hold-mode `SpeechMarkScheduler`)
-  behind `SketchLimits.freeformEnabled`, always in the middle. An unkept sketch holds 20 s
+  moves, and recognizes natural conceptual phrasing ("sketch this/that/it out", "draw this out",
+  "visualize", "map out", "under the hood", etc.); the verbs put, place, make, show me, give me,
+  add and create count only for a template figure. `SketchTemplate` draws named figures with no
+  model call, an empty board unless moves or "game in progress" are said, and speaks the real
+  position. Conceptual freeform sketches run on the `.chat` role with no screenshot (working
+  identically across Studio Broker, T3 Pi, and text-only `pi-maple`; conversational back-references
+  via `SketchIntent.isConversationalReference` attach the last 2 chat exchanges) as a step sketch
+  (`SketchPrompts.stepSketch`, up to 6 steps, 24 `SHAPE` tags, and 12 `MOTION` tags, labels in the
+  SHAPE label field, read as it streams by `SketchStepStream`, so step 1 is spoken and drawn while
+  step 2 is written; each step's marks bind to its sentence in a hold-mode `SpeechMarkScheduler`)
+  behind `SketchLimits.freeformEnabled`, always in the middle. Conceptual sketches render via the
+  Rough.js/Excalidraw-inspired `HandDrawnStroke` engine (`HandDrawnStrokeBuilder` smooth organic
+  bowed cubic/quadratic curves, `SketchDrawPacing` sequential length-proportional pen pacing,
+  trailing Pass 2 echo stroke, delayed glass fill/label reveal), 5 semantic colors (`blue`,
+  `amber`, `green`, `coral`, `violet`), 120 FPS `SketchMotion` (`flow`/`pulse`/`move`/`orbit`),
+  an auto-framed dark-glass backdrop (`SketchBackdropBounds`), cursor-traces-stroke-tip
+  (`SketchPathSampler.activeStrokeTip`), and a floating controls pill (`SketchControlsPillWindow`:
+  `Pause`, `Replay`, `Keep`, `Clear`/`Esc`). An unkept sketch holds 20 s
   (`SketchTiming.holdSeconds`); "keep it" (or "and keep" in the request) keeps it until "clear" or quit, in
   its own `sharingType = .none` window (`KeptSketchWindows`, with a "Kept. Say clear to remove." pill), never on a key press. `SketchCanvas` is the
   pure record (groups of steps and grid tags, kept flag): "add ..." extends a kept sketch
@@ -96,6 +107,16 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   now." (the key press clears first, so the app remembers `marksShownAtPress`). A sketch
   turn records `SketchHistory.note` ("(drew a star)") in history, not its sentence. A
   freeform sketch with tags but no sentence speaks `SketchLimits.drawnSentence`.
+- **Visual stage**: with drawing on, dynamic and simulation requests (`simulate`, `animate`,
+  physics, sorting, curves, orbits, etc.) route via `VisualStageIntent.wantsSimulation` to
+  `.visualStage` on the `.chat` role with no screenshot (`VisualStagePrompts`, `VisualStageParser`,
+  `VisualStageSandbox`, `VisualStagePanel`). The model streams `[SAY]` narration (spoken early)
+  followed by a `[STAGE]` HTML/SVG/CSS/Canvas2D fragment rendered in a floating non-activating
+  offline `WKWebView` with non-persistent storage, `WKContentRuleList` network blocking +
+  `about:blank`-only navigation, strict CSP (`default-src 'none'`), static HTML sanitization
+  (`sanitizeExternalReferences`), JS network neutralization (`fetch`/`XMLHttpRequest`/`WebSocket`/
+  `sendBeacon`), virtual-time controls (`Play`/`Pause`, `0.5×`/`1×`/`2×`, full document reload on
+  `Replay`), multi-monitor centering, and a built-in offline `window.LCInk` Rough-style SVG helper.
 - **Pointing**: on a `.screenPoint` turn the grounding model emits a tag —
   `[POINT:x,y:label]`, qwen2.5‑vl's attribute form `[POINT x="x" y="y"]`, or a bare
   box — which `PointingTagParser` reduces to a center point in screenshot‑pixel
@@ -148,7 +169,7 @@ See `docs/ARCHITECTURE.md` for the full pipeline.
 |---|---|
 | `Sources/LocalBrainKit/InferenceProvider.swift` | Shared `InferenceProvider` protocol, `InferenceBackend` enum, `ProviderCatalog`, `ModelProfile`, and `ModelProfileStore`. |
 | `Sources/LocalBrainKit/PiHarnessClient.swift` | JSON‑RPC client (`PiJSONLFramer`, `PiSecurityPolicy`) for warm `pi-t3` and `pi-maple` subprocesses. |
-| `Sources/LocalBrainKit/OpenAICompatClient.swift` | Loopback OpenAI‑compatible streaming client for Studio Broker (`127.0.0.1:8895/v1`) with `/v1/models` filtering. |
+| `Sources/LocalBrainKit/OpenAICompatClient.swift` | Loopback OpenAI‑compatible streaming client for Studio Broker (`127.0.0.1:8895/v1`) with `/v1/models` filtering and `chat_template_kwargs` (`enable_thinking`) forwarding from `thinkingLevel`. |
 | `Sources/LocalClicky/Local/PiProcessTransport.swift` | App-layer lifecycle manager (`PiHarnessRuntime`) for warm `pi-t3` / `pi-maple` workers and quit-time shutdown. |
 | `Sources/LocalClicky/Panel/ModelCreatorSheet.swift` | UI sheet for creating and managing local `ModelProfile` entries across Studio Broker, T3 Pi, and T3 Maple. |
 | `Sources/LocalClicky/Agent/AgentSessionSupport.swift` | Shared UI positioning (`AgentCardMargins`), VoiceOver, and foreground-interlock helpers across agent runs. |
@@ -160,6 +181,11 @@ See `docs/ARCHITECTURE.md` for the full pipeline.
 | `Sources/LocalBrainKit/Ink*.swift`, `ScreenMapping.swift`, `GestureSummary.swift`, `AccessibilitySummary.swift` | Ink in, all pure and unit‑tested: `InkPalette` (presets and the resolved three‑pass style, timings, cursor outline), `InkStroke` (jiggle, dwells reported at 0.35 s, marks split at 0.6 s), `AccessibilityTreeWalk` (bounded window walk + link address lookup), `InkTurn` (analyse + composite + close‑up), `InkRouting` (ink forces a screen turn), `InkAccessibilityGrid` (AX probe points), `ScreenMapping` (pixel / display / global / CG spaces). Ink out: `SpeechMarkScheduler` times each mark to the clip that speaks its sentence (`SpeechSynthesizing.onClipStart`). |
 | `Sources/LocalBrainKit/PointingFollowUp.swift`, `PointSnap.swift` | Pure and unit-tested: the follow-up object of a pointing turn, and the snap decisions (title bar of a window, label match of a control) in Core Graphics points. The window and Accessibility reads are `Sources/LocalClicky/Capture/PointSnapper.swift`. |
 | `Sources/LocalBrainKit/InkTurnPolicy.swift`, `PointingTarget.swift`, `Sketch.swift` | Pure and unit‑tested: naming vs explain for an ink turn (`InkQuestion`), whether a pointing request names a window, and the sketch turn (`SketchIntent`, `ClearMarksIntent`, `SketchTemplate`, `SketchLimits`, `SketchTiming`), the step sketch and its record (`SketchPrompts.swift`, `SketchSteps.swift`, `SketchLabel.swift`, `SketchCanvas.swift`; a new file because `LocalPrompts.swift` is pinned). The prompts `inkExplain`, `windowTargetLine` and `screenSketchResponse` are pinned by sha256 in the tests; clicky-eval pins the same strings. |
+| `Sources/LocalBrainKit/HandDrawnStroke.swift` | Rough.js/Excalidraw-inspired organic bowed Bezier/spline stroke builder (`HandDrawnStrokeBuilder`) and length-proportional sequential pen pacing (`SketchDrawPacing`, trailing Pass 2 echo, delayed fill/label reveal). |
+| `Sources/LocalBrainKit/SketchMotion.swift` | Semantic 5-color palette (`SketchColor`), `[MOTION:...]` parser (`flow`/`pulse`/`move`/`orbit`), auto dark-glass backdrop bounds (`SketchBackdropBounds`), and arc-length/cursor-tip sampler (`SketchPathSampler`). |
+| `Sources/LocalBrainKit/VisualStage.swift` | Pure Phase 2 offline visual stage core: simulation intent (`VisualStageIntent`), prompt (`VisualStagePrompts`), streaming `[SAY]`/`[STAGE]` parser (`VisualStageParser`), and HTML/CSP/JS/network sandbox with built-in `window.LCInk` (`VisualStageSandbox`). |
+| `Sources/LocalClicky/Overlay/VisualStagePanel.swift` | Floating non-activating offline `WKWebView` stage window (`VisualStageNSPanel`, `VisualStageWindowManager`) with `WKContentRuleList` blocking, `Play`/`Pause`, `0.5×`/`1×`/`2×`, `Replay` reload, and multi-monitor centering. |
+| `Sources/LocalClicky/Overlay/SketchControlsPillWindow.swift` | Floating non-activating dark-glass hover controls pill (`Pause`/`Play`, `Replay`, `Keep`, `Esc`) positioned below unkept conceptual sketches. |
 | `Sources/LocalBrainKit/PointThenDraw.swift` | Circle and arrow requests are drawn by the app from the grounding model's `[POINT]` (point route prompt), not from a model-written SHAPE tag: ring radius from the Accessibility frame under the point (at most 300 x 120 pt) else a named default, arrow tail toward the side with more room. Line, curve, polygon and highlight keep the shape-tag route, and `defaults write … drawCircleArrowWithModelShapeTags -bool YES` sends circle and arrow back to it for the eval. Placeholder radius and arrow length are set from DEV. The model's copy of the ink has a 3 px core floor (`InkTurn.minimumCoreWidthInImagePixels`) and its close-up is cut from the clean capture. |
 | `Sources/LocalBrainKit/AgentTaskPlanner.swift`, `AgentRun.swift`, `MediaRun{Machine,Driver}.swift`, `MediaResultPicker.swift`, `MediaPlaybackCheck.swift`, `AgentNarration.swift`, `ConsentAnswer.swift`, `InputInterlock.swift`, `WebPageReading.swift`, `AttemptGate.swift`, `WebContentAccess.swift`, `YouTubeSearchResults.swift`, `EmailDraftPlanner.swift`, `ComposeTarget.swift`, `SpelledAddress.swift`, `StrictURLEncoder.swift`, `DraftWriter.swift`, `DraftPrompts.swift`, `DraftRun.swift`, `LabelMap.swift`, `BearNotePlanner.swift`, `SendGuard.swift` | Computer use (and email drafts, Bear notes, the send guard), pure and unit‑tested: trigger, caps and step record, the state machine and its driver (`MediaRunWorld` is the seam), result picker, playback checks, fixed narration, spoken yes/no, takeover rules, page-reading decisions. |
 | `Sources/LocalBrainKit/AgentAction.swift`, `ActionAdapter.swift`, `RiskGate.swift`, `AgentLoop.swift`, `DriveMode.swift`, `DriveCards.swift` | Drive mode core, pure and unit‑tested: action enum, JSON/Qwen reply parser, risk gate, step loop (`AgentWorld`), model/timeout/foreground/frame/key rules, and card/VoiceOver/app-voice wording. |
@@ -196,6 +222,7 @@ swift run localbrain-harness --selftest          # unit checks: parser + router 
 swift run localbrain-harness --providers         # probe Studio Broker, T3 Pi, and T3 Maple
 swift run localbrain-harness --ping studio-broker # live streaming turn against Studio Broker (or pi-t3 / pi-maple)
 swift run localbrain-harness --drive-sim         # deterministic headless AgentLoop + DriveModelGuard simulation
+swift run localbrain-harness --visual-probe [backend] [modelId] # live Phase 1 & Phase 2 visual probes (studio-broker|pi-maple|pi-t3)
 swift run localbrain-harness --webreach "latest mars news" # the opt‑in web tool, end‑to‑end
 scripts/build-app.sh && scripts/package-dmg.sh   # produce .app + DMG
 ```

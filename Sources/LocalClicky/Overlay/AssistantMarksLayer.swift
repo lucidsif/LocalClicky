@@ -54,10 +54,12 @@ extension SketchColor {
 }
 
 /// A set of polylines, trimmed to the fraction `progress` of its total length
-/// for the draw-on animation.
+/// for the draw-on animation. When `smoothCurves` is true, vertices are bridged
+/// with midpoint quadratic Beziers so hand-drawn strokes read as fluid ink.
 struct MarkShape: Shape {
     let subpaths: [MarkSubpath]
     var progress: Double
+    var smoothCurves: Bool = false
 
     var animatableData: Double {
         get { progress }
@@ -65,14 +67,46 @@ struct MarkShape: Shape {
     }
 
     func path(in rect: CGRect) -> Path {
+        guard progress > 0 else { return Path() }
         var path = Path()
         for subpath in subpaths {
-            guard let first = subpath.points.first else { continue }
-            path.move(to: first)
-            for point in subpath.points.dropFirst() { path.addLine(to: point) }
-            if subpath.isClosed { path.closeSubpath() }
+            let points = subpath.points
+            guard let first = points.first else { continue }
+            if smoothCurves && points.count >= 3 {
+                if subpath.isClosed {
+                    let count = points.count
+                    let firstMid = CGPoint(
+                        x: (points[count - 1].x + points[0].x) * 0.5,
+                        y: (points[count - 1].y + points[0].y) * 0.5
+                    )
+                    path.move(to: firstMid)
+                    for index in 0..<count {
+                        let next = points[(index + 1) % count]
+                        let mid = CGPoint(
+                            x: (points[index].x + next.x) * 0.5,
+                            y: (points[index].y + next.y) * 0.5
+                        )
+                        path.addQuadCurve(to: mid, control: points[index])
+                    }
+                    path.closeSubpath()
+                } else {
+                    path.move(to: first)
+                    for index in 1..<(points.count - 1) {
+                        let mid = CGPoint(
+                            x: (points[index].x + points[index + 1].x) * 0.5,
+                            y: (points[index].y + points[index + 1].y) * 0.5
+                        )
+                        path.addQuadCurve(to: mid, control: points[index])
+                    }
+                    path.addLine(to: points[points.count - 1])
+                }
+            } else {
+                path.move(to: first)
+                for point in points.dropFirst() { path.addLine(to: point) }
+                if subpath.isClosed { path.closeSubpath() }
+            }
         }
-        return progress >= 1 ? path : path.trimmedPath(from: 0, to: CGFloat(max(0, progress)))
+        return progress >= 1 ? path : path.trimmedPath(from: 0, to: CGFloat(min(1, max(0, progress))))
     }
 }
 
@@ -96,56 +130,83 @@ struct AssistantMarksLayer: View {
             let plateRect = showsPlate
                 ? SketchBackdropBounds.plateRect(for: mine.map(\.geometry), in: screenFrame.size)
                 : nil
+            let needsContinuousFrames = !myMotions.isEmpty
+                || marks.hasActiveDrawAnimations(for: screenFrame, reduceMotion: reduceMotion)
 
-            ZStack(alignment: .topLeading) {
-                if let plate = plateRect {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(Color(red: 0.05, green: 0.08, blue: 0.13).opacity(0.82))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .stroke(Color(red: 0.48, green: 0.75, blue: 1.0).opacity(0.28), lineWidth: 1.2)
-                        )
-                        .frame(width: plate.width, height: plate.height)
-                        .position(x: plate.midX, y: plate.midY)
-                }
-
-                // Tinted rounded glass card fills underneath sketchy box casings and cores.
-                ForEach(mine) { mark in
-                    if mark.isFilledBox, let rect = mark.boxRect {
-                        RoundedRectangle(cornerRadius: MarkGeometryBuilder.boxCornerRadius, style: .continuous)
-                            .fill(mark.color.glassFillColor)
-                            .frame(width: rect.width, height: rect.height)
-                            .position(x: rect.midX, y: rect.midY)
-                            .opacity(mark.progress)
+            TimelineView(.animation(minimumInterval: nil, paused: marks.isPaused || reduceMotion || !needsContinuousFrames)) { timeline in
+                ZStack(alignment: .topLeading) {
+                    if let plate = plateRect {
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(Color(red: 0.05, green: 0.08, blue: 0.13).opacity(0.82))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .stroke(Color(red: 0.48, green: 0.75, blue: 1.0).opacity(0.28), lineWidth: 1.2)
+                            )
+                            .frame(width: plate.width, height: plate.height)
+                            .position(x: plate.midX, y: plate.midY)
                     }
-                }
 
-                // Existing casing -> core painting order.
-                ForEach(0..<layers.count, id: \.self) { layerIndex in
-                    let layer = layers[layerIndex]
-                    let isCore = layerIndex == layers.count - 1
+                    // Tinted rounded glass card fills underneath sketchy box casings and cores.
                     ForEach(mine) { mark in
-                        let strokeColor: Color = (isCore && (mark.showsBackdropPlate || mark.color != .blue))
-                            ? mark.color.glassStrokeColor
-                            : Color(layer)
-                        ForEach(0..<mark.geometry.passes.count, id: \.self) { pass in
-                            MarkShape(subpaths: mark.geometry.passes[pass], progress: mark.progress)
-                                .stroke(strokeColor, style: strokeStyle(for: layer, isCore: isCore))
+                        if mark.isFilledBox, let rect = mark.boxRect {
+                            let primary = marks.markDrawProgress(for: mark, at: timeline.date, reduceMotion: reduceMotion)
+                            let fillOpacity = mark.handDrawn
+                                ? SketchDrawPacing.fillOpacity(for: primary)
+                                : primary
+                            RoundedRectangle(cornerRadius: MarkGeometryBuilder.boxCornerRadius, style: .continuous)
+                                .fill(mark.color.glassFillColor)
+                                .frame(width: rect.width, height: rect.height)
+                                .position(x: rect.midX, y: rect.midY)
+                                .opacity(fillOpacity)
                         }
                     }
-                }
 
-                if !myMotions.isEmpty && !reduceMotion {
-                    TimelineView(.animation(minimumInterval: nil, paused: marks.isPaused || reduceMotion)) { timeline in
+                    // Existing casing -> core painting order.
+                    ForEach(0..<layers.count, id: \.self) { layerIndex in
+                        let layer = layers[layerIndex]
+                        let isCore = layerIndex == layers.count - 1
+                        ForEach(mine) { mark in
+                            let primary = marks.markDrawProgress(for: mark, at: timeline.date, reduceMotion: reduceMotion)
+                            let strokeColor: Color = (isCore && (mark.showsBackdropPlate || mark.color != .blue))
+                                ? mark.color.glassStrokeColor
+                                : Color(layer)
+                            ForEach(0..<mark.geometry.passes.count, id: \.self) { pass in
+                                let isSecondaryHandDrawn = mark.handDrawn && pass > 0
+                                let passProgress = isSecondaryHandDrawn
+                                    ? SketchDrawPacing.secondaryPassProgress(primary: primary)
+                                    : primary
+                                let widthScale = isSecondaryHandDrawn
+                                    ? SketchDrawPacing.secondaryPassWidthScale
+                                    : 1.0
+                                let passOpacity = isSecondaryHandDrawn
+                                    ? SketchDrawPacing.secondaryPassOpacity
+                                    : 1.0
+                                MarkShape(
+                                    subpaths: mark.geometry.passes[pass],
+                                    progress: passProgress,
+                                    smoothCurves: mark.handDrawn
+                                )
+                                .stroke(strokeColor, style: strokeStyle(for: layer, isCore: isCore, widthScale: widthScale))
+                                .opacity(passOpacity)
+                            }
+                        }
+                    }
+
+                    if !myMotions.isEmpty && !reduceMotion {
                         SketchMotionsCanvas(motions: myMotions, date: timeline.date, size: screenFrame.size)
                     }
-                }
 
-                // A sketch's labels, over every stroke. They share the mark's draw-on (their opacity is its
-                // progress, so with Reduce Motion they are there at once) and the group's fade.
-                ForEach(mine) { mark in
-                    if let label = mark.label {
-                        SketchLabelView(label: label).opacity(mark.progress)
+                    // A sketch's labels, over every stroke. They share the mark's draw-on (for hand-drawn
+                    // marks fading in as the stroke finishes; with Reduce Motion immediately visible) and
+                    // the group's fade.
+                    ForEach(mine) { mark in
+                        if let label = mark.label {
+                            let primary = marks.markDrawProgress(for: mark, at: timeline.date, reduceMotion: reduceMotion)
+                            let labelOpacity = mark.handDrawn
+                                ? SketchDrawPacing.labelOpacity(for: primary)
+                                : primary
+                            SketchLabelView(label: label).opacity(labelOpacity)
+                        }
                     }
                 }
             }
@@ -157,9 +218,9 @@ struct AssistantMarksLayer: View {
         }
     }
 
-    private func strokeStyle(for layer: InkStrokeLayer, isCore: Bool) -> StrokeStyle {
+    private func strokeStyle(for layer: InkStrokeLayer, isCore: Bool, widthScale: Double = 1.0) -> StrokeStyle {
         let dashed = isCore && style.assistantDashed
-        return StrokeStyle(lineWidth: layer.width,
+        return StrokeStyle(lineWidth: layer.width * widthScale,
                            lineCap: .round,
                            lineJoin: .round,
                            dash: dashed ? style.assistantDashPattern.map { CGFloat($0) } : [])

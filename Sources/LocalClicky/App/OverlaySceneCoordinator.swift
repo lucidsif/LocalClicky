@@ -130,7 +130,10 @@ final class OverlaySceneCoordinator {
         showsBackdropPlate: Bool = false
     ) -> Bool {
         let overlayDrawing = MarkGeometryBuilder.overlayDrawing(from: drawing, mapping: mapping)
-        let geometry = MarkGeometryBuilder.geometry(for: overlayDrawing)
+        let handDrawn = showsBackdropPlate
+        let geometry = handDrawn
+            ? HandDrawnStrokeBuilder.geometry(for: overlayDrawing)
+            : MarkGeometryBuilder.geometry(for: overlayDrawing)
         guard geometry.passes.contains(where: { !$0.isEmpty }) else { return false }
         // Only a freeform sketch labels its shapes; a circle drawn at a button has no caption.
         var label: MarkLabel?
@@ -175,7 +178,8 @@ final class OverlaySceneCoordinator {
                 color: color,
                 isFilledBox: isFilledBox,
                 boxRect: boxRect,
-                showsBackdropPlate: showsBackdropPlate
+                showsBackdropPlate: showsBackdropPlate,
+                handDrawn: handDrawn
             )
         } else {
             assistantMarks.add(
@@ -186,7 +190,8 @@ final class OverlaySceneCoordinator {
                 color: color,
                 isFilledBox: isFilledBox,
                 boxRect: boxRect,
-                showsBackdropPlate: showsBackdropPlate
+                showsBackdropPlate: showsBackdropPlate,
+                handDrawn: handDrawn
             )
             if showsBackdropPlate {
                 updateSketchControlsPill(for: mapping.displayFrame)
