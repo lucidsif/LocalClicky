@@ -197,10 +197,7 @@ public final class OpenAICompatClient: InferenceProvider, @unchecked Sendable {
                     if errorLines.joined(separator: "\n").utf8.count > 16_384 { break }
                 }
                 let detail = errorLines.joined(separator: "\n")
-                if http.statusCode == 404 || detail.lowercased().contains("not found") {
-                    throw InferenceError.modelNotFound(.studioBroker, request.modelId)
-                }
-                throw InferenceError.transportFailure("HTTP \(http.statusCode): \(detail)")
+                throw Self.classifyHTTPError(statusCode: http.statusCode, detail: detail, modelId: request.modelId)
             }
 
             var accumulated = ""
@@ -302,6 +299,27 @@ public final class OpenAICompatClient: InferenceProvider, @unchecked Sendable {
     }
 
     // MARK: - Pure Parsing & Encoding Helpers
+
+    /// Maps a non-2xx HTTP response from the local Studio Broker into a structured `InferenceError`,
+    /// matching `PiHarnessClient`'s `visionUnsupported` classification when a text-only model rejects images.
+    public static func classifyHTTPError(statusCode: Int, detail: String, modelId: String) -> InferenceError {
+        let lower = detail.lowercased()
+        if statusCode == 404 || lower.contains("not found") {
+            return .modelNotFound(.studioBroker, modelId)
+        }
+        if statusCode == 400 {
+            let mentionsVision = lower.contains("vision") || lower.contains("image") || lower.contains("multimodal")
+            let mentionsUnsupported = lower.contains("not support")
+                || lower.contains("unsupported")
+                || lower.contains("does not accept")
+                || lower.contains("invalid")
+            if mentionsVision && mentionsUnsupported {
+                let trimmed = detail.trimmingCharacters(in: .whitespacesAndNewlines)
+                return .visionUnsupported(trimmed.isEmpty ? "\(modelId) does not support vision" : trimmed)
+            }
+        }
+        return .transportFailure("HTTP \(statusCode): \(detail)")
+    }
 
     /// Parses `/v1/models` JSON, keeping `llm` and `vlm` models and filtering out
     /// `audio_tts`, `audio_stt`, and `embedding`.

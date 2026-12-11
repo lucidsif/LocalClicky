@@ -490,6 +490,9 @@ final class CompanionManager: ObservableObject {
         guard backend != activeBackend else { return }
         activeBackend = backend
         ModelPreferences.activeBackend = backend
+        if backend == .piMaple {
+            ModelPreferences.driveBackend = .piMaple
+        }
         selectionRevision &+= 1
         refreshProviders()
     }
@@ -524,6 +527,23 @@ final class CompanionManager: ObservableObject {
         selectionRevision &+= 1
     }
 
+    private func preferredDriveModelIdForPreset(backend: InferenceBackend) -> String? {
+        let visionModels = providerCatalog.models(for: backend, role: .vision)
+        if let preferredVision = SelectionContext.preferredModel(
+            for: .grounding,
+            in: visionModels,
+            backend: backend
+        )?.id ?? visionModels.first?.id {
+            return preferredVision
+        }
+        let chatModels = providerCatalog.models(for: backend, role: .chat)
+        return SelectionContext.preferredModel(
+            for: .chat,
+            in: chatModels,
+            backend: backend
+        )?.id ?? chatModels.first?.id
+    }
+
     func applyStudioBestPreset() {
         activeBackend = .studioBroker
         ModelPreferences.activeBackend = .studioBroker
@@ -538,15 +558,11 @@ final class CompanionManager: ObservableObject {
             ModelPreferences.setSelectedProfileID(nil, for: role, backend: .studioBroker)
             ModelPreferences.setSelectedModel(preferredId, for: .studioBroker, role: role)
         }
-        let driveId = SelectionContext.preferredModel(
-            for: .grounding,
-            in: providerCatalog.models(for: .studioBroker, role: .vision),
-            backend: .studioBroker
-        )?.id
+        let driveId = preferredDriveModelIdForPreset(backend: .studioBroker)
         ModelPreferences.setSelectedDriveProfileID(nil, backend: .studioBroker)
         ModelPreferences.setSelectedDriveModel(driveId, for: .studioBroker)
         selectionRevision &+= 1
-        if providerCatalog.status(for: .studioBroker) == nil {
+        if providerCatalog.status(for: .studioBroker)?.ready != true {
             refreshProviders()
         }
     }
@@ -558,24 +574,18 @@ final class CompanionManager: ObservableObject {
         ModelPreferences.activeBackend = .piMaple
         ModelPreferences.clearAllRoleBackendOverrides()
         ModelPreferences.driveBackend = .piMaple
-
-        let mapleChatId = SelectionContext.preferredModel(
-            for: .chat,
-            in: providerCatalog.models(for: .piMaple, role: .chat),
-            backend: .piMaple
-        )?.id
         for role in ModelRole.allCases {
-            ModelPreferences.setSelectedProfileID(nil, for: role, backend: .piMaple)
-            let preferred = SelectionContext.preferredModel(
+            let preferredId = SelectionContext.preferredModel(
                 for: role,
                 in: providerCatalog.models(for: .piMaple, role: role),
                 backend: .piMaple
-            )?.id ?? (role == .chat ? mapleChatId : nil)
-            ModelPreferences.setSelectedModel(preferred, for: .piMaple, role: role)
+            )?.id
+            ModelPreferences.setSelectedProfileID(nil, for: role, backend: .piMaple)
+            ModelPreferences.setSelectedModel(preferredId, for: .piMaple, role: role)
         }
+        let driveId = preferredDriveModelIdForPreset(backend: .piMaple)
         ModelPreferences.setSelectedDriveProfileID(nil, backend: .piMaple)
-        ModelPreferences.setSelectedDriveModel(mapleChatId, for: .piMaple)
-
+        ModelPreferences.setSelectedDriveModel(driveId, for: .piMaple)
         selectionRevision &+= 1
         if providerCatalog.status(for: .piMaple)?.ready != true {
             refreshProviders()
@@ -596,15 +606,11 @@ final class CompanionManager: ObservableObject {
             ModelPreferences.setSelectedProfileID(nil, for: role, backend: .piT3)
             ModelPreferences.setSelectedModel(preferredId, for: .piT3, role: role)
         }
-        let driveId = SelectionContext.preferredModel(
-            for: .grounding,
-            in: providerCatalog.models(for: .piT3, role: .vision),
-            backend: .piT3
-        )?.id
+        let driveId = preferredDriveModelIdForPreset(backend: .piT3)
         ModelPreferences.setSelectedDriveProfileID(nil, backend: .piT3)
         ModelPreferences.setSelectedDriveModel(driveId, for: .piT3)
         selectionRevision &+= 1
-        if providerCatalog.status(for: .piT3) == nil {
+        if providerCatalog.status(for: .piT3)?.ready != true {
             refreshProviders()
         }
     }
@@ -616,7 +622,18 @@ final class CompanionManager: ObservableObject {
             return profileID
         }
         let roleModels = providerCatalog.models(for: targetBackend, role: role)
-        return ModelPreferences.selectedModel(for: targetBackend, role: role)
+        let stored = ModelPreferences.selectedModel(for: targetBackend, role: role)
+        if role == .vision || role == .grounding {
+            if let stored, !stored.isEmpty {
+                if roleModels.contains(where: { $0.id == stored || $0.name == stored })
+                    || providerCatalog.status(for: targetBackend) == nil {
+                    return stored
+                }
+            }
+            return SelectionContext.preferredModel(for: role, in: roleModels, backend: targetBackend)?.id
+                ?? roleModels.first?.id
+        }
+        return stored
             ?? SelectionContext.preferredModel(for: role, in: roleModels, backend: targetBackend)?.id
             ?? roleModels.first?.id
             ?? providerCatalog.status(for: targetBackend)?.defaultModel
@@ -1680,6 +1697,8 @@ final class CompanionManager: ObservableObject {
                 var roleForTurn: ModelRole
                 let resolvedTarget: ResolvedRoleTarget
                 var mapleTextOnlyFallbackFromScreen = false
+                var fallbackScreenOCR: String? = nil
+                var fallbackScreenAppName: String? = nil
 
                 if !useScreen { claimedPressCapture?.task.cancel() }
                 // With ink, the turn's screenshot is the press-time capture with
@@ -1714,26 +1733,47 @@ final class CompanionManager: ObservableObject {
                 )
                 do {
                     resolvedTarget = try await resolveTargetForTurn(role: roleForTurn, requiresVision: useScreen)
-                } catch InferenceError.visionUnsupported where useScreen && roleBackend(for: roleForTurn) == .piMaple {
-                    // Strict Maple mode: NEVER call Studio Broker or T3 Pi.
-                    // Delegate the Maple no-vision decision to the pure TurnTargetPlanner.
-                    switch TurnTargetPlanner.decideMapleNoVisionFallback(
+                } catch InferenceError.visionUnsupported where useScreen {
+                    // Generalized text-only screen & ink OCR fallback across all 3 backends
+                    // (Studio Broker, T3 Pi, and Strict Maple).
+                    let fallbackBackend = roleBackend(for: roleForTurn)
+                    if usableInk == nil, !wantsGrounding, !wantsSketch {
+                        if let cap = await screenCaptureForTurn(
+                            claimed: claimedPressCapture,
+                            timer: timer,
+                            maxLongEdge: 1440
+                        ) {
+                            let ocr = await ScreenTextRecognizer.recognizeText(
+                                inJPEG: cap.imageData,
+                                accurate: false,
+                                maxCharacters: 2200,
+                                timeoutSeconds: 0.7
+                            )
+                            fallbackScreenOCR = ocr.isEmpty ? nil : ocr
+                            fallbackScreenAppName = NSWorkspace.shared.frontmostApplication?.localizedName
+                        }
+                    }
+                    switch TurnTargetPlanner.decideNoVisionFallback(
+                        backend: fallbackBackend,
                         wantsGrounding: wantsGrounding,
                         wantsSketch: wantsSketch,
                         hasUsableInk: usableInk != nil,
                         hasSelectedText: selectedText != nil,
-                        inkAccessibilityBlock: usableInk?.accessibilityBlock
+                        inkOCRText: usableInk?.ocrText,
+                        inkAccessibilityBlock: usableInk?.accessibilityBlock,
+                        screenOCRText: fallbackScreenOCR
                     ) {
                     case .answerAsText(let showAppTextNotice):
                         mapleTextOnlyFallbackFromScreen = true
                         useScreen = false
                         roleForTurn = .chat
                         claimedPressCapture?.task.cancel()
-                        resolvedTarget = try await resolveTarget(role: .chat, backend: .piMaple, requiresVision: false)
+                        resolvedTarget = try await resolveTarget(role: .chat, backend: fallbackBackend, requiresVision: false)
                         if showAppTextNotice {
-                            streamSideText("pi-maple lists text-only — using app text", holdSeconds: 3.5, autoDismiss: true)
+                            streamSideText("\(fallbackBackend.shortName.lowercased()) is text-only — using screen text", holdSeconds: 3.5, autoDismiss: true)
                         }
                     case .refuse(let msg):
+                        claimedPressCapture?.task.cancel()
                         streamSideText(msg, holdSeconds: 5, autoDismiss: true)
                         await speakReply(msg, for: transcript)
                         settleAfterAction()
@@ -1797,7 +1837,9 @@ final class CompanionManager: ObservableObject {
                                 gestureSummary: $0.gestureSummary,
                                 accessibilityBlock: $0.accessibilityBlock,
                                 markedCropImageData: $0.markedCropImageData,
-                                cleanCropImageData: $0.cropImageData
+                                cleanCropImageData: $0.cropImageData,
+                                ocrText: $0.ocrText,
+                                contextOCRText: $0.contextOCRText
                             )
                         },
                         selectedText: selectedText,
@@ -1812,7 +1854,9 @@ final class CompanionManager: ObservableObject {
                             TurnHistoryExchange(userTranscript: $0.userTranscript, assistantResponse: $0.assistantResponse)
                         },
                         keptSketchGroups: sketchCanvas.groups.map(\.tags),
-                        baseTurnLabel: inferenceTurnLabel
+                        baseTurnLabel: inferenceTurnLabel,
+                        screenOCRText: fallbackScreenOCR,
+                        screenAppName: fallbackScreenAppName
                     )
                 )
                 let inkCloseUpAttached = plannedPrompt.inkCloseUpAttached
@@ -1939,6 +1983,7 @@ final class CompanionManager: ObservableObject {
                 timer?.mark(.requestSent)
                 let isVisualStructuredTurn = useScreen || wantsSketch || wantsGrounding
                 let turnThinkingLevel: ThinkingLevel = isVisualStructuredTurn ? .off : (resolvedTarget.profile?.thinkingLevel ?? .off)
+                let shouldResetSession = isVisualStructuredTurn || mapleTextOnlyFallbackFromScreen || plannedPrompt.messages.count > 2
                 let (responseText, turnMetrics) = try await streamInferenceTurn(
                     target: resolvedTarget,
                     role: roleForTurn,
@@ -1946,7 +1991,7 @@ final class CompanionManager: ObservableObject {
                     temperature: (cursorScreenCapture == nil && !wantsSketch) ? 0.7 : 0.3,
                     maxTokens: answerMaxTokens,
                     thinkingLevel: turnThinkingLevel,
-                    resetSession: isVisualStructuredTurn,
+                    resetSession: shouldResetSession,
                     turnHeader: inkPlan?.turnHeader,
                     onAccumulated: { accumulated in
                         timer?.mark(.firstToken)
@@ -2617,11 +2662,22 @@ final class CompanionManager: ObservableObject {
             timer?.setModel(target.modelId)
             timer?.mark(.requestSent)
 
+            var stageMessages: [InferenceChatMessage] = [
+                .system(VisualStagePrompts.systemPrompt(is3D: is3D)),
+            ]
+            if SketchIntent.isConversationalReference(transcript) {
+                for exchange in conversationHistory.suffix(2) {
+                    stageMessages.append(.user(exchange.userTranscript))
+                    stageMessages.append(.assistant(exchange.assistantResponse))
+                }
+            }
+            stageMessages.append(.user(transcript))
+
             let earlySpeechFlag = OneShotFlag()
             let (responseText, turnMetrics) = try await streamInferenceTurn(
                 target: target,
                 role: .chat,
-                messages: [.system(VisualStagePrompts.systemPrompt(is3D: is3D)), .user(transcript)],
+                messages: stageMessages,
                 temperature: 0.35,
                 maxTokens: 2400,
                 thinkingLevel: .off,
@@ -2807,8 +2863,8 @@ final class CompanionManager: ObservableObject {
                 messages: [.system(LocalPrompts.conciseText), .user(userMessage)],
                 temperature: 0.2,
                 maxTokens: 64,
-                thinkingLevel: target.profile?.thinkingLevel ?? .off,
-                resetSession: false,
+                thinkingLevel: .off,
+                resetSession: true,
                 turnHeader: nil,
                 onAccumulated: { _ in }
             )
@@ -2877,6 +2933,7 @@ final class CompanionManager: ObservableObject {
             searchQuery = SelectionContext.webSearchQuery(transcript: transcript, selectedText: selectedText)
             extraContext = SelectionContext.promptBlock(for: selectedText)
         } else if let inkPackage {
+            var extractedFromVision = false
             if let visionTarget = try? await resolveTargetForTurn(role: .vision, requiresVision: true) {
                 streamSideText("reading highlighted screen…", autoDismiss: false)
                 let focusedImages: [Data]
@@ -2911,12 +2968,19 @@ final class CompanionManager: ObservableObject {
                         let cleaned = String(firstLine.prefix(220)).trimmingCharacters(in: .whitespacesAndNewlines)
                         searchQuery = cleaned
                         extraContext = "Marked screen topic: \(cleaned)"
+                        extractedFromVision = true
                     }
                 }
-            } else {
+            }
+            if !extractedFromVision {
+                let trimmedOCR = inkPackage.ocrText.trimmingCharacters(in: .whitespacesAndNewlines)
                 let trimmedAX = inkPackage.accessibilityBlock.trimmingCharacters(in: .whitespacesAndNewlines)
-                if trimmedAX.count >= 24, let axSnapshot = SelectionContext.clipped(trimmedAX) {
-                    // Strict Maple mode (no vision model): derive web search query from local AX labels under the circle.
+                if trimmedOCR.count >= 2, let ocrSnapshot = SelectionContext.clipped(trimmedOCR) {
+                    // Fallback across all 3 backends: derive web search query from on-device OCR under the circle.
+                    searchQuery = SelectionContext.webSearchQuery(transcript: transcript, selectedText: ocrSnapshot)
+                    extraContext = SelectionContext.promptBlock(for: ocrSnapshot)
+                } else if trimmedAX.count >= 24, let axSnapshot = SelectionContext.clipped(trimmedAX) {
+                    // Secondary fallback: local AX labels under the circle when OCR text is unavailable.
                     searchQuery = SelectionContext.webSearchQuery(transcript: transcript, selectedText: axSnapshot)
                     extraContext = SelectionContext.promptBlock(for: axSnapshot)
                 }
@@ -3096,10 +3160,14 @@ final class CompanionManager: ObservableObject {
         draftAgentRun?.interrupt()
         draftAgentRun?.dismiss()
 
-        let draftBackend = roleBackend(for: .chat)
-        _ = await ensureProviderStatus(for: draftBackend)
+        let resolvedDraftTarget = try? await resolveTargetForTurn(role: .chat, requiresVision: false)
         guard !Task.isCancelled else { return }
-        let draftTarget = try? resolvedStaticTarget(for: .chat, backend: draftBackend)
+        let draftBackend = resolvedDraftTarget?.backend ?? roleBackend(for: .chat)
+        if resolvedDraftTarget == nil {
+            _ = await ensureProviderStatus(for: draftBackend)
+            guard !Task.isCancelled else { return }
+        }
+        let draftTarget = resolvedDraftTarget ?? (try? resolvedStaticTarget(for: .chat, backend: draftBackend))
         let draftModelId = draftTarget?.modelId ?? ModelPreferences.selectedModel(for: draftBackend, role: .chat) ?? ""
         let ctx = contextWindow(for: .chat)
         let run = DraftAgentRun(
@@ -3123,6 +3191,9 @@ final class CompanionManager: ObservableObject {
             self.conversationHistory.append((userTranscript: transcript, assistantResponse: line))
             if self.conversationHistory.count > 10 { self.conversationHistory.removeFirst(self.conversationHistory.count - 10) }
             self.lastSpokenAnswer = line
+            if draftBackend == .piT3 || draftBackend == .piMaple {
+                self.refreshWorkerStates()
+            }
         }
     }
 
@@ -3248,11 +3319,17 @@ final class CompanionManager: ObservableObject {
 
         let driveStartedAt = Date()
         var recordedDriveStepMetrics = false
+        let resolvedProviderName = driveProfile?.provider
+            ?? providerCatalog.status(for: driveBackend)?
+                .models
+                .first(where: { $0.id == model || $0.name == model })?
+                .provider
 
         let run = DriveAgentRun(
             inferenceProvider: provider(for: driveBackend),
             backend: driveBackend,
             profile: driveProfile,
+            providerName: resolvedProviderName,
             model: model,
             isVisionCapable: isVisionCapable,
             executionMode: executionMode,
@@ -3411,7 +3488,8 @@ final class CompanionManager: ObservableObject {
             turnHeader: nil,
             onAccumulated: { _ in }
         )
-        var description = glance?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        var description = SpokenTextSanitizer.stripThinkingBlocks(glance?.text ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         // The small vision model occasionally returns empty/garbage; fall back to
         // a generic-but-still-screen-aware description so the joke still lands.
         if description.count < 8 { description = "their computer screen with a few things open" }
@@ -3426,12 +3504,15 @@ final class CompanionManager: ObservableObject {
             ],
             temperature: 0.9,
             maxTokens: 50,
-            thinkingLevel: chatTarget.profile?.thinkingLevel ?? .off,
-            resetSession: false,
+            thinkingLevel: .off,
+            resetSession: true,
             turnHeader: nil,
             onAccumulated: { _ in }
         )
-        return joke?.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let rawJoke = joke?.text else { return nil }
+        let cleanedJoke = SpokenTextSanitizer.stripThinkingBlocks(rawJoke)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleanedJoke.isEmpty ? nil : cleanedJoke
     }
 
     /// Converts a point in the screenshot's pixel space (top-left origin) to a
@@ -3991,7 +4072,7 @@ final class CompanionManager: ObservableObject {
                 messages: retryMessages,
                 temperature: temperature,
                 maxTokens: maxTokens,
-                thinkingLevel: thinkingLevel,
+                thinkingLevel: .off,
                 resetSession: resetSession,
                 turnHeader: turnHeader,
                 accumulator: retryAccumulator,

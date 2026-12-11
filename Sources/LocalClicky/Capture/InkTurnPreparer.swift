@@ -28,6 +28,10 @@ struct InkTurnPackage {
     let gestureSummary: String
     /// Empty when there was nothing usable under the ink.
     let accessibilityBlock: String
+    /// Exact tight on-device OCR text inside the circle / above the underline.
+    let ocrText: String
+    /// Broader nearby on-device OCR text from the clean close-up crop (empty if identical to `ocrText`).
+    let contextOCRText: String
     let markCount: Int
     /// The one mark's kind, nil unless there is exactly one.
     let markKind: InkMarkKind?
@@ -56,7 +60,7 @@ enum InkTurnPreparer {
         let pointsToPixels = Double(capture.screenshotWidthInPixels) / Double(capture.displayWidthInPoints)
         let style = trail.resolvedStyle(pointsToPixelsScale: pointsToPixels)
 
-        // The harvest starts now, in parallel with the image work below.
+        // The harvest starts now, in parallel with the image work and OCR below.
         let primaryHeight = NSScreen.screens.first?.frame.height ?? NSScreen.main?.frame.height ?? 0
         let cgPoints = analysis.probePointsInDisplayPoints.map {
             mapping.cgGlobalPoint(forDisplayLocalPoint: $0, primaryScreenHeight: primaryHeight)
@@ -73,16 +77,39 @@ enum InkTurnPreparer {
         async let harvested = AccessibilityHarvester.harvest(atCGPoints: cgPoints, inkRect: inkRect)
 
         let jpeg = capture.imageData
+        let tightRect = InkTurn.tightOCRRect(
+            for: analysis,
+            imageSize: CGSize(width: capture.screenshotWidthInPixels,
+                              height: capture.screenshotHeightInPixels)
+        )
+        async let tightOCR = ScreenTextRecognizer.recognizeText(
+            inJPEG: jpeg,
+            cropRectInImagePixels: tightRect,
+            accurate: true,
+            maxCharacters: 400,
+            timeoutSeconds: 0.5
+        )
+
         let userInk = style.userInk
         let images = await Task.detached(priority: .userInitiated) {
             InkTurn.render(jpegData: jpeg, analysis: analysis, style: userInk)
         }.value
-        guard let images else { _ = await harvested; return nil }
+        guard let images else {
+            _ = await harvested
+            _ = await tightOCR
+            return nil
+        }
         timer?.mark(.inkReady)
+
+        async let broadOCR = recognizeContextOCR(cropJPEG: images.cropJPEG)
 
         let records = await harvested
         let axWalkMs = (ProcessInfo.processInfo.systemUptime - axStart) * 1000
         timer?.mark(.axReady)
+
+        let ocrText = await tightOCR
+        let rawContextOCR = await broadOCR
+        let contextOCRText = rawContextOCR == ocrText ? "" : rawContextOCR
 
         let composited = CompanionScreenCapture(
             imageData: images.compositedJPEG,
@@ -98,9 +125,22 @@ enum InkTurnPreparer {
                               markedCropImageData: images.markedCropJPEG,
                               gestureSummary: analysis.gestureSummary,
                               accessibilityBlock: AccessibilitySummary.summarize(records),
+                              ocrText: ocrText,
+                              contextOCRText: contextOCRText,
                               markCount: analysis.markCount,
                               markKind: analysis.singleMarkKind,
                               markerColourName: style.userColourName,
                               axWalkMs: axWalkMs)
+    }
+
+    private nonisolated static func recognizeContextOCR(cropJPEG: Data?) async -> String {
+        guard let cropJPEG else { return "" }
+        return await ScreenTextRecognizer.recognizeText(
+            inJPEG: cropJPEG,
+            cropRectInImagePixels: nil,
+            accurate: false,
+            maxCharacters: 700,
+            timeoutSeconds: 0.4
+        )
     }
 }

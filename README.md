@@ -58,7 +58,7 @@ See [`docs/UNDERSTAND-FOR-BOTH.md`](docs/UNDERSTAND-FOR-BOTH.md) for the full gu
 |---|---|---|
 | Speech-to-text (push-to-talk) | AssemblyAI (cloud) | **Apple Speech, on-device** |
 | Answering / reasoning | Claude (cloud) | **local model via Studio Broker, T3 Pi, or T3 Maple** |
-| Seeing your screen (vision) | Claude vision (cloud) | **local vision model via Studio Broker, T3 Pi, or T3 Maple** |
+| Seeing your screen (vision) | Claude vision (cloud) | **local vision model + 100% on-device Apple Vision OCR fallback across Studio Broker, T3 Pi, and T3 Maple** |
 | Pointing the blue cursor | Claude `[POINT]` coords | **local grounding VLM `[POINT]` → same overlay** |
 | Animated sketches & visual stage | — | **smooth hand-drawn 120 FPS sketches + 100% offline 2D/3D interactive SVG/Canvas2D stage (`window.LCInk` & `window.LC3D`)** |
 | Text-to-speech | ElevenLabs (cloud) | **neural Piper voice on-device** (Apple voice fallback) |
@@ -171,7 +171,11 @@ scripts/release.sh            # build + DMG + publish the GitHub Release (mainta
   on the thing while you speak): *"what is this?"* names it ("that's the ..."), one
   short answer. Any other question about the marked area is read from inside it:
   *"go into detail"*, *"what does this say"*, *"how many lines changed here"* quote
-  the exact words and numbers, in two to four sentences.
+  the exact words and numbers, in two to four sentences. On-device Apple Vision OCR
+  (`VNRecognizeTextRequest`, 100% local) also extracts text inside your yellow
+  circle/underline and from the active screen, so even text-only models (including
+  **T3 Maple** / `pi-maple`) can read what you circled and answer questions about your
+  screen alongside **Studio Broker** and **T3 Pi**.
 - **Find a window or an app:** *"point out where the chat window is"*, *"find out
   where the chat window is"*, *"point at the mail app"*, *"point out claude window"*
   (the article is optional) fly the cursor to the middle of that window's title bar.

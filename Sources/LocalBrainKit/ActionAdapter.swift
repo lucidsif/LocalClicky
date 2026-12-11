@@ -55,21 +55,11 @@ public enum ActionAdapter {
 
     // MARK: - Finding the objects
 
-    /// Drops <think>...</think> blocks anywhere in the reply, unclosed trailing <think>, or a stray leading </think>.
+    /// Drops `<think>` / `<thought>` blocks (case-insensitive), unclosed trailing thinking blocks,
+    /// and stray closing tags consistently across all backends.
     static func withoutThinking(_ reply: String) -> String {
-        var text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
-        while let open = text.range(of: "<think>") {
-            if let close = text.range(of: "</think>", range: open.upperBound..<text.endIndex) {
-                text.removeSubrange(open.lowerBound..<close.upperBound)
-            } else {
-                text.removeSubrange(open.lowerBound..<text.endIndex)
-                break
-            }
-        }
-        if let strayClose = text.range(of: "</think>") {
-            text = String(text[strayClose.upperBound...])
-        }
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        SpokenTextSanitizer.stripThinkingBlocks(reply)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Every top-level {...} that parses as a JSON object, in order. Fences, tags, arrays and prose

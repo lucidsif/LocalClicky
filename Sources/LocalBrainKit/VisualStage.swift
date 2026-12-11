@@ -414,7 +414,13 @@ public enum VisualStageParser {
     /// Returns cleaned spoken narration once `[STAGE]` has begun (or HTML/code follows `[SAY]`)
     /// so TTS can start speaking while the HTML continues streaming.
     public static func extractEarlyNarration(from accumulated: String) -> String? {
-        let cleaned = SpokenTextSanitizer.stripThinkingBlocks(accumulated)
+        var cleaned = SpokenTextSanitizer.stripThinkingBlocks(accumulated)
+        if let lastLT = cleaned.lastIndex(of: "<") {
+            let tail = cleaned[lastLT...].lowercased()
+            if "<think".hasPrefix(tail) || "<thought".hasPrefix(tail) {
+                cleaned = String(cleaned[..<lastLT])
+            }
+        }
         let fullRange = NSRange(cleaned.startIndex..., in: cleaned)
 
         if let stageMatch = stageMarkerRegex.firstMatch(in: cleaned, range: fullRange),

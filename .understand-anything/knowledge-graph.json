@@ -12,8 +12,8 @@
       "sh",
       "mjs"
     ],
-    "analyzedAt": "2026-12-11T07:23:00.320Z",
-    "gitCommitHash": "b74cf57"
+    "analyzedAt": "2026-12-11T19:17:41.000Z",
+    "gitCommitHash": "ea77696"
   },
   "nodes": [
     {
@@ -37,14 +37,14 @@
       "name": "AGENTS.md",
       "filePath": "AGENTS.md",
       "layer": "config-docs",
-      "lines": 247,
+      "lines": 279,
       "exports": [],
-      "summary": "AGENTS.md (247 lines)",
+      "summary": "AGENTS.md (279 lines)",
       "tags": [
         "config-docs",
         "md"
       ],
-      "complexity": "medium"
+      "complexity": "high"
     },
     {
       "id": "README.md",
@@ -67,9 +67,9 @@
       "name": "ARCHITECTURE.md",
       "filePath": "docs/ARCHITECTURE.md",
       "layer": "config-docs",
-      "lines": 652,
+      "lines": 704,
       "exports": [],
-      "summary": "docs/ARCHITECTURE.md (652 lines)",
+      "summary": "docs/ARCHITECTURE.md (704 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -198,7 +198,7 @@
       "name": "ActionAdapter.swift",
       "filePath": "Sources/LocalBrainKit/ActionAdapter.swift",
       "layer": "agents-actions-safety",
-      "lines": 241,
+      "lines": 231,
       "exports": [
         "ParseError",
         "ParsedReply",
@@ -579,7 +579,7 @@
       "name": "DraftWriter.swift",
       "filePath": "Sources/LocalBrainKit/DraftWriter.swift",
       "layer": "agents-actions-safety",
-      "lines": 166,
+      "lines": 178,
       "exports": [
         "DraftFallbackReason",
         "DraftBody",
@@ -867,7 +867,7 @@
       "name": "InkTurn.swift",
       "filePath": "Sources/LocalBrainKit/InkTurn.swift",
       "layer": "vision-overlays-ui",
-      "lines": 151,
+      "lines": 213,
       "exports": [
         "InkTurnAnalysis",
         "InkTurnImages",
@@ -1072,7 +1072,7 @@
       "name": "OpenAICompatClient.swift",
       "filePath": "Sources/LocalBrainKit/OpenAICompatClient.swift",
       "layer": "routing-inference",
-      "lines": 476,
+      "lines": 494,
       "exports": [
         "OpenAICompatClient"
       ],
@@ -1320,7 +1320,7 @@
       "name": "SelectionContext.swift",
       "filePath": "Sources/LocalBrainKit/SelectionContext.swift",
       "layer": "routing-inference",
-      "lines": 357,
+      "lines": 390,
       "exports": [
         "SelectedTextSnapshot",
         "SelectionContext"
@@ -1647,7 +1647,7 @@
       "name": "TurnExecutionPlanner.swift",
       "filePath": "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
       "layer": "routing-inference",
-      "lines": 516,
+      "lines": 591,
       "exports": [
         "PlannedRoleTarget",
         "MapleNoVisionDecision",
@@ -1691,7 +1691,7 @@
       "name": "VisualStage.swift",
       "filePath": "Sources/LocalBrainKit/VisualStage.swift",
       "layer": "routing-inference",
-      "lines": 965,
+      "lines": 971,
       "exports": [
         "VisualStageIntent",
         "VisualStagePrompts",
@@ -1961,7 +1961,7 @@
       "name": "DriveAgentRun.swift",
       "filePath": "Sources/LocalClicky/Agent/DriveAgentRun.swift",
       "layer": "agents-actions-safety",
-      "lines": 879,
+      "lines": 883,
       "exports": [
         "DriveAgentRun"
       ],
@@ -2067,7 +2067,7 @@
       "name": "CompanionManager.swift",
       "filePath": "Sources/LocalClicky/App/CompanionManager.swift",
       "layer": "app-shell-voice",
-      "lines": 4183,
+      "lines": 4264,
       "exports": [
         "CompanionVoiceState",
         "RecentTurnSummary",
@@ -2191,7 +2191,7 @@
       "name": "InkTurnPreparer.swift",
       "filePath": "Sources/LocalClicky/Capture/InkTurnPreparer.swift",
       "layer": "vision-overlays-ui",
-      "lines": 107,
+      "lines": 147,
       "exports": [
         "InkTurnPackage",
         "InkTurnPreparer"
@@ -2215,6 +2215,23 @@
         "Outcome"
       ],
       "summary": "PointSnapper.swift  LocalClicky   The input and output half of snapping the model's point (the decisions are PointSnap, in LocalBrainKit).  Window requests read the window server's on-screen windows; control requests ask the Accessibility t",
+      "tags": [
+        "vision-overlays-ui",
+        "swift"
+      ],
+      "complexity": "medium"
+    },
+    {
+      "id": "Sources/LocalClicky/Capture/ScreenTextRecognizer.swift",
+      "type": "file",
+      "name": "ScreenTextRecognizer.swift",
+      "filePath": "Sources/LocalClicky/Capture/ScreenTextRecognizer.swift",
+      "layer": "vision-overlays-ui",
+      "lines": 175,
+      "exports": [
+        "ScreenTextRecognizer"
+      ],
+      "summary": "ScreenTextRecognizer.swift  LocalClicky   100% on-device Apple Vision OCR (`VNRecognizeTextRequest`) for reading text  inside a user's circled/underlined region or close-up crop. Never touches  the network, always executes off the main acto",
       "tags": [
         "vision-overlays-ui",
         "swift"
@@ -2520,7 +2537,7 @@
       "name": "CompanionPanelView.swift",
       "filePath": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
       "layer": "vision-overlays-ui",
-      "lines": 2012,
+      "lines": 2034,
       "exports": [
         "PanelLayoutMetrics",
         "CompanionPanelView"
@@ -3110,13 +3127,15 @@
       "name": "CrossBackendParityTests.swift",
       "filePath": "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 1978,
+      "lines": 2758,
       "exports": [
         "CrossBackendParityTests",
         "StreamTracker",
-        "SketchStreamCollector"
+        "SketchStreamCollector",
+        "LockedStepCollector",
+        "StageNarrationTracker"
       ],
-      "summary": "Exports: CrossBackendParityTests, StreamTracker, SketchStreamCollector",
+      "summary": "Exports: CrossBackendParityTests, StreamTracker, SketchStreamCollector, LockedStepCollector, StageNarrationTracker",
       "tags": [
         "tests-harness-scripts",
         "swift"
@@ -3488,7 +3507,7 @@
       "name": "InkTurnTests.swift",
       "filePath": "Tests/LocalBrainKitTests/InkTurnTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 231,
+      "lines": 393,
       "exports": [
         "InkTurnTests"
       ],
@@ -3497,7 +3516,7 @@
         "tests-harness-scripts",
         "swift"
       ],
-      "complexity": "medium"
+      "complexity": "high"
     },
     {
       "id": "Tests/LocalBrainKitTests/InputInterlockTests.swift",
@@ -4617,6 +4636,12 @@
       "description": "references AgentAction, KeyCombo, ScrollDirection"
     },
     {
+      "source": "Sources/LocalBrainKit/ActionAdapter.swift",
+      "target": "Sources/LocalBrainKit/SpokenTextSanitizer.swift",
+      "type": "dependency",
+      "description": "references SpokenTextSanitizer"
+    },
+    {
       "source": "Sources/LocalBrainKit/AgentLoop.swift",
       "target": "Sources/LocalBrainKit/AgentRun.swift",
       "type": "dependency",
@@ -5016,7 +5041,7 @@
       "source": "Sources/LocalBrainKit/InkTurn.swift",
       "target": "Sources/LocalBrainKit/InkStroke.swift",
       "type": "dependency",
-      "description": "references InkAnalysis, InkMarkKind, InkMark"
+      "description": "references InkAnalysis, InkMarkKind, InkGeometry"
     },
     {
       "source": "Sources/LocalBrainKit/InkTurn.swift",
@@ -6130,6 +6155,12 @@
     },
     {
       "source": "Sources/LocalClicky/Capture/InkTurnPreparer.swift",
+      "target": "Sources/LocalClicky/Capture/ScreenTextRecognizer.swift",
+      "type": "dependency",
+      "description": "references ScreenTextRecognizer"
+    },
+    {
+      "source": "Sources/LocalClicky/Capture/InkTurnPreparer.swift",
       "target": "Sources/LocalClicky/Overlay/InkTrailModel.swift",
       "type": "dependency",
       "description": "references InkTrailModel"
@@ -7108,6 +7139,12 @@
     },
     {
       "source": "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
+      "target": "Sources/LocalBrainKit/VisualStage.swift",
+      "type": "dependency",
+      "description": "references VisualStageIntent, VisualStagePrompts, ParsedVisualStage"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
       "target": "Sources/LocalBrainKit/PiHarnessClient.swift",
       "type": "dependency",
       "description": "references PiRPCSession, PiRPCTransport, PiHarnessClient"
@@ -7126,33 +7163,27 @@
     },
     {
       "source": "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
+      "target": "Sources/LocalBrainKit/ComputerUseRefIndex.swift",
+      "type": "dependency",
+      "description": "references ComputerUseRefFormatter, ComputerUsePrompts"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
       "target": "Sources/LocalBrainKit/ConversationRouter.swift",
       "type": "dependency",
       "description": "references ConversationRouter, Context"
     },
     {
       "source": "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
+      "target": "Sources/LocalBrainKit/DriveMode.swift",
+      "type": "dependency",
+      "description": "references DriveModelGuard, DriveSettings"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
       "target": "Sources/LocalBrainKit/InkStroke.swift",
       "type": "dependency",
       "description": "references InkSample, InkMarkKind"
-    },
-    {
-      "source": "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
-      "target": "Sources/LocalBrainKit/PointingTag.swift",
-      "type": "dependency",
-      "description": "references PointingTagParser, PointingTag"
-    },
-    {
-      "source": "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
-      "target": "Sources/LocalBrainKit/RiskGate.swift",
-      "type": "dependency",
-      "description": "references StepContext, RiskGate"
-    },
-    {
-      "source": "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
-      "target": "Sources/LocalBrainKit/SelectionContext.swift",
-      "type": "dependency",
-      "description": "references SelectionContext, SelectedTextSnapshot"
     },
     {
       "source": "Tests/LocalBrainKitTests/CustomSiteRoutingTests.swift",
@@ -7528,6 +7559,12 @@
     },
     {
       "source": "Tests/LocalBrainKitTests/InkTurnTests.swift",
+      "target": "Sources/LocalBrainKit/InkTurn.swift",
+      "type": "dependency",
+      "description": "references InkTurn, InkTurnAnalysis"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/InkTurnTests.swift",
       "target": "Sources/LocalBrainKit/InkPalette.swift",
       "type": "dependency",
       "description": "references InkPalette"
@@ -7537,12 +7574,6 @@
       "target": "Sources/LocalBrainKit/InkStroke.swift",
       "type": "dependency",
       "description": "references InkSample"
-    },
-    {
-      "source": "Tests/LocalBrainKitTests/InkTurnTests.swift",
-      "target": "Sources/LocalBrainKit/InkTurn.swift",
-      "type": "dependency",
-      "description": "references InkTurn"
     },
     {
       "source": "Tests/LocalBrainKitTests/InkTurnTests.swift",
@@ -8381,6 +8412,7 @@
         "Sources/LocalClicky/Capture/CompanionScreenCaptureUtility.swift",
         "Sources/LocalClicky/Capture/InkTurnPreparer.swift",
         "Sources/LocalClicky/Capture/PointSnapper.swift",
+        "Sources/LocalClicky/Capture/ScreenTextRecognizer.swift",
         "Sources/LocalClicky/Capture/SelectedTextReader.swift",
         "Sources/LocalClicky/Design/DesignSystem.swift",
         "Sources/LocalClicky/Overlay/AssistantMarksLayer.swift",

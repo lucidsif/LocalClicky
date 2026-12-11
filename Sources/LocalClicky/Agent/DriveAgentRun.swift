@@ -33,6 +33,7 @@ final class DriveAgentRun: AgentWorld {
     private let inferenceProvider: any InferenceProvider
     private let inferenceBackend: InferenceBackend
     private let modelProfile: ModelProfile?
+    let providerName: String?
     private let model: String
     private let isVisionCapable: Bool
     let executionMode: DriveExecutionMode
@@ -90,6 +91,7 @@ final class DriveAgentRun: AgentWorld {
         inferenceProvider: any InferenceProvider,
         backend: InferenceBackend,
         profile: ModelProfile? = nil,
+        providerName: String? = nil,
         model: String,
         isVisionCapable: Bool = false,
         executionMode: DriveExecutionMode? = nil,
@@ -105,6 +107,7 @@ final class DriveAgentRun: AgentWorld {
         self.inferenceProvider = inferenceProvider
         self.inferenceBackend = backend
         self.modelProfile = profile
+        self.providerName = providerName
         self.model = model
         self.isVisionCapable = isVisionCapable
         self.accessibilityAvailable = accessibilityAvailable
@@ -412,7 +415,7 @@ final class DriveAgentRun: AgentWorld {
             : [observation.jpeg]
         let request = InferenceChatRequest(
             backend: inferenceBackend,
-            provider: modelProfile?.provider,
+            provider: modelProfile?.provider ?? providerName,
             modelId: model,
             messages: [
                 .system(effectiveSystem),
@@ -421,6 +424,7 @@ final class DriveAgentRun: AgentWorld {
             thinkingLevel: .off,
             numCtx: contextWindow,
             temperature: 0.1,
+            maxTokens: 512,
             resetSession: true,
             turn: InferenceTurnHeader.drive
         )

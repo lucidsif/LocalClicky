@@ -147,17 +147,53 @@ public enum TurnTargetPlanner {
         hasSelectedText: Bool,
         inkAccessibilityBlock: String?
     ) -> MapleNoVisionDecision {
+        decideNoVisionFallback(
+            backend: .piMaple,
+            wantsGrounding: wantsGrounding,
+            wantsSketch: wantsSketch,
+            hasUsableInk: hasUsableInk,
+            hasSelectedText: hasSelectedText,
+            inkOCRText: nil,
+            inkAccessibilityBlock: inkAccessibilityBlock,
+            screenOCRText: nil
+        )
+    }
+
+    public static func decideNoVisionFallback(
+        backend: InferenceBackend,
+        wantsGrounding: Bool,
+        wantsSketch: Bool,
+        hasUsableInk: Bool,
+        hasSelectedText: Bool,
+        inkOCRText: String? = nil,
+        inkAccessibilityBlock: String? = nil,
+        screenOCRText: String? = nil
+    ) -> MapleNoVisionDecision {
+        let trimmedOCR = inkOCRText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let hasCircledOCR = trimmedOCR.filter { !$0.isWhitespace && !$0.isNewline }.count >= 2
         let trimmedAX = inkAccessibilityBlock?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let hasSubstantiveAXText = trimmedAX.count >= minimumSubstantiveAXCharacters
-        if !wantsGrounding && !wantsSketch && (!hasUsableInk || hasSelectedText || hasSubstantiveAXText) {
-            // Maple can answer the question directly from extracted/highlighted text:
+        let trimmedScreenOCR = screenOCRText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let hasScreenOCR = trimmedScreenOCR.filter { !$0.isWhitespace && !$0.isNewline }.count >= 2
+
+        if !wantsGrounding && !wantsSketch && (!hasUsableInk || hasSelectedText || hasCircledOCR || hasSubstantiveAXText || hasScreenOCR) {
+            // Backend can answer the question directly from extracted/OCR/highlighted text:
             // never flash a contradictory "text-only" blue popup while speaking the answer.
-            // Diagnostics still record `Ink→Text`; the blue popup stays aligned with speech on `.refuse`.
+            // Diagnostics still record `Ink→OCR` / `Ink→Text` / `Screen→OCR`; the blue popup stays aligned with speech on `.refuse`.
             return .answerAsText(showAppTextNotice: false)
         }
-        let message = (wantsGrounding || wantsSketch)
-            ? "pi-maple lists all models as text-only — add image input in pi-maple config for vision, or switch to studio for pointing or drawing."
-            : "pi-maple lists all models as text-only, so i can't see what you circled — add image input in pi-maple config, highlight the text directly, or switch to studio."
+
+        let message: String
+        switch backend {
+        case .piMaple:
+            message = (wantsGrounding || wantsSketch)
+                ? "pi-maple lists all models as text-only — add image input in pi-maple config for vision, or switch to studio for pointing or drawing."
+                : "pi-maple lists all models as text-only, so i can't see what you circled — add image input in pi-maple config, highlight the text directly, or switch to studio."
+        case .studioBroker, .piT3:
+            message = (wantsGrounding || wantsSketch)
+                ? "\(backend.displayName) has no vision model selected — select a vision model for pointing or drawing."
+                : "\(backend.displayName) has no vision model selected, so i can't see what you circled — select a vision model or highlight the text directly."
+        }
         return .refuse(message: message)
     }
 }
@@ -170,6 +206,8 @@ public struct TurnInkInput: Equatable, Sendable {
     public let accessibilityBlock: String
     public let markedCropImageData: Data?
     public let cleanCropImageData: Data?
+    public let ocrText: String
+    public let contextOCRText: String
 
     public init(
         markKind: InkMarkKind? = nil,
@@ -177,7 +215,9 @@ public struct TurnInkInput: Equatable, Sendable {
         gestureSummary: String,
         accessibilityBlock: String,
         markedCropImageData: Data? = nil,
-        cleanCropImageData: Data? = nil
+        cleanCropImageData: Data? = nil,
+        ocrText: String = "",
+        contextOCRText: String = ""
     ) {
         self.markKind = markKind
         self.markerColourName = markerColourName
@@ -185,6 +225,8 @@ public struct TurnInkInput: Equatable, Sendable {
         self.accessibilityBlock = accessibilityBlock
         self.markedCropImageData = markedCropImageData
         self.cleanCropImageData = cleanCropImageData
+        self.ocrText = ocrText
+        self.contextOCRText = contextOCRText
     }
 }
 
@@ -222,6 +264,8 @@ public struct TurnPromptInput: Equatable, Sendable {
     public let conversationHistory: [TurnHistoryExchange]
     public let keptSketchGroups: [[ShapeTag]]
     public let baseTurnLabel: String
+    public let screenOCRText: String?
+    public let screenAppName: String?
 
     public init(
         transcript: String,
@@ -244,7 +288,9 @@ public struct TurnPromptInput: Equatable, Sendable {
         customSystemPrompt: String? = nil,
         conversationHistory: [TurnHistoryExchange] = [],
         keptSketchGroups: [[ShapeTag]] = [],
-        baseTurnLabel: String = "Chat"
+        baseTurnLabel: String = "Chat",
+        screenOCRText: String? = nil,
+        screenAppName: String? = nil
     ) {
         self.transcript = transcript
         self.groundingTranscript = groundingTranscript ?? transcript
@@ -267,6 +313,8 @@ public struct TurnPromptInput: Equatable, Sendable {
         self.conversationHistory = conversationHistory
         self.keptSketchGroups = keptSketchGroups
         self.baseTurnLabel = baseTurnLabel
+        self.screenOCRText = screenOCRText
+        self.screenAppName = screenAppName
     }
 }
 
@@ -322,6 +370,8 @@ public enum TurnPromptPlanner {
         var inkCloseUpAttached = false
         let systemPrompt: String
 
+        let trimmedScreenOCR = input.screenOCRText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let hasScreenOCR = !trimmedScreenOCR.isEmpty
         let effectiveScreenshotData = (input.mapleTextOnlyFallbackFromScreen || input.wantsSketch) ? nil : input.screenshotImageData
         if input.wantsSketch {
             systemPrompt = input.wantsExtend ? SketchPrompts.extend : SketchPrompts.stepSketch
@@ -401,7 +451,7 @@ public enum TurnPromptPlanner {
                     }
                 }
             }
-        } else if input.usableInk != nil || input.selectedText != nil {
+        } else if input.usableInk != nil || input.selectedText != nil || (input.mapleTextOnlyFallbackFromScreen && hasScreenOCR) {
             systemPrompt = SelectionContext.selectedTextQuestionSystemPrompt
         } else {
             systemPrompt = LocalPrompts.textVoiceResponse
@@ -412,7 +462,14 @@ public enum TurnPromptPlanner {
             let baseLabel = (input.usableInk != nil && !wantsGrounding) ? "Ink" : input.baseTurnLabel
             turnLabel = "\(baseLabel) (\(userImages.count) img)"
         } else if input.mapleTextOnlyFallbackFromScreen {
-            turnLabel = input.usableInk != nil ? "Ink→Text" : "Chat (no vision)"
+            if let usableInk = input.usableInk {
+                let hasInkOCR = !usableInk.ocrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                turnLabel = hasInkOCR ? "Ink→OCR" : "Ink→Text"
+            } else if hasScreenOCR && !wantsGrounding && !input.wantsSketch {
+                turnLabel = "Screen→OCR"
+            } else {
+                turnLabel = "Chat (no vision)"
+            }
         } else if input.selectedText != nil && !input.wantsSketch {
             turnLabel = "Highlight"
         }
@@ -454,6 +511,14 @@ public enum TurnPromptPlanner {
 
         if let usableInk = input.usableInk, !input.wantsSketch {
             if input.inkPlan?.kind == .explain || input.mapleTextOnlyFallbackFromScreen {
+                let effectiveContextOCR: String
+                if !usableInk.contextOCRText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    effectiveContextOCR = usableInk.contextOCRText
+                } else if input.mapleTextOnlyFallbackFromScreen && hasScreenOCR {
+                    effectiveContextOCR = trimmedScreenOCR
+                } else {
+                    effectiveContextOCR = ""
+                }
                 userText = SelectionContext.inkQuestionUserPrompt(
                     transcript: input.transcript,
                     markerColourName: usableInk.markerColourName,
@@ -461,7 +526,9 @@ public enum TurnPromptPlanner {
                     markKind: usableInk.markKind,
                     hasCleanCloseUp: inkCloseUpAttached,
                     selectedText: input.selectedText,
-                    hasScreenshot: !input.mapleTextOnlyFallbackFromScreen
+                    hasScreenshot: !input.mapleTextOnlyFallbackFromScreen,
+                    ocrText: usableInk.ocrText,
+                    contextOCRText: effectiveContextOCR
                 )
             } else {
                 if let selectedText = input.selectedText, !wantsGrounding, !input.wantsSketch, input.inkPlan?.kind != .naming {
@@ -475,6 +542,14 @@ public enum TurnPromptPlanner {
                     markKind: input.inkPlan != nil ? usableInk.markKind : nil
                 )
             }
+        } else if input.mapleTextOnlyFallbackFromScreen, hasScreenOCR, !wantsGrounding, !input.wantsSketch {
+            if let selectedText = input.selectedText {
+                userText += "\n\n" + SelectionContext.promptBlock(for: selectedText)
+            }
+            userText += "\n\n" + SelectionContext.screenSnapshotPromptBlock(
+                ocrText: trimmedScreenOCR,
+                appName: input.screenAppName
+            )
         } else if let selectedText = input.selectedText, !wantsGrounding, !input.wantsSketch {
             userText += "\n\n" + SelectionContext.promptBlock(for: selectedText)
         }

@@ -29,7 +29,7 @@ final class PiHarnessRuntime {
         self.piT3Client = PiHarnessClient(
             backend: .piT3,
             transport: transport,
-            workingDirectory: mapleDir
+            workingDirectory: NSHomeDirectory()
         )
         self.piMapleClient = PiHarnessClient(
             backend: .piMaple,

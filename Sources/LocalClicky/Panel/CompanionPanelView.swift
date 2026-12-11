@@ -252,6 +252,11 @@ struct CompanionPanelView: View {
         if let id = companionManager.selectedIdentifier(for: role, backend: backend), !id.isEmpty {
             return displayLabel(forIdentifier: id, backend: backend)
         }
+        if role == .vision,
+           let chatId = companionManager.selectedIdentifier(for: .chat, backend: backend),
+           !chatId.isEmpty {
+            return displayLabel(forIdentifier: chatId, backend: backend)
+        }
         return "No model"
     }
 
@@ -601,7 +606,7 @@ struct CompanionPanelView: View {
     // MARK: - Engines & Models
 
     private var selectedActiveBackendsInUse: [InferenceBackend] {
-        _ = (selectionRevision, companionManager.selectionRevision)
+        _ = (selectionRevision, driveSelectionRevision, companionManager.selectionRevision)
         var ordered: [InferenceBackend] = [companionManager.activeBackend]
         for role in ModelRole.allCases {
             let roleBackend = companionManager.roleBackend(for: role)
@@ -609,11 +614,14 @@ struct CompanionPanelView: View {
                 ordered.append(roleBackend)
             }
         }
+        if !ordered.contains(driveBackend) {
+            ordered.append(driveBackend)
+        }
         return ordered
     }
 
     private var backendAndModelsSection: some View {
-        _ = (selectionRevision, companionManager.selectionRevision)
+        _ = (selectionRevision, driveSelectionRevision, companionManager.selectionRevision)
         let defaultBackend = companionManager.activeBackend
         let inUseBackends = selectedActiveBackendsInUse
         let unreadyBackends = inUseBackends.compactMap { backend -> (InferenceBackend, String)? in
@@ -685,7 +693,9 @@ struct CompanionPanelView: View {
                     get: { companionManager.activeBackend },
                     set: { newBackend in
                         companionManager.setActiveBackend(newBackend)
+                        driveBackendRaw = ModelPreferences.driveBackend.rawValue
                         selectionRevision += 1
+                        driveSelectionRevision += 1
                     }
                 )
             ) {
@@ -1201,6 +1211,9 @@ struct CompanionPanelView: View {
                         Button(action: {
                             driveBackendRaw = backend.rawValue
                             driveSelectionRevision += 1
+                            if companionManager.providerCatalog.status(for: backend)?.ready != true {
+                                companionManager.refreshProviders()
+                            }
                         }) {
                             if backend == driveBackend {
                                 Label(backend.displayName, systemImage: "checkmark")
@@ -1442,7 +1455,16 @@ struct CompanionPanelView: View {
             $0.backend == effectiveBackend && $0.roles.contains(role)
         }
         let currentIdentifier = companionManager.selectedIdentifier(for: role, backend: effectiveBackend)
-        let currentLabel = currentIdentifier.map { displayLabel(forIdentifier: $0, backend: effectiveBackend) } ?? "None"
+        let currentLabel: String = {
+            if let currentIdentifier, !currentIdentifier.isEmpty {
+                return displayLabel(forIdentifier: currentIdentifier, backend: effectiveBackend)
+            }
+            if (role == .vision || role == .grounding),
+               discovered.isEmpty && matchingProfiles.isEmpty {
+                return "None (text-only)"
+            }
+            return "None"
+        }()
 
         return HStack(spacing: 6) {
             Text(title)

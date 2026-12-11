@@ -170,6 +170,7 @@ final class CrossBackendParityTests: XCTestCase {
         backend: InferenceBackend,
         target: PlannedRoleTarget,
         messages: [InferenceChatMessage],
+        thinkingLevel: ThinkingLevel = .off,
         resetSession: Bool = false,
         turnHeader: String? = nil,
         replyChunks: [String],
@@ -178,14 +179,15 @@ final class CrossBackendParityTests: XCTestCase {
         finalText: String,
         streamedText: String,
         studioURLRequest: URLRequest?,
-        piPromptCommand: [String: Any]?
+        piPromptCommand: [String: Any]?,
+        piSentCommands: [[String: Any]]
     ) {
         let request = InferenceChatRequest(
             backend: backend,
             provider: target.providerName,
             modelId: target.modelId,
             messages: messages,
-            thinkingLevel: .off,
+            thinkingLevel: thinkingLevel,
             numCtx: LocalModels.defaultContextWindow,
             temperature: 0.3,
             resetSession: resetSession,
@@ -211,7 +213,8 @@ final class CrossBackendParityTests: XCTestCase {
                 streamed.trimmingCharacters(in: .whitespacesAndNewlines),
                 streamed,
                 urlRequest,
-                nil
+                nil,
+                []
             )
 
         case .piT3, .piMaple:
@@ -258,9 +261,10 @@ final class CrossBackendParityTests: XCTestCase {
                 let snapshot = collector.append(token)
                 onAccumulated?(snapshot)
             }
-            let promptCommand = session.sentObjects.first { ($0["type"] as? String) == "prompt" }
+            let sentCommands = session.sentObjects
+            let promptCommand = sentCommands.first { ($0["type"] as? String) == "prompt" }
             await client.shutdown()
-            return (result.text, collector.text, nil, promptCommand)
+            return (result.text, collector.text, nil, promptCommand, sentCommands)
         }
     }
 
@@ -1347,8 +1351,20 @@ final class CrossBackendParityTests: XCTestCase {
                 throw InferenceError.providerNotReady(backend, "\(backend.displayName) offline")
             }
             XCTAssertFalse(fallback.usedModel)
-            XCTAssertEqual(fallback.fallbackReason, backend == .studioBroker ? .studioOff : .failed)
+            XCTAssertEqual(fallback.fallbackReason, .studioOff)
             XCTAssertEqual(fallback.text, "I will send the deck tonight.")
+
+            let notReadyFallback = await DraftWriter.write(gist: gist, recipient: recipient, userName: "Tawsif") { _, _ in
+                throw InferenceError.providerNotReady(backend, "Provider is not ready")
+            }
+            XCTAssertFalse(notReadyFallback.usedModel)
+            XCTAssertEqual(notReadyFallback.fallbackReason, .studioOff)
+
+            let transportFailureFallback = await DraftWriter.write(gist: gist, recipient: recipient, userName: "Tawsif") { _, _ in
+                throw InferenceError.transportFailure("connection reset")
+            }
+            XCTAssertFalse(transportFailureFallback.usedModel)
+            XCTAssertEqual(transportFailureFallback.fallbackReason, .failed)
 
             let studioOffFallback = await DraftWriter.write(gist: gist, recipient: recipient, userName: "Tawsif") { _, _ in
                 throw InferenceError.providerNotReady(backend, "studio connection is off")
@@ -1973,5 +1989,769 @@ final class CrossBackendParityTests: XCTestCase {
                 XCTAssertEqual(speakableFromStream(dispatched.finalText), "the server isn't listening on that port.")
             }
         }
+    }
+
+    // MARK: - 17. Conceptual hand-drawn sketches on .chat (0 images) across all backends
+
+    private func makeAllTextOnlyCatalog() -> ProviderCatalog {
+        let studioModels = [
+            InferenceModelDescriptor(id: "llama-3.3-70b-instruct", name: "Llama 3.3 70B", backend: .studioBroker, provider: "omlx", supportsVision: false),
+        ]
+        let piT3Models = [
+            InferenceModelDescriptor(id: "qwen-2.5-72b", name: "Qwen 2.5 72B", backend: .piT3, provider: "local", supportsVision: false),
+        ]
+        let piMapleModels = [
+            InferenceModelDescriptor(id: "llama-3.3-70b", name: "Llama 3.3 70B", backend: .piMaple, provider: "maple", supportsVision: false),
+            InferenceModelDescriptor(id: "deepseek-r1", name: "DeepSeek R1", backend: .piMaple, provider: "maple", supportsVision: false),
+        ]
+        return ProviderCatalog(statuses: [
+            .studioBroker: ProviderStatus(backend: .studioBroker, ready: true, models: studioModels, defaultModel: "llama-3.3-70b-instruct"),
+            .piT3: ProviderStatus(backend: .piT3, ready: true, models: piT3Models, defaultModel: "qwen-2.5-72b"),
+            .piMaple: ProviderStatus(backend: .piMaple, ready: true, models: piMapleModels, defaultModel: "llama-3.3-70b"),
+        ])
+    }
+
+    func testConceptualSketchesRunOnChatWithZeroImagesAcrossAllBackends() async throws {
+        let textOnlyCatalog = makeAllTextOnlyCatalog()
+        let transcript = "sketch how a DNS lookup works"
+        XCTAssertEqual(
+            DrawingRouting.route(transcript: transcript, context: screenContext, hasUsableInk: false, drawingEnabled: true),
+            .screenSketch
+        )
+
+        let sketchChunks = [
+            "<thought>plan two steps with semantic colors and motion</thought>",
+            "[STEP] your browser asks the recursive resolver for the domain\n",
+            "[SHAPE:box:180,320;360,440:browser:blue]\n",
+            "[SHAPE:arrow:360,380;540,380:query:amber]\n",
+            "[MOTION:flow:360,380;540,380:amber]\n",
+            "[STEP] the resolver returns the ip address in green\n",
+            "[SHAPE:box:540,320;760,440:resolver:green]\n",
+            "[MOTION:pulse:650,380:green]",
+        ]
+
+        var repliesByBackend: [InferenceBackend: SketchReply] = [:]
+        for backend in allBackends {
+            let status = try XCTUnwrap(textOnlyCatalog.status(for: backend))
+            let target = try TurnTargetPlanner.resolveVisionAwareTarget(
+                role: .chat,
+                backend: backend,
+                requiresVision: false,
+                status: status,
+                catalog: textOnlyCatalog,
+                selectedModelId: nil,
+                selectedProfile: nil
+            )
+            XCTAssertFalse(target.supportsVision)
+
+            // 1) Conceptual sketch strips any screenshot and uses SketchPrompts.stepSketch on .chat.
+            let planned = TurnPromptPlanner.build(
+                TurnPromptInput(
+                    transcript: transcript,
+                    wantsDrawing: false,
+                    wantsSketch: true,
+                    screenshotImageData: fullScreenshotJPEG,
+                    screenshotWidthInPixels: 1920,
+                    screenshotHeightInPixels: 1080,
+                    modelId: target.modelId,
+                    environmentContext: envContext,
+                    baseTurnLabel: "Sketch"
+                )
+            )
+            XCTAssertTrue(planned.userImages.isEmpty, "\(backend) conceptual sketch must send 0 images")
+            XCTAssertEqual(planned.turnLabel, "Sketch")
+            XCTAssertEqual(planned.messages.count, 2)
+            XCTAssertEqual(planned.messages[0].content, SketchPrompts.stepSketch)
+
+            final class LockedStepCollector: @unchecked Sendable {
+                private let lock = NSLock()
+                private var items: [SketchStep] = []
+                func append(_ newSteps: [SketchStep]) {
+                    guard !newSteps.isEmpty else { return }
+                    lock.lock(); defer { lock.unlock() }
+                    items.append(contentsOf: newSteps)
+                }
+                var all: [SketchStep] {
+                    lock.lock(); defer { lock.unlock() }
+                    return items
+                }
+            }
+
+            let stepStream = SketchStepStream()
+            let stepCollector = LockedStepCollector()
+            let dispatched = try await dispatchThroughBackend(
+                backend: backend,
+                target: target,
+                messages: planned.messages,
+                resetSession: true,
+                replyChunks: sketchChunks
+            ) { accumulated in
+                stepCollector.append(stepStream.feed(accumulated: accumulated))
+            }
+            stepCollector.append(stepStream.finish(accumulated: dispatched.finalText))
+            let streamedSteps = stepCollector.all
+
+            if let urlRequest = dispatched.studioURLRequest {
+                let json = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(urlRequest.httpBody)) as? [String: Any])
+                let jsonMessages = try XCTUnwrap(json["messages"] as? [[String: Any]])
+                XCTAssertTrue(jsonMessages[1]["content"] is String, "Studio conceptual sketch must be text-only")
+            }
+            if let promptCmd = dispatched.piPromptCommand {
+                XCTAssertNil(promptCmd["images"], "\(backend) conceptual sketch must attach no images")
+            }
+
+            let parsed = SketchStepParser.parse(dispatched.finalText)
+            XCTAssertEqual(parsed.steps, streamedSteps)
+            XCTAssertEqual(parsed.steps.count, 2)
+            XCTAssertEqual(parsed.steps[0].shapes.map(\.color), [.blue, .amber])
+            XCTAssertEqual(parsed.steps[0].motions.map(\.kind), [.flow])
+            XCTAssertEqual(parsed.steps[0].motions.map(\.color), [.amber])
+            XCTAssertEqual(parsed.steps[1].shapes.map(\.color), [.green])
+            XCTAssertEqual(parsed.steps[1].motions.map(\.kind), [.pulse])
+            XCTAssertEqual(parsed.steps[1].motions.map(\.color), [.green])
+            repliesByBackend[backend] = parsed
+
+            // 2) Conversational follow-up ("sketch that out") attaches last 2 history exchanges, 0 images.
+            XCTAssertTrue(SketchIntent.isConversationalReference("sketch that out"))
+            let threeTurns = [
+                TurnHistoryExchange(userTranscript: "oldest turn", assistantResponse: "oldest reply"),
+                TurnHistoryExchange(userTranscript: "how does tls work", assistantResponse: "client hello then server cert"),
+                TurnHistoryExchange(userTranscript: "what happens next", assistantResponse: "they derive session keys"),
+            ]
+            let followUpPlanned = TurnPromptPlanner.build(
+                TurnPromptInput(
+                    transcript: "sketch that out",
+                    wantsDrawing: false,
+                    wantsSketch: true,
+                    screenshotImageData: fullScreenshotJPEG,
+                    modelId: target.modelId,
+                    conversationHistory: threeTurns,
+                    baseTurnLabel: "Sketch"
+                )
+            )
+            XCTAssertTrue(followUpPlanned.userImages.isEmpty)
+            XCTAssertEqual(followUpPlanned.messages.count, 6, "Expected system + last 2 exchanges (4) + current user")
+            XCTAssertEqual(followUpPlanned.messages[0].content, SketchPrompts.stepSketch)
+            XCTAssertEqual(followUpPlanned.messages[1].content, "how does tls work")
+            XCTAssertEqual(followUpPlanned.messages[4].content, "they derive session keys")
+            XCTAssertEqual(followUpPlanned.messages[5].content, "sketch that out")
+
+            // 3) Extend kept sketch uses SketchPrompts.extend with kept tags and 0 images.
+            let keptGroup = [
+                ShapeTag(kind: .box, points: [CGPoint(x: 180, y: 320), CGPoint(x: 360, y: 440)], label: "browser", color: .blue),
+            ]
+            let extendPlanned = TurnPromptPlanner.build(
+                TurnPromptInput(
+                    transcript: "add the root nameserver",
+                    wantsDrawing: false,
+                    wantsSketch: true,
+                    wantsExtend: true,
+                    screenshotImageData: fullScreenshotJPEG,
+                    modelId: target.modelId,
+                    conversationHistory: threeTurns,
+                    keptSketchGroups: [keptGroup],
+                    baseTurnLabel: "Sketch"
+                )
+            )
+            XCTAssertTrue(extendPlanned.userImages.isEmpty)
+            XCTAssertEqual(extendPlanned.messages.count, 2, "Extend must omit conversation history")
+            XCTAssertEqual(extendPlanned.messages[0].content, SketchPrompts.extend)
+            XCTAssertTrue(extendPlanned.messages[1].content.contains(SketchPrompts.sketchOpen))
+            XCTAssertTrue(extendPlanned.messages[1].content.contains(SketchPrompts.sketchClose))
+            XCTAssertTrue(extendPlanned.messages[1].content.contains("browser"))
+            XCTAssertTrue(extendPlanned.messages[1].content.contains("add the root nameserver"))
+        }
+
+        XCTAssertEqual(repliesByBackend[.studioBroker], repliesByBackend[.piT3])
+        XCTAssertEqual(repliesByBackend[.piT3], repliesByBackend[.piMaple])
+    }
+
+    // MARK: - 18. 2D & 3D VisualStage parity across all backends
+
+    func testVisualStage2DAnd3DParityAcrossAllBackends() async throws {
+        let twoDPrompt = "simulate spring physics"
+        let threeDPrompt = "visualize gradient descent on a 3d loss landscape"
+
+        XCTAssertTrue(VisualStageIntent.wantsSimulation(twoDPrompt))
+        XCTAssertFalse(VisualStageIntent.wants3D(twoDPrompt))
+        XCTAssertTrue(VisualStageIntent.wantsSimulation(threeDPrompt))
+        XCTAssertTrue(VisualStageIntent.wants3D(threeDPrompt))
+        XCTAssertEqual(
+            DrawingRouting.route(transcript: twoDPrompt, context: screenContext, hasUsableInk: false, drawingEnabled: true),
+            .visualStage
+        )
+        XCTAssertEqual(
+            DrawingRouting.route(transcript: threeDPrompt, context: screenContext, hasUsableInk: false, drawingEnabled: true),
+            .visualStage
+        )
+
+        let prompt2D = VisualStagePrompts.systemPrompt(is3D: false)
+        let prompt3D = VisualStagePrompts.systemPrompt(is3D: true)
+        XCTAssertTrue(prompt2D.contains("window.LCInk"))
+        XCTAssertTrue(prompt3D.contains("window.LC3D"))
+
+        let catalogs = [makeAllTextOnlyCatalog(), makeCatalog(mapleHasVision: true)]
+        let scenarios: [(is3D: Bool, transcript: String, chunks: [String], expectedNarration: String, expectedToken: String)] = [
+            (
+                is3D: false,
+                transcript: twoDPrompt,
+                chunks: [
+                    "<th",
+                    "ink>design a 2d spring</th",
+                    "ink>[SAY] watch the damped spring oscillate smoothly.\n<t",
+                    "hought>verify stroke helper</thought>\n[STAGE]\n",
+                    "<svg viewBox=\"0 0 640 360\"><path id=\"p\" d=\"M10 10 L200 10\"/></svg>",
+                    "<script src=\"https://cdn.example.com/evil.js\"></script><script>window.LCInk.line(10,10,200,10);</script>",
+                ],
+                expectedNarration: "watch the damped spring oscillate smoothly.",
+                expectedToken: "window.LCInk.line"
+            ),
+            (
+                is3D: true,
+                transcript: threeDPrompt,
+                chunks: [
+                    "<th",
+                    "ought>build 3d loss surface</th",
+                    "ought>[SAY] watch gradient descent roll down the 3d surface.\n<th",
+                    "ink>check camera params</think>\n[STAGE]\n",
+                    "<canvas id=\"stage3d\" style=\"width:100%;height:100%\"></canvas>",
+                    "<script src=\"https://cdn.example.com/three.min.js\"></script><script>window.LC3D.createScene('stage3d', { style: 'shaded' });</script>",
+                ],
+                expectedNarration: "watch gradient descent roll down the 3d surface.",
+                expectedToken: "window.LC3D.createScene"
+            ),
+        ]
+
+        for catalog in catalogs {
+            for scenario in scenarios {
+                var parsedByBackend: [InferenceBackend: ParsedVisualStage] = [:]
+                for backend in allBackends {
+                    let status = try XCTUnwrap(catalog.status(for: backend))
+                    let target = try TurnTargetPlanner.resolveVisionAwareTarget(
+                        role: .chat,
+                        backend: backend,
+                        requiresVision: false,
+                        status: status,
+                        catalog: catalog,
+                        selectedModelId: nil,
+                        selectedProfile: nil
+                    )
+
+                    let messages: [InferenceChatMessage] = [
+                        .system(VisualStagePrompts.systemPrompt(is3D: scenario.is3D)),
+                        .user(scenario.transcript),
+                    ]
+
+                    final class StageNarrationTracker: @unchecked Sendable {
+                        private let lock = NSLock()
+                        var triggeredBeforeStage = false
+                        var firstEarlyNarration: String?
+
+                        func observe(_ accumulated: String) {
+                            lock.lock(); defer { lock.unlock() }
+                            if let narration = VisualStageParser.extractEarlyNarration(from: accumulated) {
+                                if !accumulated.contains("[STAGE]") {
+                                    triggeredBeforeStage = true
+                                }
+                                if firstEarlyNarration == nil {
+                                    firstEarlyNarration = narration
+                                }
+                            }
+                        }
+                    }
+
+                    let tracker = StageNarrationTracker()
+                    let dispatched = try await dispatchThroughBackend(
+                        backend: backend,
+                        target: target,
+                        messages: messages,
+                        resetSession: true,
+                        replyChunks: scenario.chunks
+                    ) { accumulated in
+                        tracker.observe(accumulated)
+                    }
+
+                    XCTAssertFalse(
+                        tracker.triggeredBeforeStage,
+                        "\(backend) must not trigger early narration on partial <t / <th thinking chunk"
+                    )
+                    XCTAssertEqual(tracker.firstEarlyNarration, scenario.expectedNarration)
+
+                    if let promptCmd = dispatched.piPromptCommand {
+                        XCTAssertNil(promptCmd["images"], "VisualStage must send 0 images on \(backend)")
+                    }
+
+                    let parsed = try XCTUnwrap(VisualStageParser.parse(dispatched.finalText))
+                    XCTAssertEqual(parsed.narration, scenario.expectedNarration)
+                    XCTAssertTrue(parsed.htmlBody.contains(scenario.expectedToken))
+                    parsedByBackend[backend] = parsed
+
+                    let wrapped = VisualStageSandbox.wrapOfflineDocument(body: parsed.htmlBody, reduceMotion: false)
+                    XCTAssertTrue(wrapped.contains(VisualStageSandbox.cspHeader))
+                    XCTAssertTrue(wrapped.contains("window.LCInk"))
+                    XCTAssertTrue(wrapped.contains("window.LC3D"))
+                    XCTAssertTrue(wrapped.contains("resetCamera"))
+                    XCTAssertFalse(wrapped.contains("cdn.example.com"))
+                }
+
+                XCTAssertEqual(parsedByBackend[.studioBroker], parsedByBackend[.piT3])
+                XCTAssertEqual(parsedByBackend[.piT3], parsedByBackend[.piMaple])
+            }
+        }
+    }
+
+    // MARK: - 19. Unified Computer Use (Vision+AX and AX-only) parity across all backends
+
+    func testUnifiedComputerUseVisionAndAXOnlyParityAcrossAllBackends() async throws {
+        // 1) Intent classification & non-hijack guarantees
+        XCTAssertTrue(ComputerUseIntent.wantsComputerUse("drive open notes and create a shopping list"))
+        XCTAssertTrue(ComputerUseIntent.wantsComputerUse("open safari and search for flights and click the first result"))
+        XCTAssertEqual(
+            ConversationRouter.route(transcript: "open safari and search for flights and click the first result", context: screenContext),
+            .computerUse
+        )
+        XCTAssertFalse(ComputerUseIntent.wantsComputerUse("open spotify"))
+        XCTAssertEqual(ConversationRouter.route(transcript: "open spotify", context: screenContext), .openApp)
+        XCTAssertFalse(ComputerUseIntent.wantsComputerUse("open gmail"))
+        XCTAssertEqual(ConversationRouter.route(transcript: "open gmail", context: screenContext), .browserCommand)
+        XCTAssertFalse(ComputerUseIntent.wantsComputerUse("where is the settings button"))
+        XCTAssertEqual(ConversationRouter.route(transcript: "where is the settings button", context: screenContext), .screenPoint)
+
+        // 2) Indexed Accessibility refs strip secure fields and produce deterministic reading order + diff
+        let step1Elements = ComputerUseRefFormatter.buildIndex(from: [
+            (role: "AXTextField", label: "Search", value: nil, frame: CGRect(x: 220, y: 40, width: 300, height: 28), canPress: false, canSetValue: true, isSecure: false),
+            (role: "AXButton", label: "Compose", value: nil, frame: CGRect(x: 20, y: 44, width: 90, height: 28), canPress: true, canSetValue: false, isSecure: false),
+            (role: "AXSecureTextField", label: "Password", value: "s3cr3t", frame: CGRect(x: 20, y: 120, width: 200, height: 28), canPress: false, canSetValue: true, isSecure: true),
+        ])
+        XCTAssertEqual(step1Elements.map(\.ref), ["e1", "e2"])
+        XCTAssertEqual(step1Elements.map(\.label), ["Compose", "Search"])
+        let formattedStep1 = ComputerUseRefFormatter.formatSummary(step1Elements, maxCharacters: DriveSettings.maxTextOnlySummaryCharacters)
+        XCTAssertTrue(formattedStep1.contains(#"[e1] button "Compose""#))
+        XCTAssertTrue(formattedStep1.contains(#"[e2] text field "Search""#))
+        XCTAssertFalse(formattedStep1.contains("Password"))
+        XCTAssertFalse(formattedStep1.contains("s3cr3t"))
+
+        let step2Elements = ComputerUseRefFormatter.buildIndex(from: [
+            (role: "AXButton", label: "Compose", value: nil, frame: CGRect(x: 20, y: 44, width: 90, height: 28), canPress: true, canSetValue: false, isSecure: false),
+            (role: "AXTextField", label: "To", value: nil, frame: CGRect(x: 20, y: 120, width: 240, height: 28), canPress: false, canSetValue: true, isSecure: false),
+        ])
+        let diff = ComputerUseRefFormatter.diffSummary(previous: step1Elements, current: step2Elements, maxCharacters: DriveSettings.maxTextOnlySummaryCharacters)
+        XCTAssertTrue(diff.contains(#"+[e2] text field "To""#))
+        XCTAssertTrue(diff.contains(#"-text field "Search""#))
+
+        // 3) Mode prompts
+        let visionPrompt = ComputerUsePrompts.systemPrompt(task: "search flights", mode: .visionAndAX)
+        let axOnlyPrompt = ComputerUsePrompts.systemPrompt(task: "search flights", mode: .accessibilityOnly)
+        XCTAssertTrue(visionPrompt.contains("click_ref"))
+        XCTAssertTrue(visionPrompt.contains("screenshot"))
+        XCTAssertTrue(axOnlyPrompt.contains("there is no screenshot this turn"))
+        XCTAssertTrue(axOnlyPrompt.contains("do not guess pixel coordinates"))
+
+        // 4) Vision+AX and AX-only parity across all 3 backends with <thought> / <THINK> / unclosed thinking stripping
+        let visionCatalog = makeCatalog(mapleHasVision: true)
+        let textOnlyCatalog = makeAllTextOnlyCatalog()
+        let actionPayloads: [(chunks: [String], expected: Result<AgentAction, ParseError>)] = [
+            (
+                ["<thought>click compose via ref</thought>\n", #"{"action":"click_ref","ref":"[e1]","label":"Compose"}"#],
+                .success(.clickRef(ref: "e1", label: "Compose"))
+            ),
+            (
+                ["<THINK>type recipient into To</THINK>\n", #"{"action":"type_ref","ref":"e2","text":"alex@example.com","into":"To"}"#],
+                .success(.typeRef(ref: "e2", text: "alex@example.com", into: "To"))
+            ),
+            (
+                ["<thought>still deciding {\"action\":\"click_ref\",\"ref\":\"e1\"}"],
+                .failure(.noAction)
+            ),
+        ]
+
+        var visionResults: [InferenceBackend: [Result<AgentAction, ParseError>]] = [:]
+        var axOnlyResults: [InferenceBackend: [Result<AgentAction, ParseError>]] = [:]
+
+        for backend in allBackends {
+            // Vision + AX mode
+            let vStatus = try XCTUnwrap(visionCatalog.status(for: backend))
+            let vTarget = try TurnTargetPlanner.resolveVisionAwareTarget(
+                role: .vision,
+                backend: backend,
+                requiresVision: true,
+                status: vStatus,
+                catalog: visionCatalog,
+                selectedModelId: nil,
+                selectedProfile: nil
+            )
+            XCTAssertEqual(
+                DriveModelGuard.executionMode(
+                    model: vTarget.modelId,
+                    backend: backend,
+                    profile: nil,
+                    isVisionCapable: vTarget.supportsVision,
+                    accessibilityAvailable: true
+                ),
+                .visionAndAX
+            )
+            XCTAssertTrue(
+                DriveModelGuard.allowsComputerUse(
+                    model: vTarget.modelId,
+                    backend: backend,
+                    profile: nil,
+                    isVisionCapable: vTarget.supportsVision,
+                    accessibilityAvailable: false
+                )
+            )
+
+            // AX-only mode (0 images)
+            let tStatus = try XCTUnwrap(textOnlyCatalog.status(for: backend))
+            let tTarget = try TurnTargetPlanner.resolveVisionAwareTarget(
+                role: .chat,
+                backend: backend,
+                requiresVision: false,
+                status: tStatus,
+                catalog: textOnlyCatalog,
+                selectedModelId: nil,
+                selectedProfile: nil
+            )
+            XCTAssertEqual(
+                DriveModelGuard.executionMode(
+                    model: tTarget.modelId,
+                    backend: backend,
+                    profile: nil,
+                    isVisionCapable: false,
+                    accessibilityAvailable: true
+                ),
+                .accessibilityOnly
+            )
+            XCTAssertTrue(
+                DriveModelGuard.allowsComputerUse(
+                    model: tTarget.modelId,
+                    backend: backend,
+                    profile: nil,
+                    isVisionCapable: false,
+                    accessibilityAvailable: true
+                )
+            )
+            XCTAssertNil(
+                DriveModelGuard.executionMode(
+                    model: tTarget.modelId,
+                    backend: backend,
+                    profile: nil,
+                    isVisionCapable: false,
+                    accessibilityAvailable: false
+                )
+            )
+
+            var vParsed: [Result<AgentAction, ParseError>] = []
+            var tParsed: [Result<AgentAction, ParseError>] = []
+            for payload in actionPayloads {
+                let vDispatched = try await dispatchThroughBackend(
+                    backend: backend,
+                    target: vTarget,
+                    messages: [.system(visionPrompt), .user(formattedStep1, images: [fullScreenshotJPEG])],
+                    resetSession: true,
+                    turnHeader: InferenceTurnHeader.drive,
+                    replyChunks: payload.chunks
+                )
+                let vAction = ActionAdapter.parse(vDispatched.finalText)
+                XCTAssertEqual(vAction, payload.expected, "Vision+AX mismatch on \(backend)")
+                vParsed.append(vAction)
+
+                let tDispatched = try await dispatchThroughBackend(
+                    backend: backend,
+                    target: tTarget,
+                    messages: [.system(axOnlyPrompt), .user(formattedStep1)],
+                    resetSession: true,
+                    turnHeader: InferenceTurnHeader.drive,
+                    replyChunks: payload.chunks
+                )
+                if let promptCmd = tDispatched.piPromptCommand {
+                    XCTAssertNil(promptCmd["images"], "AX-only Computer Use must send 0 images on \(backend)")
+                }
+                if let urlRequest = tDispatched.studioURLRequest {
+                    let json = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(urlRequest.httpBody)) as? [String: Any])
+                    let jsonMessages = try XCTUnwrap(json["messages"] as? [[String: Any]])
+                    XCTAssertTrue(jsonMessages[1]["content"] is String, "AX-only Studio Computer Use must send 0 images")
+                }
+                let tAction = ActionAdapter.parse(tDispatched.finalText)
+                XCTAssertEqual(tAction, payload.expected, "AX-only mismatch on \(backend)")
+                tParsed.append(tAction)
+            }
+            visionResults[backend] = vParsed
+            axOnlyResults[backend] = tParsed
+        }
+
+        XCTAssertEqual(visionResults[.studioBroker], visionResults[.piT3])
+        XCTAssertEqual(visionResults[.piT3], visionResults[.piMaple])
+        XCTAssertEqual(axOnlyResults[.studioBroker], axOnlyResults[.piT3])
+        XCTAssertEqual(axOnlyResults[.piT3], axOnlyResults[.piMaple])
+    }
+
+    // MARK: - 20. Circled short-term OCR & full-screen OCR fallback across all 3 text-only backends
+
+    func testCircledShortTermOCRAndFullScreenOCRFallbackAcrossAllBackends() async throws {
+        let textOnlyCatalog = makeAllTextOnlyCatalog()
+        let shortCircledTerm = "headless node" // 13 chars (< 24-char AX threshold)
+        let surroundingOCR = "Cluster topology: deploy worker on headless node with loopback broker"
+        let fullScreenOCR = "Xcode — LocalClicky\nBuild Succeeded\n0 warnings, 0 errors"
+
+        for backend in allBackends {
+            let status = try XCTUnwrap(textOnlyCatalog.status(for: backend))
+            let chatTarget = try TurnTargetPlanner.resolveVisionAwareTarget(
+                role: .chat,
+                backend: backend,
+                requiresVision: false,
+                status: status,
+                catalog: textOnlyCatalog,
+                selectedModelId: nil,
+                selectedProfile: nil
+            )
+
+            // 1) Short circled OCR ("headless node" and even 2-char "CI") passes decideNoVisionFallback on ALL 3 backends.
+            for term in [shortCircledTerm, "CI"] {
+                XCTAssertEqual(
+                    TurnTargetPlanner.decideNoVisionFallback(
+                        backend: backend,
+                        wantsGrounding: false,
+                        wantsSketch: false,
+                        hasUsableInk: true,
+                        hasSelectedText: false,
+                        inkOCRText: term,
+                        inkAccessibilityBlock: "T3 Code",
+                        screenOCRText: nil
+                    ),
+                    .answerAsText(showAppTextNotice: false),
+                    "Expected OCR fallback .answerAsText for \"\(term)\" on \(backend)"
+                )
+            }
+
+            // 2) Circled area with NO OCR, NO selection, trivial AX, and NO screen OCR refuses with accurate backend copy.
+            let refused = TurnTargetPlanner.decideNoVisionFallback(
+                backend: backend,
+                wantsGrounding: false,
+                wantsSketch: false,
+                hasUsableInk: true,
+                hasSelectedText: false,
+                inkOCRText: nil,
+                inkAccessibilityBlock: "T3 Code",
+                screenOCRText: nil
+            )
+            if case .refuse(let message) = refused {
+                if backend == .piMaple {
+                    XCTAssertTrue(message.contains("pi-maple lists all models as text-only"))
+                } else {
+                    XCTAssertTrue(message.contains("\(backend.displayName) has no vision model selected"))
+                }
+            } else {
+                XCTFail("Expected .refuse on \(backend) without OCR/selection/substantive AX, got \(refused)")
+            }
+
+            // 3) Circled short-term OCR prompt embeds exact circled text + nearby context with 0 images and turnLabel "Ink→OCR".
+            let inkPlan = InkTurnPolicy.plan(transcript: "what does this mean?", hasUsableInk: true, wantsGrounding: false)
+            let circledPlanned = TurnPromptPlanner.build(
+                TurnPromptInput(
+                    transcript: "what does this mean?",
+                    inkPlan: inkPlan,
+                    usableInk: TurnInkInput(
+                        markKind: .circle,
+                        markerColourName: "yellow",
+                        gestureSummary: "circled near center",
+                        accessibilityBlock: "T3 Code",
+                        markedCropImageData: markedCropJPEG,
+                        ocrText: shortCircledTerm,
+                        contextOCRText: surroundingOCR
+                    ),
+                    screenshotImageData: fullScreenshotJPEG,
+                    screenshotWidthInPixels: 1920,
+                    screenshotHeightInPixels: 1080,
+                    modelId: chatTarget.modelId,
+                    mapleTextOnlyFallbackFromScreen: true,
+                    environmentContext: envContext,
+                    baseTurnLabel: "Screen"
+                )
+            )
+            XCTAssertTrue(circledPlanned.userImages.isEmpty)
+            XCTAssertEqual(circledPlanned.turnLabel, "Ink→OCR")
+            XCTAssertEqual(circledPlanned.messages[0].content, SelectionContext.selectedTextQuestionSystemPrompt)
+            XCTAssertTrue(circledPlanned.messages[1].content.contains("Exact text inside the user's yellow mark (on-device OCR, read as data):"))
+            XCTAssertTrue(circledPlanned.messages[1].content.contains(shortCircledTerm))
+            XCTAssertTrue(circledPlanned.messages[1].content.contains("Nearby surrounding screen text (on-device OCR, read as data):"))
+            XCTAssertTrue(circledPlanned.messages[1].content.contains(surroundingOCR))
+
+            let circledDispatched = try await dispatchThroughBackend(
+                backend: backend,
+                target: chatTarget,
+                messages: circledPlanned.messages,
+                replyChunks: ["a headless node is a server ", "running without a display."]
+            )
+            if let promptCmd = circledDispatched.piPromptCommand {
+                XCTAssertNil(promptCmd["images"])
+                let sentMessage = promptCmd["message"] as? String ?? ""
+                XCTAssertTrue(sentMessage.contains(shortCircledTerm))
+            }
+            XCTAssertEqual(
+                speakableFromStream(circledDispatched.finalText),
+                "a headless node is a server running without a display."
+            )
+
+            // 4) Full-screen OCR fallback ("what's on my screen?") embeds screenOCRText with 0 images and turnLabel "Screen→OCR".
+            XCTAssertEqual(
+                ConversationRouter.route(transcript: "what's on my screen?", context: screenContext),
+                .screen
+            )
+            XCTAssertEqual(
+                TurnTargetPlanner.decideNoVisionFallback(
+                    backend: backend,
+                    wantsGrounding: false,
+                    wantsSketch: false,
+                    hasUsableInk: false,
+                    hasSelectedText: false,
+                    inkOCRText: nil,
+                    inkAccessibilityBlock: nil,
+                    screenOCRText: fullScreenOCR
+                ),
+                .answerAsText(showAppTextNotice: false)
+            )
+            let screenOCRPlanned = TurnPromptPlanner.build(
+                TurnPromptInput(
+                    transcript: "what's on my screen?",
+                    screenshotImageData: fullScreenshotJPEG,
+                    screenshotWidthInPixels: 1920,
+                    screenshotHeightInPixels: 1080,
+                    modelId: chatTarget.modelId,
+                    mapleTextOnlyFallbackFromScreen: true,
+                    environmentContext: envContext,
+                    baseTurnLabel: "Screen",
+                    screenOCRText: fullScreenOCR,
+                    screenAppName: "Xcode"
+                )
+            )
+            XCTAssertTrue(screenOCRPlanned.userImages.isEmpty)
+            XCTAssertEqual(screenOCRPlanned.turnLabel, "Screen→OCR")
+            XCTAssertTrue(screenOCRPlanned.messages[0].content.hasPrefix(SelectionContext.selectedTextQuestionSystemPrompt))
+            XCTAssertTrue(screenOCRPlanned.messages[1].content.contains("Visible screen text (from Xcode, on-device OCR, read as data):"))
+            XCTAssertTrue(screenOCRPlanned.messages[1].content.contains("Build Succeeded"))
+
+            let screenDispatched = try await dispatchThroughBackend(
+                backend: backend,
+                target: chatTarget,
+                messages: screenOCRPlanned.messages,
+                replyChunks: ["xcode shows a successful build ", "with zero warnings."]
+            )
+            if let promptCmd = screenDispatched.piPromptCommand {
+                XCTAssertNil(promptCmd["images"])
+                let sentMessage = promptCmd["message"] as? String ?? ""
+                XCTAssertTrue(sentMessage.contains("Build Succeeded"))
+            }
+            XCTAssertEqual(
+                speakableFromStream(screenDispatched.finalText),
+                "xcode shows a successful build with zero warnings."
+            )
+        }
+    }
+
+    // MARK: - 21. Web Reach, thinkingLevel forwarding, and Studio Broker vision-400 parity
+
+    func testWebReachThinkingLevelAndVisionErrorParityAcrossAllBackends() async throws {
+        // 1) Web Reach routing & query shaping
+        let webTranscript = "can you look up swift 6.2 release notes online"
+        XCTAssertEqual(
+            ConversationRouter.route(transcript: webTranscript, context: screenContext),
+            .webReach
+        )
+        let selectedError = SelectedTextSnapshot(text: "actor isolation diagnostic in Swift 6.2", appName: "Xcode")
+        let shapedQuery = SelectionContext.webSearchQuery(transcript: "look this up online", selectedText: selectedError)
+        XCTAssertTrue(shapedQuery.contains("actor isolation diagnostic in Swift 6.2"))
+
+        // 2) thinkingLevel forwarding parity: Studio Broker chat_template_kwargs vs Pi set_thinking_level
+        let catalog = makeCatalog(mapleHasVision: true)
+        for backend in allBackends {
+            let status = try XCTUnwrap(catalog.status(for: backend))
+            let target = try TurnTargetPlanner.resolveVisionAwareTarget(
+                role: .chat,
+                backend: backend,
+                requiresVision: false,
+                status: status,
+                catalog: catalog,
+                selectedModelId: nil,
+                selectedProfile: nil
+            )
+
+            for level in [ThinkingLevel.off, ThinkingLevel.medium] {
+                let dispatched = try await dispatchThroughBackend(
+                    backend: backend,
+                    target: target,
+                    messages: [.system("summarize web results"), .user(shapedQuery)],
+                    thinkingLevel: level,
+                    replyChunks: ["swift 6.2 tightens ", "concurrency checks."]
+                )
+
+                if let urlRequest = dispatched.studioURLRequest {
+                    let json = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(urlRequest.httpBody)) as? [String: Any])
+                    let kwargs = try XCTUnwrap(json["chat_template_kwargs"] as? [String: Any])
+                    XCTAssertEqual(kwargs["enable_thinking"] as? Bool, level != .off)
+                } else {
+                    let thinkingCmd = try XCTUnwrap(
+                        dispatched.piSentCommands.first { ($0["type"] as? String) == "set_thinking_level" },
+                        "Expected set_thinking_level RPC on \(backend)"
+                    )
+                    XCTAssertEqual(thinkingCmd["level"] as? String, level.rawValue)
+                }
+
+                XCTAssertEqual(
+                    speakableFromStream(dispatched.finalText),
+                    "swift 6.2 tightens concurrency checks."
+                )
+            }
+        }
+
+        // 3) OpenAICompatClient HTTP 400 vision error classification matches PiHarnessClient semantics
+        let vision400Messages = [
+            "Model does not support vision inputs",
+            "Unsupported image_url content part",
+            "Multimodal requests are not supported by this model",
+            "This endpoint does not accept image content",
+            "Invalid image payload for text-only model",
+        ]
+        for detail in vision400Messages {
+            let classified = OpenAICompatClient.classifyHTTPError(statusCode: 400, detail: detail, modelId: "llama-3.3-70b")
+            XCTAssertEqual(classified, .visionUnsupported(detail), "Expected visionUnsupported for: \(detail)")
+        }
+        XCTAssertEqual(
+            OpenAICompatClient.classifyHTTPError(statusCode: 400, detail: "max_tokens must be > 0", modelId: "llama-3.3-70b"),
+            .transportFailure("HTTP 400: max_tokens must be > 0")
+        )
+        XCTAssertEqual(
+            OpenAICompatClient.classifyHTTPError(statusCode: 404, detail: "model not found", modelId: "missing-model"),
+            .modelNotFound(.studioBroker, "missing-model")
+        )
+
+        // 4) preferredModel parity additions (gemma4 on Studio Broker, gemini/deepseek on Pi chat)
+        let studioGemma4Models = [
+            InferenceModelDescriptor(id: "moondream2", name: "Moondream", backend: .studioBroker, supportsVision: true),
+            InferenceModelDescriptor(id: "gemma4-31b-it", name: "Gemma4 31B", backend: .studioBroker, supportsVision: true),
+        ]
+        XCTAssertEqual(
+            SelectionContext.preferredModel(for: .vision, in: studioGemma4Models, backend: .studioBroker)?.id,
+            "gemma4-31b-it"
+        )
+        XCTAssertEqual(
+            SelectionContext.preferredModel(for: .grounding, in: studioGemma4Models, backend: .studioBroker)?.id,
+            "gemma4-31b-it"
+        )
+        let piGeminiFallback = [
+            InferenceModelDescriptor(id: "mistral-small", name: "Mistral", backend: .piT3, supportsVision: false),
+            InferenceModelDescriptor(id: "gemini-2.5-flash", name: "Gemini", backend: .piT3, supportsVision: true),
+        ]
+        XCTAssertEqual(
+            SelectionContext.preferredModel(for: .chat, in: piGeminiFallback, backend: .piT3)?.id,
+            "gemini-2.5-flash"
+        )
+        let piDeepseekFallback = [
+            InferenceModelDescriptor(id: "mistral-small", name: "Mistral", backend: .piMaple, supportsVision: false),
+            InferenceModelDescriptor(id: "deepseek-r1", name: "DeepSeek R1", backend: .piMaple, supportsVision: false),
+        ]
+        XCTAssertEqual(
+            SelectionContext.preferredModel(for: .chat, in: piDeepseekFallback, backend: .piMaple)?.id,
+            "deepseek-r1"
+        )
     }
 }

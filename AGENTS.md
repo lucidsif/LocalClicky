@@ -81,6 +81,16 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   `inkExplain`, header `ink-explain`, with the Accessibility block and history).
   `inkDescribe` and the three fixed strings of `inkAddendum` stay byte for byte: the
   clicky-eval harness parses `inkAddendum`, so add no literal lines inside it.
+  `InkTurnAnalysis.isIntentionalSelectionMark` accepts flat single-line ovals (`>= 8 pt`
+  minor span, aspect-normalized turning) and slow paused loops while still filtering
+  incidental mouse drift, and `InkTurnPreparer` runs 100% on-device Apple Vision OCR
+  (`ScreenTextRecognizer.swift`, `VNRecognizeTextRequest`) in parallel on
+  `InkTurn.tightOCRRect` (plus nearby crop context). For any text-only backend/model
+  (`pi-maple`, or a text-only Studio Broker / T3 Pi model),
+  `TurnTargetPlanner.decideNoVisionFallback` grounds both circled/underlined ink
+  (`Ink→OCR`, even short terms like `"headless node"`) and general screen questions
+  (`Screen→OCR`, full-screen on-device OCR + front app name) so all three backends see
+  the screen and circled items cleanly.
 - **Sketches**: with drawing on, `DrawingRouting` sends "draw tic tac toe on the screen"
   to `.screenSketch` (and "clear that" to `.clearMarks`) before the mark patterns.
   `SketchIntent.parse` reads the figure, placement (nine regions), size and tic tac toe
@@ -243,6 +253,7 @@ See `docs/ARCHITECTURE.md` for the full pipeline.
 | `Sources/LocalClicky/Panel/*` | Menu‑bar panel UI. |
 | `Sources/LocalClicky/Capture/CompanionScreenCaptureUtility.swift` | ScreenCaptureKit screenshots. |
 | `Sources/LocalClicky/Capture/InkTurnPreparer.swift`, `AccessibilityHarvester.swift` | At key up: composite the ink onto the press‑time JPEG, cut the close‑up, harvest AX elements under the ink (200 ms budget, off main). |
+| `Sources/LocalClicky/Capture/ScreenTextRecognizer.swift` | 100% on‑device Apple Vision OCR (`VNRecognizeTextRequest`) on `InkTurn.tightOCRRect` (plus nearby crop context) and full‑screen OCR fallback (`Ink→OCR` / `Screen→OCR`) for text‑only backends/models. |
 | `Sources/localbrain-harness/main.swift` | Headless end‑to‑end verification CLI. |
 
 ## Build & verify

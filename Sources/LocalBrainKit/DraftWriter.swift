@@ -72,8 +72,8 @@ public enum DraftWriter {
 
     struct TimedOut: Error {}
 
-    /// Studio Broker offline or "studio connection is off" / HTTP 503 text means Studio is off;
-    /// a timeout and a cancel are their own; anything else is a plain failure.
+    /// Studio Broker offline, an offline/unready backend provider, or "studio connection is off" / HTTP 503
+    /// text falls back as `.studioOff`; a timeout and a cancel are their own; anything else is a plain failure.
     static func classify(_ error: Error) -> DraftFallbackReason {
         if error is TimedOut { return .timedOut }
         if error is CancellationError { return .cancelled }
@@ -83,7 +83,19 @@ public enum DraftWriter {
                 return .cancelled
             case .providerNotReady(.studioBroker, _):
                 return .studioOff
-            case .providerNotReady(_, let reason), .transportFailure(let reason):
+            case .providerNotReady(_, let reason):
+                let lower = reason.lowercased()
+                if lower.contains("studio connection is off")
+                    || lower.contains("http 503")
+                    || lower.contains("offline")
+                    || lower.contains("not ready")
+                    || lower.contains("not probed")
+                    || lower.contains("not installed")
+                    || lower.contains("no executable") {
+                    return .studioOff
+                }
+                return .failed
+            case .transportFailure(let reason):
                 let lower = reason.lowercased()
                 if lower.contains("studio connection is off") || lower.contains("http 503") { return .studioOff }
                 return .failed

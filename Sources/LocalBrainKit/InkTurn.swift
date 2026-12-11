@@ -38,15 +38,35 @@ public struct InkTurnAnalysis: Equatable, Sendable {
     public static let maximumUnderlineSlopeRatio: CGFloat = 0.45
     public static let minimumCircleSpan: CGFloat = 18
     public static let minimumOutlineSpan: CGFloat = 24
-    public static let outlineClosureFraction: CGFloat = 0.35
-    public static let outlineMinimumTurning: CGFloat = 270 * .pi / 180
+    public static let minimumOutlineMinorSpan: CGFloat = 8
+    public static let outlineClosureFraction: CGFloat = 0.42
+    public static let outlineMinimumTurning: CGFloat = 240 * .pi / 180
 
     /// True when the ink contains at least one deliberate selection mark
     /// (a circle, a mostly horizontal underline, or a nearly-closed hand-drawn
     /// outline), filtering out incidental mouse drift, steep slides, twitches,
-    /// and dwell-only pauses.
+    /// and dwell-only pauses. Also recognises a slow outline split across two
+    /// or more marks by a brief pause when the combined stroke forms an
+    /// intentional selection mark.
     public var hasIntentionalSelectionMark: Bool {
-        analysis.marks.contains(where: Self.isIntentionalSelectionMark)
+        if analysis.marks.contains(where: Self.isIntentionalSelectionMark) {
+            return true
+        }
+        guard analysis.marks.count >= 2 else { return false }
+        let combinedPoints = analysis.marks.flatMap(\.points)
+        guard combinedPoints.count >= 2,
+              let box = InkGeometry.boundingBox(combinedPoints) else { return false }
+        let length = InkGeometry.pathLength(combinedPoints)
+        guard length >= InkStroke.minimumPathLength else { return false }
+        let combinedMark = InkMark(
+            kind: InkStroke.classify(points: combinedPoints, pathLength: length, boundingBox: box),
+            points: combinedPoints,
+            boundingBox: box,
+            pathLength: length,
+            startTime: analysis.marks.first?.startTime ?? 0,
+            endTime: analysis.marks.last?.endTime ?? 0
+        )
+        return Self.isIntentionalSelectionMark(combinedMark)
     }
 
     public static func isIntentionalSelectionMark(_ mark: InkMark) -> Bool {
@@ -59,18 +79,30 @@ public struct InkTurnAnalysis: Equatable, Sendable {
             let dy = abs(mark.end.y - mark.start.y)
             return dx > 0 && dy <= dx * maximumUnderlineSlopeRatio
         case .scribble:
+            let majorSpan = max(mark.boundingBox.width, mark.boundingBox.height)
+            let minorSpan = min(mark.boundingBox.width, mark.boundingBox.height)
             guard mark.points.count >= 2,
-                  mark.boundingBox.width >= minimumOutlineSpan,
-                  mark.boundingBox.height >= minimumOutlineSpan else {
+                  majorSpan >= minimumOutlineSpan,
+                  minorSpan >= minimumOutlineMinorSpan else {
                 return false
             }
             let diagonal = hypot(mark.boundingBox.width, mark.boundingBox.height)
             guard diagonal > 0 else { return false }
             let gap = InkGeometry.distance(mark.start, mark.end)
-            let tolerance = max(2, diagonal * 0.02)
-            let simplified = InkGeometry.simplify(mark.points, tolerance: tolerance)
-            return gap < diagonal * outlineClosureFraction
-                && abs(InkGeometry.netTurning(simplified)) >= outlineMinimumTurning
+            guard gap < diagonal * outlineClosureFraction else { return false }
+
+            // Measure turning in aspect-normalized space (100x100 square) so
+            // flat single-line ovals (e.g. 110x16 pt around a phrase) preserve
+            // their full enclosing turn even when starting at a narrow end.
+            let scaleX: CGFloat = 100 / mark.boundingBox.width
+            let scaleY: CGFloat = 100 / mark.boundingBox.height
+            let normalizedPoints = mark.points.map { point in
+                CGPoint(x: (point.x - mark.boundingBox.minX) * scaleX,
+                        y: (point.y - mark.boundingBox.minY) * scaleY)
+            }
+            let normalizedTolerance: CGFloat = hypot(100, 100) * 0.02
+            let normalizedSimplified = InkGeometry.simplify(normalizedPoints, tolerance: normalizedTolerance)
+            return abs(InkGeometry.netTurning(normalizedSimplified)) >= outlineMinimumTurning
         }
     }
 }
@@ -146,5 +178,35 @@ public enum InkTurn {
         return InkTurnImages(compositedJPEG: composited,
                              cropJPEG: crop?.jpegData,
                              markedCropJPEG: markedCrop?.jpegData)
+    }
+
+    /// Tight image-pixel crop for on-device OCR so text recognition isolates
+    /// the exact circled phrase (or the line directly above a horizontal
+    /// underline) without pulling in unrelated surrounding lines.
+    public static func tightOCRRect(for analysis: InkTurnAnalysis, imageSize: CGSize) -> CGRect {
+        guard imageSize.width > 0, imageSize.height > 0 else { return .zero }
+        let imageRect = CGRect(origin: .zero, size: imageSize)
+        let bounds = analysis.boundsInImagePixels
+
+        let candidate: CGRect
+        if analysis.singleMarkKind == .line {
+            let padX = max(12, bounds.width * 0.08)
+            let minX = bounds.minX - padX
+            let maxX = bounds.maxX + padX
+            let minY = bounds.minY - max(42, bounds.height * 2.5)
+            let maxY = bounds.maxY + 10
+            candidate = CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+        } else {
+            let padX = max(10, bounds.width * 0.08)
+            let padY = max(8, bounds.height * 0.14)
+            let width = min(max(bounds.width + 2 * padX, 40), imageSize.width)
+            let height = min(max(bounds.height + 2 * padY, 28), imageSize.height)
+            let originX = max(0, min(bounds.midX - width / 2, imageSize.width - width))
+            let originY = max(0, min(bounds.midY - height / 2, imageSize.height - height))
+            candidate = CGRect(x: originX, y: originY, width: width, height: height)
+        }
+
+        let clamped = candidate.integral.intersection(imageRect)
+        return clamped.isNull ? .zero : clamped
     }
 }
