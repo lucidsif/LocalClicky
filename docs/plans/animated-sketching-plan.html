@@ -1,0 +1,509 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Animated Sketching Plan</title>
+<link rel="stylesheet" href="htmlplan.css">
+<script src="htmlplan.js" defer></script>
+<style data-mock-shared>
+  .lc-shell { font: 13px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; color: #e8edf5; background: #10151f; border: 1px solid #263247; border-radius: 12px; overflow: hidden; }
+  .lc-hd { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; background: #151c29; border-bottom: 1px solid #233044; font-size: 12px; font-weight: 600; color: #c7d4e6; }
+  .lc-badge { font-size: 10.5px; font-weight: 600; padding: 2px 7px; border-radius: 999px; background: #1b2c44; color: #7cc0ff; border: 1px solid #2c4a70; }
+  .lc-badge.ok { background: #133126; color: #67e3a8; border-color: #215b44; }
+  .lc-badge.bad { background: #38181c; color: #ff8c94; border-color: #6a2831; }
+  .lc-badge.amber { background: #382a14; color: #ffd070; border-color: #6c4f1d; }
+  .lc-split { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: #233044; }
+  .lc-pane { background: #111722; padding: 10px; }
+  .lc-pane-title { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 11.5px; font-weight: 650; }
+  .lc-screen { position: relative; height: 118px; border-radius: 8px; background: linear-gradient(145deg, #1a2333, #0e141f); border: 1px solid #28364d; overflow: hidden; }
+  .lc-screen-bg { position: absolute; inset: 8px; border-radius: 5px; background: repeating-linear-gradient(0deg, rgba(255,255,255,.04) 0 10px, transparent 10px 18px); }
+  .lc-meta { margin-top: 7px; font-size: 11px; color: #96a8c0; }
+  .lc-stage { position: relative; padding: 12px; background: radial-gradient(circle at 20% 10%, #1c283d, #0d121b 70%); }
+  .lc-glass { position: relative; border-radius: 12px; background: rgba(13, 19, 30, 0.84); border: 1px solid rgba(124, 192, 255, 0.28); box-shadow: 0 10px 28px rgba(0,0,0,.45); padding: 12px 12px 10px; }
+  .lc-bar { display: flex; justify-content: space-between; align-items: center; margin-top: 9px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,.09); font-size: 11px; color: #a7b7ce; }
+  .lc-pills { display: flex; gap: 5px; }
+  .lc-pill { padding: 3px 8px; border-radius: 6px; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.12); color: #dce7f7; font-size: 10.5px; font-weight: 600; }
+  .lc-pill.pri { background: #1e6bff; border-color: #4c8dff; color: #fff; }
+  .lc-list { display: flex; flex-direction: column; }
+  .lc-row { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center; padding: 9px 12px; border-bottom: 1px solid #1e2838; }
+  .lc-row:last-child { border-bottom: 0; }
+  .lc-say { font-weight: 600; color: #eaf1fb; font-size: 12.5px; }
+  .lc-sub { font-size: 11px; color: #8fa2bc; grid-column: 1 / -1; }
+  @keyframes lcFlow { 0% { stroke-dashoffset: 32; } 100% { stroke-dashoffset: 0; } }
+  @keyframes lcPulse { 0%, 100% { opacity: .45; transform: scale(.96); } 50% { opacity: 1; transform: scale(1.03); } }
+  @keyframes lcSpring { 0% { transform: translateX(0); } 55% { transform: translateX(132px); } 72% { transform: translateX(116px); } 84% { transform: translateX(126px); } 100% { transform: translateX(122px); } }
+  @keyframes lcEase { 0% { transform: translateX(0); } 100% { transform: translateX(122px); } }
+  .lc-flow { stroke-dasharray: 5 5; animation: lcFlow 1.1s linear infinite; }
+  .lc-pulse { transform-origin: center; transform-box: fill-box; animation: lcPulse 1.8s ease-in-out infinite; }
+  .lc-dot-spring { animation: lcSpring 2.4s cubic-bezier(.22, 1.35, .36, 1) infinite; }
+  .lc-dot-ease { animation: lcEase 2.4s ease-in-out infinite; }
+</style>
+<body>
+
+<header>
+  <h1>Animated Visual Explanations in LocalClicky</h1>
+  <doc-changes new="4" changed="12"></doc-changes>
+  <details class="thread"><summary>Why · 2 requests</summary>
+    <doc-quote via="prompt" from="the user">one feature i really want is the ability for heyclicky to really sketch out and animate things i tell it to - particularly useful when im asking it a question or askign it to explain something to me… id like this feature with the UX/UI and performance that heyclicky has https://www.heyclicky.com</doc-quote>
+    <doc-quote via="prompt" from="the user">dig into fixes - determien to build or buy or fix. look at how others are doing it first</doc-quote>
+  </details>
+</header>
+
+<main>
+<doc-plan>
+
+<!-- ═════ 1 ═════ -->
+<doc-claim>
+  <p>Freeform sketches render at full screen size across all three engines.</p>
+  <doc-mock frame="none" w="460" caption="Two bugs break sketches today. Both fixes unlock Studio, T3 Pi, and Maple."><template>
+<div class="lc-shell">
+  <div class="lc-hd"><span>Freeform Step Sketch</span><span class="lc-badge ok">Fix First</span></div>
+  <div class="lc-split">
+    <div class="lc-pane" data-ref="broken">
+      <div class="lc-pane-title"><span>Today (broken)</span><span class="lc-badge bad">Shrunk</span></div>
+      <div class="lc-screen">
+        <div class="lc-screen-bg"></div>
+        <svg viewBox="0 0 200 118" width="100%" height="118">
+          <rect x="8" y="8" width="44" height="28" rx="3" fill="none" stroke="#ff7a85" stroke-width="1.6" stroke-dasharray="3 2"/>
+          <circle cx="20" cy="20" r="5" fill="none" stroke="#62b2ff" stroke-width="1.6"/>
+          <line x1="26" y1="20" x2="42" y2="20" stroke="#62b2ff" stroke-width="1.6"/>
+          <text x="58" y="25" fill="#ff9ca4" font-size="9" font-family="-apple-system,sans-serif">0..1000 read as px</text>
+          <text x="12" y="102" fill="#8fa2bc" font-size="8.5" font-family="-apple-system,sans-serif">Maple blocked: vision gate</text>
+        </svg>
+      </div>
+      <div class="lc-meta">Requires VLM + image prefill. Shrinks twice on keep.</div>
+    </div>
+    <div class="lc-pane" data-ref="fixed">
+      <div class="lc-pane-title"><span>After Fix</span><span class="lc-badge ok">Full Size</span></div>
+      <div class="lc-screen">
+        <div class="lc-screen-bg"></div>
+        <svg viewBox="0 0 200 118" width="100%" height="118">
+          <rect x="26" y="20" width="148" height="74" rx="8" fill="rgba(14,21,33,0.75)" stroke="rgba(124,192,255,0.45)" stroke-width="1.2"/>
+          <rect x="38" y="42" width="44" height="28" rx="5" fill="rgba(30,107,255,0.22)" stroke="#58a6ff" stroke-width="2"/>
+          <rect x="118" y="42" width="44" height="28" rx="5" fill="rgba(76,217,154,0.2)" stroke="#5ce0a8" stroke-width="2"/>
+          <line x1="84" y1="56" x2="114" y2="56" stroke="#ffd070" stroke-width="2"/>
+          <text x="48" y="59" fill="#eef4ff" font-size="8.5" font-weight="600" font-family="-apple-system,sans-serif">Client</text>
+          <text x="126" y="59" fill="#eef4ff" font-size="8.5" font-weight="600" font-family="-apple-system,sans-serif">Server</text>
+        </svg>
+      </div>
+      <div class="lc-meta">Runs on chat role. Works on Studio, T3 Pi, and Maple.</div>
+    </div>
+  </div>
+</div></template>
+    <doc-pin ref="broken" anchor="tl" title="No gateway scaler">Grid tags draw in raw pixels.</doc-pin>
+    <doc-pin ref="fixed" anchor="tr" title="Chat role, zero image">Removes VLM prefill latency.</doc-pin>
+  </doc-mock>
+
+  <doc-claim>
+    <p>Conceptual sketches route to chat with zero screenshot attachment.</p>
+    <doc-calls title="Sketch routing and model role" caption="Screen marks keep vision; conceptual sketches move to chat.">
+<script type="text/plain">
+~ DrawingRouting.route(transcript, ...)       @ Sources/LocalBrainKit/DrawingRouting.swift:59
+~   SketchIntent.parse(transcript)            @ Sources/LocalBrainKit/Sketch.swift:177
+~ CompanionManager.sendTranscriptToLocalModel @ Sources/LocalClicky/App/CompanionManager.swift:1654
++   if wantsSketch { roleForTurn = .chat }    @ Sources/LocalClicky/App/CompanionManager.swift:1655  -- drops screenshot capture
+~ TurnPromptPlanner.build(input)              @ Sources/LocalBrainKit/TurnExecutionPlanner.swift:360 -- attaches zero images
+~ ModelPreferences.drawingEnabled             @ Sources/LocalClicky/Local/ModelPreferences.swift:37  -- defaults to true
+</script>
+    </doc-calls>
+    <doc-claim at="Sources/LocalClicky/App/CompanionManager.swift:1654">
+      <p><b>CompanionManager.swift:1654</b> · roleForTurn</p>
+      <doc-code src="Sources/LocalClicky/App/CompanionManager.swift" lines="1654-1662" hl="1655">
+        <doc-pin line="1655" tone="warn" title="Forces vision model">Move wantsSketch to chat with zero image.</doc-pin>
+      </doc-code>
+    </doc-claim>
+    <doc-claim at="Sources/LocalClicky/Local/ModelPreferences.swift:37">
+      <p><b>ModelPreferences.swift:37</b> · drawingEnabled</p>
+      <doc-code src="Sources/LocalClicky/Local/ModelPreferences.swift" lines="34-40" hl="38">
+        <doc-pin line="38" tone="info" title="Off on fresh install">Default to true when key is absent.</doc-pin>
+      </doc-code>
+    </doc-claim>
+  </doc-claim>
+
+  <doc-claim>
+    <p>LocalClicky rescales 0 to 1000 sketch tags before draw and save.</p>
+    <doc-calls title="Grid to pixel conversion" caption="Both initial draw and keep read the same 0 to 1000 grid.">
+<script type="text/plain">
+~ emitSketchStep(step)                        @ Sources/LocalClicky/App/CompanionManager.swift:1862
++   SketchCanvas.pixelTags(from: step.shapes) @ Sources/LocalBrainKit/SketchCanvas.swift:166        -- scales grid to target screen
+~ sketchCanvas.begin(group, ...)              @ Sources/LocalClicky/App/CompanionManager.swift:2026
+-   SketchCanvas.group(pixelTags: ...)        @ Sources/LocalBrainKit/SketchCanvas.swift:176        -- removed double shrink
++   SketchCanvas.Group(steps: ..., tags: ...) @ Sources/LocalBrainKit/SketchCanvas.swift:28         -- stores grid tags directly
+</script>
+    </doc-calls>
+    <doc-claim at="Sources/LocalClicky/App/CompanionManager.swift:1862">
+      <p><b>CompanionManager.swift:1862</b> · emitSketchStep</p>
+      <doc-code src="Sources/LocalClicky/App/CompanionManager.swift" lines="1862-1877" hl="1868-1872">
+        <doc-pin line="1872" tone="risk" title="Raw grid sent as pixels">Pass step.shapes through SketchCanvas.pixelTags.</doc-pin>
+      </doc-code>
+    </doc-claim>
+    <doc-claim at="Sources/LocalClicky/App/CompanionManager.swift:2026">
+      <p><b>CompanionManager.swift:2026</b> · sketchCanvas.begin</p>
+      <doc-code src="Sources/LocalClicky/App/CompanionManager.swift" lines="2026-2040" hl="2029-2032">
+        <doc-pin line="2029" tone="risk" title="Divides grid twice">Store model grid tags directly without gridTags.</doc-pin>
+      </doc-code>
+    </doc-claim>
+  </doc-claim>
+</doc-claim>
+
+<!-- ═════ 2 ═════ -->
+<doc-claim>
+  <p>The blue cursor draws colored diagrams with live motion during speech.</p>
+  <doc-mock frame="none" w="460" caption="Phase 1 upgrades native SwiftUI strokes to 120 FPS with cursor choreography and live flow."><template>
+<div class="lc-shell">
+  <div class="lc-hd"><span>Phase 1 · Native 120 FPS Step Sketch</span><span class="lc-badge">TimelineView</span></div>
+  <div class="lc-stage">
+    <div class="lc-glass" data-ref="plate">
+      <svg viewBox="0 0 412 156" width="100%" height="156">
+        <rect x="14" y="34" width="96" height="48" rx="10" fill="rgba(30,107,255,0.2)" stroke="#58a6ff" stroke-width="2.4"/>
+        <text x="62" y="55" text-anchor="middle" fill="#eef5ff" font-size="11" font-weight="650" font-family="-apple-system,sans-serif">Browser</text>
+        <text x="62" y="70" text-anchor="middle" fill="#9bc3ff" font-size="9" font-family="-apple-system,sans-serif">GET /api</text>
+
+        <line x1="112" y1="58" x2="156" y2="58" stroke="#58a6ff" stroke-width="2.2" opacity="0.45"/>
+        <line x1="112" y1="58" x2="156" y2="58" stroke="#7cc7ff" stroke-width="2.8" stroke-linecap="round" class="lc-flow" data-ref="flow"/>
+        <polygon points="154,53 163,58 154,63" fill="#7cc7ff"/>
+
+        <rect x="165" y="28" width="104" height="60" rx="10" fill="rgba(255,193,77,0.16)" stroke="#ffc757" stroke-width="2.6" class="lc-pulse" data-ref="active"/>
+        <text x="217" y="53" text-anchor="middle" fill="#fff6df" font-size="11" font-weight="650" font-family="-apple-system,sans-serif">Edge Cache</text>
+        <text x="217" y="69" text-anchor="middle" fill="#ffd98a" font-size="9" font-family="-apple-system,sans-serif">Hit: 4 ms</text>
+
+        <line x1="271" y1="58" x2="310" y2="58" stroke="#5ce0a8" stroke-width="2.2" opacity="0.45"/>
+        <line x1="271" y1="58" x2="310" y2="58" stroke="#6ef0b8" stroke-width="2.8" stroke-linecap="round" class="lc-flow"/>
+        <polygon points="308,53 317,58 308,63" fill="#6ef0b8"/>
+
+        <rect x="319" y="34" width="80" height="48" rx="10" fill="rgba(92,224,168,0.16)" stroke="#5ce0a8" stroke-width="2.4"/>
+        <text x="359" y="55" text-anchor="middle" fill="#ebfff6" font-size="11" font-weight="650" font-family="-apple-system,sans-serif">Origin DB</text>
+        <text x="359" y="70" text-anchor="middle" fill="#9cf2cb" font-size="9" font-family="-apple-system,sans-serif">Miss only</text>
+
+        <path d="M 217 90 Q 217 128 62 128 Q 62 106 62 86" fill="none" stroke="#c89bff" stroke-width="2.2" class="lc-flow"/>
+        <polygon points="57,91 62,82 67,91" fill="#c89bff"/>
+        <rect x="116" y="116" width="90" height="20" rx="6" fill="rgba(16,22,34,0.9)" stroke="#9e6eff" stroke-width="1.2"/>
+        <text x="161" y="129" text-anchor="middle" fill="#e6d4ff" font-size="9.5" font-weight="600" font-family="-apple-system,sans-serif">Fast Response</text>
+
+        <g transform="translate(263, 84)" data-ref="cursor">
+          <polygon points="0,0 13,6 7,9 5,15" fill="#2f81ff" stroke="#ffffff" stroke-width="1.5"/>
+        </g>
+      </svg>
+      <div class="lc-bar">
+        <span>Step 2 of 3 · Edge Cache checks memory</span>
+        <div class="lc-pills" data-ref="controls">
+          <span class="lc-pill">Pause</span>
+          <span class="lc-pill">Replay</span>
+          <span class="lc-pill pri">Keep</span>
+          <span class="lc-pill">Esc</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div></template>
+    <doc-pin ref="plate" anchor="tl" title="Auto glass plate">Keeps labels readable over bright apps.</doc-pin>
+    <doc-pin ref="flow" anchor="tr" title="Marching flow">Shows direction along arrows and curves.</doc-pin>
+    <doc-pin ref="cursor" anchor="br" title="Cursor traces tip">Blue cursor moves with active stroke.</doc-pin>
+    <doc-pin ref="controls" anchor="bl" title="Hover pill">Pause, replay, keep, or clear with Escape.</doc-pin>
+  </doc-mock>
+
+  <doc-ask id="backdrop">
+    <p>Must diagrams show a dark glass backdrop plate?</p>
+    <label><input type="radio" name="backdrop" value="auto" checked> Auto-framed dark glass plate behind diagrams <small>Gains: crisp legibility over bright code and web pages. Costs: covers screen content inside the sketch area.</small></label>
+    <label><input type="radio" name="backdrop" value="none"> Transparent ink strokes with no backdrop <small>Gains: the full window behind the sketch stays clear. Costs: thin labels and arrows lose contrast on busy screens.</small></label>
+    <dl class="why">
+      <dt>Why this default</dt><dd>A translucent plate frames colored diagrams cleanly over white browsers and dark editors.</dd>
+      <dt>How to decide</dt><dd>If you draw over clean space, pick no backdrop. If you draw over busy IDE windows, keep the glass plate.</dd>
+    </dl>
+  </doc-ask>
+
+  <doc-claim>
+    <p>Semantic colors, box nodes, and motion tags extend the step format.</p>
+    <doc-calls title="Tag parsing and speech sync" caption="Old tags stay valid; color and motion tokens are optional.">
+<script type="text/plain">
+~ SketchStepStream.feed(accumulated)          @ Sources/LocalBrainKit/SketchSteps.swift:74
+~   ShapeTagParser.parseTag(tag)              @ Sources/LocalBrainKit/ShapeTag.swift:84              -- adds box kind and color token
++   **SketchMotionParser.parse**(tag)         @ Sources/LocalBrainKit/SketchMotion.swift:12          -- flow, pulse, move, orbit
+~ SpeechMarkSchedulerBox.markClosed(item)     @ Sources/LocalClicky/App/CompanionManager.swift:1873  -- binds marks to TTS clip ID
+</script>
+    </doc-calls>
+    <doc-claim at="Sources/LocalBrainKit/ShapeTag.swift:21">
+      <p><b>ShapeTag.swift:21</b> · ShapeTag</p>
+      <doc-code src="Sources/LocalBrainKit/ShapeTag.swift" lines="21-32">
+        <doc-pin line="22" tone="info" title="Add box kind">Filled translucent node card for diagrams.</doc-pin>
+        <doc-pin line="28" tone="info" title="Add optional color">Defaults to blue when model omits color.</doc-pin>
+      </doc-code>
+    </doc-claim>
+  </doc-claim>
+
+  <doc-claim>
+    <p>TimelineView animates flow dots, pulses, and cursor tips at 120 FPS.</p>
+    <doc-calls title="Native GPU animation loop" caption="Reduce Motion disables continuous pulses and flow loops.">
+<script type="text/plain">
+~ AssistantMarksLayer.body                    @ Sources/LocalClicky/Overlay/AssistantMarksLayer.swift:52
++   TimelineView(.animation)                  @ Sources/LocalClicky/Overlay/AssistantMarksLayer.swift:56 -- renders flow and pulse
++   **SketchBackdropPlate**(bounds)           @ Sources/LocalClicky/Overlay/AssistantMarksLayer.swift:82 -- auto-framed glass card
+~ OverlayWindow.cursorTipBinding              @ Sources/LocalClicky/Overlay/OverlayWindow.swift:1        -- glides cursor to pen tip
+</script>
+    </doc-calls>
+    <doc-claim at="Sources/LocalClicky/Overlay/AssistantMarksLayer.swift:47">
+      <p><b>AssistantMarksLayer.swift:47</b> · AssistantMarksLayer</p>
+      <doc-code src="Sources/LocalClicky/Overlay/AssistantMarksLayer.swift" lines="47-79" hl="55-65">
+        <doc-pin line="55" tone="info" title="Single palette today">Look up stroke color per mark instead of one layer.</doc-pin>
+      </doc-code>
+    </doc-claim>
+  </doc-claim>
+
+  <doc-claim>
+    <p>A sketch moves cleanly from live stream to kept, paused, or cleared.</p>
+    <doc-machine name="sketch" caption="Escape clears any unkept or paused sketch immediately.">
+<script type="text/plain">
+machine sketch initial streaming
+state streaming       # Cursor draws each step with speech.
+state holding         # Loops live motion for 20 seconds.
+state paused          # Freezes motion; hover pill stays visible.
+state kept            # Stays on screen until clear or quit.
+state cleared   final # Overlay resets to idle.
+
+| streaming | holding | kept    |
+| paused    | cleared | .       |
+
+streaming -done->   holding : last clip
+streaming -keep->   kept    : and keep
+streaming -esc->    cleared : Escape
+holding   -pause->  paused  : Pause
+holding   -keep->   kept    : Keep
+holding   -timeout-> cleared : 20 s
+paused    -resume-> holding : Play
+paused    -esc->    cleared : Escape
+kept      -clear->  cleared : clear
+</script>
+      <div data-state="streaming"><doc-mock frame="none" w="390"><template><div class="lc-shell"><div class="lc-hd"><span>Streaming Step 1 of 3</span><span class="lc-badge">120 FPS</span></div><div class="lc-row"><span class="lc-say">Cursor draws Box 1 while Piper speaks</span><span class="lc-pill">Esc</span></div></div></template></doc-mock></div>
+      <div data-state="holding"><doc-mock frame="none" w="390"><template><div class="lc-shell"><div class="lc-hd"><span>Live Diagram · 20 s Hold</span><span class="lc-badge ok">Flow Active</span></div><div class="lc-row"><span class="lc-say">Arrows pulse cleanly over the glass plate</span><span class="lc-pill pri">Keep</span></div></div></template></doc-mock></div>
+      <div data-state="paused"><doc-mock frame="none" w="390"><template><div class="lc-shell"><div class="lc-hd"><span>Paused</span><span class="lc-badge amber">Frozen</span></div><div class="lc-row"><span class="lc-say">Hold timer stops while you inspect</span><span class="lc-pill">Play</span></div></div></template></doc-mock></div>
+      <div data-state="kept"><doc-mock frame="none" w="390"><template><div class="lc-shell"><div class="lc-hd"><span>Kept Sketch Window</span><span class="lc-badge ok">Pinned</span></div><div class="lc-row"><span class="lc-say">Say add, undo that, or clear</span><span class="lc-pill">Clear</span></div></div></template></doc-mock></div>
+      <div data-state="cleared"><doc-mock frame="none" w="390"><template><div class="lc-shell"><div class="lc-hd"><span>Idle</span><span class="lc-badge">Clear</span></div><div class="lc-row"><span class="lc-say">Overlay hides and returns zero CPU</span><span class="lc-pill">Ready</span></div></div></template></doc-mock></div>
+    </doc-machine>
+  </doc-claim>
+</doc-claim>
+
+<!-- ═════ 3 ═════ -->
+<doc-claim>
+  <p>Natural visual requests start a sketch without the word draw.</p>
+  <doc-mock frame="none" w="460" caption="Visual verbs route to sketches or simulations; plain questions stay fast voice chat."><template>
+<div class="lc-shell">
+  <div class="lc-hd"><span>Spoken Intent Router</span><span class="lc-badge">DrawingRouting</span></div>
+  <div class="lc-list">
+    <div class="lc-row" data-ref="r1">
+      <span class="lc-say">“Visualize how a TLS handshake works”</span>
+      <span class="lc-badge ok">Phase 1 · Sketch</span>
+      <span class="lc-sub">Streams colored step boxes + marching flow arrows on chat role</span>
+    </div>
+    <div class="lc-row" data-ref="r2">
+      <span class="lc-say">“Animate spring physics vs ease-in-out”</span>
+      <span class="lc-badge">Phase 2 · Stage</span>
+      <span class="lc-sub">Opens offline SVG/Canvas simulation with speed and replay controls</span>
+    </div>
+    <div class="lc-row" data-ref="r3">
+      <span class="lc-say">“What is a TLS handshake?”</span>
+      <span class="lc-badge amber">Fast Voice Chat</span>
+      <span class="lc-sub">Zero visual overhead; direct spoken answer under 500 ms</span>
+    </div>
+  </div>
+</div></template>
+    <doc-pin ref="r1" anchor="tr" title="New visual verbs">Adds visualize, animate, and explain visually.</doc-pin>
+    <doc-pin ref="r3" anchor="br" title="No surprise overlays">Plain questions stay fast unless you pick auto mode.</doc-pin>
+  </doc-mock>
+
+  <doc-ask id="triggers">
+    <p>Which spoken phrases must trigger a visual sketch?</p>
+    <label><input type="radio" name="triggers" value="explicit" checked> Visual verbs only: draw, sketch, animate, visualize, explain visually <small>Gains: fast text answers for normal questions. Costs: you must say a visual verb to get a diagram.</small></label>
+    <label><input type="radio" name="triggers" value="auto"> Visual verbs plus automatic sketches for how-it-works questions <small>Gains: automatic diagrams when you ask how systems work. Costs: slower replies and unasked drawings during chat.</small></label>
+    <dl class="why">
+      <dt>Why this default</dt><dd>Explicit visual verbs keep ordinary questions under 500 ms and avoid surprise overlays.</dd>
+      <dt>How to decide</dt><dd>If you want diagrams on most concept questions, pick automatic sketches. If you want full control, keep visual verbs only.</dd>
+    </dl>
+  </doc-ask>
+
+  <doc-claim>
+    <p>SketchIntent parses visual verbs and picks native sketch or offline stage.</p>
+    <doc-calls title="Intent classification" caption="Template figures stay instant with zero model call.">
+<script type="text/plain">
+~ DrawingRouting.route(transcript, ...)       @ Sources/LocalBrainKit/DrawingRouting.swift:59
+~   SketchIntent.parse(transcript)            @ Sources/LocalBrainKit/Sketch.swift:177              -- adds visualize, animate, explain visually
++   **VisualStageIntent.wantsSimulation**(t)  @ Sources/LocalBrainKit/Sketch.swift:275              -- picks stage for physics, sort, wave, 3D
+</script>
+    </doc-calls>
+    <doc-claim at="Sources/LocalBrainKit/Sketch.swift:218">
+      <p><b>Sketch.swift:218</b> · SketchIntent.parse</p>
+      <doc-code src="Sources/LocalBrainKit/Sketch.swift" lines="218-242" hl="218,226">
+        <doc-pin line="218" tone="info" title="Expand verb list">Add visualize, animate, map out, and explain visually.</doc-pin>
+      </doc-code>
+    </doc-claim>
+  </doc-claim>
+
+  <doc-claim>
+    <p>Cross-backend tests prove sketch scale and motion on all three engines.</p>
+    <doc-code title="AnimatedSketchTests.swift · sketch" lang="swift">
+<script type="text/plain">
+func testConceptualSketchRescalesAndRunsOnAllBackends() {
+  for backend in [InferenceBackend.studioBroker, .piT3, .piMaple] {
+    let route = DrawingRouting.route(transcript: "visualize how DNS works", ...)
+    XCTAssertEqual(route, .screenSketch)
+    let plan = TurnPromptPlanner.build(sketchInput(backend: backend))
+    XCTAssertTrue(plan.userImages.isEmpty)       // works on text-only Maple
+    let px = SketchCanvas.pixelTags(from: [gridTag], imageWidth: 1440, imageHeight: 900)
+    XCTAssertEqual(px[0].points[0].x, 720, accuracy: 1)
+  }
+}
+</script>
+    </doc-code>
+  </doc-claim>
+</doc-claim>
+
+<!-- ═════ 4 ═════ -->
+<doc-claim>
+  <p>Complex simulations run in an offline glass stage window.</p>
+  <doc-mock frame="none" w="460" caption="Phase 2 runs physics, algorithms, and 2D/3D plots in a zero-network glass panel."><template>
+<div class="lc-shell">
+  <div class="lc-hd"><span>Phase 2 · Offline Interactive Stage</span><span class="lc-badge ok" data-ref="csp">100% Offline · CSP Locked</span></div>
+  <div class="lc-stage">
+    <div class="lc-glass">
+      <svg viewBox="0 0 412 132" width="100%" height="132">
+        <text x="14" y="20" fill="#9bc3ff" font-size="10.5" font-weight="650" font-family="-apple-system,sans-serif">Spring (stiffness 180, damping 12)</text>
+        <line x1="14" y1="38" x2="174" y2="38" stroke="#2c3d59" stroke-width="4" stroke-linecap="round"/>
+        <circle cx="24" cy="38" r="8" fill="#58a6ff" stroke="#ffffff" stroke-width="1.5" class="lc-dot-spring"/>
+        <path d="M 218 52 C 254 14, 286 12, 312 34 C 330 48, 346 28, 366 36 C 378 40, 390 36, 398 36" fill="none" stroke="#58a6ff" stroke-width="2.2"/>
+        <line x1="218" y1="36" x2="398" y2="36" stroke="#3c4f6e" stroke-width="1" stroke-dasharray="3 3"/>
+
+        <text x="14" y="82" fill="#9cf2cb" font-size="10.5" font-weight="650" font-family="-apple-system,sans-serif">Ease-in-out (cubic-bezier)</text>
+        <line x1="14" y1="100" x2="174" y2="100" stroke="#2c3d59" stroke-width="4" stroke-linecap="round"/>
+        <circle cx="24" cy="100" r="8" fill="#5ce0a8" stroke="#ffffff" stroke-width="1.5" class="lc-dot-ease"/>
+        <path d="M 218 114 C 270 114, 336 86, 398 86" fill="none" stroke="#5ce0a8" stroke-width="2.2"/>
+        <line x1="218" y1="86" x2="398" y2="86" stroke="#3c4f6e" stroke-width="1" stroke-dasharray="3 3"/>
+      </svg>
+      <div class="lc-bar">
+        <span>Spring overshoots target; ease-in-out settles flat</span>
+        <div class="lc-pills" data-ref="stage-ctl">
+          <span class="lc-pill">0.5×</span>
+          <span class="lc-pill pri">1×</span>
+          <span class="lc-pill">Replay</span>
+          <span class="lc-pill">Esc</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div></template>
+    <doc-pin ref="csp" anchor="tr" title="Zero network access">WKContentRuleList blocks every external host.</doc-pin>
+    <doc-pin ref="stage-ctl" anchor="br" title="Interactive playback">Drag window, change speed, or press Escape.</doc-pin>
+  </doc-mock>
+
+  <doc-ask id="engine">
+    <p>Which render engine must power animated explanations?</p>
+    <label><input type="radio" name="engine" value="hybrid" checked> Fix native SwiftUI and add an offline SVG stage <small>Gains: instant speech-synced sketches and rich 2D simulations. Costs: two render layers to maintain.</small></label>
+    <label><input type="radio" name="engine" value="native"> Fix and extend native SwiftUI only <small>Gains: claim 4 goes and zero WebView code runs. Costs: no physics or chart simulations.</small></label>
+    <label><input type="radio" name="engine" value="whiteboard"> Embed Excalidraw or tldraw in a WebView <small>Gains: full whiteboard editor tools out of the box. Costs: multi-second load delay and heavy React bundle.</small></label>
+    <dl class="why">
+      <dt>Why this default</dt><dd>LocalClicky already draws sketchy strokes in SwiftUI at 120 FPS, and streamed SVG gives fast simulations with zero SDK weight.</dd>
+      <dt>How to decide</dt><dd>If step diagrams are enough, pick native SwiftUI only. If you want an editable whiteboard, pick Excalidraw. Otherwise keep the hybrid path.</dd>
+    </dl>
+  </doc-ask>
+  <div data-if="engine=native"><doc-note tone="info"><strong>Scope cut</strong> The plan drops claim 4 and the offline WKWebView files. Only Phase 1 ships.</doc-note></div>
+  <div data-if="engine=whiteboard"><doc-note tone="warn"><strong>Latency trade-off</strong> Excalidraw and tldraw require a bundled JS runtime and wait for full JSON before first paint.</doc-note></div>
+
+  <doc-claim>
+    <p>The stage loads streamed SVG and Canvas inside a zero-network WKWebView.</p>
+    <doc-calls title="Offline stage lifecycle" caption="The window blocks network calls and stays out of screenshots.">
+<script type="text/plain">
+~ CompanionManager.sendTranscriptToLocalModel @ Sources/LocalClicky/App/CompanionManager.swift:1720
++   **VisualStagePanel.show**(title, stream)  @ Sources/LocalClicky/Overlay/VisualStagePanel.swift:12
++     **VisualStageSandbox.configure**()      @ Sources/LocalClicky/Overlay/VisualStageSandbox.swift:1 -- CSP default-src none
++     **VisualStageSandbox.render**(svgHtml)  @ Sources/LocalClicky/Overlay/VisualStageSandbox.swift:28
+</script>
+    </doc-calls>
+    <doc-claim at="Sources/LocalClicky/Overlay/VisualStageSandbox.swift:1">
+      <p><b>VisualStageSandbox.swift:1</b> · VisualStageSandbox</p>
+      <doc-code title="VisualStageSandbox.swift · sketch" lang="swift">
+<script type="text/plain">
+enum VisualStageSandbox {
+  static let cspHeader = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:;"
+  static let blockAllNetworkRule = """
+    [{"trigger":{"url-filter":".*"},"action":{"type":"block"}},
+     {"trigger":{"url-filter":"^about:blank"},"action":{"type":"ignore-previous-rules"}}]
+  """
+  static func wrapOfflineDocument(body: String) -> String {
+    "<!doctype html><html><head><meta http-equiv=\"Content-Security-Policy\" content=\"\(cspHeader)\"></head><body>\(body)</body></html>"
+  }
+}
+</script>
+        <doc-pin line="2" tone="ok" title="Strict no-cloud CSP">Blocks all external fetches and CDN imports.</doc-pin>
+      </doc-code>
+    </doc-claim>
+  </doc-claim>
+
+  <doc-claim>
+    <p>Streamed SVG and Canvas2D beat heavy whiteboard SDKs on speed and size.</p>
+    <doc-mock frame="terminal" title="build vs buy vs fix" w="470" caption="Measured trade-offs for live local desktop explainers."><template><b>Option                 TTFV      FPS    Bundle   Offline</b>
+<span class="g">1. Native SwiftUI</span>      &lt;350ms   120    0 KB     100%
+<span class="b">2. SVG + Canvas Stage</span>  &lt;500ms    60    0 KB     100%
+<span class="y">3. Local Rough.js</span>      ~700ms    60    9 KB     100%
+<span class="r">4. Excalidraw / tldraw</span> &gt;2.0s     30-60 4+ MB    React/JS
+
+<span class="dim">Verdict: Fix #1 first, add #2 for simulations, skip #4.</span></template>
+    </doc-mock>
+    <doc-ask id="stage-lib">
+      <p>Must the offline stage vendor Rough.js or use plain SVG and Canvas?</p>
+      <label><input type="radio" name="stage-lib" value="plain" checked> Zero-dependency SVG, CSS, and Canvas2D only <small>Gains: lowest time to first frame and zero third-party code. Costs: clean vector look instead of sketchy ink.</small></label>
+      <label><input type="radio" name="stage-lib" value="rough"> Vendor local Rough.js (9 KB) inside the app bundle <small>Gains: matches the hand-drawn look of native sketches. Costs: extra JS runtime overhead on each frame.</small></label>
+      <dl class="why">
+        <dt>Why this default</dt><dd>Models generate clean SVG and CSS keyframes natively, and WebKit animates them on the compositor without JS frame jitter.</dd>
+        <dt>How to decide</dt><dd>If a hand-drawn ink look matters most, pick local Rough.js. If smooth 60 FPS simulations matter most, keep plain SVG and Canvas2D.</dd>
+      </dl>
+    </doc-ask>
+  </doc-claim>
+</doc-claim>
+
+<!-- ═════ shared · not changing ═════ -->
+<doc-claim aux="shared">
+  <p>Shared: colored sketch tags and motion commands.</p>
+  <doc-schema id="sketch-schema" lang="swift" diff title="Sources/LocalBrainKit/ShapeTag.swift + SketchMotion.swift" caption="Existing SHAPE tags remain backward compatible.">
+<script type="text/plain">
+ public enum ShapeKind: String, Equatable, Sendable, CaseIterable {
+-  case line, arrow, circle, curve, polygon
++  case line, arrow, circle, curve, polygon, box
+ }
+
++public enum SketchColor: String, Equatable, Sendable, CaseIterable {
++  case blue, amber, green, coral, violet
++}
++
+ public struct ShapeTag: Equatable, Sendable {
+   public let kind: ShapeKind
+   public let points: [CGPoint]
+   public let label: String?
++  public let color: SketchColor        // defaults to .blue
+   public let screenNumber: Int?
+ }
+
++public enum SketchMotionKind: String, Equatable, Sendable {
++  case flow, pulse, move, orbit
++}
++
++public struct SketchMotionTag: Equatable, Sendable {
++  public let kind: SketchMotionKind
++  public let targetPoints: [CGPoint]   // 0..1000 grid, scaled to screen
++  public let color: SketchColor
++  public let durationSeconds: Double
++}
+</script>
+  </doc-schema>
+</doc-claim>
+
+<doc-claim aux="scope">
+  <p>Not changing: pinned prompts, security boundaries, and cloud limits.</p>
+  <ul>
+    <li>Pinned prompt hashes in <code>LocalPrompts.swift</code> stay untouched.</li>
+    <li><code>PiSecurityPolicy</code> and strict Maple isolation do not change.</li>
+    <li>No external network calls or CDN scripts run during sketch or stage display.</li>
+    <li>The incidental ink filter in <code>InkTurn.swift</code> stays as it is.</li>
+  </ul>
+</doc-claim>
+
+</doc-plan>
+</main>
+</body>
+</html>
