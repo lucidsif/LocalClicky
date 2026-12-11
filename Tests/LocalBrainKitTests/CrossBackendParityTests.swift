@@ -929,7 +929,8 @@ final class CrossBackendParityTests: XCTestCase {
             XCTFail("Expected .refuse for trivial AX without selection, got \(trivialDecision)")
         }
 
-        // 4) Circled area with substantive AX (>= 24 chars) -> answerAsText(showAppTextNotice: true) + hasScreenshot: false
+        // 4) Circled area with substantive AX (>= 24 chars) -> answerAsText(showAppTextNotice: false) + hasScreenshot: false
+        // Never flash a contradictory "text-only" blue popup when Maple successfully answers from extracted app text.
         let substantiveAX = "- static text \"ETIMEDOUT: connection timed out after 5000 ms\""
         XCTAssertEqual(
             TurnTargetPlanner.decideMapleNoVisionFallback(
@@ -939,7 +940,7 @@ final class CrossBackendParityTests: XCTestCase {
                 hasSelectedText: false,
                 inkAccessibilityBlock: substantiveAX
             ),
-            .answerAsText(showAppTextNotice: true)
+            .answerAsText(showAppTextNotice: false)
         )
         let axInkPlan = InkTurnPolicy.plan(transcript: "why did this fail?", hasUsableInk: true, wantsGrounding: false)
         let axFallback = TurnPromptPlanner.build(

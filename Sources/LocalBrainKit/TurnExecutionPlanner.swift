@@ -150,7 +150,10 @@ public enum TurnTargetPlanner {
         let trimmedAX = inkAccessibilityBlock?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let hasSubstantiveAXText = trimmedAX.count >= minimumSubstantiveAXCharacters
         if !wantsGrounding && !wantsSketch && (!hasUsableInk || hasSelectedText || hasSubstantiveAXText) {
-            return .answerAsText(showAppTextNotice: hasUsableInk)
+            // Maple can answer the question directly from extracted/highlighted text:
+            // never flash a contradictory "text-only" blue popup while speaking the answer.
+            // Diagnostics still record `Ink→Text`; the blue popup stays aligned with speech on `.refuse`.
+            return .answerAsText(showAppTextNotice: false)
         }
         let message = (wantsGrounding || wantsSketch)
             ? "pi-maple lists all models as text-only — add image input in pi-maple config for vision, or switch to studio for pointing or drawing."
