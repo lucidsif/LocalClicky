@@ -19,15 +19,30 @@ import CoreGraphics
 import Foundation
 
 public enum ShapeKind: String, Equatable, Sendable, CaseIterable {
-    case line, arrow, circle, curve, polygon
+    case line, arrow, circle, curve, polygon, box
 }
 
 public struct ShapeTag: Equatable, Sendable {
     public let kind: ShapeKind
     public let points: [CGPoint]
     public let label: String?
+    public let color: SketchColor
     /// 1-based monitor number if the model targeted a specific screen.
     public let screenNumber: Int?
+
+    public init(
+        kind: ShapeKind,
+        points: [CGPoint],
+        label: String? = nil,
+        color: SketchColor = .blue,
+        screenNumber: Int? = nil
+    ) {
+        self.kind = kind
+        self.points = points
+        self.label = label
+        self.color = color
+        self.screenNumber = screenNumber
+    }
 }
 
 public struct HighlightTag: Equatable, Sendable {
@@ -60,8 +75,8 @@ public struct ShapeTagParseResult: Equatable, Sendable {
 public enum ShapeTagParser {
     /// Any complete SHAPE or HIGHLIGHT tag. A tag cannot contain another "[".
     static let drawingTagPattern = #"\[(?:SHAPE|HIGHLIGHT)\b[^\[\]]*\]"#
-    /// Any complete SHAPE, HIGHLIGHT or POINT tag.
-    static let anyTagPattern = #"\[(?:SHAPE|HIGHLIGHT|POINT)\b[^\[\]]*\]"#
+    /// Any complete SHAPE, HIGHLIGHT, POINT or MOTION tag.
+    static let anyTagPattern = #"\[(?:SHAPE|HIGHLIGHT|POINT|MOTION)\b[^\[\]]*\]"#
 
     static let drawingRegex = try! NSRegularExpression(pattern: drawingTagPattern, options: [.caseInsensitive])
     private static let anyRegex = try! NSRegularExpression(pattern: anyTagPattern, options: [.caseInsensitive])
@@ -130,7 +145,7 @@ public enum ShapeTagParser {
     // MARK: - SHAPE
 
     private static func parseShape(_ parts: [String]) -> InkDrawing? {
-        // parts: kind, points, then optional label and optional screenN.
+        // parts: kind, points, then optional label, optional color, and optional screenN.
         guard parts.count >= 2, let kind = ShapeKind(rawValue: parts[0].lowercased()),
               let points = parsePoints(parts[1]) else { return nil }
         switch kind {
@@ -138,9 +153,11 @@ public enum ShapeTagParser {
             guard points.count == 2 else { return nil }
         case .curve, .polygon:
             guard (3...maxCurvePoints).contains(points.count) else { return nil }
+        case .box:
+            guard points.count == 2 || points.count == 4 else { return nil }
         }
         guard let tail = parseTail(Array(parts.dropFirst(2))) else { return nil }
-        return .shape(ShapeTag(kind: kind, points: points, label: tail.label, screenNumber: tail.screen))
+        return .shape(ShapeTag(kind: kind, points: points, label: tail.label, color: tail.color, screenNumber: tail.screen))
     }
 
     /// "x,y;x,y;..." into points. Nil on any malformed point.
@@ -156,22 +173,26 @@ public enum ShapeTagParser {
         return points.isEmpty ? nil : points
     }
 
-    /// The optional trailing "label" and "screenN" parts. A part that is
-    /// exactly screenN is the screen, otherwise the first one is the label.
-    /// Nil when there are too many parts or a second label.
-    private static func parseTail(_ parts: [String]) -> (label: String?, screen: Int?)? {
+    /// The optional trailing "label", "color", and "screenN" parts. A part that is
+    /// `screenN` is the screen, a recognized `SketchColor` is the color, otherwise
+    /// the first non-empty one is the label. Nil when there are duplicate roles.
+    private static func parseTail(_ parts: [String]) -> (label: String?, color: SketchColor, screen: Int?)? {
         var label: String?
+        var color: SketchColor?
         var screen: Int?
         for part in parts {
             if let number = screenNumber(in: part) {
                 guard screen == nil else { return nil }
                 screen = number
+            } else if let parsedColor = SketchColor(rawValue: part.lowercased()) {
+                guard color == nil else { return nil }
+                color = parsedColor
             } else if !part.isEmpty {
                 guard label == nil else { return nil }
                 label = part
             }
         }
-        return (label, screen)
+        return (label, color ?? .blue, screen)
     }
 
     private static func screenNumber(in part: String) -> Int? {

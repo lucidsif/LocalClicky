@@ -34,6 +34,8 @@ public enum SketchLimits {
     public static let maxSteps = 6
     /// ...and at most this many tags over all its steps (and per extend turn). Tags past it are dropped.
     public static let maxStepTags = 24
+    /// ...and at most this many motion directives over all steps.
+    public static let maxStepMotions = 12
     /// A label is cut to this many words.
     public static let maxLabelWords = 4
     /// The most tokens a step sketch reply may use. A typical tag, such as a 4 point polygon with a label, is
@@ -215,7 +217,12 @@ public enum SketchIntent {
         // A target cue means the words draw at something on the screen: a mark turn.
         guard targetCues.allSatisfy({ text.range(of: $0, options: .regularExpression) == nil }) else { return nil }
 
-        let verbs = (try? NSRegularExpression(pattern: #"\b(draw|sketch|doodle|diagram|illustrate|put|place|make|show|give|add|create)\b"#))?
+        // Normalize multi-word explicit visual phrasing into single drawing verbs before matching.
+        text = text.replacingOccurrences(of: #"\bmap\s+out\b"#, with: "visualize", options: .regularExpression)
+        text = text.replacingOccurrences(of: #"\b(?:explain|show(?:\s+me)?)\b(.*?)\bvisually\b"#, with: "visualize$1", options: .regularExpression)
+        text = text.replacingOccurrences(of: #"\bdraw\s+out\b"#, with: "draw", options: .regularExpression)
+
+        let verbs = (try? NSRegularExpression(pattern: #"\b(draw|sketch|doodle|diagram|illustrate|visualize|visualise|animate|put|place|make|show|give|add|create)\b"#))?
             .matches(in: text, range: NSRange(text.startIndex..., in: text)) ?? []
         for verb in verbs {
             guard let verbRange = Range(verb.range, in: text) else { continue }
@@ -268,7 +275,7 @@ public enum SketchIntent {
     /// is the thing to draw: "sketch and keep how to parallel park").
     private static let keepInRequest = #"(?:\b(?:and|then)\s+|,\s*)(?:(?:keep|pin)(?:\s+(?:it|that|this|them))?|leave\s+it)(?:\s+on(?:\s+(?:the|my))?\s+screen)?\b"#
 
-    private static let drawingVerbs: Set<String> = ["draw", "sketch", "doodle", "diagram", "illustrate"]
+    private static let drawingVerbs: Set<String> = ["draw", "sketch", "doodle", "diagram", "illustrate", "visualize", "visualise", "animate"]
 
     /// Words that may stand before a command verb: "can you diagram ...", "please illustrate ...".
     private static let commandLeadWords: Set<String> = ["please", "hey", "ok", "okay", "so", "now", "can", "could", "would", "will",

@@ -1599,7 +1599,7 @@ final class CompanionManager: ObservableObject {
                 let performClick = (route == .screenClick)
                 let wantsDrawing = (route == .screenDraw)
                 // A sketch marks nothing: a template figure is composed by the app, a
-                // freeform one is drawn by the grounding model (see Sketch.swift).
+                // freeform one is drawn by the chat model on a 0..1000 grid (see Sketch.swift).
                 // An extend is a freeform sketch turn too: the same reply format, drawn over the kept sketch.
                 let wantsExtend = (route == .extendSketch)
                 let wantsSketch = (route == .screenSketch || wantsExtend)
@@ -1613,7 +1613,9 @@ final class CompanionManager: ObservableObject {
                 }
                 // However the turn ends, an extend that did not record a group is over.
                 defer { sketchCanvas.finishExtend(with: nil) }
-                var useScreen = (route == .screen || route == .screenPoint || route == .screenClick || wantsDrawing || wantsSketch)
+                // Conceptual sketches run without a screenshot so Studio Broker, T3 Pi, and text-only T3 Maple
+                // can all draw directly on the chat role with zero VLM prefill.
+                var useScreen = (route == .screen || route == .screenPoint || route == .screenClick || wantsDrawing)
                 let wantsPointing = (route == .screenPoint || route == .screenClick)
                 // A drawing turn grounds like a pointing turn: the model's
                 // coordinates are in the full image, so no close-up, a tight
@@ -1652,7 +1654,7 @@ final class CompanionManager: ObservableObject {
                 // Circled explain questions route to `.grounding` (the stronger 35B
                 // VLM on Studio) so dense UI/code inside the circle is read accurately.
                 if useScreen {
-                    if wantsPointing || wantsSketch || wantsDrawing || inkPlan?.kind == .explain {
+                    if wantsPointing || wantsDrawing || inkPlan?.kind == .explain {
                         roleForTurn = .grounding
                     } else {
                         roleForTurn = .vision
@@ -1714,16 +1716,21 @@ final class CompanionManager: ObservableObject {
                 } else {
                     screenCapture = nil
                 }
+                let activeSketchMapping: ScreenMapping? = wantsSketch
+                    ? (wantsExtend ? (sketchMapping ?? activeDisplayScreenMapping()) : activeDisplayScreenMapping())
+                    : nil
                 if let capture = screenCapture {
                     cursorScreenCapture = capture
+                }
+                if wantsSketch, let mapping = activeSketchMapping {
                     // A figure with a template is drawn and spoken by the app, with no model call.
-                    if wantsSketch, !wantsExtend, let plan = sketchPlan(for: transcript, in: capture, groundingModelId: resolvedTarget.modelId) {
-                        await showSketch(plan, transcript: transcript, route: route, in: capture, timer: timer,
+                    if !wantsExtend, let plan = sketchPlan(for: transcript, in: mapping) {
+                        await showSketch(plan, transcript: transcript, route: route, mapping: mapping, timer: timer,
                                          startedAt: sketchTurnStart)
                         settleAfterAction()
                         return
                     }
-                    if wantsExtend, !(SketchLimits.freeformEnabled && LocalModels.isLikelyGroundingCapable(resolvedTarget.modelId)) {
+                    if wantsExtend, !SketchLimits.freeformEnabled {
                         await speakOnly(SketchLimits.cannotExtendSentence)
                         settleAfterAction()
                         return
@@ -1832,21 +1839,25 @@ final class CompanionManager: ObservableObject {
                 let pointingState = TurnPointingState()
                 // Ink out: each closed SHAPE or HIGHLIGHT tag is shown the moment
                 // it closes. Only a drawing turn reads them.
-                let drawingCapture = (wantsDrawing || wantsSketch) ? cursorScreenCapture : nil
+                let drawingCapture = wantsDrawing ? cursorScreenCapture : nil
+                let drawingMapping: ScreenMapping? = {
+                    if wantsSketch { return activeSketchMapping }
+                    if let drawingCapture { return screenMapping(for: drawingCapture) }
+                    return nil
+                }()
                 let shapeDetector = StreamingShapeDetector()
                 // Marks wait for their sentence to be spoken: a tag binds to the
                 // next sentence queued after it, and shows when that clip starts.
                 // A step sketch holds each step's marks for its own sentence (hold mode), because it closes a
                 // step's marks as soon as the step is complete, long before the later steps are spoken.
-                let scheduler: SpeechMarkSchedulerBox<InkDrawing>? = drawingCapture == nil ? nil : {
+                let scheduler: SpeechMarkSchedulerBox<InkDrawing>? = drawingMapping == nil ? nil : {
                     let box = SpeechMarkSchedulerBox<InkDrawing>(firstClipID: nextClipIDBase, holdsBoundMarks: wantsSketch)
                     nextClipIDBase += 100_000
                     return box
                 }()
                 defer { scheduler?.finishInput() }
-                if let scheduler, let capture = drawingCapture {
-                    // An extend draws on the screen the kept sketch was drawn for.
-                    startMarkDriver(scheduler, mapping: wantsExtend ? (sketchMapping ?? screenMapping(for: capture)) : screenMapping(for: capture),
+                if let scheduler, let mapping = drawingMapping {
+                    startMarkDriver(scheduler, mapping: mapping,
                                     timer: timer, showsLabels: wantsSketch, toKeptLayer: sketchKeptFromStart)
                     if wantsSketch, !sketchKeptFromStart { overlaySceneCoordinator.marksHoldSeconds = SketchTiming.holdSeconds }
                 }
@@ -1856,20 +1867,19 @@ final class CompanionManager: ObservableObject {
                 // Its marks close first, then its sentence is queued, so they bind to it and (hold mode) show when
                 // that clip starts, never before. The canvas record is written when the stream ends.
                 let sketchStream = SketchStepStream()
-                let sketchPixels = drawingCapture.map { (width: $0.screenshotWidthInPixels, height: $0.screenshotHeightInPixels) }
-                let extendPixels = (width: sketchCanvas.imageWidth, height: sketchCanvas.imageHeight)
+                let targetPixels = drawingMapping.map { (width: $0.screenshotWidthInPixels, height: $0.screenshotHeightInPixels) }
                 let sketchFirstStep = OneShotFlag()
                 let emitSketchStep: @Sendable (SketchStep) -> Void = { [weak self] step in
-                    guard let scheduler, let sketchPixels else { return }
+                    guard let scheduler, let targetPixels else { return }
                     // The previous kept sketch goes when the new one's first step starts, not when the reply ends.
                     if !wantsExtend, sketchFirstStep.trip() {
                         Task { @MainActor [weak self] in self?.clearKeptLayer() }
                     }
-                    let shapes = wantsExtend
-                        ? SketchCanvas.pixelTags(from: SketchCanvas.gridTags(from: step.shapes, imageWidth: sketchPixels.width,
-                                                                              imageHeight: sketchPixels.height),
-                                                 imageWidth: extendPixels.width, imageHeight: extendPixels.height)
-                        : step.shapes
+                    let shapes = SketchCanvas.pixelTags(
+                        from: step.shapes,
+                        imageWidth: targetPixels.width,
+                        imageHeight: targetPixels.height
+                    )
                     for shape in shapes { scheduler.markClosed(.shape(shape)) }
                     // A step with no sentence queues none: its marks bind to the next step's sentence.
                     guard !step.sentence.isEmpty else { return }
@@ -1883,7 +1893,7 @@ final class CompanionManager: ObservableObject {
                     target: resolvedTarget,
                     role: roleForTurn,
                     messages: chatMessages,
-                    temperature: cursorScreenCapture == nil ? 0.7 : 0.3,
+                    temperature: (cursorScreenCapture == nil && !wantsSketch) ? 0.7 : 0.3,
                     maxTokens: answerMaxTokens,
                     thinkingLevel: turnThinkingLevel,
                     resetSession: isVisualStructuredTurn,
@@ -2011,7 +2021,7 @@ final class CompanionManager: ObservableObject {
                 // A drawing turn's words carry SHAPE and HIGHLIGHT tags too; none goes into the history.
                 let spokenText = drawnFromPointSentence
                     ?? (sketchReply.map { $0.steps.map(\.sentence).filter { !$0.isEmpty }.joined(separator: " ") })
-                    ?? (drawingCapture != nil ? ShapeTagParser.parse(from: responseText).spokenText : pointing.spokenText)
+                    ?? (drawingMapping != nil ? ShapeTagParser.parse(from: responseText).spokenText : pointing.spokenText)
                 if pointing.hasPoint {
                     timer?.mark(.tagParsed)
                     timer?.setPointParsed(true)
@@ -2023,20 +2033,24 @@ final class CompanionManager: ObservableObject {
                     speakable: SpokenTextSegmenter.speakablePrefix(responseText))
                 if let drawnFromPointSentence {
                     sentenceContinuation.yield((clipID: scheduler?.sentenceQueued(), text: drawnFromPointSentence))
-                } else if let scheduler, let sketchReply, let capture = cursorScreenCapture {
-                    // The record first: the marks below are a drawing of it. The reply's tags are in this
-                    // capture's pixels; an extend draws in the pixels the kept sketch was drawn at.
-                    let group = SketchCanvas.group(steps: sketchReply.steps.map(\.sentence),
-                                                   pixelTags: sketchReply.steps.flatMap(\.shapes),
-                                                   imageWidth: capture.screenshotWidthInPixels,
-                                                   imageHeight: capture.screenshotHeightInPixels)
+                } else if let scheduler, let sketchReply, let mapping = drawingMapping {
+                    // Store the model's 0..1000 grid tags and motions directly without re-dividing by screen size.
+                    let group = SketchCanvas.groupFromGrid(
+                        steps: sketchReply.steps.map(\.sentence),
+                        gridTags: sketchReply.steps.flatMap(\.shapes),
+                        gridMotions: sketchReply.steps.flatMap(\.motions)
+                    )
                     if wantsExtend {
                         sketchCanvas.finishExtend(with: group)
                     } else {
                         // (The old kept layer was cleared when the first step started; this turn's own kept marks stay.)
-                        sketchCanvas.begin(group, kept: sketchKeptFromStart, imageWidth: capture.screenshotWidthInPixels,
-                                           imageHeight: capture.screenshotHeightInPixels)
-                        sketchMapping = screenMapping(for: capture)
+                        sketchCanvas.begin(
+                            group,
+                            kept: sketchKeptFromStart,
+                            imageWidth: mapping.screenshotWidthInPixels,
+                            imageHeight: mapping.screenshotHeightInPixels
+                        )
+                        sketchMapping = mapping
                     }
                     logSketchEvent(route: route, figure: sketchRequest.map { String(describing: $0.figure) },
                                    steps: sketchReply.steps.count, tags: sketchReply.tagCount, labels: sketchReply.labelCount,
@@ -2217,18 +2231,18 @@ final class CompanionManager: ObservableObject {
         catch { print("⚠️ TTS error during browser command: \(error)") }
     }
 
-    /// What the app draws for a sketch turn, or nil when the grounding model should draw it
-    /// (a figure with no template, with SketchLimits.freeformEnabled on and a grounding model
-    /// available). With that path off the plan is the spoken list of what the app can draw.
+    /// What the app draws for a sketch turn, or nil when the chat model should draw it
+    /// (a figure with no template, with SketchLimits.freeformEnabled on).
+    /// With that path off the plan is the spoken list of what the app can draw.
     /// A template is placed where the words said and sized as they said (SketchRequest).
-    private func sketchPlan(for transcript: String, in capture: CompanionScreenCapture, groundingModelId: String) -> SketchPlan? {
+    private func sketchPlan(for transcript: String, in mapping: ScreenMapping) -> SketchPlan? {
         let request = SketchIntent.parse(transcript)
-        if let request, let plan = SketchTemplate.plan(request.figure, imageWidth: capture.screenshotWidthInPixels,
-                                                       imageHeight: capture.screenshotHeightInPixels,
+        if let request, let plan = SketchTemplate.plan(request.figure, imageWidth: mapping.screenshotWidthInPixels,
+                                                       imageHeight: mapping.screenshotHeightInPixels,
                                                        anchor: request.anchor, size: request.size, board: request.board) {
             return plan
         }
-        if SketchLimits.freeformEnabled, LocalModels.isLikelyGroundingCapable(groundingModelId) { return nil }
+        if SketchLimits.freeformEnabled { return nil }
         return SketchPlan(drawings: [], spokenSentence: SketchTemplate.unsupportedSentence)
     }
 
@@ -2236,7 +2250,7 @@ final class CompanionManager: ObservableObject {
     /// sentence is queued, so all of them show when that clip starts (SpeechMarkScheduler);
     /// the figure then holds SketchTiming.holdSeconds after the speech, or stays when the words kept it.
     private func showSketch(_ plan: SketchPlan, transcript: String, route: ConversationRoute,
-                            in capture: CompanionScreenCapture, timer: TurnTimer?, startedAt: Date) async {
+                            mapping: ScreenMapping, timer: TurnTimer?, startedAt: Date) async {
         let scheduler = SpeechMarkSchedulerBox<InkDrawing>(firstClipID: nextClipIDBase)
         nextClipIDBase += 100_000
         let request = SketchIntent.parse(transcript)
@@ -2248,12 +2262,12 @@ final class CompanionManager: ObservableObject {
                 if case .shape(let tag) = drawing { return tag } else { return nil }
             }
             sketchCanvas.begin(SketchCanvas.group(steps: [plan.spokenSentence], pixelTags: tags,
-                                                  imageWidth: capture.screenshotWidthInPixels,
-                                                  imageHeight: capture.screenshotHeightInPixels),
-                               kept: keep, imageWidth: capture.screenshotWidthInPixels, imageHeight: capture.screenshotHeightInPixels)
-            sketchMapping = screenMapping(for: capture)
+                                                  imageWidth: mapping.screenshotWidthInPixels,
+                                                  imageHeight: mapping.screenshotHeightInPixels),
+                               kept: keep, imageWidth: mapping.screenshotWidthInPixels, imageHeight: mapping.screenshotHeightInPixels)
+            sketchMapping = mapping
         }
-        startMarkDriver(scheduler, mapping: screenMapping(for: capture), timer: timer, showsLabels: false, toKeptLayer: keep)
+        startMarkDriver(scheduler, mapping: mapping, timer: timer, showsLabels: false, toKeptLayer: keep)
         if !keep { overlaySceneCoordinator.marksHoldSeconds = SketchTiming.holdSeconds }
         for drawing in plan.drawings { scheduler.markClosed(drawing) }
         let clipID = scheduler.sentenceQueued()
@@ -2268,7 +2282,7 @@ final class CompanionManager: ObservableObject {
             conversationHistory.removeFirst(conversationHistory.count - 10)
         }
         lastSpokenAnswer = plan.spokenSentence
-        previousTurnUsedScreen = true
+        previousTurnUsedScreen = false
 
         // TEMP debug logger (remove at project end)
         logSketchEvent(route: route, figure: request.map { String(describing: $0.figure) },
@@ -3197,6 +3211,23 @@ final class CompanionManager: ObservableObject {
                       displayHeightInPoints: capture.displayHeightInPoints,
                       screenshotWidthInPixels: capture.screenshotWidthInPixels,
                       screenshotHeightInPixels: capture.screenshotHeightInPixels)
+    }
+
+    private func activeDisplayScreenMapping() -> ScreenMapping {
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) })
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+        let frame = screen?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let width = max(1, Int(frame.width.rounded()))
+        let height = max(1, Int(frame.height.rounded()))
+        return ScreenMapping(
+            displayFrame: frame,
+            displayWidthInPoints: width,
+            displayHeightInPoints: height,
+            screenshotWidthInPixels: width,
+            screenshotHeightInPixels: height
+        )
     }
 
     /// The Accessibility frame of the control under a point of the screenshot, in

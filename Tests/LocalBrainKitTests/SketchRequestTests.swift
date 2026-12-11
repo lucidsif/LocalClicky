@@ -79,10 +79,10 @@ final class SketchRequestTests: XCTestCase {
         XCTAssertEqual(route("set a timer for five minutes"), .setTimer)
         XCTAssertEqual(route("add a reminder"), .text)
         XCTAssertEqual(route("make a note"), .text)
-        // Click still wins, and drawing off or no vision never sketches.
+        // Click still wins, drawing off never sketches, and conceptual sketches work without vision mode.
         XCTAssertNotEqual(route("click the star button"), .screenSketch)
         XCTAssertNotEqual(route("put a tic tac toe on the screen", drawing: false), .screenSketch)
-        XCTAssertNotEqual(route("put a tic tac toe on the screen", vision: false), .screenSketch)
+        XCTAssertEqual(route("put a tic tac toe on the screen", vision: false), .screenSketch)
     }
 
     // MARK: placement and size

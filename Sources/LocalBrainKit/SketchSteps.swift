@@ -25,10 +25,13 @@ public struct SketchStep: Equatable, Sendable {
     public let sentence: String
     /// The step's shapes in the order written, labels already cut to SketchLimits.maxLabelWords.
     public let shapes: [ShapeTag]
+    /// The step's motion directives in the order written.
+    public let motions: [SketchMotionTag]
 
-    public init(sentence: String, shapes: [ShapeTag]) {
+    public init(sentence: String, shapes: [ShapeTag], motions: [SketchMotionTag] = []) {
         self.sentence = sentence
         self.shapes = shapes
+        self.motions = motions
     }
 }
 
@@ -38,6 +41,7 @@ public struct SketchReply: Equatable, Sendable {
     public let droppedTags: Int
 
     public var tagCount: Int { steps.reduce(0) { $0 + $1.shapes.count } }
+    public var motionCount: Int { steps.reduce(0) { $0 + $1.motions.count } }
     public var labelCount: Int { steps.reduce(0) { $0 + $1.shapes.filter { $0.label != nil }.count } }
     /// What the app speaks when nothing could be drawn.
     public var isEmpty: Bool { tagCount == 0 }
@@ -59,15 +63,22 @@ public final class SketchStepStream: @unchecked Sendable {
     private let lock = NSLock()
     private let maxSteps: Int
     private let maxTags: Int
+    private let maxMotions: Int
     private var consumedMarkers = 0
     private var kept: [SketchStep] = []
     private var dropped = 0
     private var tagsKept = 0
+    private var motionsKept = 0
     private var finished = false
 
-    public init(maxSteps: Int = SketchLimits.maxSteps, maxTags: Int = SketchLimits.maxStepTags) {
+    public init(
+        maxSteps: Int = SketchLimits.maxSteps,
+        maxTags: Int = SketchLimits.maxStepTags,
+        maxMotions: Int = SketchLimits.maxStepMotions
+    ) {
         self.maxSteps = maxSteps
         self.maxTags = maxTags
+        self.maxMotions = maxMotions
     }
 
     /// The steps that completed with this text and were not returned before. Empty on most calls.
@@ -113,20 +124,25 @@ public final class SketchStepStream: @unchecked Sendable {
 
     /// One complete block of text as a step, applying the limits. Nil when it holds no step.
     private func process(_ chunk: String, isPreamble: Bool) -> SketchStep? {
-        let (shapes, invalid) = SketchStepParser.shapes(in: chunk)
-        if isPreamble, shapes.isEmpty, invalid == 0 { return nil }
+        let (shapes, invalidShapes) = SketchStepParser.shapes(in: chunk)
+        let (motions, invalidMotions) = SketchStepParser.motions(in: chunk)
+        if isPreamble, shapes.isEmpty, motions.isEmpty, invalidShapes == 0, invalidMotions == 0 { return nil }
         let sentence = SketchStepParser.sentence(in: chunk)
-        dropped += invalid
-        guard !shapes.isEmpty || !sentence.isEmpty else { return nil }
+        dropped += invalidShapes + invalidMotions
+        guard !shapes.isEmpty || !motions.isEmpty || !sentence.isEmpty else { return nil }
         if kept.count >= maxSteps {
-            dropped += shapes.count
+            dropped += shapes.count + motions.count
             return nil
         }
         let room = max(0, maxTags - tagsKept)
         dropped += max(0, shapes.count - room)
         let keptShapes = shapes.prefix(room).map(SketchStepParser.cutLabel)
         tagsKept += keptShapes.count
-        let step = SketchStep(sentence: sentence, shapes: Array(keptShapes))
+        let motionRoom = max(0, maxMotions - motionsKept)
+        dropped += max(0, motions.count - motionRoom)
+        let keptMotions = Array(motions.prefix(motionRoom))
+        motionsKept += keptMotions.count
+        let step = SketchStep(sentence: sentence, shapes: Array(keptShapes), motions: keptMotions)
         kept.append(step)
         return step
     }
@@ -137,14 +153,15 @@ public enum SketchStepParser {
     /// `SketchLimits.drawnSentence` on the first step, as the one-step sketch always said it drew something.
     public static func parse(_ reply: String,
                              maxSteps: Int = SketchLimits.maxSteps,
-                             maxTags: Int = SketchLimits.maxStepTags) -> SketchReply {
-        let stream = SketchStepStream(maxSteps: maxSteps, maxTags: maxTags)
+                             maxTags: Int = SketchLimits.maxStepTags,
+                             maxMotions: Int = SketchLimits.maxStepMotions) -> SketchReply {
+        let stream = SketchStepStream(maxSteps: maxSteps, maxTags: maxTags, maxMotions: maxMotions)
         _ = stream.feed(accumulated: reply)
         _ = stream.finish(accumulated: reply)
         let result = stream.reply
         guard needsDrawnSentence(result) else { return result }
         var steps = result.steps
-        steps[0] = SketchStep(sentence: SketchLimits.drawnSentence, shapes: steps[0].shapes)
+        steps[0] = SketchStep(sentence: SketchLimits.drawnSentence, shapes: steps[0].shapes, motions: steps[0].motions)
         return SketchReply(steps: steps, droppedTags: result.droppedTags)
     }
 
@@ -166,6 +183,19 @@ public enum SketchStepParser {
         return (shapes, invalid)
     }
 
+    /// The valid motion directives of a chunk, and how many complete MOTION tags failed validation.
+    static func motions(in chunk: String) -> ([SketchMotionTag], Int) {
+        var motions: [SketchMotionTag] = []
+        var invalid = 0
+        let matches = SketchMotionParser.motionRegex.matches(in: chunk, range: NSRange(chunk.startIndex..., in: chunk))
+        for match in matches {
+            guard let range = Range(match.range, in: chunk),
+                  let tag = SketchMotionParser.parseTag(String(chunk[range])) else { invalid += 1; continue }
+            motions.append(tag)
+        }
+        return (motions, invalid)
+    }
+
     /// The chunk's words: complete tags removed, a tag cut off by the token cap removed, whitespace
     /// (including line breaks) collapsed.
     static func sentence(in chunk: String) -> String {
@@ -179,6 +209,6 @@ public enum SketchStepParser {
     static func cutLabel(_ tag: ShapeTag) -> ShapeTag {
         let words = (tag.label ?? "").split(whereSeparator: { $0.isWhitespace }).prefix(SketchLimits.maxLabelWords)
         let label = words.isEmpty ? nil : words.joined(separator: " ")
-        return ShapeTag(kind: tag.kind, points: tag.points, label: label, screenNumber: nil)
+        return ShapeTag(kind: tag.kind, points: tag.points, label: label, color: tag.color, screenNumber: nil)
     }
 }

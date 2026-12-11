@@ -62,7 +62,7 @@ public enum DrawingRouting {
                              drawingEnabled: Bool,
                              sketchCanvas: SketchCanvasStatus = .none) -> ConversationRoute {
         let base = InkRouting.route(transcript: transcript, context: context, hasUsableInk: hasUsableInk)
-        guard drawingEnabled, context.visionModeSelected, context.screenAvailable else { return base }
+        guard drawingEnabled else { return base }
         guard base == .screen || base == .screenPoint || base == .text else { return base }
         let text = transcript.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         if ClearMarksIntent.wants(text) { return .clearMarks }
@@ -77,8 +77,9 @@ public enum DrawingRouting {
         }
         // A sketch is tested before the marks: DrawingIntent matches "draw ... box|arrow|circle"
         // and would turn "draw a box in the middle of the screen" into a mark of some control.
+        // Conceptual sketches do not need vision mode or a screen capture.
         if SketchIntent.figure(text) != nil { return .screenSketch }
-        guard DrawingIntent.wantsDrawing(text) else { return base }
+        guard context.visionModeSelected, context.screenAvailable, DrawingIntent.wantsDrawing(text) else { return base }
         return .screenDraw
     }
 }

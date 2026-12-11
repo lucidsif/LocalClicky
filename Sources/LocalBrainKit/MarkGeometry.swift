@@ -42,8 +42,15 @@ public struct MarkGeometry: Equatable, Sendable {
 
 /// A SHAPE or HIGHLIGHT tag in overlay points.
 public enum OverlayDrawing: Equatable, Sendable {
-    case shape(kind: ShapeKind, points: [CGPoint])
+    case shape(kind: ShapeKind, points: [CGPoint], color: SketchColor = .blue)
     case highlight(rect: CGRect)
+
+    public var color: SketchColor {
+        switch self {
+        case .shape(_, _, let color): return color
+        case .highlight: return .blue
+        }
+    }
 }
 
 public enum MarkGeometryBuilder {
@@ -58,6 +65,7 @@ public enum MarkGeometryBuilder {
     public static let curveSamplesPerSegment = 12
     public static let arrowheadAngleDegrees: Double = 28
     public static let highlightCornerRadius: Double = 8
+    public static let boxCornerRadius: Double = 10
 
     // MARK: - From a tag to overlay points
 
@@ -67,7 +75,7 @@ public enum MarkGeometryBuilder {
     public static func overlayDrawing(from drawing: InkDrawing, mapping: ScreenMapping) -> OverlayDrawing {
         switch drawing {
         case .shape(let tag):
-            return .shape(kind: tag.kind, points: tag.points.map { mapping.overlayPoint(forImagePoint: $0) })
+            return .shape(kind: tag.kind, points: tag.points.map { mapping.overlayPoint(forImagePoint: $0) }, color: tag.color)
         case .highlight(let tag):
             let corner1 = mapping.overlayPoint(forImagePoint: CGPoint(x: tag.rect.minX, y: tag.rect.minY))
             let corner2 = mapping.overlayPoint(forImagePoint: CGPoint(x: tag.rect.maxX, y: tag.rect.maxY))
@@ -92,7 +100,7 @@ public enum MarkGeometryBuilder {
     /// The clean figure before jitter: one or more polylines.
     public static func baseSubpaths(for drawing: OverlayDrawing) -> [MarkSubpath] {
         switch drawing {
-        case .shape(let kind, let points):
+        case .shape(let kind, let points, _):
             switch kind {
             case .line:
                 guard points.count == 2 else { return [] }
@@ -111,6 +119,20 @@ public enum MarkGeometryBuilder {
             case .polygon:
                 guard points.count >= 3 else { return [] }
                 return [MarkSubpath(points: polygonPoints(points), isClosed: true)]
+            case .box:
+                if points.count == 2 {
+                    let rect = CGRect(
+                        x: min(points[0].x, points[1].x),
+                        y: min(points[0].y, points[1].y),
+                        width: abs(points[1].x - points[0].x),
+                        height: abs(points[1].y - points[0].y)
+                    )
+                    guard rect.width > 0, rect.height > 0 else { return [] }
+                    return [MarkSubpath(points: roundedRectPoints(rect, radius: boxCornerRadius), isClosed: true)]
+                } else if points.count >= 3 {
+                    return [MarkSubpath(points: polygonPoints(points), isClosed: true)]
+                }
+                return []
             }
         case .highlight(let rect):
             guard rect.width > 0, rect.height > 0 else { return [] }
@@ -270,7 +292,7 @@ public enum MarkGeometryBuilder {
         }
         func mixTenths(_ value: Double) { mix(Int64((value * 10).rounded())) }
         switch drawing {
-        case .shape(let kind, let points):
+        case .shape(let kind, let points, _):
             mix(Int64(ShapeKind.allCases.firstIndex(of: kind) ?? 0))
             for point in points { mixTenths(Double(point.x)); mixTenths(Double(point.y)) }
         case .highlight(let rect):

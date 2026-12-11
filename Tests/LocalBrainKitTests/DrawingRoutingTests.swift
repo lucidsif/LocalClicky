@@ -129,15 +129,23 @@ final class DrawingRoutingTests: XCTestCase {
         XCTAssertEqual(route("click the box you drew"), .screenClick)
     }
 
-    func testSketchAndClearAreNeverReachedWithDrawingOffOrNoScreen() {
+    func testSketchAndClearWorkWithoutVisionOrScreenWhileDrawingOffBlocksEverything() {
         for words in ["draw tic tac toe on the screen", "draw a smiley face", "clear that drawing", "clear that"] {
             XCTAssertEqual(route(words, enabled: false),
                            InkRouting.route(transcript: words, context: context(), hasUsableInk: false), words)
             XCTAssertNotEqual(route(words, enabled: false), .screenSketch)
             XCTAssertNotEqual(route(words, enabled: false), .clearMarks)
-            XCTAssertNotEqual(route(words, vision: false), .screenSketch)
-            XCTAssertNotEqual(route(words, screen: false), .clearMarks)
         }
+        for words in ["draw tic tac toe on the screen", "draw a smiley face"] {
+            XCTAssertEqual(route(words, vision: false), .screenSketch, words)
+            XCTAssertEqual(route(words, screen: false), .screenSketch, words)
+        }
+        for words in ["clear that drawing", "clear that"] {
+            XCTAssertEqual(route(words, vision: false), .clearMarks, words)
+            XCTAssertEqual(route(words, screen: false), .clearMarks, words)
+        }
+        XCTAssertNotEqual(route("circle the save button", vision: false), .screenDraw)
+        XCTAssertNotEqual(route("circle the save button", screen: false), .screenDraw)
     }
 
     // MARK: - the prompt

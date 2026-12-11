@@ -30,10 +30,13 @@ public struct SketchCanvas: Equatable, Sendable {
         public let steps: [String]
         /// SHAPE tags on the 0 to 1000 grid.
         public let tags: [ShapeTag]
+        /// MOTION tags on the 0 to 1000 grid.
+        public let motions: [SketchMotionTag]
 
-        public init(steps: [String], tags: [ShapeTag]) {
+        public init(steps: [String], tags: [ShapeTag], motions: [SketchMotionTag] = []) {
             self.steps = steps
             self.tags = tags
+            self.motions = motions
         }
     }
 
@@ -79,6 +82,8 @@ public struct SketchCanvas: Equatable, Sendable {
 
     /// What the extend prompt gets.
     public var allTags: [ShapeTag] { groups.flatMap(\.tags) }
+    /// All motion tags on the 0 to 1000 grid across all groups.
+    public var allMotions: [SketchMotionTag] { groups.flatMap(\.motions) }
 
     // MARK: - Changes
 
@@ -158,7 +163,7 @@ public struct SketchCanvas: Equatable, Sendable {
             let points = tag.points.map {
                 CGPoint(x: (Double($0.x) * 1000 / Double(imageWidth)).rounded(), y: (Double($0.y) * 1000 / Double(imageHeight)).rounded())
             }
-            return ShapeTag(kind: tag.kind, points: points, label: tag.label, screenNumber: nil)
+            return ShapeTag(kind: tag.kind, points: points, label: tag.label, color: tag.color, screenNumber: nil)
         }
     }
 
@@ -168,14 +173,29 @@ public struct SketchCanvas: Equatable, Sendable {
             let points = tag.points.map {
                 CGPoint(x: Double($0.x) * Double(imageWidth) / 1000, y: Double($0.y) * Double(imageHeight) / 1000)
             }
-            return ShapeTag(kind: tag.kind, points: points, label: tag.label, screenNumber: nil)
+            return ShapeTag(kind: tag.kind, points: points, label: tag.label, color: tag.color, screenNumber: nil)
         }
     }
 
-    /// A group from a reply's pixel tags and sentences.
+    /// A group from a reply's pixel tags and sentences (used for template sketches).
     public static func group(steps: [String], pixelTags: [ShapeTag], imageWidth: Int, imageHeight: Int) -> Group {
         Group(steps: steps.filter { !$0.isEmpty },
               tags: gridTags(from: pixelTags, imageWidth: imageWidth, imageHeight: imageHeight))
+    }
+
+    /// A group whose tags and motions are already on the 0 to 1000 grid (used for model step sketches).
+    public static func groupFromGrid(
+        steps: [String],
+        gridTags: [ShapeTag],
+        gridMotions: [SketchMotionTag] = []
+    ) -> Group {
+        Group(
+            steps: steps.filter { !$0.isEmpty },
+            tags: gridTags.map {
+                ShapeTag(kind: $0.kind, points: $0.points, label: $0.label, color: $0.color, screenNumber: nil)
+            },
+            motions: gridMotions
+        )
     }
 }
 

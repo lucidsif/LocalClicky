@@ -56,7 +56,7 @@ public enum SketchLabelPlacement {
     /// top edge, centred on it. Nil for a highlight or an empty label. The centre is kept on the
     /// screen (`bounds` is the overlay's size).
     public static func label(for drawing: OverlayDrawing, text: String?, bounds: CGSize) -> MarkLabel? {
-        guard case .shape(let kind, let points) = drawing, !points.isEmpty,
+        guard case .shape(let kind, let points, _) = drawing, !points.isEmpty,
               let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
         let anchor: CGPoint
         switch kind {
@@ -67,7 +67,7 @@ public enum SketchLabelPlacement {
             guard points.count == 2 else { return nil }
             let radius = max(MarkGeometryBuilder.minimumCircleRadius, Double(InkGeometry.distance(points[0], points[1])))
             anchor = CGPoint(x: points[0].x, y: points[0].y - CGFloat(radius) - CGFloat(gapAboveTopEdge))
-        case .curve, .polygon:
+        case .curve, .polygon, .box:
             let xs = points.map(\.x), ys = points.map(\.y)
             guard let minX = xs.min(), let maxX = xs.max(), let minY = ys.min() else { return nil }
             anchor = CGPoint(x: (minX + maxX) / 2, y: minY - CGFloat(gapAboveTopEdge))

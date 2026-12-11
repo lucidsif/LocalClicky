@@ -31,11 +31,14 @@ enum ModelPreferences {
         .appendingPathComponent("code/LocalClicky", isDirectory: true).path
     static let defaultMaxScreenshotEdge = 1440
 
-    /// Whether Clicky may draw shapes on the screen (circle, outline, highlight).
-    /// A beta: off until the shape evaluation passes, so a fresh install never
-    /// changes how a turn routes.
+    /// Whether Clicky may draw shapes and conceptual sketches on the screen.
+    /// Defaults to enabled; an explicit `false` preference stays respected.
     static var drawingEnabled: Bool {
-        get { UserDefaults.standard.bool(forKey: drawingKey) }
+        get {
+            UserDefaults.standard.object(forKey: drawingKey) == nil
+                ? true
+                : UserDefaults.standard.bool(forKey: drawingKey)
+        }
         set { UserDefaults.standard.set(newValue, forKey: drawingKey) }
     }
 

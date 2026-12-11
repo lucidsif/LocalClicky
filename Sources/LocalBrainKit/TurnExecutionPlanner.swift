@@ -320,8 +320,10 @@ public enum TurnPromptPlanner {
         var inkCloseUpAttached = false
         let systemPrompt: String
 
-        let effectiveScreenshotData = input.mapleTextOnlyFallbackFromScreen ? nil : input.screenshotImageData
-        if let screenshotData = effectiveScreenshotData {
+        let effectiveScreenshotData = (input.mapleTextOnlyFallbackFromScreen || input.wantsSketch) ? nil : input.screenshotImageData
+        if input.wantsSketch {
+            systemPrompt = input.wantsExtend ? SketchPrompts.extend : SketchPrompts.stepSketch
+        } else if let screenshotData = effectiveScreenshotData {
             if let usableInk = input.usableInk, !wantsGrounding, let markedCrop = usableInk.markedCropImageData {
                 // Send ONLY the zoomed-in close-up with the user's highlight ring/line
                 // drawn on it so the VLM cannot get distracted by the rest of the screen.
@@ -409,7 +411,7 @@ public enum TurnPromptPlanner {
             turnLabel = "\(baseLabel) (\(userImages.count) img)"
         } else if input.mapleTextOnlyFallbackFromScreen {
             turnLabel = input.usableInk != nil ? "Ink→Text" : "Chat (no vision)"
-        } else if input.selectedText != nil {
+        } else if input.selectedText != nil && !input.wantsSketch {
             turnLabel = "Highlight"
         }
 
@@ -443,7 +445,7 @@ public enum TurnPromptPlanner {
             userText += "\n\n" + LocalPrompts.windowTargetLine
         }
 
-        if let usableInk = input.usableInk {
+        if let usableInk = input.usableInk, !input.wantsSketch {
             if input.inkPlan?.kind == .explain || input.mapleTextOnlyFallbackFromScreen {
                 userText = SelectionContext.inkQuestionUserPrompt(
                     transcript: input.transcript,
