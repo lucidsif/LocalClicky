@@ -166,3 +166,159 @@ public enum SketchMotionParser {
         return points.isEmpty ? nil : points
     }
 }
+
+/// One scheduled item in a step-sketch stream: either a shape/highlight drawing or a motion effect.
+public enum ScheduledSketchItem: Equatable, Sendable {
+    case drawing(InkDrawing)
+    case motion(SketchMotionTag)
+}
+
+/// Computes the auto-framed dark glass backdrop plate rect for a conceptual step-sketch.
+public struct SketchBackdropBounds: Equatable, Sendable {
+    public static let screenMargin: CGFloat = 16
+
+    /// Computes the union bounding rect of all subpath points in `geometries`, adds `padding`
+    /// on all sides, and clamps inside `CGRect(origin: .zero, size: screenSize)` inset by `16`.
+    /// Returns `nil` when `geometries` has no points or the clamped rect is empty.
+    public static func plateRect(
+        for geometries: [MarkGeometry],
+        in screenSize: CGSize,
+        padding: CGFloat = 28
+    ) -> CGRect? {
+        var minX = CGFloat.infinity
+        var maxX = -CGFloat.infinity
+        var minY = CGFloat.infinity
+        var maxY = -CGFloat.infinity
+        var hasPoint = false
+
+        for geometry in geometries {
+            for pass in geometry.passes {
+                for subpath in pass {
+                    for point in subpath.points {
+                        hasPoint = true
+                        minX = min(minX, point.x)
+                        maxX = max(maxX, point.x)
+                        minY = min(minY, point.y)
+                        maxY = max(maxY, point.y)
+                    }
+                }
+            }
+        }
+
+        guard hasPoint else { return nil }
+        let safeBounds = CGRect(origin: .zero, size: screenSize).insetBy(dx: screenMargin, dy: screenMargin)
+        guard safeBounds.width > 0, safeBounds.height > 0 else { return nil }
+
+        let expanded = CGRect(
+            x: minX - padding,
+            y: minY - padding,
+            width: (maxX - minX) + padding * 2,
+            height: (maxY - minY) + padding * 2
+        )
+        let clamped = expanded.intersection(safeBounds)
+        guard !clamped.isNull, clamped.width > 0, clamped.height > 0 else { return nil }
+        return clamped
+    }
+}
+
+/// Pure arc-length sampling and easing helpers for animated sketches and cursor-tip tracking.
+public enum SketchPathSampler {
+    /// Arc-length-parameterized sampling at `fraction` in `0...1` along `points`.
+    public static func point(along points: [CGPoint], closed: Bool = false, fraction: Double) -> CGPoint? {
+        guard !points.isEmpty else { return nil }
+        guard points.count > 1 else { return points[0] }
+
+        let clampedFraction = fraction.isFinite ? min(1.0, max(0.0, fraction)) : 0.0
+        let vertices = closed ? (points + [points[0]]) : points
+        let totalLength = arcLength(of: vertices)
+        guard totalLength > 0 else { return vertices[0] }
+
+        if clampedFraction <= 0 { return vertices[0] }
+        if clampedFraction >= 1 { return vertices[vertices.count - 1] }
+
+        let targetDistance = clampedFraction * totalLength
+        var accumulated: Double = 0
+        for index in 1..<vertices.count {
+            let start = vertices[index - 1]
+            let end = vertices[index]
+            let segmentLength = Double(hypot(end.x - start.x, end.y - start.y))
+            guard segmentLength > 0 else { continue }
+            if accumulated + segmentLength >= targetDistance {
+                let localT = (targetDistance - accumulated) / segmentLength
+                return CGPoint(
+                    x: start.x + (end.x - start.x) * localT,
+                    y: start.y + (end.y - start.y) * localT
+                )
+            }
+            accumulated += segmentLength
+        }
+        return vertices[vertices.count - 1]
+    }
+
+    /// Circular orbit point around `center` starting at `edgePoint` and advancing by `2π * fraction`.
+    public static func orbitPoint(center: CGPoint, edgePoint: CGPoint, fraction: Double) -> CGPoint {
+        let dx = Double(edgePoint.x - center.x)
+        let dy = Double(edgePoint.y - center.y)
+        let radius = hypot(dx, dy)
+        let startAngle = atan2(dy, dx)
+        let angle = startAngle + 2.0 * .pi * fraction
+        return CGPoint(
+            x: Double(center.x) + radius * cos(angle),
+            y: Double(center.y) + radius * sin(angle)
+        )
+    }
+
+    /// Cubic ease-in-out in `0...1`.
+    public static func easeInOut(_ t: Double) -> Double {
+        let x = t.isFinite ? min(1.0, max(0.0, t)) : 0.0
+        if x < 0.5 {
+            return 4.0 * x * x * x
+        }
+        return 1.0 - pow(-2.0 * x + 2.0, 3.0) / 2.0
+    }
+
+    /// Samples the primary pass (`geometry.passes.first`) at arc-length `progress` (`0...1`).
+    public static func activeStrokeTip(in geometry: MarkGeometry, progress: Double) -> CGPoint? {
+        guard let primaryPass = geometry.passes.first else { return nil }
+        let nonEmpty = primaryPass.filter { !$0.points.isEmpty }
+        guard !nonEmpty.isEmpty else { return nil }
+
+        let lengths: [Double] = nonEmpty.map { subpath in
+            guard subpath.points.count > 1 else { return 0 }
+            let vertices = subpath.isClosed ? (subpath.points + [subpath.points[0]]) : subpath.points
+            return arcLength(of: vertices)
+        }
+        let totalLength = lengths.reduce(0, +)
+        guard totalLength > 0 else { return nonEmpty[0].points[0] }
+
+        let clampedProgress = progress.isFinite ? min(1.0, max(0.0, progress)) : 0.0
+        if clampedProgress <= 0 { return nonEmpty[0].points[0] }
+        if clampedProgress >= 1 {
+            let lastSubpath = nonEmpty[nonEmpty.count - 1]
+            return lastSubpath.isClosed ? lastSubpath.points[0] : lastSubpath.points[lastSubpath.points.count - 1]
+        }
+
+        let targetDistance = clampedProgress * totalLength
+        var accumulated: Double = 0
+        for (index, subpath) in nonEmpty.enumerated() {
+            let subpathLength = lengths[index]
+            guard subpathLength > 0 else { continue }
+            if accumulated + subpathLength >= targetDistance {
+                let localFraction = (targetDistance - accumulated) / subpathLength
+                return point(along: subpath.points, closed: subpath.isClosed, fraction: localFraction)
+            }
+            accumulated += subpathLength
+        }
+        let lastSubpath = nonEmpty[nonEmpty.count - 1]
+        return lastSubpath.isClosed ? lastSubpath.points[0] : lastSubpath.points[lastSubpath.points.count - 1]
+    }
+
+    private static func arcLength(of vertices: [CGPoint]) -> Double {
+        guard vertices.count > 1 else { return 0 }
+        var total: Double = 0
+        for index in 1..<vertices.count {
+            total += Double(hypot(vertices[index].x - vertices[index - 1].x, vertices[index].y - vertices[index - 1].y))
+        }
+        return total
+    }
+}

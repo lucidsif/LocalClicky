@@ -14,9 +14,16 @@ import LocalBrainKit
 final class OverlaySceneCoordinator {
     let overlayWindowManager: OverlayWindowManager
     let keptSketchWindows: KeptSketchWindowManager
+    let sketchControlsPill = SketchControlsPillWindowManager()
     let inkTrail: InkTrailModel
     let assistantMarks: AssistantMarksModel
     let keptMarks: AssistantMarksModel
+
+    var onKeepSketch: (@MainActor () -> Void)?
+    var onClearSketch: (@MainActor () -> Void)?
+    var onToggleSketchPause: (@MainActor () -> Void)?
+    var onReplaySketch: (@MainActor () -> Void)?
+    var onAssistantMarksAutoCleared: (@MainActor () -> Void)?
 
     private var transientHideTask: Task<Void, Never>?
     private var marksClearTask: Task<Void, Never>?
@@ -34,6 +41,10 @@ final class OverlaySceneCoordinator {
         self.inkTrail = inkTrail
         self.assistantMarks = assistantMarks
         self.keptMarks = keptMarks
+        self.assistantMarks.onAutoCleared = { [weak self] in
+            self?.sketchControlsPill.hide()
+            self?.onAssistantMarksAutoCleared?()
+        }
     }
 
     func showOverlay(companionManager: CompanionManager) {
@@ -91,11 +102,22 @@ final class OverlaySceneCoordinator {
 
     func clearAssistantMarksNow() {
         assistantMarks.clearNow()
+        sketchControlsPill.hide()
     }
 
     func cancelScheduledMarksClear() {
         marksClearTask?.cancel()
         marksClearTask = nil
+    }
+
+    func togglePause() {
+        assistantMarks.togglePause()
+        onToggleSketchPause?()
+    }
+
+    func replay() {
+        assistantMarks.replay(reduceMotion: InkDisplayOptions.current().reduceMotion)
+        onReplaySketch?()
     }
 
     @discardableResult
@@ -104,7 +126,8 @@ final class OverlaySceneCoordinator {
         mapping: ScreenMapping,
         showsLabels: Bool,
         toKeptLayer: Bool,
-        reduceMotion: Bool
+        reduceMotion: Bool,
+        showsBackdropPlate: Bool = false
     ) -> Bool {
         let overlayDrawing = MarkGeometryBuilder.overlayDrawing(from: drawing, mapping: mapping)
         let geometry = MarkGeometryBuilder.geometry(for: overlayDrawing)
@@ -118,23 +141,103 @@ final class OverlaySceneCoordinator {
                 bounds: mapping.displaySizeInPoints
             )
         }
+        let color = overlayDrawing.color
+        let isFilledBox: Bool
+        let boxRect: CGRect?
+        if case .shape(let kind, let overlayPoints, _) = overlayDrawing, kind == .box {
+            isFilledBox = true
+            if overlayPoints.count == 2 {
+                boxRect = CGRect(
+                    x: min(overlayPoints[0].x, overlayPoints[1].x),
+                    y: min(overlayPoints[0].y, overlayPoints[1].y),
+                    width: abs(overlayPoints[1].x - overlayPoints[0].x),
+                    height: abs(overlayPoints[1].y - overlayPoints[0].y)
+                )
+            } else if overlayPoints.count >= 3,
+                      let bounding = InkGeometry.boundingBox(overlayPoints),
+                      bounding.width > 0, bounding.height > 0 {
+                boxRect = bounding
+            } else {
+                boxRect = nil
+            }
+        } else {
+            isFilledBox = false
+            boxRect = nil
+        }
+
         if toKeptLayer {
             keptSketchWindows.show(marks: keptMarks, inkTrail: inkTrail)
             keptMarks.add(
                 geometry: geometry,
                 displayFrame: mapping.displayFrame,
                 reduceMotion: reduceMotion,
-                label: label
+                label: label,
+                color: color,
+                isFilledBox: isFilledBox,
+                boxRect: boxRect,
+                showsBackdropPlate: showsBackdropPlate
             )
         } else {
             assistantMarks.add(
                 geometry: geometry,
                 displayFrame: mapping.displayFrame,
                 reduceMotion: reduceMotion,
-                label: label
+                label: label,
+                color: color,
+                isFilledBox: isFilledBox,
+                boxRect: boxRect,
+                showsBackdropPlate: showsBackdropPlate
             )
+            if showsBackdropPlate {
+                updateSketchControlsPill(for: mapping.displayFrame)
+            }
         }
         return true
+    }
+
+    func addMotion(
+        _ motion: SketchMotionTag,
+        mapping: ScreenMapping,
+        toKeptLayer: Bool
+    ) {
+        let overlayPoints = motion.points.map { mapping.overlayPoint(forImagePoint: $0) }
+        guard !overlayPoints.isEmpty else { return }
+        if toKeptLayer {
+            keptSketchWindows.show(marks: keptMarks, inkTrail: inkTrail)
+            keptMarks.addMotion(
+                kind: motion.kind,
+                overlayPoints: overlayPoints,
+                color: motion.color,
+                durationSeconds: motion.durationSeconds,
+                displayFrame: mapping.displayFrame
+            )
+        } else {
+            assistantMarks.addMotion(
+                kind: motion.kind,
+                overlayPoints: overlayPoints,
+                color: motion.color,
+                durationSeconds: motion.durationSeconds,
+                displayFrame: mapping.displayFrame
+            )
+        }
+    }
+
+    func updateSketchControlsPill(for displayFrame: CGRect) {
+        let conceptualMarks = assistantMarks.marks.filter { $0.displayFrame == displayFrame && $0.showsBackdropPlate }
+        guard !conceptualMarks.isEmpty,
+              let plate = SketchBackdropBounds.plateRect(for: conceptualMarks.map(\.geometry), in: displayFrame.size) else {
+            sketchControlsPill.hide()
+            return
+        }
+        sketchControlsPill.showOrUpdate(
+            marks: assistantMarks,
+            plateRect: plate,
+            screenFrame: displayFrame,
+            onTogglePause: { [weak self] in self?.togglePause() },
+            onReplay: { [weak self] in self?.replay() },
+            onKeep: { [weak self] in self?.onKeepSketch?() },
+            onClear: { [weak self] in self?.onClearSketch?() }
+        )
     }
 
     func scheduleMarksClearAfterSpeech(
@@ -162,6 +265,7 @@ final class OverlaySceneCoordinator {
         cancelTransientHide()
         cancelScheduledMarksClear()
         overlayWindowManager.hideOverlay()
+        sketchControlsPill.hide()
         clearKeptLayer()
     }
 }

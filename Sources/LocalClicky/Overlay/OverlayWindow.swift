@@ -497,6 +497,18 @@ struct BlueCursorView: View {
                     return
                 }
 
+                // Cursor-traces-stroke-tip: while a mark draws on, glide the blue cursor
+                // along the active pen tip, then smoothly return to the user's mouse cursor.
+                if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+                   let tip = self.assistantMarks.activeTip(for: self.screenFrame, at: Date(), reduceMotion: false) {
+                    let lerpFactor: CGFloat = 0.48
+                    self.cursorPosition = CGPoint(
+                        x: self.cursorPosition.x + (tip.x - self.cursorPosition.x) * lerpFactor,
+                        y: self.cursorPosition.y + (tip.y - self.cursorPosition.y) * lerpFactor
+                    )
+                    return
+                }
+
                 // Normal cursor following
                 let swiftUIPosition = self.convertScreenPointToSwiftUICoordinates(mouseLocation)
                 let buddyX = swiftUIPosition.x + 35

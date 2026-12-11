@@ -183,17 +183,27 @@ final class CompanionManager: ObservableObject {
         dictationManager: buddyDictationManager,
         shortcutMonitor: globalPushToTalkShortcutMonitor
     )
-    private lazy var overlaySceneCoordinator = OverlaySceneCoordinator(
-        overlayWindowManager: overlayWindowManager,
-        keptSketchWindows: keptSketchWindows,
-        inkTrail: inkTrail,
-        assistantMarks: assistantMarks,
-        keptMarks: keptMarks
-    )
+    private lazy var overlaySceneCoordinator: OverlaySceneCoordinator = {
+        let coordinator = OverlaySceneCoordinator(
+            overlayWindowManager: overlayWindowManager,
+            keptSketchWindows: keptSketchWindows,
+            inkTrail: inkTrail,
+            assistantMarks: assistantMarks,
+            keptMarks: keptMarks
+        )
+        coordinator.onKeepSketch = { [weak self] in self?.keepCurrentSketch() }
+        coordinator.onClearSketch = { [weak self] in self?.clearCurrentSketch() }
+        coordinator.onToggleSketchPause = { [weak self] in self?.handleSketchPauseToggled() }
+        coordinator.onReplaySketch = { [weak self] in self?.handleSketchReplayed() }
+        coordinator.onAssistantMarksAutoCleared = { [weak self] in self?.discardUnkeptSketch() }
+        return coordinator
+    }()
     /// The record behind the sketch on the screen (or just taken off it by a key press), and the screen it
     /// was drawn for. The marks are only a drawing of it (SketchCanvas). Not saved to disk.
     private var sketchCanvas = SketchCanvas()
     private var sketchMapping: ScreenMapping?
+    private var sketchShowsBackdropPlate = false
+    private var pendingKeepFromPill = false
     /// Forgets an unkept sketch once its hold and fade have ended, so "keep it" after that says nothing is drawn.
     private var sketchExpiryTask: Task<Void, Never>?
 
@@ -328,7 +338,7 @@ final class CompanionManager: ObservableObject {
     /// spoken (SpeechMarkScheduler), the task that shows them when due, and the
     /// base the next turn's speech clip ids start from (so a late clip start
     /// from an earlier turn can never match this turn's marks).
-    private var markScheduler: SpeechMarkSchedulerBox<InkDrawing>?
+    private var markScheduler: SpeechMarkSchedulerBox<ScheduledSketchItem>?
     private var markDriverTask: Task<Void, Never>?
     private var nextClipIDBase = 1
 
@@ -854,6 +864,7 @@ final class CompanionManager: ObservableObject {
     func stop() {
         voiceSessionController.stopAll()
         overlaySceneCoordinator.stopAll()
+        pendingKeepFromPill = false
         currentResponseTask?.cancel()
         currentResponseTask = nil
         currentResponseIdentifier = nil
@@ -1123,13 +1134,18 @@ final class CompanionManager: ObservableObject {
             || voiceState == .processing
             || voiceState == .responding
             || companionSideText != nil
+            || overlaySceneCoordinator.assistantMarks.isShowing
         guard isActive else { return }
 
+        pendingKeepFromPill = false
         currentResponseTask?.cancel()
         currentResponseTask = nil
         currentResponseIdentifier = nil
         speechSynthesizer.stopPlayback()
         cancelPendingMarks()
+        overlaySceneCoordinator.cancelScheduledMarksClear()
+        overlaySceneCoordinator.clearAssistantMarksNow()
+        discardUnkeptSketch()
         cancelPendingClick()
         dismissSideText()
         if !buddyDictationManager.isDictationInProgress {
@@ -1175,6 +1191,7 @@ final class CompanionManager: ObservableObject {
 
         NotificationCenter.default.post(name: .clickyDismissPanel, object: nil)
 
+        pendingKeepFromPill = false
         currentResponseTask?.cancel()
         currentResponseTask = nil
         currentResponseIdentifier = nil
@@ -1422,6 +1439,7 @@ final class CompanionManager: ObservableObject {
             if let service = EmailDraftPlanner.serviceAnswer(from: transcript) {
                 discardPressCapture()
                 if let timer = turnTimer { finishTurnTimer(timer, outcome: "draft") }
+                pendingKeepFromPill = false
                 currentResponseTask?.cancel()
                 let responseIdentifier = UUID()
                 currentResponseIdentifier = responseIdentifier
@@ -1455,6 +1473,7 @@ final class CompanionManager: ObservableObject {
             settleAfterAction()
             return
         }
+        pendingKeepFromPill = false
         currentResponseTask?.cancel()
         currentResponseTask = nil
         currentResponseIdentifier = nil
@@ -1850,15 +1869,16 @@ final class CompanionManager: ObservableObject {
                 // next sentence queued after it, and shows when that clip starts.
                 // A step sketch holds each step's marks for its own sentence (hold mode), because it closes a
                 // step's marks as soon as the step is complete, long before the later steps are spoken.
-                let scheduler: SpeechMarkSchedulerBox<InkDrawing>? = drawingMapping == nil ? nil : {
-                    let box = SpeechMarkSchedulerBox<InkDrawing>(firstClipID: nextClipIDBase, holdsBoundMarks: wantsSketch)
+                let scheduler: SpeechMarkSchedulerBox<ScheduledSketchItem>? = drawingMapping == nil ? nil : {
+                    let box = SpeechMarkSchedulerBox<ScheduledSketchItem>(firstClipID: nextClipIDBase, holdsBoundMarks: wantsSketch)
                     nextClipIDBase += 100_000
                     return box
                 }()
                 defer { scheduler?.finishInput() }
                 if let scheduler, let mapping = drawingMapping {
                     startMarkDriver(scheduler, mapping: mapping,
-                                    timer: timer, showsLabels: wantsSketch, toKeptLayer: sketchKeptFromStart)
+                                    timer: timer, showsLabels: wantsSketch, toKeptLayer: sketchKeptFromStart,
+                                    showsBackdropPlate: wantsSketch)
                     if wantsSketch, !sketchKeptFromStart { overlaySceneCoordinator.marksHoldSeconds = SketchTiming.holdSeconds }
                 }
 
@@ -1880,7 +1900,13 @@ final class CompanionManager: ObservableObject {
                         imageWidth: targetPixels.width,
                         imageHeight: targetPixels.height
                     )
-                    for shape in shapes { scheduler.markClosed(.shape(shape)) }
+                    for shape in shapes { scheduler.markClosed(.drawing(.shape(shape))) }
+                    let motions = SketchMotionParser.pixelTags(
+                        from: step.motions,
+                        imageWidth: targetPixels.width,
+                        imageHeight: targetPixels.height
+                    )
+                    for motion in motions { scheduler.markClosed(.motion(motion)) }
                     // A step with no sentence queues none: its marks bind to the next step's sentence.
                     guard !step.sentence.isEmpty else { return }
                     sentenceContinuation.yield((clipID: scheduler.sentenceQueued(), text: step.sentence))
@@ -1909,7 +1935,7 @@ final class CompanionManager: ObservableObject {
                         }
                         if let scheduler, drawFromPointKind == nil, !wantsSketch {
                             for drawing in shapeDetector.feed(accumulated: accumulated) {
-                                scheduler.markClosed(drawing)
+                                scheduler.markClosed(.drawing(drawing))
                             }
                         }
                         // A point-then-draw turn speaks its own sentence once the
@@ -1977,7 +2003,7 @@ final class CompanionManager: ObservableObject {
                             label: reply.label,
                             controlFrameInDisplayPoints: await controlFrameInDisplayPoints(atImagePoint: centre, in: capture),
                             mapping: screenMapping(for: capture))
-                        scheduler.markClosed(plan.drawing)
+                        scheduler.markClosed(.drawing(plan.drawing))
                         drawnFromPointSentence = plan.spokenSentence
                     }
                 }
@@ -1987,7 +2013,7 @@ final class CompanionManager: ObservableObject {
                 var sketchReply: SketchReply?
                 if let scheduler, !Task.isCancelled {
                     for drawing in drawFromPointKind == nil && !wantsSketch ? shapeDetector.feed(accumulated: responseText) : [] {
-                        scheduler.markClosed(drawing)
+                        scheduler.markClosed(.drawing(drawing))
                     }
                     // A step sketch: each step's marks close, then its sentence is queued, so the marks bind to
                     // it and (hold mode) show when that sentence starts. A reply with no valid tag says so.
@@ -2040,17 +2066,27 @@ final class CompanionManager: ObservableObject {
                         gridTags: sketchReply.steps.flatMap(\.shapes),
                         gridMotions: sketchReply.steps.flatMap(\.motions)
                     )
+                    let keepNow = sketchKeptFromStart || pendingKeepFromPill
+                    pendingKeepFromPill = false
                     if wantsExtend {
                         sketchCanvas.finishExtend(with: group)
+                        if keepNow { redrawKeptLayer() }
                     } else {
                         // (The old kept layer was cleared when the first step started; this turn's own kept marks stay.)
                         sketchCanvas.begin(
                             group,
-                            kept: sketchKeptFromStart,
+                            kept: keepNow,
                             imageWidth: mapping.screenshotWidthInPixels,
                             imageHeight: mapping.screenshotHeightInPixels
                         )
                         sketchMapping = mapping
+                        sketchShowsBackdropPlate = true
+                        if keepNow && !sketchKeptFromStart {
+                            overlaySceneCoordinator.cancelScheduledMarksClear()
+                            cancelPendingMarks()
+                            overlaySceneCoordinator.clearAssistantMarksNow()
+                            redrawKeptLayer()
+                        }
                     }
                     logSketchEvent(route: route, figure: sketchRequest.map { String(describing: $0.figure) },
                                    steps: sketchReply.steps.count, tags: sketchReply.tagCount, labels: sketchReply.labelCount,
@@ -2251,7 +2287,7 @@ final class CompanionManager: ObservableObject {
     /// the figure then holds SketchTiming.holdSeconds after the speech, or stays when the words kept it.
     private func showSketch(_ plan: SketchPlan, transcript: String, route: ConversationRoute,
                             mapping: ScreenMapping, timer: TurnTimer?, startedAt: Date) async {
-        let scheduler = SpeechMarkSchedulerBox<InkDrawing>(firstClipID: nextClipIDBase)
+        let scheduler = SpeechMarkSchedulerBox<ScheduledSketchItem>(firstClipID: nextClipIDBase)
         nextClipIDBase += 100_000
         let request = SketchIntent.parse(transcript)
         let keep = request?.keep == true
@@ -2266,10 +2302,11 @@ final class CompanionManager: ObservableObject {
                                                   imageHeight: mapping.screenshotHeightInPixels),
                                kept: keep, imageWidth: mapping.screenshotWidthInPixels, imageHeight: mapping.screenshotHeightInPixels)
             sketchMapping = mapping
+            sketchShowsBackdropPlate = false
         }
-        startMarkDriver(scheduler, mapping: mapping, timer: timer, showsLabels: false, toKeptLayer: keep)
+        startMarkDriver(scheduler, mapping: mapping, timer: timer, showsLabels: false, toKeptLayer: keep, showsBackdropPlate: false)
         if !keep { overlaySceneCoordinator.marksHoldSeconds = SketchTiming.holdSeconds }
-        for drawing in plan.drawings { scheduler.markClosed(drawing) }
+        for drawing in plan.drawings { scheduler.markClosed(.drawing(drawing)) }
         let clipID = scheduler.sentenceQueued()
         scheduler.finishInput()
         timer?.setMarks(scheduler.closedCount)
@@ -2320,16 +2357,19 @@ final class CompanionManager: ObservableObject {
         clearKeptLayer()
         sketchCanvas.clear()
         sketchMapping = nil
+        sketchShowsBackdropPlate = false
     }
 
     /// An unkept sketch is over (a key press took it off the screen and the turn is about something else,
     /// or its fade ended). A kept one stays.
     private func discardUnkeptSketch() {
         guard !sketchCanvas.kept else { return }
+        guard !overlaySceneCoordinator.assistantMarks.isShowing else { return }
         sketchExpiryTask?.cancel()
         sketchExpiryTask = nil
         sketchCanvas.clear()
         sketchMapping = nil
+        sketchShowsBackdropPlate = false
     }
 
     /// The unkept sketch fades `delay` seconds from now; its record goes with it.
@@ -2350,8 +2390,67 @@ final class CompanionManager: ObservableObject {
         let reduceMotion = InkDisplayOptions.current().reduceMotion
         for index in sketchCanvas.groups.indices {
             for drawing in sketchCanvas.drawings(inGroup: index) {
-                addMark(drawing, mapping: mapping, showsLabels: true, toKeptLayer: true, reduceMotion: reduceMotion)
+                addMark(
+                    drawing,
+                    mapping: mapping,
+                    showsLabels: true,
+                    toKeptLayer: true,
+                    reduceMotion: reduceMotion,
+                    showsBackdropPlate: sketchShowsBackdropPlate
+                )
             }
+            for motion in sketchCanvas.motions(inGroup: index) {
+                overlaySceneCoordinator.addMotion(motion, mapping: mapping, toKeptLayer: true)
+            }
+        }
+    }
+
+    private func keepCurrentSketch() {
+        if sketchCanvas.isEmpty {
+            if currentResponseTask != nil {
+                pendingKeepFromPill = true
+                overlaySceneCoordinator.sketchControlsPill.hide()
+            }
+            return
+        }
+        guard !sketchCanvas.kept else { return }
+        sketchCanvas.keep()
+        sketchExpiryTask?.cancel()
+        sketchExpiryTask = nil
+        overlaySceneCoordinator.cancelScheduledMarksClear()
+        cancelPendingMarks()
+        overlaySceneCoordinator.clearAssistantMarksNow()
+        redrawKeptLayer()
+    }
+
+    private func clearCurrentSketch() {
+        pendingKeepFromPill = false
+        currentResponseTask?.cancel()
+        currentResponseTask = nil
+        currentResponseIdentifier = nil
+        speechSynthesizer.stopPlayback()
+        cancelPendingMarks()
+        overlaySceneCoordinator.cancelScheduledMarksClear()
+        overlaySceneCoordinator.clearAssistantMarksNow()
+        clearSketchCanvas()
+        if !buddyDictationManager.isDictationInProgress {
+            voiceState = .idle
+            scheduleTransientHideIfNeeded()
+        }
+    }
+
+    private func handleSketchPauseToggled() {
+        if overlaySceneCoordinator.assistantMarks.isPaused {
+            sketchExpiryTask?.cancel()
+            sketchExpiryTask = nil
+        } else if !sketchCanvas.kept && !sketchCanvas.isEmpty {
+            scheduleSketchExpiry(after: SketchTiming.holdSeconds + 1.0)
+        }
+    }
+
+    private func handleSketchReplayed() {
+        if !sketchCanvas.kept && !sketchCanvas.isEmpty {
+            scheduleSketchExpiry(after: SketchTiming.holdSeconds + 1.0)
         }
     }
 
@@ -2867,6 +2966,7 @@ final class CompanionManager: ObservableObject {
             task = trimmed
         }
 
+        pendingKeepFromPill = false
         currentResponseTask?.cancel()
         currentResponseTask = Task { [weak self] in
             guard let self else { return }
@@ -3161,11 +3261,12 @@ final class CompanionManager: ObservableObject {
     /// when a mark is due (SpeechMarkScheduler); this task polls it every 25 ms
     /// and hands due marks to the overlay, and ends when nothing is waiting and
     /// the stream is done, or at a barge-in (`cancelPendingMarks`).
-    private func startMarkDriver(_ scheduler: SpeechMarkSchedulerBox<InkDrawing>,
+    private func startMarkDriver(_ scheduler: SpeechMarkSchedulerBox<ScheduledSketchItem>,
                                  mapping: ScreenMapping,
                                  timer: TurnTimer?,
                                  showsLabels: Bool = false,
-                                 toKeptLayer: Bool = false) {
+                                 toKeptLayer: Bool = false,
+                                 showsBackdropPlate: Bool = false) {
         cancelPendingMarks()
         markScheduler = scheduler
         speechSynthesizer.onClipStart = { [weak scheduler] start in
@@ -3187,7 +3288,16 @@ final class CompanionManager: ObservableObject {
                     }
                 }
                 let due = scheduler.release()
-                if !due.isEmpty { self?.showMarks(due, mapping: mapping, timer: timer, showsLabels: showsLabels, toKeptLayer: toKeptLayer) }
+                if !due.isEmpty {
+                    self?.showMarks(
+                        due,
+                        mapping: mapping,
+                        timer: timer,
+                        showsLabels: showsLabels,
+                        toKeptLayer: toKeptLayer,
+                        showsBackdropPlate: showsBackdropPlate
+                    )
+                }
                 if scheduler.isDone { break }
                 try? await Task.sleep(nanoseconds: 25_000_000)
             }
@@ -3242,14 +3352,26 @@ final class CompanionManager: ObservableObject {
         return mapping.displayLocalRect(forCGGlobalRect: frame, primaryScreenHeight: primaryHeight)
     }
 
-    /// Hands marks to the overlay of the display the screenshot was taken of, or to the kept layer for a kept
+    /// Hands marks and motions to the overlay of the display the screenshot was taken of, or to the kept layer for a kept
     /// sketch. first_mark is recorded here, at the moment of display.
-    private func showMarks(_ drawings: [InkDrawing], mapping: ScreenMapping, timer: TurnTimer?,
-                           showsLabels: Bool = false, toKeptLayer: Bool = false) {
+    private func showMarks(_ items: [ScheduledSketchItem], mapping: ScreenMapping, timer: TurnTimer?,
+                           showsLabels: Bool = false, toKeptLayer: Bool = false, showsBackdropPlate: Bool = false) {
         let reduceMotion = InkDisplayOptions.current().reduceMotion
-        for drawing in drawings {
-            if addMark(drawing, mapping: mapping, showsLabels: showsLabels, toKeptLayer: toKeptLayer, reduceMotion: reduceMotion) {
-                timer?.mark(.firstMark)
+        for item in items {
+            switch item {
+            case .drawing(let drawing):
+                if addMark(
+                    drawing,
+                    mapping: mapping,
+                    showsLabels: showsLabels,
+                    toKeptLayer: toKeptLayer,
+                    reduceMotion: reduceMotion,
+                    showsBackdropPlate: showsBackdropPlate
+                ) {
+                    timer?.mark(.firstMark)
+                }
+            case .motion(let motion):
+                overlaySceneCoordinator.addMotion(motion, mapping: mapping, toKeptLayer: toKeptLayer)
             }
         }
     }
@@ -3257,13 +3379,14 @@ final class CompanionManager: ObservableObject {
     /// One mark onto the overlay's model or the kept one. False when it has nothing to stroke.
     @discardableResult
     private func addMark(_ drawing: InkDrawing, mapping: ScreenMapping, showsLabels: Bool, toKeptLayer: Bool,
-                         reduceMotion: Bool) -> Bool {
+                         reduceMotion: Bool, showsBackdropPlate: Bool = false) -> Bool {
         overlaySceneCoordinator.addMark(
             drawing,
             mapping: mapping,
             showsLabels: showsLabels,
             toKeptLayer: toKeptLayer,
-            reduceMotion: reduceMotion
+            reduceMotion: reduceMotion,
+            showsBackdropPlate: showsBackdropPlate
         )
     }
 

@@ -156,6 +156,12 @@ public struct SketchCanvas: Equatable, Sendable {
         return Self.pixelTags(from: groups[index].tags, imageWidth: imageWidth, imageHeight: imageHeight).map { .shape($0) }
     }
 
+    /// The group's motions in the pixels the sketch was first drawn at.
+    public func motions(inGroup index: Int) -> [SketchMotionTag] {
+        guard groups.indices.contains(index) else { return [] }
+        return SketchMotionParser.pixelTags(from: groups[index].motions, imageWidth: imageWidth, imageHeight: imageHeight)
+    }
+
     /// Screenshot pixels to the 0 to 1000 grid, to whole numbers (the prompt quotes them).
     public static func gridTags(from pixelTags: [ShapeTag], imageWidth: Int, imageHeight: Int) -> [ShapeTag] {
         guard imageWidth > 0, imageHeight > 0 else { return [] }

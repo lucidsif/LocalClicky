@@ -295,4 +295,92 @@ final class AnimatedSketchTests: XCTestCase {
         XCTAssertEqual(extendedShape.points, [CGPoint(x: 768, y: 702), CGPoint(x: 1152, y: 864)])
         XCTAssertEqual(extendedShape.color, .green)
     }
+
+    // MARK: - SketchBackdropBounds & SketchPathSampler
+
+    func testBackdropBoundsPlateRectPaddingClampingAndEmpty() {
+        XCTAssertNil(SketchBackdropBounds.plateRect(for: [], in: CGSize(width: 1440, height: 900)))
+        XCTAssertNil(SketchBackdropBounds.plateRect(for: [MarkGeometry(passes: [[]])], in: CGSize(width: 1440, height: 900)))
+
+        let geometry = MarkGeometry(passes: [[
+            MarkSubpath(points: [CGPoint(x: 200, y: 150), CGPoint(x: 500, y: 350)], isClosed: false),
+        ]])
+        let plate = SketchBackdropBounds.plateRect(for: [geometry], in: CGSize(width: 1440, height: 900), padding: 28)
+        XCTAssertEqual(plate, CGRect(x: 172, y: 122, width: 356, height: 256))
+
+        // Clamped to 16 pt screen inset when geometry sits near screen edges
+        let edgeGeometry = MarkGeometry(passes: [[
+            MarkSubpath(points: [CGPoint(x: 10, y: 12), CGPoint(x: 1435, y: 895)], isClosed: false),
+        ]])
+        let clamped = SketchBackdropBounds.plateRect(for: [edgeGeometry], in: CGSize(width: 1440, height: 900), padding: 28)
+        XCTAssertEqual(clamped, CGRect(x: 16, y: 16, width: 1408, height: 868))
+
+        // Tiny screen smaller than 32x32 inset has empty safe bounds
+        XCTAssertNil(SketchBackdropBounds.plateRect(for: [geometry], in: CGSize(width: 24, height: 24)))
+    }
+
+    func testPathSamplerArcLengthOpenClosedOrbitEaseAndActiveTip() throws {
+        XCTAssertNil(SketchPathSampler.point(along: [], fraction: 0.5))
+        XCTAssertEqual(SketchPathSampler.point(along: [CGPoint(x: 42, y: 84)], fraction: 0.5), CGPoint(x: 42, y: 84))
+
+        // L-shaped polyline: 100 horizontal + 300 vertical = 400 total
+        let polyline = [CGPoint(x: 0, y: 0), CGPoint(x: 100, y: 0), CGPoint(x: 100, y: 300)]
+        let start = try XCTUnwrap(SketchPathSampler.point(along: polyline, closed: false, fraction: 0.0))
+        let mid = try XCTUnwrap(SketchPathSampler.point(along: polyline, closed: false, fraction: 0.5))
+        let end = try XCTUnwrap(SketchPathSampler.point(along: polyline, closed: false, fraction: 1.0))
+        XCTAssertEqual(start.x, 0, accuracy: 1e-6)
+        XCTAssertEqual(start.y, 0, accuracy: 1e-6)
+        // Half of 400 is 200 -> 100 along horizontal + 100 down vertical = (100, 100)
+        XCTAssertEqual(mid.x, 100, accuracy: 1e-6)
+        XCTAssertEqual(mid.y, 100, accuracy: 1e-6)
+        XCTAssertEqual(end.x, 100, accuracy: 1e-6)
+        XCTAssertEqual(end.y, 300, accuracy: 1e-6)
+
+        // Closed square perimeter = 400 -> 0.5 lands at opposite corner (100, 100), 1.0 returns to (0, 0)
+        let square = [CGPoint(x: 0, y: 0), CGPoint(x: 100, y: 0), CGPoint(x: 100, y: 100), CGPoint(x: 0, y: 100)]
+        let closedMid = try XCTUnwrap(SketchPathSampler.point(along: square, closed: true, fraction: 0.5))
+        let closedEnd = try XCTUnwrap(SketchPathSampler.point(along: square, closed: true, fraction: 1.0))
+        XCTAssertEqual(closedMid.x, 100, accuracy: 1e-6)
+        XCTAssertEqual(closedMid.y, 100, accuracy: 1e-6)
+        XCTAssertEqual(closedEnd.x, 0, accuracy: 1e-6)
+        XCTAssertEqual(closedEnd.y, 0, accuracy: 1e-6)
+
+        // Orbit around (100, 100) starting at (150, 100) -> radius 50
+        let orbitQuarter = SketchPathSampler.orbitPoint(center: CGPoint(x: 100, y: 100), edgePoint: CGPoint(x: 150, y: 100), fraction: 0.25)
+        XCTAssertEqual(orbitQuarter.x, 100, accuracy: 1e-6)
+        XCTAssertEqual(orbitQuarter.y, 150, accuracy: 1e-6)
+        let orbitHalf = SketchPathSampler.orbitPoint(center: CGPoint(x: 100, y: 100), edgePoint: CGPoint(x: 150, y: 100), fraction: 0.5)
+        XCTAssertEqual(orbitHalf.x, 50, accuracy: 1e-6)
+        XCTAssertEqual(orbitHalf.y, 100, accuracy: 1e-6)
+
+        // Cubic easeInOut boundaries, midpoint, and monotonicity
+        XCTAssertEqual(SketchPathSampler.easeInOut(0.0), 0.0, accuracy: 1e-9)
+        XCTAssertEqual(SketchPathSampler.easeInOut(0.5), 0.5, accuracy: 1e-9)
+        XCTAssertEqual(SketchPathSampler.easeInOut(1.0), 1.0, accuracy: 1e-9)
+        XCTAssertLessThan(SketchPathSampler.easeInOut(0.25), 0.25)
+        XCTAssertGreaterThan(SketchPathSampler.easeInOut(0.75), 0.75)
+
+        // Active stroke tip across multi-subpath primary pass
+        let multiSubpathGeometry = MarkGeometry(passes: [
+            [
+                MarkSubpath(points: [CGPoint(x: 0, y: 0), CGPoint(x: 100, y: 0)], isClosed: false),
+                MarkSubpath(points: [CGPoint(x: 100, y: 0), CGPoint(x: 100, y: 100)], isClosed: false),
+            ],
+            [
+                MarkSubpath(points: [CGPoint(x: 999, y: 999), CGPoint(x: 999, y: 999)], isClosed: false),
+            ],
+        ])
+        let tipStart = try XCTUnwrap(SketchPathSampler.activeStrokeTip(in: multiSubpathGeometry, progress: 0.0))
+        let tipMid = try XCTUnwrap(SketchPathSampler.activeStrokeTip(in: multiSubpathGeometry, progress: 0.5))
+        let tipThreeQuarter = try XCTUnwrap(SketchPathSampler.activeStrokeTip(in: multiSubpathGeometry, progress: 0.75))
+        let tipEnd = try XCTUnwrap(SketchPathSampler.activeStrokeTip(in: multiSubpathGeometry, progress: 1.0))
+        XCTAssertEqual(tipStart.x, 0, accuracy: 1e-6)
+        XCTAssertEqual(tipStart.y, 0, accuracy: 1e-6)
+        XCTAssertEqual(tipMid.x, 100, accuracy: 1e-6)
+        XCTAssertEqual(tipMid.y, 0, accuracy: 1e-6)
+        XCTAssertEqual(tipThreeQuarter.x, 100, accuracy: 1e-6)
+        XCTAssertEqual(tipThreeQuarter.y, 50, accuracy: 1e-6)
+        XCTAssertEqual(tipEnd.x, 100, accuracy: 1e-6)
+        XCTAssertEqual(tipEnd.y, 100, accuracy: 1e-6)
+    }
 }
