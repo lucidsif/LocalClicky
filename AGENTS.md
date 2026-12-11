@@ -49,16 +49,20 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   (`PiSecurityPolicy.sanitizedEnvironment` removes `NODE_OPTIONS`, `MAPLE_LOCAL_KEY`,
   `STUDIO_BROKER_TOKEN`, `PYTHON*`, `PI_SRT_*`, `T3_MCP_*`), and **never** passes
   `--no-extensions` so harness guard extensions stay active.
-- **Models & profiles**: `ModelPreferences` + the panel's Models picker let a user
+- **Models & profiles**: `ModelPreferences` + the panel's Models picker (`CompanionPanelView`) let a user
   choose per‑role mixed backends (`chat` / `vision` / `grounding` / `drive`) across
   Studio Broker, T3 Pi, and T3 Maple, selecting any discovered model or custom
   `ModelProfile` (`ModelProfileStore`). `ModelCreatorSheet` creates and manages local
   role profiles (system prompt, thinking level, screenshot edge cap) across all three
   engines. Vision/grounding roles filter by `supportsVision` (and
-  `LocalModels.isLikelyGroundingCapable` for grounding).
+  `LocalModels.isLikelyGroundingCapable` for grounding); the `drive` role accepts both
+  vision-capable (`Vision + AX`) and text-only (`AX-only`, including `pi-maple`) models
+  when Accessibility is available (`DriveModelGuard.executionMode` / `allowsComputerUse`).
 - **Routing**: `ConversationRouter` picks, per turn, among: `copyLastAnswer` /
   `showText` ("give me X in text" → concise blue side‑text) / `webReach` (opt‑in
-  internet) / `openApp` / `browserCommand` (deterministic actions) vs `screen`
+  internet) / `computerUse` (multi-step interactive workflows via `ComputerUseIntent`,
+  routed into the shared Drive runner without stealing single-shot deterministic routes) /
+  `openApp` / `browserCommand` (deterministic actions) vs `screen`
   (describe, vision model) vs `screenPoint` (point, grounding model) vs `text`. A
   pointing question ("where do I click to open settings") is detected first so the
   app/browser launcher can't hijack it; it skips the VLM when the screen isn't needed.
@@ -107,16 +111,26 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   now." (the key press clears first, so the app remembers `marksShownAtPress`). A sketch
   turn records `SketchHistory.note` ("(drew a star)") in history, not its sentence. A
   freeform sketch with tags but no sentence speaks `SketchLimits.drawnSentence`.
-- **Visual stage**: with drawing on, dynamic and simulation requests (`simulate`, `animate`,
-  physics, sorting, curves, orbits, etc.) route via `VisualStageIntent.wantsSimulation` to
-  `.visualStage` on the `.chat` role with no screenshot (`VisualStagePrompts`, `VisualStageParser`,
-  `VisualStageSandbox`, `VisualStagePanel`). The model streams `[SAY]` narration (spoken early)
-  followed by a `[STAGE]` HTML/SVG/CSS/Canvas2D fragment rendered in a floating non-activating
-  offline `WKWebView` with non-persistent storage, `WKContentRuleList` network blocking +
-  `about:blank`-only navigation, strict CSP (`default-src 'none'`), static HTML sanitization
+- **Visual stage (2D & offline 3D)**: with drawing on, dynamic, simulation, and 3D requests
+  (`simulate`, `animate`, physics, sorting, curves, orbits, 3D geometry/surfaces/vector fields)
+  route via `VisualStageIntent.wantsSimulation` / `VisualStageIntent.wants3D(_:)` to
+  `.visualStage` on the `.chat` role with no screenshot — working identically across Studio
+  Broker, T3 Pi, and text-only `pi-maple` (`0` images) (`VisualStagePrompts.systemPrompt(is3D:)`,
+  `VisualStageParser`, `VisualStageSandbox`, `VisualStage3DEngine`, `VisualStagePanel`). The
+  model streams `[SAY]` narration (spoken early) followed by a `[STAGE]` HTML/SVG/CSS/Canvas2D
+  fragment rendered in a floating non-activating offline `WKWebView` with non-persistent storage,
+  `WKContentRuleList` network blocking + `about:blank`-only navigation, strict CSP
+  (`default-src 'none'`, zero external URLs), static HTML sanitization
   (`sanitizeExternalReferences`), JS network neutralization (`fetch`/`XMLHttpRequest`/`WebSocket`/
   `sendBeacon`), virtual-time controls (`Play`/`Pause`, `0.5×`/`1×`/`2×`, full document reload on
-  `Replay`), multi-monitor centering, and a built-in offline `window.LCInk` Rough-style SVG helper.
+  `Replay`, Reduce Motion support), multi-monitor centering, the built-in offline `window.LCInk`
+  Rough-style 2D SVG helper, and the zero-dependency offline **`window.LC3D`** Canvas2D software
+  3D renderer (`VisualStage3DEngine.swift`: `window.LC3D.createScene`, 12 built-in primitives
+  `addCube`/`addSphere`/`addCylinder`/`addCone`/`addTorus`/`addPlane`/`addGrid`/`addAxes`/
+  `addVector`/`addCurve3D`/dynamic `addSurface`/`addLabel3D`, 3 styles `shaded`/`sketchy`/`glass`,
+  depth-sorted Painter's Algorithm with Lambert/Blinn-Phong key+rim lighting and depth fog,
+  interactive drag-to-orbit, scroll-to-zoom, double-click & toolbar `"Reset View"` button via
+  `window.__lcControl.resetCamera()`).
 - **Pointing**: on a `.screenPoint` turn the grounding model emits a tag —
   `[POINT:x,y:label]`, qwen2.5‑vl's attribute form `[POINT x="x" y="y"]`, or a bare
   box — which `PointingTagParser` reduces to a center point in screenshot‑pixel
@@ -152,7 +166,25 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   or a 12 pt mouse move stop it (agent keys carry `InputInterlock.agentEventTag`). Page text goes to the card, never the
   voice (`AgentNarration`). Caps in `AgentCaps` (a cold Chrome launch gets `pageLoadColdSeconds`). Details and plan deviations:
   `docs/ARCHITECTURE.md`, "Computer use: play a video".
-- **Drive mode**: separate drive shortcut (default `shift + control + space`, configured in `ModelPreferences` and the panel's Drive Mode section) starts a model-driven run (`AgentLoop` over `DriveAgentRun`, `DriveModelGuard` allows only `drive:` models). Each step captures the front window's display + bounded Accessibility summary (`DriveSettings.maxSummaryCharacters`), parses one action (`ActionAdapter` → `AgentAction`), judges it with `RiskGate` (refuse / ask / allow, never shell/AppleScript or blocked system apps), asks consent on `DriveRunPanel` (with `CardKeyGuard` and `DriveSettings.timeoutChoices`), and executes in the background via `AXBackend` or, after foreground consent / `"in the foreground"`, via `ClickActionExecutor` and `DriveInputExecutor` (tagged with `InputInterlock.agentEventTag`, stopped by user keys or 12 pt mouse travel).
+- **Unified Computer Use & Drive mode**: reachable from both the Drive shortcut (default
+  `shift + control + space`, configured in `ModelPreferences` and `CompanionPanelView`) and
+  multi-step voice commands on push-to-talk (`ConversationRoute.computerUse` via
+  `ComputerUseIntent`, never stealing single-shot deterministic routes), both feeding the exact
+  same `handleDriveTranscript` → `AgentLoop` → `DriveAgentRun` → `RiskGate` + `SendGuard` runner
+  (`docs/plans/computer-use-unified-plan.md`). `DriveModelGuard.executionMode(...)` /
+  `allowsComputerUse(...)` selects `DriveExecutionMode`: `.visionAndAX` on vision-capable
+  backends (Studio Broker / T3 Pi: screenshot + `[e1]..[eN]` AX refs, `DriveSettings.maxSummaryCharacters` = 1500)
+  or `.accessibilityOnly` on text-only backends (`pi-maple`: `0` images, AX refs up to
+  `DriveSettings.maxTextOnlySummaryCharacters` = 3600 + `open_app`/`open_url`/`key`/`scroll`/
+  `wait`/`ask_user`/`done`). Each step harvests reading-ordered indexed Accessibility refs
+  (`[e1]..[eN]` via `AXBackend.interactiveElements(pid:budget:)` + `ComputerUseRefFormatter`
+  with per-step diff, skipping `AXSecureTextField` subtrees), parses one action (`ActionAdapter`
+  → `AgentAction`, including additive `.clickRef(ref:label:)` and `.typeRef(ref:text:into:)`),
+  judges it with `RiskGate` + `SendGuard` (refuse / ask / allow, never shell/AppleScript or
+  blocked system apps), asks consent on `DriveRunPanel` (with `CardKeyGuard` and
+  `DriveSettings.timeoutChoices`), and executes in the background via `AXBackend` or, after
+  foreground consent / `"in the foreground"`, via `ClickActionExecutor` and `DriveInputExecutor`
+  (tagged with `InputInterlock.agentEventTag`, stopped by user keys or 12 pt mouse travel).
 - **TEMP debug log**: `TempAppDebugLog` (flag `~/.clicky-gateway/debug.on`, file
   `debug-app-turns.jsonl`) logs sketch, clear and pointing turns, plus the agent events
   `agent`, `agent-links`, `agent-buttons` (the last two are page text), `agent-open` (on a page-load timeout), `agent-direct` (the search-page lookup) and `agent-end` (final state, `axMode`, `restored`, `lastPageURL`, `firstWebAreaMs`, `restoreAXError`, `readBackAfterRestore`); also `agent-ax` (one per attribute set) and `agent-walk` (tree look,
@@ -183,13 +215,13 @@ See `docs/ARCHITECTURE.md` for the full pipeline.
 | `Sources/LocalBrainKit/InkTurnPolicy.swift`, `PointingTarget.swift`, `Sketch.swift` | Pure and unit‑tested: naming vs explain for an ink turn (`InkQuestion`), whether a pointing request names a window, and the sketch turn (`SketchIntent`, `ClearMarksIntent`, `SketchTemplate`, `SketchLimits`, `SketchTiming`), the step sketch and its record (`SketchPrompts.swift`, `SketchSteps.swift`, `SketchLabel.swift`, `SketchCanvas.swift`; a new file because `LocalPrompts.swift` is pinned). The prompts `inkExplain`, `windowTargetLine` and `screenSketchResponse` are pinned by sha256 in the tests; clicky-eval pins the same strings. |
 | `Sources/LocalBrainKit/HandDrawnStroke.swift` | Rough.js/Excalidraw-inspired organic bowed Bezier/spline stroke builder (`HandDrawnStrokeBuilder`) and length-proportional sequential pen pacing (`SketchDrawPacing`, trailing Pass 2 echo, delayed fill/label reveal). |
 | `Sources/LocalBrainKit/SketchMotion.swift` | Semantic 5-color palette (`SketchColor`), `[MOTION:...]` parser (`flow`/`pulse`/`move`/`orbit`), auto dark-glass backdrop bounds (`SketchBackdropBounds`), and arc-length/cursor-tip sampler (`SketchPathSampler`). |
-| `Sources/LocalBrainKit/VisualStage.swift` | Pure Phase 2 offline visual stage core: simulation intent (`VisualStageIntent`), prompt (`VisualStagePrompts`), streaming `[SAY]`/`[STAGE]` parser (`VisualStageParser`), and HTML/CSP/JS/network sandbox with built-in `window.LCInk` (`VisualStageSandbox`). |
-| `Sources/LocalClicky/Overlay/VisualStagePanel.swift` | Floating non-activating offline `WKWebView` stage window (`VisualStageNSPanel`, `VisualStageWindowManager`) with `WKContentRuleList` blocking, `Play`/`Pause`, `0.5×`/`1×`/`2×`, `Replay` reload, and multi-monitor centering. |
+| `Sources/LocalBrainKit/VisualStage.swift`, `VisualStage3DEngine.swift` | Pure Phase 2 offline 2D/3D visual stage core: `VisualStageIntent` (`wantsSimulation`, `wants3D(_:)`), `VisualStagePrompts.systemPrompt(is3D:)`, streaming `[SAY]`/`[STAGE]` parser (`VisualStageParser`), strict-CSP HTML/JS/network sandbox (`VisualStageSandbox`) with built-in `window.LCInk` (2D) and `window.LC3D.createScene` (zero-dependency Canvas2D software 3D engine: 12 primitives, `shaded`/`sketchy`/`glass` styles, Painter's Algorithm, key+rim lighting, depth fog, orbit/zoom/reset). |
+| `Sources/LocalClicky/Overlay/VisualStagePanel.swift` | Floating non-activating offline `WKWebView` stage window (`VisualStageNSPanel`, `VisualStageWindowManager`) with `WKContentRuleList` blocking, `Play`/`Pause`, `0.5×`/`1×`/`2×`, `Replay` reload, `"Reset View"` (`window.__lcControl.resetCamera()`), Reduce Motion support, and multi-monitor centering. |
 | `Sources/LocalClicky/Overlay/SketchControlsPillWindow.swift` | Floating non-activating dark-glass hover controls pill (`Pause`/`Play`, `Replay`, `Keep`, `Esc`) positioned below unkept conceptual sketches. |
 | `Sources/LocalBrainKit/PointThenDraw.swift` | Circle and arrow requests are drawn by the app from the grounding model's `[POINT]` (point route prompt), not from a model-written SHAPE tag: ring radius from the Accessibility frame under the point (at most 300 x 120 pt) else a named default, arrow tail toward the side with more room. Line, curve, polygon and highlight keep the shape-tag route, and `defaults write … drawCircleArrowWithModelShapeTags -bool YES` sends circle and arrow back to it for the eval. Placeholder radius and arrow length are set from DEV. The model's copy of the ink has a 3 px core floor (`InkTurn.minimumCoreWidthInImagePixels`) and its close-up is cut from the clean capture. |
 | `Sources/LocalBrainKit/AgentTaskPlanner.swift`, `AgentRun.swift`, `MediaRun{Machine,Driver}.swift`, `MediaResultPicker.swift`, `MediaPlaybackCheck.swift`, `AgentNarration.swift`, `ConsentAnswer.swift`, `InputInterlock.swift`, `WebPageReading.swift`, `AttemptGate.swift`, `WebContentAccess.swift`, `YouTubeSearchResults.swift`, `EmailDraftPlanner.swift`, `ComposeTarget.swift`, `SpelledAddress.swift`, `StrictURLEncoder.swift`, `DraftWriter.swift`, `DraftPrompts.swift`, `DraftRun.swift`, `LabelMap.swift`, `BearNotePlanner.swift`, `SendGuard.swift` | Computer use (and email drafts, Bear notes, the send guard), pure and unit‑tested: trigger, caps and step record, the state machine and its driver (`MediaRunWorld` is the seam), result picker, playback checks, fixed narration, spoken yes/no, takeover rules, page-reading decisions. |
-| `Sources/LocalBrainKit/AgentAction.swift`, `ActionAdapter.swift`, `RiskGate.swift`, `AgentLoop.swift`, `DriveMode.swift`, `DriveCards.swift` | Drive mode core, pure and unit‑tested: action enum, JSON/Qwen reply parser, risk gate, step loop (`AgentWorld`), model/timeout/foreground/frame/key rules, and card/VoiceOver/app-voice wording. |
-| `Sources/LocalClickyActions/{ActionBackend,AccessibilityActions}.swift` | `ActionBackend` protocol, `ActionBackends.current()`, and `AXBackend` (read a Chrome page's links and buttons, `AXPress` in the background). |
+| `Sources/LocalBrainKit/AgentAction.swift`, `ActionAdapter.swift`, `RiskGate.swift`, `AgentLoop.swift`, `DriveMode.swift`, `DriveCards.swift`, `ComputerUseRefIndex.swift`, `ComputerUseRouting.swift` | Unified Computer Use & Drive mode core, pure and unit‑tested: action enum (including `.clickRef(ref:label:)` and `.typeRef(ref:text:into:)`), JSON/Qwen reply parser, risk gate, step loop (`AgentWorld`), `DriveExecutionMode` (`.visionAndAX` vs `.accessibilityOnly`) via `DriveModelGuard.executionMode`/`allowsComputerUse`, `[e1]..[eN]` reading-order AX index & diff (`ComputerUseRefFormatter`, skipping `AXSecureTextField`), multi-step voice intent (`ComputerUseIntent` → `.computerUse`), and card/VoiceOver/app-voice wording. |
+| `Sources/LocalClickyActions/{ActionBackend,AccessibilityActions}.swift` | `ActionBackend` protocol, `ActionBackends.current()`, and `AXBackend` (read a Chrome page's links and buttons, `AXPress` in the background, and `interactiveElements(pid:budget:)` reading-ordered interactive AX harvest skipping `AXSecureTextField` subtrees). |
 | `Sources/LocalClicky/Agent/*` | `MediaAgentRun` (the app's `MediaRunWorld`: Chrome, consent, interlocks), `DraftAgentRun` and `DraftRunPanel` (the app's `DraftRunWorld` and its card), `DriveAgentRun` and `DriveRunPanel` (the app's `AgentWorld` and step/consent card for drive mode), `YouTubeDirectSearch` (the search-page fetch), `AgentRunPanel` (step card, consent question), `GhostPointerWindow` (faint click‑through arrow). |
 | `Sources/LocalClicky/Actions/ClickActionExecutor.swift`, `DriveInputExecutor.swift` | Posts tagged foreground clicks (`ClickActionExecutor`) and tagged foreground typing, key combos, and scroll (`DriveInputExecutor`). |
 | `Sources/LocalBrainKit/SpokenTextSegmenter.swift` | Splits a streaming answer into speakable sentences (skips the `[POINT]` tag). |
@@ -221,8 +253,8 @@ swift build                        # compile everything
 swift run localbrain-harness --selftest          # unit checks: parser + router + prompts + safety
 swift run localbrain-harness --providers         # probe Studio Broker, T3 Pi, and T3 Maple
 swift run localbrain-harness --ping studio-broker # live streaming turn against Studio Broker (or pi-t3 / pi-maple)
-swift run localbrain-harness --drive-sim         # deterministic headless AgentLoop + DriveModelGuard simulation
-swift run localbrain-harness --visual-probe [backend] [modelId] # live Phase 1 & Phase 2 visual probes (studio-broker|pi-maple|pi-t3)
+swift run localbrain-harness --drive-sim         # deterministic headless AgentLoop + DriveModelGuard simulation (12 checks: Vision+AX & text-only Maple AX-only)
+swift run localbrain-harness --visual-probe [backend] [modelId] # live Phase 1 & Phase 2 (2D/3D) visual probes (studio-broker|pi-maple|pi-t3)
 swift run localbrain-harness --webreach "latest mars news" # the opt‑in web tool, end‑to‑end
 scripts/build-app.sh && scripts/package-dmg.sh   # produce .app + DMG
 ```

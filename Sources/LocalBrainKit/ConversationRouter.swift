@@ -90,6 +90,10 @@ public enum ConversationRoute: Equatable, Sendable {
     case bearNote
     /// "click send" and the like: answered with SendGuard.refusalLine, never a screen click.
     case refuseSend
+    /// Multi-step or explicit computer-use request ("drive ...", "use my computer to ...",
+    /// "open safari and search for flights and click the first result"). Handled by the unified
+    /// AgentLoop / Drive runner across Studio Broker, T3 Pi, and text-only T3 Maple.
+    case computerUse
 }
 
 public enum ConversationRouter {
@@ -156,26 +160,30 @@ public enum ConversationRouter {
         if wantsCopyLastAnswer(text) { return .copyLastAnswer }
         //    a2) "give me X in text" / "give text" — answer in the blue side-text.
         if wantsShowText(text) { return .showText }
-        if !isPointingQuestion {
+        let isComputerUse = ComputerUseIntent.wantsComputerUse(text)
+        if !isPointingQuestion || isComputerUse {
             //    a3) "search X on my computer" / "google X" — search in the browser.
             //        Checked before web-reach so an explicit "google the weather"
             //        opens the browser instead of being read aloud.
-            if ComputerActionPlanner.computerSearchQuery(from: text) != nil { return .browserCommand }
+            if !isPointingQuestion, ComputerActionPlanner.computerSearchQuery(from: text) != nil { return .browserCommand }
             //    a4) "look it up online" / "what's the weather" — fetch from the web
             //        and answer aloud. After the explicit-browser check above so
             //        "google X" wins, but before app/browser so "search the web and
             //        tell me" gets an answer instead of just opening a tab.
-            if wantsWebReach(text) { return .webReach }
+            if !isPointingQuestion, wantsWebReach(text) { return .webReach }
             //    a5) "set a timer for 4 minutes" — start a countdown.
-            if ComputerActionPlanner.timerRequest(from: text) != nil { return .setTimer }
+            if !isPointingQuestion, ComputerActionPlanner.timerRequest(from: text) != nil { return .setTimer }
             //    a6) "play despacito on spotify" / "pause spotify" — control Spotify.
             //        Checked before openApp so "play X on spotify" controls the app
             //        instead of just launching it. ("open spotify" has no playback
             //        verb, so it still falls through to openApp.)
-            if ComputerActionPlanner.spotifyAction(from: text) != nil { return .spotify }
+            if !isPointingQuestion, ComputerActionPlanner.spotifyAction(from: text) != nil { return .spotify }
             //    a7) "go to youtube and play X": a play verb plus youtube. After Spotify
             //        and before openApp/browser so it is not read as a plain site open.
-            if AgentTaskPlanner.mediaIntent(from: text) != nil { return .playMedia }
+            if !isPointingQuestion, AgentTaskPlanner.mediaIntent(from: text) != nil { return .playMedia }
+            //    a8) Multi-step or explicit computer use ("drive ...", "use my computer to ...",
+            //        "open safari and search for flights and click the first result").
+            if isComputerUse { return .computerUse }
             //    b) "launch spotify" / "open the notes app" — open an installed app.
             //       Checked before the browser so explicit app phrasing isn't read
             //       as a website (e.g. "launch spotify" opens the app, not the site).

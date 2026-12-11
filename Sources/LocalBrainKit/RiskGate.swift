@@ -125,13 +125,13 @@ public enum RiskGate {
         }
         if ctx.isFirstActionInApp { return "this is the first action in this app." }
         switch action {
-        case .type:
+        case .type, .typeRef:
             return ctx.targetRole == nil || !ctx.taskNamesField ? "that types into a field the task did not name." : nil
         case .key(let combo):
             let key = KeyCombo(combo)
             let held = !Set(key.modifiers).isDisjoint(with: ["cmd", "ctrl", "option"])
             return held && !allowedCombos.contains(key.canonical) ? "that key combination can change things." : nil
-        case .click:
+        case .click, .clickRef:
             guard let role = ctx.targetRole else { return "nothing known is at that spot." }
             return dragLikeRoles.contains(role) ? "that control needs dragging." : nil
         default:
@@ -141,10 +141,10 @@ public enum RiskGate {
 
     // MARK: - Helpers
 
-    /// click, type, key and scroll act on whatever app is in front; the others do not.
+    /// click, clickRef, type, typeRef, key and scroll act on whatever app is in front; the others do not.
     private static func actsOnFrontApp(_ action: AgentAction) -> Bool {
         switch action {
-        case .click, .type, .key, .scroll: return true
+        case .click, .clickRef, .type, .typeRef, .key, .scroll: return true
         default: return false
         }
     }
@@ -153,8 +153,8 @@ public enum RiskGate {
     private static func labels(of action: AgentAction, _ ctx: StepContext) -> [String] {
         var labels = [ctx.targetLabel].compactMap { $0 }
         switch action {
-        case .click(_, _, let label): labels.append(label)
-        case .type(_, let into): labels.append(contentsOf: [into].compactMap { $0 })
+        case .click(_, _, let label), .clickRef(_, let label): labels.append(label)
+        case .type(_, let into), .typeRef(_, _, let into): labels.append(contentsOf: [into].compactMap { $0 })
         case .openURL(let url):  // the address, not its query: a search for "buy milk" is not a purchase
             let parts = URLComponents(string: url.contains("://") ? url : "https://" + url)
             labels.append((parts?.host ?? "") + " " + (parts?.path ?? ""))

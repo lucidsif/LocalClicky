@@ -395,4 +395,158 @@ final class VisualStageTests: XCTestCase {
             XCTAssertFalse(VisualStageIntent.wantsSimulation(screenMark), "Must not hijack screen mark: \(screenMark)")
         }
     }
+
+    // MARK: - 5. 3D Intent, Prompts, Embedded LC3D Engine & Cross-Backend Parity
+
+    func testWants3DDetects3DVisualRequestsAndExcludes2DPlainQuestionsAndScreenMarks() {
+        let positive3D = [
+            "visualize a 3D cube",
+            "show a 3D loss landscape for gradient descent",
+            "animate a 3D solar system",
+            "sketch a DNA helix in 3D",
+            "explain 3D vector cross product visually",
+            "simulate a 3D wave surface",
+            "visualize a torus",
+            "diagram eigenvectors and matrix transformations",
+            "draw a 3D quaternion rotation",
+            "show a saddle point in 3D",
+        ]
+        for phrase in positive3D {
+            XCTAssertTrue(VisualStageIntent.wantsSimulation(phrase), "Expected simulation intent for 3D request: \(phrase)")
+            XCTAssertTrue(VisualStageIntent.wants3D(phrase), "Expected wants3D == true for: \(phrase)")
+            XCTAssertEqual(
+                DrawingRouting.route(transcript: phrase, context: screenContext, hasUsableInk: false, drawingEnabled: true),
+                .visualStage,
+                "Expected .visualStage for: \(phrase)"
+            )
+            XCTAssertEqual(
+                DrawingRouting.route(transcript: phrase, context: noVisionContext, hasUsableInk: false, drawingEnabled: true),
+                .visualStage,
+                "Expected .visualStage without vision for: \(phrase)"
+            )
+        }
+
+        let negative3D = [
+            "simulate spring physics",
+            "animate bubble sort",
+            "what is a 3D printer",
+            "draw a circle around this button",
+            "how does gradient descent work?",
+            "animate a star",
+            "draw tic tac toe",
+        ]
+        for phrase in negative3D {
+            XCTAssertFalse(VisualStageIntent.wants3D(phrase), "Expected wants3D == false for: \(phrase)")
+        }
+        XCTAssertTrue(VisualStageIntent.wantsSimulation("simulate spring physics"))
+        XCTAssertTrue(VisualStageIntent.wantsSimulation("animate bubble sort"))
+        XCTAssertFalse(VisualStageIntent.wantsSimulation("what is a 3D printer"))
+        XCTAssertFalse(VisualStageIntent.wantsSimulation("draw a circle around this button"))
+    }
+
+    func testSystemPromptSelects3DOr2DAndContainsZeroExternalURLs() {
+        XCTAssertEqual(VisualStagePrompts.systemPrompt(is3D: false), VisualStagePrompts.systemPrompt)
+
+        let prompt3D = VisualStagePrompts.systemPrompt(is3D: true)
+        XCTAssertNotEqual(prompt3D, VisualStagePrompts.systemPrompt)
+        XCTAssertTrue(prompt3D.contains("LC3D.createScene"))
+        XCTAssertTrue(prompt3D.contains("addSurface"))
+        XCTAssertTrue(prompt3D.contains("addAxes"))
+        XCTAssertTrue(prompt3D.contains("addVector"))
+        XCTAssertTrue(prompt3D.contains("addCube"))
+        XCTAssertTrue(prompt3D.contains("addSphere"))
+        XCTAssertTrue(prompt3D.contains("addCurve3D"))
+        XCTAssertTrue(prompt3D.contains("addLabel3D"))
+        XCTAssertTrue(prompt3D.contains("onUpdate"))
+        XCTAssertFalse(prompt3D.lowercased().contains("http://"))
+        XCTAssertFalse(prompt3D.lowercased().contains("https://"))
+    }
+
+    func testWrapOfflineDocumentInjectsOfflineLC3DEngineWithAllPrimitivesStrictCSPAndZeroExternalURLs() {
+        let html = "<canvas id=\"stage3d\" style=\"width:100%;height:100%;display:block\"></canvas>"
+        let wrapped = VisualStageSandbox.wrapOfflineDocument(body: html, reduceMotion: false)
+
+        XCTAssertTrue(wrapped.contains(VisualStageSandbox.cspHeader))
+        XCTAssertTrue(wrapped.contains("window.LC3D"))
+        XCTAssertTrue(wrapped.contains("createScene"))
+        XCTAssertTrue(wrapped.contains("resetCamera"))
+        XCTAssertTrue(wrapped.contains("_registerResetCamera"))
+
+        let requiredPrimitives = [
+            "addCube",
+            "addSphere",
+            "addCylinder",
+            "addCone",
+            "addTorus",
+            "addPlane",
+            "addGrid",
+            "addAxes",
+            "addVector",
+            "addCurve3D",
+            "addSurface",
+            "addLabel3D",
+            "onUpdate",
+            "renderFrame",
+            "resetCamera",
+        ]
+        for api in requiredPrimitives {
+            XCTAssertTrue(wrapped.contains(api), "Missing LC3D API in wrapped offline document: \(api)")
+        }
+
+        XCTAssertFalse(wrapped.lowercased().contains("http://"))
+        XCTAssertFalse(wrapped.lowercased().contains("https://"))
+        XCTAssertFalse(VisualStage3DEngine.bootstrapScript.lowercased().contains("http://"))
+        XCTAssertFalse(VisualStage3DEngine.bootstrapScript.lowercased().contains("https://"))
+    }
+
+    func test3DVisualStageCrossBackendParityStudioPiAndTextOnlyMaple() throws {
+        let transcript = "show a 3D loss landscape for gradient descent"
+        XCTAssertTrue(VisualStageIntent.wantsSimulation(transcript))
+        XCTAssertTrue(VisualStageIntent.wants3D(transcript))
+        XCTAssertEqual(
+            DrawingRouting.route(transcript: transcript, context: noVisionContext, hasUsableInk: false, drawingEnabled: true),
+            .visualStage
+        )
+
+        let catalog = ProviderCatalog(statuses: [
+            .studioBroker: ProviderStatus(
+                backend: .studioBroker,
+                ready: true,
+                models: [InferenceModelDescriptor(id: "gemma-4-e4b", name: "Gemma 4 E4B", backend: .studioBroker, provider: "omlx", supportsVision: true)],
+                defaultModel: "gemma-4-e4b"
+            ),
+            .piT3: ProviderStatus(
+                backend: .piT3,
+                ready: true,
+                models: [InferenceModelDescriptor(id: "claude-sonnet-4", name: "Claude Sonnet 4", backend: .piT3, provider: "anthropic", supportsVision: true)],
+                defaultModel: "claude-sonnet-4"
+            ),
+            .piMaple: ProviderStatus(
+                backend: .piMaple,
+                ready: true,
+                models: [InferenceModelDescriptor(id: "llama-3.3-70b", name: "Llama 3.3 70B", backend: .piMaple, provider: "maple", supportsVision: false)],
+                defaultModel: "llama-3.3-70b"
+            ),
+        ])
+
+        for backend in [InferenceBackend.studioBroker, .piT3, .piMaple] {
+            let status = try XCTUnwrap(catalog.status(for: backend))
+            let target = try TurnTargetPlanner.resolveVisionAwareTarget(
+                role: .chat,
+                backend: backend,
+                requiresVision: false,
+                status: status,
+                catalog: catalog,
+                selectedModelId: nil,
+                selectedProfile: nil
+            )
+            XCTAssertFalse(target.modelId.isEmpty)
+
+            let messages: [InferenceChatMessage] = [
+                .system(VisualStagePrompts.systemPrompt(is3D: true)),
+                .user(transcript),
+            ]
+            XCTAssertTrue(messages.allSatisfy { $0.images.isEmpty }, "3D Visual stage on \(backend) must attach 0 images")
+        }
+    }
 }

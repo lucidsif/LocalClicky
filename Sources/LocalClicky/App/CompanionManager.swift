@@ -574,7 +574,7 @@ final class CompanionManager: ObservableObject {
             ModelPreferences.setSelectedModel(preferred, for: .piMaple, role: role)
         }
         ModelPreferences.setSelectedDriveProfileID(nil, backend: .piMaple)
-        ModelPreferences.setSelectedDriveModel(nil, for: .piMaple)
+        ModelPreferences.setSelectedDriveModel(mapleChatId, for: .piMaple)
 
         selectionRevision &+= 1
         if providerCatalog.status(for: .piMaple)?.ready != true {
@@ -1244,7 +1244,10 @@ final class CompanionManager: ObservableObject {
             guard let self else { return }
             self.lastTranscript = finalTranscript
             print("🚗 LocalClicky received drive transcript: \(finalTranscript)")
-            self.handleDriveTranscript(finalTranscript)
+            self.currentResponseTask?.cancel()
+            self.currentResponseTask = Task { [weak self] in
+                await self?.handleDriveTranscript(finalTranscript)
+            }
         }
     }
 
@@ -1619,6 +1622,12 @@ final class CompanionManager: ObservableObject {
                         timer: timer,
                         startedAt: inferenceStartedAt
                     )
+                    settleAfterAction()
+                    return
+                }
+                if route == .computerUse {
+                    claimedPressCapture?.task.cancel()
+                    await handleDriveTranscript(transcript)
                     settleAfterAction()
                     return
                 }
@@ -2551,6 +2560,7 @@ final class CompanionManager: ObservableObject {
         startedAt: Date
     ) async {
         let stageTitle = VisualStageIntent.title(from: transcript)
+        let is3D = VisualStageIntent.wants3D(transcript)
         let mouse = NSEvent.mouseLocation
         let activeScreen = NSScreen.screens.first(where: { $0.frame.contains(mouse) })
             ?? NSScreen.main
@@ -2574,7 +2584,7 @@ final class CompanionManager: ObservableObject {
         let onClose: @MainActor () -> Void = { [weak self] in
             self?.closeVisualStage()
         }
-        visualStageWindowManager.showLoading(title: stageTitle, screen: activeScreen, onClose: onClose)
+        visualStageWindowManager.showLoading(title: stageTitle, is3D: is3D, screen: activeScreen, onClose: onClose)
 
         var turnBackend = roleBackend(for: .chat)
         var turnModelId = selectedIdentifier(for: .chat, backend: turnBackend) ?? turnBackend.shortName
@@ -2611,7 +2621,7 @@ final class CompanionManager: ObservableObject {
             let (responseText, turnMetrics) = try await streamInferenceTurn(
                 target: target,
                 role: .chat,
-                messages: [.system(VisualStagePrompts.systemPrompt), .user(transcript)],
+                messages: [.system(VisualStagePrompts.systemPrompt(is3D: is3D)), .user(transcript)],
                 temperature: 0.35,
                 maxTokens: 2400,
                 thinkingLevel: .off,
@@ -2639,6 +2649,7 @@ final class CompanionManager: ObservableObject {
                     title: stageTitle,
                     htmlBody: parsed.htmlBody,
                     reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+                    is3D: is3D,
                     screen: activeScreen,
                     onClose: onClose
                 )
@@ -3127,7 +3138,7 @@ final class CompanionManager: ObservableObject {
         isDriving = false
     }
 
-    private func handleDriveTranscript(_ transcript: String) {
+    private func handleDriveTranscript(_ transcript: String) async {
         let trimmed = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             settleAfterAction()
@@ -3148,68 +3159,69 @@ final class CompanionManager: ObservableObject {
         }
 
         pendingKeepFromPill = false
-        currentResponseTask?.cancel()
-        currentResponseTask = Task { [weak self] in
-            guard let self else { return }
-            let startedAt = Date()
-            let driveBackend = ModelPreferences.driveBackend
-            let driveProfile = ModelPreferences.selectedDriveProfileID(backend: driveBackend)
-                .flatMap { id in self.customProfiles.first(where: { $0.id == id && $0.backend == driveBackend }) }
+        let startedAt = Date()
+        let driveBackend = ModelPreferences.driveBackend
+        let driveProfile = ModelPreferences.selectedDriveProfileID(backend: driveBackend)
+            .flatMap { id in customProfiles.first(where: { $0.id == id && $0.backend == driveBackend }) }
 
-            let status = await self.ensureProviderStatus(for: driveBackend)
-            if !status.ready {
-                self.recordFailedTurn(
-                    label: "Drive",
-                    backend: driveBackend,
-                    modelId: driveProfile?.baseModelId ?? driveBackend.shortName,
-                    startedAt: startedAt
-                )
-                let msg = "\(driveBackend.displayName) isn't ready: \(status.reason ?? "unavailable")"
-                self.streamSideText(msg, holdSeconds: 6, autoDismiss: true)
-                await self.speakReply(msg, for: trimmed)
-                self.settleAfterAction()
-                return
-            }
-
-            let resolvedDriveModel = self.resolvedDriveModelId(backend: driveBackend, profile: driveProfile)
-            let isVisionCapable = self.isDriveModelVisionCapable(
-                modelId: resolvedDriveModel,
+        let status = await ensureProviderStatus(for: driveBackend)
+        guard !Task.isCancelled else { return }
+        if !status.ready {
+            recordFailedTurn(
+                label: "Drive",
                 backend: driveBackend,
-                profile: driveProfile
+                modelId: driveProfile?.baseModelId ?? driveBackend.shortName,
+                startedAt: startedAt
             )
-
-            guard DriveModelGuard.allows(
-                model: resolvedDriveModel,
-                backend: driveBackend,
-                profile: driveProfile,
-                isVisionCapable: isVisionCapable
-            ) else {
-                self.recordFailedTurn(
-                    label: "Drive",
-                    backend: driveBackend,
-                    modelId: resolvedDriveModel.isEmpty ? driveBackend.shortName : resolvedDriveModel,
-                    startedAt: startedAt
-                )
-                let reason = DriveModelGuard.refusalReason(
-                    model: resolvedDriveModel,
-                    backend: driveBackend,
-                    isVisionCapable: isVisionCapable
-                ) ?? DriveModelGuard.refusalLine
-                self.streamSideText(reason, holdSeconds: 6, autoDismiss: true)
-                await self.speakReply(reason, for: trimmed)
-                self.settleAfterAction()
-                return
-            }
-
-            self.startDriveRun(
-                task: task,
-                originalTranscript: trimmed,
-                backend: driveBackend,
-                profile: driveProfile,
-                model: resolvedDriveModel,
-                isVisionCapable: isVisionCapable
-            )
+            let msg = "\(driveBackend.displayName) isn't ready: \(status.reason ?? "unavailable")"
+            streamSideText(msg, holdSeconds: 6, autoDismiss: true)
+            await speakReply(msg, for: trimmed)
+            settleAfterAction()
+            return
         }
+
+        let resolvedDriveModel = resolvedDriveModelId(backend: driveBackend, profile: driveProfile)
+        let isVisionCapable = isDriveModelVisionCapable(
+            modelId: resolvedDriveModel,
+            backend: driveBackend,
+            profile: driveProfile
+        )
+        let accessibilityAvailable = hasAccessibilityPermission
+        guard let executionMode = DriveModelGuard.executionMode(
+            model: resolvedDriveModel,
+            backend: driveBackend,
+            profile: driveProfile,
+            isVisionCapable: isVisionCapable,
+            accessibilityAvailable: accessibilityAvailable
+        ) else {
+            recordFailedTurn(
+                label: "Drive",
+                backend: driveBackend,
+                modelId: resolvedDriveModel.isEmpty ? driveBackend.shortName : resolvedDriveModel,
+                startedAt: startedAt
+            )
+            let hasModels = !status.models.isEmpty || customProfiles.contains { $0.backend == driveBackend }
+            let reason = DriveModelGuard.computerUseRefusalReason(
+                for: driveBackend,
+                hasModels: hasModels,
+                accessibilityAvailable: accessibilityAvailable
+            )
+            streamSideText(reason, holdSeconds: 6, autoDismiss: true)
+            await speakReply(reason, for: trimmed)
+            settleAfterAction()
+            return
+        }
+
+        startDriveRun(
+            task: task,
+            originalTranscript: trimmed,
+            backend: driveBackend,
+            profile: driveProfile,
+            model: resolvedDriveModel,
+            isVisionCapable: isVisionCapable,
+            executionMode: executionMode,
+            accessibilityAvailable: accessibilityAvailable
+        )
     }
 
     private func startDriveRun(
@@ -3218,7 +3230,9 @@ final class CompanionManager: ObservableObject {
         backend driveBackend: InferenceBackend,
         profile driveProfile: ModelProfile?,
         model: String,
-        isVisionCapable: Bool
+        isVisionCapable: Bool,
+        executionMode: DriveExecutionMode,
+        accessibilityAvailable: Bool
     ) {
         previousTurnUsedScreen = false
         mediaAgentRun?.interrupt(.pushToTalk)
@@ -3228,6 +3242,9 @@ final class CompanionManager: ObservableObject {
         driveAgentRun?.dismiss()
 
         let edgeCap = driveProfile?.maxScreenshotEdge ?? ModelPreferences.maxScreenshotEdge
+        let driveContextWindow = (executionMode == .accessibilityOnly)
+            ? LocalModels.textContextWindow
+            : LocalModels.visionContextWindow
 
         let driveStartedAt = Date()
         var recordedDriveStepMetrics = false
@@ -3238,8 +3255,10 @@ final class CompanionManager: ObservableObject {
             profile: driveProfile,
             model: model,
             isVisionCapable: isVisionCapable,
+            executionMode: executionMode,
+            accessibilityAvailable: accessibilityAvailable,
             maxScreenshotEdge: edgeCap,
-            contextWindow: LocalModels.visionContextWindow,
+            contextWindow: driveContextWindow,
             timeoutChoice: ModelPreferences.driveCardTimeout,
             keyDowns: voiceSessionController.keyDownFlagsPublisher,
             speak: { [weak self] line in
@@ -3845,9 +3864,18 @@ final class CompanionManager: ObservableObject {
             return stored
         }
         let visionModels = providerCatalog.models(for: backend, role: .vision)
-        return SelectionContext.preferredModel(for: .grounding, in: visionModels, backend: backend)?.id
-            ?? visionModels.first?.id
-            ?? providerCatalog.status(for: backend)?.defaultModel
+        if let preferredVision = SelectionContext.preferredModel(for: .grounding, in: visionModels, backend: backend)?.id
+            ?? visionModels.first?.id {
+            return preferredVision
+        }
+        let chatModels = providerCatalog.models(for: backend, role: .chat)
+        if let preferredChat = SelectionContext.preferredModel(for: .chat, in: chatModels, backend: backend)?.id
+            ?? chatModels.first?.id {
+            return preferredChat
+        }
+        let status = providerCatalog.status(for: backend)
+        return status?.defaultModel
+            ?? status?.models.first?.id
             ?? ""
     }
 

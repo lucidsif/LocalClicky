@@ -49,7 +49,22 @@ public struct AXBackend: ActionBackend {
     private static let windowFallbackMaxWindows = 8
     private static let pageWalkMaxNodes = 5000
     private static let pageWalkMaxDepth = 40
+    private static let interactiveWalkMaxNodes = 350
+    private static let interactiveWalkMaxDepth = 14
+    private static let interactiveMaxElements = 60
+    private static let interactiveMinDimension: CGFloat = 4
+    private static let interactiveRowBandHeight: CGFloat = 18
+    private static let maxValueCharacters = 80
     private static let secureRole = "AXSecureTextField"
+    private static let placeholderValueAttribute = "AXPlaceholderValue"
+    private static let interactiveRoles: Set<String> = [
+        "AXButton", "AXLink", "AXTextField", "AXTextArea", "AXSearchField",
+        "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuItem", "AXMenuButton",
+        "AXTab", "AXComboBox", "AXRow", "AXCell", "AXDisclosureTriangle",
+    ]
+    private static let textInputRoles: Set<String> = [
+        "AXTextField", "AXTextArea", "AXSearchField", "AXComboBox",
+    ]
 
     static let manualAccessibilityAttribute = "AXManualAccessibility"
     static let enhancedUserInterfaceAttribute = "AXEnhancedUserInterface"
@@ -145,6 +160,58 @@ public struct AXBackend: ActionBackend {
         }
     }
 
+    public func interactiveElements(pid: pid_t, budget: TimeInterval) async -> [ScreenElement] {
+        guard AXIsProcessTrusted() else { return [] }
+        let effectiveBudget = max(0.05, budget)
+        let deadline = Date().addingTimeInterval(effectiveBudget)
+        let collected = LockedList<ScreenElement>()
+        return await Self.withinBudget(effectiveBudget,
+                                       onTimeout: { Self.sortedInteractiveElements(collected.snapshot()) }) {
+            let application = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(application, Self.perElementTimeoutSeconds)
+            guard let window = Self.element(application, kAXFocusedWindowAttribute)
+                    ?? Self.element(application, kAXMainWindowAttribute)
+                    ?? Self.elements(application, kAXWindowsAttribute).first else { return [] }
+            AXUIElementSetMessagingTimeout(window, Self.perElementTimeoutSeconds)
+            // `visit` runs right before `children` for the same node, so a
+            // secure field is marked in `visit` and then not descended into.
+            var secureNode: AXUIElement?
+            _ = AccessibilityTreeWalk.breadthFirst(
+                roots: [window],
+                maxNodes: Self.interactiveWalkMaxNodes,
+                maxDepth: Self.interactiveWalkMaxDepth,
+                children: { node in
+                    if let secureNode, CFEqual(secureNode, node) { return [] }
+                    return Self.elements(node, kAXChildrenAttribute)
+                },
+                shouldStop: { Date() >= deadline },
+                visit: { node, _ in
+                    secureNode = nil
+                    AXUIElementSetMessagingTimeout(node, Self.perElementTimeoutSeconds)
+                    let role = Self.string(node, kAXRoleAttribute) ?? ""
+                    if Self.isSecure(node, role: role) {
+                        secureNode = node
+                        return false
+                    }
+                    guard !role.isEmpty, role != "AXWindow" else { return false }
+                    let canSet = Self.canSetValue(node)
+                    guard canSet || Self.interactiveRoles.contains(role) || Self.canPress(node) else {
+                        return false
+                    }
+                    let frame = Self.frame(of: node)
+                    guard Self.isVisibleFrame(frame) else { return false }
+                    let label = Self.interactiveLabel(of: node)
+                    guard !label.isEmpty || canSet else { return false }
+                    let value = Self.clippedTextValue(of: node, role: role, isSecure: false)
+                    collected.append(ScreenElement(
+                        role: role, label: label, frame: frame, isSecure: false,
+                        canSetValue: canSet, value: value, handle: node))
+                    return false
+                })
+            return Self.sortedInteractiveElements(collected.snapshot())
+        }
+    }
+
     public func focusedWindowFrame(pid: pid_t) async -> CGRect? {
         guard AXIsProcessTrusted() else { return nil }
         return await Self.withinBudget(Self.singleCallBudgetSeconds, onTimeout: { nil }) {
@@ -202,7 +269,7 @@ public struct AXBackend: ActionBackend {
         }
     }
 
-    /// Role, name, frame and secure flag of any element. A secure field is never read for its name.
+    /// Role, name, frame, secure flag and clipped value of any element. A secure field is never read for its name or value.
     private static func screenElement(_ node: AXUIElement) -> ScreenElement? {
         AXUIElementSetMessagingTimeout(node, perElementTimeoutSeconds)
         guard let role = string(node, kAXRoleAttribute) else { return nil }
@@ -210,11 +277,62 @@ public struct AXBackend: ActionBackend {
         let label = secure ? "" : WebPageReading.label(
             title: string(node, kAXTitleAttribute), description: string(node, kAXDescriptionAttribute),
             childTexts: staticTexts(of: node))
-        var settable: DarwinBoolean = false
-        let canSet = !secure && AXUIElementIsAttributeSettable(node, kAXValueAttribute as CFString, &settable) == .success
-            && settable.boolValue
+        let canSet = !secure && canSetValue(node)
+        let value = clippedTextValue(of: node, role: role, isSecure: secure, allowAnyEditableString: canSet)
         return ScreenElement(role: role, label: label, frame: frame(of: node), isSecure: secure, canSetValue: canSet,
-                             handle: node)
+                             value: value, handle: node)
+    }
+
+    private static func canSetValue(_ node: AXUIElement) -> Bool {
+        var settable: DarwinBoolean = false
+        return AXUIElementIsAttributeSettable(node, kAXValueAttribute as CFString, &settable) == .success
+            && settable.boolValue
+    }
+
+    private static func isVisibleFrame(_ frame: CGRect) -> Bool {
+        guard !frame.isNull, !frame.isInfinite,
+              frame.origin.x.isFinite, frame.origin.y.isFinite,
+              frame.size.width.isFinite, frame.size.height.isFinite else { return false }
+        return frame.size.width >= interactiveMinDimension && frame.size.height >= interactiveMinDimension
+    }
+
+    private static func interactiveLabel(of node: AXUIElement) -> String {
+        let primary = WebPageReading.label(
+            title: string(node, kAXTitleAttribute),
+            description: string(node, kAXDescriptionAttribute),
+            childTexts: [])
+        if !primary.isEmpty { return primary }
+        if let placeholder = string(node, placeholderValueAttribute) {
+            let trimmed = placeholder.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return String(trimmed.prefix(WebPageReading.maxLabelCharacters)) }
+        }
+        return WebPageReading.label(
+            title: nil,
+            description: nil,
+            childTexts: nestedTexts(of: node, maxDepth: 2))
+    }
+
+    private static func clippedTextValue(of node: AXUIElement, role: String, isSecure: Bool,
+                                         allowAnyEditableString: Bool = false) -> String? {
+        guard !isSecure else { return nil }
+        guard textInputRoles.contains(role) || allowAnyEditableString else { return nil }
+        guard let raw = rawText(node, kAXValueAttribute) else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return String(trimmed.prefix(maxValueCharacters))
+    }
+
+    private static func sortedInteractiveElements(_ elements: [ScreenElement]) -> [ScreenElement] {
+        let sorted = elements.sorted { lhs, rhs in
+            let bandA = floor(lhs.frame.minY / interactiveRowBandHeight)
+            let bandB = floor(rhs.frame.minY / interactiveRowBandHeight)
+            if bandA != bandB { return bandA < bandB }
+            if lhs.frame.minX != rhs.frame.minX { return lhs.frame.minX < rhs.frame.minX }
+            if lhs.frame.minY != rhs.frame.minY { return lhs.frame.minY < rhs.frame.minY }
+            if lhs.role != rhs.role { return lhs.role < rhs.role }
+            return lhs.label < rhs.label
+        }
+        return Array(sorted.prefix(interactiveMaxElements))
     }
 
     private static func canPress(_ node: AXUIElement) -> Bool {
@@ -404,7 +522,9 @@ public struct AXBackend: ActionBackend {
             for node in frontier {
                 for child in elements(node, kAXChildrenAttribute) {
                     AXUIElementSetMessagingTimeout(child, perElementTimeoutSeconds)
-                    if string(child, kAXRoleAttribute) == LabelMap.staticTextRole {
+                    let childRole = string(child, kAXRoleAttribute) ?? ""
+                    if isSecure(child, role: childRole) { continue }
+                    if childRole == LabelMap.staticTextRole {
                         if let text = string(child, kAXValueAttribute) { texts.append(text) }
                     } else {
                         next.append(child)

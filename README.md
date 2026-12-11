@@ -60,10 +60,11 @@ See [`docs/UNDERSTAND-FOR-BOTH.md`](docs/UNDERSTAND-FOR-BOTH.md) for the full gu
 | Answering / reasoning | Claude (cloud) | **local model via Studio Broker, T3 Pi, or T3 Maple** |
 | Seeing your screen (vision) | Claude vision (cloud) | **local vision model via Studio Broker, T3 Pi, or T3 Maple** |
 | Pointing the blue cursor | Claude `[POINT]` coords | **local grounding VLM `[POINT]` → same overlay** |
-| Animated sketches & visual stage | — | **smooth hand-drawn 120 FPS sketches + 100% offline interactive SVG/Canvas2D stage** |
+| Animated sketches & visual stage | — | **smooth hand-drawn 120 FPS sketches + 100% offline 2D/3D interactive SVG/Canvas2D stage (`window.LCInk` & `window.LC3D`)** |
 | Text-to-speech | ElevenLabs (cloud) | **neural Piper voice on-device** (Apple voice fallback) |
 | Per-role routing & profiles | — | **mix engines per role (`chat`, `vision`, `grounding`, `drive`) + custom `ModelProfile`s** |
 | Open apps / browser / clipboard | — | **deterministic, on-device actions** |
+| Computer use & Drive mode | none | **unified `Vision + AX` (Studio Broker / T3 Pi) & text-only `AX-only` (`pi-maple`, 0 screenshots) via Drive shortcut or multi-step voice** |
 | Play a video on YouTube | none | **looks the video up, asks with its title, opens it after your yes, no model involved** |
 | Internet (opt-in) | — | **on request only** — *"what's the latest… online"* (the one cloud exception) |
 | Analytics / telemetry | PostHog (full transcript!) | **none** |
@@ -240,16 +241,22 @@ scripts/release.sh            # build + DMG + publish the GitHub Release (mainta
   pill under the sketch that reads *"Kept. Say clear to remove."* (it goes with the sketch and is
   not read out; VoiceOver already hears the spoken confirmation). With no sketch kept,
   these words do what they always did, and *"keep it"* says *"nothing is drawn right now."*
-- **Interactive Visual Stage (100% offline)** (drawing on): ask for a dynamic simulation
-  or animation — *"simulate a double pendulum"*, *"animate bubble sort"*, *"visualize
-  easing curves"*, *"simulate planetary orbits"* — and LocalClicky opens a floating,
+- **Interactive 2D & 3D Visual Stage (100% offline)** (drawing on): ask for a dynamic
+  simulation, animation, or 3D visualization — *"simulate a double pendulum"*, *"animate
+  bubble sort"*, *"visualize easing curves"*, *"visualize a 3D torus"*, *"plot a 3D saddle
+  surface"*, or *"simulate 3D planetary orbits"* — and LocalClicky opens a floating,
   non-activating dark-glass stage window centered on your active display. Your local
-  **Text model** narrates what is happening out loud while rendering a self-contained
-  SVG/CSS/Canvas2D simulation (with a built-in offline `window.LCInk` Rough-style
-  hand-drawn helper) inside a zero-network `WKWebView` locked down by strict CSP,
-  static HTML sanitization, content-rule blocking, and neutralized network APIs. Use the
-  toolbar to **Play/Pause**, switch speed (**0.5× / 1× / 2×**), **Replay** from scratch,
-  or press **Esc** / say *"close the visual"* to dismiss it.
+  **Text model** (working identically across **Studio Broker**, **T3 Pi**, and text-only
+  **T3 Maple**, with zero screenshots) narrates what is happening out loud while rendering
+  a self-contained HTML/SVG/CSS/Canvas2D scene inside a zero-network `WKWebView` locked
+  down by strict CSP (`default-src 'none'`), static HTML sanitization, content-rule
+  blocking, and neutralized network APIs. Built-in offline helpers include `window.LCInk`
+  (Rough-style 2D hand-drawn SVG) and **`window.LC3D`** (zero-dependency Canvas2D software
+  3D renderer with 12 primitives, `shaded`/`sketchy`/`glass` styles, depth-sorted
+  Lambert/Blinn-Phong key+rim lighting, and depth fog). Drag to orbit and scroll to zoom
+  in 3D scenes (double-click or click **Reset View** to reset the camera); use the toolbar
+  to **Play/Pause**, switch speed (**0.5× / 1× / 2×**), **Replay** from scratch, or press
+  **Esc** / say *"close the visual"* to dismiss it (Reduce Motion starts paused).
 - **Get an answer as text** beside the cursor: *"give me Martin Luther King's
   birthday in text"*, *"give text."* — a tight, honest answer in the blue bubble.
 - **Look something up online** (the one opt-in internet feature): *"what's the
@@ -372,6 +379,31 @@ nothing else.
 It needs **Google Chrome** and the **Accessibility** permission (the same one the hotkey uses).
 How it works: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), "Computer use: play a video".
 
+## Computer use & Drive mode (multi-step)
+
+For multi-step workflows across macOS apps and browser pages, LocalClicky runs one unified
+Computer Use pipeline across **Studio Broker**, **T3 Pi**, and text-only **T3 Maple**:
+
+- **Two ways to start:** press the Drive shortcut (**Shift + Control + Space**, configurable
+  in the panel) or speak a multi-step command on push-to-talk (*"use my computer to..."*,
+  *"open Notes and type..."*, *"go to github.com and click..."*). Single-shot deterministic
+  actions (*"open spotify"*, *"open gmail"*, *"draft an email..."*, *"play X on youtube"*)
+  are never hijacked.
+- **Hybrid `Vision + AX` and text-only `AX-only`:** on every step, LocalClicky harvests an
+  indexed Accessibility table (`[e1]..[eN]` in reading order, skipping password fields) so
+  the model can target real controls directly (`click_ref` / `type_ref`). Vision models on
+  **Studio Broker** or **T3 Pi** receive both the screenshot and `[e1]..[eN]` refs; text-only
+  models like **T3 Maple** skip screenshots (`0` images) and drive macOS apps and browser
+  pages cleanly through AX refs plus `open_app`, `open_url`, `key`, `scroll`, `wait`,
+  `ask_user`, and `done`.
+- **Shared safety rails:** every action passes through `RiskGate` and `SendGuard`, never
+  allows shell/AppleScript execution or blocked system/password apps, asks explicit consent
+  on the floating `DriveRunPanel` card before risky/cross-app/foreground steps, and stops
+  immediately on **Escape**, any user key, or 12 pt of mouse movement.
+
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) ("Unified cross-backend Computer Use &
+Drive mode") and `docs/plans/computer-use-unified-plan.md` for details.
+
 ## Internet (the one opt-in online feature)
 
 LocalClicky is local-first, but a few questions genuinely need the live web
@@ -404,7 +436,10 @@ Per-role pickers:
 - **Vision model** — sees the screen (filtered to vision-capable models).
 - **Pointing model** — grounds UI elements (`[POINT]`) and on-screen marks (filtered
   to grounding-capable vision models).
-- **Drive model** — powers Drive mode (requires a vision-capable model or profile).
+- **Drive model** — powers Drive mode and voice-triggered Computer Use. Supports both
+  vision-capable models (`Vision + AX`, screenshot + `[e1]..[eN]` AX refs) and text-only
+  models such as **T3 Maple** (`AX-only`, zero screenshots, when Accessibility permission
+  is granted).
 
 Use **New Profile** (`ModelCreatorSheet`) in the panel to save custom system
 prompts, thinking levels, and screenshot edge caps per role, and **Reset** to
@@ -464,8 +499,8 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full pipeline.
 swift run localbrain-harness --selftest                  # unit checks: parser, router, prompts, safety
 swift run localbrain-harness --providers                 # probe Studio Broker, T3 Pi, and T3 Maple
 swift run localbrain-harness --ping studio-broker        # live streaming turn against Studio Broker
-swift run localbrain-harness --drive-sim                 # headless AgentLoop + DriveModelGuard simulation
-swift run localbrain-harness --visual-probe studio-broker # live Phase 1 & Phase 2 visual probes (or pi-maple / pi-t3)
+swift run localbrain-harness --drive-sim                 # headless AgentLoop + DriveModelGuard simulation (12 checks: Vision+AX & text-only Maple AX-only)
+swift run localbrain-harness --visual-probe studio-broker # live Phase 1 & Phase 2 (2D/3D) visual probes (or pi-maple / pi-t3)
 swift run localbrain-harness --webreach "latest mars news"  # the opt-in web tool, end-to-end
 ```
 

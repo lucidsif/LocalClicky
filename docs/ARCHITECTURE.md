@@ -9,7 +9,7 @@ is HTTP to a local Ollama server on `127.0.0.1:11434`.
 | Target | Kind | Role |
 |---|---|---|
 | `LocalBrainKit` | library | The no‑UI "brain": Ollama client (installed‑model listing, capability detection, streaming model `pull`), format‑robust `[POINT]` parser, prompts, model config + roles, conversation router, spoken‑text segmenter, browser‑ and app‑command planners, `HardwareAdvisor` + `AutotuneBridge` (hardware‑aware model recommendation), and `WebReachTool` (the opt‑in web lookup). Pure logic, unit‑testable, no AppKit. |
-| `LocalClickyActions` | library | The action layer for computer use: reads a web page through Accessibility and presses one element in the background. `ActionBackend` is the protocol, `AXBackend` the one backend. Depends on `LocalBrainKit`; links `ApplicationServices`. See [Computer use](#computer-use-play-a-video). |
+| `LocalClickyActions` | library | The action layer for computer use: reads a web page through Accessibility, presses/sets values in the background, and harvests reading-ordered interactive elements (`AXBackend.interactiveElements(pid:budget:)`, skipping `AXSecureTextField` subtrees) for `[e1]..[eN]` refs. `ActionBackend` is the protocol, `AXBackend` the one backend. Depends on `LocalBrainKit`; links `ApplicationServices`. See [Computer use](#computer-use-play-a-video) and [Unified cross-backend Computer Use & Drive mode](#unified-cross-backend-computer-use--drive-mode). |
 | `CSherpaOnnx` | C target | Thin module exposing the sherpa‑onnx C API (neural TTS) to Swift. Implementations come from the vendored dylib the app links. |
 | `LocalClicky` | executable (app) | The menu‑bar SwiftUI/AppKit app: overlay, panel, capture, push‑to‑talk, neural voice, browser executor, `CompanionManager`. |
 | `localbrain-harness` | executable (CLI) | Runs the full local pipeline against the real models, headless, for verification. |
@@ -270,45 +270,57 @@ while keeping quick screen marks snappy and Reduce Motion instant with fade-in:
   `SketchControlsPanel` (`sharingType = .none`) below the backdrop plate with `Pause`/`Play`,
   `Replay`, `Keep`, and `Esc` (`Clear`).
 
-### Offline interactive Visual Stage (Phase 2)
+### Offline interactive Visual Stage (Phase 2: 2D & offline 3D)
 
-Dynamic simulations, physics, sorting algorithms, curves, and orbits route to a 100% offline
-interactive HTML/SVG/CSS/Canvas2D stage window (`.visualStage` on the `.chat` role, no screenshot):
+Dynamic simulations, physics, sorting algorithms, curves, orbits, and 3D visualizations route to a
+100% offline interactive HTML/SVG/CSS/Canvas2D stage window (`.visualStage` on the `.chat` role,
+zero screenshots — working identically on Studio Broker, T3 Pi, and text-only `pi-maple`):
 
 - **Intent, prompt & streaming parser** (`Sources/LocalBrainKit/VisualStage.swift`):
   `VisualStageIntent.wantsSimulation` triggers on direct simulation/animation verbs (`simulate`,
   `simulation of`, `animate`) or explicit visual verbs paired with simulation domains (physics,
   springs, pendulums, orbits, waves, sorting, graphs, easing/Bezier curves, neural/attention,
   particles, fractals, etc.) while rejecting screen-marking cues, static template figures, and
-  plain informational questions. `VisualStagePrompts.systemPrompt` requests `[SAY]` (1–2 spoken
-  sentences) followed by `[STAGE]` (640×360 dark-glass HTML/SVG/Canvas2D fragment).
+  plain informational questions. `VisualStageIntent.wants3D(_:)` detects 3D requests (explicit
+  3D phrasing, solids, surfaces, vector fields, 3D orbits/molecules/plots) and selects the 3D
+  prompt via `VisualStagePrompts.systemPrompt(is3D:)`, requesting `[SAY]` (1–2 spoken sentences)
+  followed by `[STAGE]` (640×360 dark-glass HTML/SVG/Canvas2D fragment).
   `VisualStageParser.extractEarlyNarration` extracts `[SAY]` as soon as `[STAGE]` starts so TTS
   speaks while the HTML finishes streaming; `parse` strips code fences and validates HTML tags.
-- **Zero-network sandbox & built-in `window.LCInk`** (`VisualStageSandbox`):
+- **Zero-network sandbox & built-in `window.LCInk` + `window.LC3D`** (`VisualStageSandbox`,
+  `Sources/LocalBrainKit/VisualStage3DEngine.swift`):
   `sanitizeExternalReferences` strips external `<script src>`, `<link href>`, `<iframe>`,
   `<object>`, `<embed>`, `<meta http-equiv="refresh">`, CSS `@import`, external `http(s)://`/`//`
   attributes, `javascript:`/`data:text/html` URIs, and external CSS `url(...)`.
   `wrapOfflineDocument` wraps the fragment with strict CSP (`default-src 'none'; script-src
-  'unsafe-inline'; style-src 'unsafe-inline'; img-src data:;`), neutralizes `fetch`,
-  `XMLHttpRequest`, `WebSocket`, and `navigator.sendBeacon`, installs the virtual-time
+  'unsafe-inline'; style-src 'unsafe-inline'; img-src data:;`, zero external URLs), neutralizes
+  `fetch`, `XMLHttpRequest`, `WebSocket`, and `navigator.sendBeacon`, installs the virtual-time
   `requestAnimationFrame` + Web Animations bridge (`window.__lcControl` for `setPaused`,
-  `setSpeed`, `replay`), and embeds the zero-dependency offline `window.LCInk` Rough-style SVG
-  hand-drawn helper.
+  `setSpeed`, `replay`, and `resetCamera()`), and embeds two zero-dependency offline libraries:
+  - `window.LCInk`: Rough-style 2D hand-drawn SVG helper.
+  - `window.LC3D` (`VisualStage3DEngine.swift`, `window.LC3D.createScene`): zero-dependency
+    Canvas2D software 3D renderer with 12 built-in primitives (`addCube`, `addSphere`,
+    `addCylinder`, `addCone`, `addTorus`, `addPlane`, `addGrid`, `addAxes`, `addVector`,
+    `addCurve3D`, dynamic `addSurface`, `addLabel3D`), 3 styles (`shaded`, `sketchy`, `glass`),
+    depth-sorted Painter's Algorithm with Lambert/Blinn-Phong key+rim lighting and depth fog, plus
+    interactive drag-to-orbit, scroll-to-zoom, double-click camera reset, and virtual-time
+    animation.
 - **Floating stage panel** (`Sources/LocalClicky/Overlay/VisualStagePanel.swift`):
   `VisualStageWindowManager` presents a non-activating floating dark-glass `VisualStageNSPanel`
   (`sharingType = .none`) centered on the active monitor via `AgentCardMargins`. Its `WKWebView`
   uses `.nonPersistent()` website data, compiles and attaches `VisualStageSandbox.blockAllNetworkRuleListJSON`
   as a `WKContentRuleList`, and enforces a `WKNavigationDelegate`/`WKUIDelegate` that allows only
   `about:blank` and blocks popups. The toolbar exposes `Play`/`Pause`, `0.5×`/`1×`/`2×` virtual
-  time speed, full document reload on `Replay`, and `Esc` (plus voice dismiss via
+  time speed, full document reload on `Replay`, `"Reset View"` (invoking
+  `window.__lcControl.resetCamera()`), and `Esc` (plus voice dismiss via
   `VisualStageIntent.wantsClose`); Reduce Motion starts paused.
 - **Studio Broker `thinkingLevel` forwarding & verification**:
   `OpenAICompatClient.buildChatRequestBody` forwards
   `chat_template_kwargs: {"enable_thinking": request.thinkingLevel != .off}` to local
   OpenAI-compatible servers (Studio Broker / oMLX) so thinking models do not spend their
   `max_tokens` budget inside reasoning blocks on structured sketch, visual stage, or fast turns.
-  Both Phase 1 and Phase 2 prompts can be exercised live across `studio-broker`, `pi-maple`, or
-  `pi-t3` with `swift run localbrain-harness --visual-probe [backend] [modelId]`.
+  Both Phase 1 and Phase 2 (2D & 3D) prompts can be exercised live across `studio-broker`,
+  `pi-maple`, or `pi-t3` with `swift run localbrain-harness --visual-probe [backend] [modelId]`.
 
 ## Computer use: play a video
 
@@ -520,6 +532,46 @@ The plans live in `docs/plans/`, which stays in the local checkout and is not pu
   2026-10-20 (quote above). It joins the web tool as a named exception to "no cloud".
 - **A consent card is shown on the YouTube path** although the plan's RiskGate would allow
   an on-domain press. The done criterion asked for it.
+
+## Unified cross-backend Computer Use & Drive mode
+
+Multi-step Computer Use runs through a single shared pipeline across **Studio Broker**, **T3 Pi**,
+and text-only **T3 Maple** (`AgentAction`, `ActionAdapter`, `RiskGate`, `SendGuard`, `AgentLoop`,
+`DriveMode`, `DriveCards`, `ComputerUseRefIndex`, `ComputerUseRouting`,
+`AXBackend.interactiveElements`, `DriveAgentRun`, `CompanionManager`, `CompanionPanelView`). See
+`docs/plans/computer-use-unified-plan.md` for the design record.
+
+- **Two entry points, one runner:** both the Drive shortcut (`Shift+Control+Space`) and
+  voice-triggered multi-step requests on push-to-talk (`ConversationRoute.computerUse` classified
+  by `ComputerUseIntent`) route into the exact same `CompanionManager.handleDriveTranscript` →
+  `DriveAgentRun` → `AgentLoop` → `RiskGate` + `SendGuard` runner. `ComputerUseIntent` is
+  deliberately conservative so it never steals single-shot deterministic routes (`openApp`,
+  `browserCommand`, `draftEmail`, `bearNote`, `playMedia`, pointing, sketches, or Visual Stage).
+- **Execution modes (`DriveExecutionMode`):** `DriveModelGuard.executionMode(...)` and
+  `allowsComputerUse(...)` resolve the selected Drive model/profile on any backend to:
+  - **`.visionAndAX`** (vision-capable Studio Broker / T3 Pi models): sends both the ScreenCaptureKit
+    JPEG and the indexed `[e1]..[eN]` Accessibility table (`DriveSettings.maxSummaryCharacters` =
+    1500), preferring fast background-safe `click_ref`/`type_ref` and falling back to coordinate
+    `click(x,y)` on unlabeled or canvas UI.
+  - **`.accessibilityOnly`** (text-only models such as `pi-maple`, when Accessibility permission is
+    granted): skips screenshot capture (`0` images), expands the AX ref budget to
+    `DriveSettings.maxTextOnlySummaryCharacters` (3600), and drives macOS apps and browser pages
+    via `[e1]..[eN]` refs plus `open_app`, `open_url`, `key`, `scroll`, `wait`, `ask_user`, and
+    `done`.
+  `CompanionPanelView` lets the user select either `Vision + AX` or `AX-only` models for Drive.
+- **Indexed Accessibility refs (`[e1]..[eN]`):** on each `observe()` step,
+  `AXBackend.interactiveElements(pid:budget:)` traverses the focused window and any browser
+  `AXWebArea` while skipping `AXSecureTextField` subtrees. `ComputerUseRefFormatter` builds a
+  deterministic reading-order index (`[e1]..[eN]`) and computes per-step diffs. `AgentAction` and
+  `ActionAdapter` add `.clickRef(ref:label:)` and `.typeRef(ref:text:into:)` alongside existing
+  coordinate/keyboard/navigation actions, and `DriveAgentRun` resolves refs directly to their live
+  `AXUIElement` handles (preferring background `AXPress`/`AXValue`, falling back to focused typing
+  when `!canSetValue` or foreground).
+- **Safety & verification:** `RiskGate` evaluates `.clickRef`/`.typeRef` with the same `SendGuard`,
+  payment/delete refusal, blocked-app checks, shell/AppleScript refusal (`ActionAdapter.refusedChannels`),
+  and first-action / submit / cross-app / foreground consent card rules (`DriveRunPanel`,
+  `CardKeyGuard`, `InputInterlock`). `swift run localbrain-harness --drive-sim` runs 12
+  deterministic headless checks covering both `Vision + AX` and text-only `AX-only` Maple runs.
 
 ## Choosing your models
 

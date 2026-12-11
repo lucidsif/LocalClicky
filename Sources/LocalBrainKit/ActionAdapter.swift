@@ -140,9 +140,27 @@ public enum ActionAdapter {
 
     private static func action(named name: String, _ fields: [String: Any]) -> Result<AgentAction, ParseError> {
         switch name {
+        case "click_ref":
+            guard let ref = normalizedRef(fields["ref"]) else { return .failure(.malformed("ref")) }
+            return .success(.clickRef(ref: ref, label: fields["label"] as? String ?? ""))
         case "click", "left_click":
+            if let ref = normalizedRef(fields["ref"]) {
+                return .success(.clickRef(ref: ref, label: fields["label"] as? String ?? ""))
+            }
+            if fields["ref"] != nil, fields["x"] == nil, fields["coordinate"] == nil {
+                return .failure(.malformed("ref"))
+            }
             return point(fields).map { .click(x: $0.x, y: $0.y, label: fields["label"] as? String ?? "") }
+        case "type_ref":
+            guard let ref = normalizedRef(fields["ref"]) else { return .failure(.malformed("ref")) }
+            guard let text = fields["text"] as? String, !text.isEmpty else { return .failure(.malformed("text")) }
+            return .success(.typeRef(ref: ref, text: text, into: fields["into"] as? String))
         case "type":
+            if fields["ref"] != nil {
+                guard let ref = normalizedRef(fields["ref"]) else { return .failure(.malformed("ref")) }
+                guard let text = fields["text"] as? String, !text.isEmpty else { return .failure(.malformed("text")) }
+                return .success(.typeRef(ref: ref, text: text, into: fields["into"] as? String))
+            }
             guard let text = fields["text"] as? String else { return .failure(.malformed("text")) }
             return .success(.type(text: text, into: fields["into"] as? String))
         case "key":
@@ -204,6 +222,15 @@ public enum ActionAdapter {
             return .success(.scroll(direction: direction, amount: clamped))
         }
         return .success(.scroll(direction: direction, amount: defaultScrollAmount))
+    }
+
+    private static func normalizedRef(_ value: Any?) -> String? {
+        guard let raw = value as? String else { return nil }
+        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("[") && trimmed.hasSuffix("]") && trimmed.count >= 2 {
+            trimmed = String(trimmed.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return trimmed.isEmpty ? nil : trimmed
     }
 
     private static func number(_ value: Any?) -> Double? {

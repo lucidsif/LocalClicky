@@ -159,10 +159,13 @@ public final class AgentLoop {
     }
 
     /// `foreground` is the task's own "do it in the foreground". `taskHost` is the site the task names.
-    public func run(task: String, foreground: Bool = false, taskHost: String? = nil) async -> AgentRunEnd {
+    /// `systemPrompt` overrides the default `LocalPrompts.agentSystem + "\n\ntask: ..."` when non-empty.
+    public func run(task: String, foreground: Bool = false, taskHost: String? = nil,
+                    systemPrompt: String? = nil) async -> AgentRunEnd {
         startedAt = world.now()
         pausedSeconds = 0
-        let system = LocalPrompts.agentSystem + "\n\ntask: \(task)"
+        let trimmedPrompt = systemPrompt?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let system = (trimmedPrompt?.isEmpty == false ? trimmedPrompt! : LocalPrompts.agentSystem + "\n\ntask: \(task)")
         while true {
             if let end = stopReason() { return await finish(end) }
             if stepsTaken >= caps.maxSteps { return await finish(.capped(.steps)) }
@@ -193,7 +196,7 @@ public final class AgentLoop {
 
             let hasTarget: Bool
             switch action {
-            case .click, .type: hasTarget = true
+            case .click, .clickRef, .type, .typeRef: hasTarget = true
             default: hasTarget = false
             }
             let target = hasTarget ? await world.target(for: action) : nil
@@ -270,7 +273,7 @@ public final class AgentLoop {
                 justOpened = true
                 preOpenFrontAppName = observation.frontAppName
                 preOpenForeground = useForeground
-            case .click, .type, .key, .scroll:
+            case .click, .clickRef, .type, .typeRef, .key, .scroll:
                 actedApps.insert(Self.appKey(observation))
             default: break
             }
@@ -380,7 +383,9 @@ public final class AgentLoop {
     static func summary(of action: AgentAction) -> String {
         switch action {
         case .click(let x, let y, let label): return label.isEmpty ? "click at \(x),\(y)" : "click \(label) at \(x),\(y)"
+        case .clickRef(let ref, let label): return label.isEmpty ? "click [\(ref)]" : "click \(label) [\(ref)]"
         case .type(let text, let into): return "type \"\(text)\"" + (into.map { " into \($0)" } ?? "")
+        case .typeRef(let ref, let text, let into): return "type \"\(text)\"" + (into.map { " into \($0)" } ?? "") + " [\(ref)]"
         case .key(let combo): return "press \(combo)"
         case .scroll(let direction, let amount): return "scroll \(direction.rawValue) \(amount)"
         case .openApp(let name): return "open \(name)"

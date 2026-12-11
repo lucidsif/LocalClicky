@@ -1,0 +1,226 @@
+//
+//  ComputerUseRouting.swift
+//  LocalBrainKit
+//
+//  Pure intent classifier for routing explicit or multi-step voice requests on
+//  push-to-talk directly into the unified Computer Use / Drive runner across
+//  Studio Broker, T3 Pi, and text-only T3 Maple.
+//
+//  Deliberately conservative: never steals ordinary questions, pointing/single
+//  click turns, sketches/stages, single-shot app launches ("open spotify"),
+//  plain browser navigation ("open gmail", "open a new tab and go to gmail",
+//  "go to my gmail and open up a draft"), drafts, Bear notes, or playMedia.
+//
+
+import Foundation
+
+public enum ComputerUseIntent {
+    private static let leadIns = [
+        "hey clicky, ", "hey clicky ", "clicky, ", "clicky ",
+        "can you please ", "could you please ", "would you please ",
+        "can you ", "could you ", "would you ",
+        "i want you to ", "i'd like you to ", "i would like you to ",
+        "please ",
+    ]
+
+    private static let explicitPrefixes = [
+        "use my computer to ",
+        "use the computer to ",
+        "use my mac to ",
+        "use the mac to ",
+        "computer use: ",
+        "computer use, ",
+        "computer use ",
+        "automate ",
+        "on my computer, ",
+        "on my mac, ",
+        "drive: ",
+        "drive, ",
+        "drive ",
+    ]
+
+    private static let questionOrVisualPrefixes = [
+        "what ", "what's ", "whats ", "who ", "who's ", "whos ",
+        "when ", "why ", "where ", "which ", "how ",
+        "explain ", "describe ", "define ", "tell me ",
+        "point ", "show me ", "draw ", "sketch ", "diagram ",
+        "illustrate ", "simulate ", "animate ", "circle ",
+        "highlight ", "underline ", "is ", "are ", "does ", "do ",
+    ]
+
+    private static let pointingCues = [
+        "where do i", "where is the", "where's the", "show me where",
+        "point at", "point to",
+    ]
+
+    private static let launchOrNavPrefixes = [
+        "open up ", "open ", "launch ", "go to ", "goto ",
+        "navigate to ", "switch to ", "pull up ", "bring up ", "head to ",
+    ]
+
+    private static let compoundConnectors = [
+        " and then ", ", then ", " then ", ", and ", " and ",
+    ]
+
+    private static let bareDraftClauses: Set<String> = [
+        "open up a draft", "open a draft", "start a draft",
+        "open draft", "new draft", "open up draft",
+    ]
+
+    private static let followUpVerbPrefixes = [
+        "click ", "press ", "tap ",
+        "type ", "enter ",
+        "fill ", "search ", "submit ",
+        "scroll ", "select ", "choose ", "check ", "uncheck ", "toggle ",
+        "compose ", "send ",
+        "create ", "add ",
+        "navigate ", "download ", "upload ", "export ", "save ",
+        "reply ", "star ", "close ",
+        "switch to ", "go to ", "open ",
+    ]
+
+    private static let exactFollowUpVerbs: Set<String> = [
+        "click", "submit", "scroll", "compose", "download", "save", "reply",
+    ]
+
+    /// True when the spoken transcript explicitly asks for Computer Use or describes
+    /// a multi-step interactive workflow across an app or browser.
+    public static func wantsComputerUse(_ transcript: String) -> Bool {
+        let text = transcript.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return false }
+
+        // Never hijack pointing questions.
+        if pointingCues.contains(where: text.contains) { return false }
+
+        let stripped = stripLeadIns(from: text)
+
+        // 1) Explicit Computer Use / Drive trigger prefixes.
+        for prefix in explicitPrefixes where stripped.hasPrefix(prefix) {
+            let remainder = String(stripped.dropFirst(prefix.count))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !remainder.isEmpty {
+                return true
+            }
+        }
+
+        // 2) Reject ordinary questions, explanations, and single-shot visual requests.
+        if questionOrVisualPrefixes.contains(where: text.hasPrefix) { return false }
+        if questionOrVisualPrefixes.contains(where: stripped.hasPrefix) { return false }
+
+        // 3) Multi-step compound browser/app chains with an interactive follow-up verb.
+        guard launchOrNavPrefixes.contains(where: stripped.hasPrefix) else { return false }
+        guard let (firstClause, rest) = splitFirstCompound(stripped) else { return false }
+        guard targetsAppOrWeb(firstClause) else { return false }
+
+        // Preserve existing deterministic single-shot browser idioms.
+        let cleanedRest = rest.trimmingCharacters(in: CharacterSet(charactersIn: " .,!?"))
+        if bareDraftClauses.contains(cleanedRest) { return false }
+        if isNewTabPhrase(firstClause) && isSimpleSiteOrDraftChain(cleanedRest) {
+            return false
+        }
+
+        return hasInteractiveFollowUp(cleanedRest)
+    }
+
+    // MARK: - Helpers
+
+    private static func stripLeadIns(from text: String) -> String {
+        var result = text
+        for _ in 0..<2 {
+            var matched = false
+            for leadIn in leadIns where result.hasPrefix(leadIn) {
+                result = String(result.dropFirst(leadIn.count))
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                matched = true
+                break
+            }
+            if !matched { break }
+        }
+        return result
+    }
+
+    private static func splitFirstCompound(_ text: String) -> (String, String)? {
+        var bestRange: Range<String.Index>?
+        for connector in compoundConnectors {
+            if let range = text.range(of: connector) {
+                if bestRange == nil || range.lowerBound < bestRange!.lowerBound {
+                    bestRange = range
+                }
+            }
+        }
+        guard let range = bestRange else { return nil }
+        let first = String(text[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let rest = String(text[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !first.isEmpty, !rest.isEmpty else { return nil }
+        return (first, rest)
+    }
+
+    private static func targetsAppOrWeb(_ clause: String) -> Bool {
+        if AppCommandPlanner.isAppLaunch(clause) { return true }
+        if ConversationRouter.hasWebTarget(clause) { return true }
+        let padded = " \(clause) "
+        for appName in AppCommandPlanner.knownAppNames where padded.contains(" \(appName) ") {
+            return true
+        }
+        return false
+    }
+
+    private static func isNewTabPhrase(_ clause: String) -> Bool {
+        clause.contains("new tab") || clause.contains("a tab") || clause.contains("another tab")
+    }
+
+    private static func isSimpleSiteOrDraftChain(_ rest: String) -> Bool {
+        // e.g. "go to gmail" or "go to my gmail, and open up a draft"
+        if let (subFirst, subRest) = splitFirstCompound(rest) {
+            return isBareSiteOpen(subFirst) && (bareDraftClauses.contains(subRest) || isBareSiteOpen(subRest))
+        }
+        return isBareSiteOpen(rest) || bareDraftClauses.contains(rest)
+    }
+
+    private static func isBareSiteOpen(_ clause: String) -> Bool {
+        let trimmed = clause.trimmingCharacters(in: CharacterSet(charactersIn: " .,!?"))
+        let prefixes = ["go to ", "goto ", "open up ", "open ", "visit ", "navigate to "]
+        guard let prefix = prefixes.first(where: trimmed.hasPrefix) else { return false }
+        var target = String(trimmed.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        for article in ["my ", "the "] where target.hasPrefix(article) {
+            target = String(target.dropFirst(article.count))
+        }
+        if target.hasSuffix(" in the browser") {
+            target = String(target.dropLast(" in the browser".count)).trimmingCharacters(in: .whitespaces)
+        }
+        return ConversationRouter.knownSites.contains(target) || target.contains(".")
+    }
+
+    private static func hasInteractiveFollowUp(_ rest: String) -> Bool {
+        // Check the first follow-up clause and any further chained clauses.
+        var remaining = rest
+        while !remaining.isEmpty {
+            let clause: String
+            if let (head, tail) = splitFirstCompound(remaining) {
+                clause = head
+                remaining = tail
+            } else {
+                clause = remaining
+                remaining = ""
+            }
+            if clauseMatchesInteractiveVerb(clause) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func clauseMatchesInteractiveVerb(_ clause: String) -> Bool {
+        let trimmed = clause.trimmingCharacters(in: CharacterSet(charactersIn: " .,!?"))
+        guard !trimmed.isEmpty else { return false }
+        if exactFollowUpVerbs.contains(trimmed) { return true }
+        if bareDraftClauses.contains(trimmed) { return false }
+        for prefix in followUpVerbPrefixes where trimmed.hasPrefix(prefix) {
+            if (prefix == "open " || prefix == "go to ") && isBareSiteOpen(trimmed) {
+                continue
+            }
+            return true
+        }
+        return false
+    }
+}

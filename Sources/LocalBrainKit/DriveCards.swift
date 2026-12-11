@@ -27,8 +27,8 @@ public enum DriveNarration {
     /// The step as the card shows it ("click Send"). Coordinates are left out.
     public static func stepText(_ action: AgentAction) -> String {
         switch action {
-        case .click(_, _, let label): return label.isEmpty ? "click" : "click \(clip(label))"
-        case .type(let text, let into): return "type \"\(clip(text))\"" + (into.map { " into \(clip($0))" } ?? "")
+        case .click(_, _, let label), .clickRef(_, let label): return label.isEmpty ? "click" : "click \(clip(label))"
+        case .type(let text, let into), .typeRef(_, let text, let into): return "type \"\(clip(text))\"" + (into.map { " into \(clip($0))" } ?? "")
         case .key(let combo): return "press \(combo)"
         case .scroll(let direction, _): return "scroll \(direction.rawValue)"
         case .openApp(let name): return "open \(clip(name))"
@@ -42,8 +42,8 @@ public enum DriveNarration {
     /// Fixed words for the app voice.
     public static func spokenStep(_ action: AgentAction) -> String {
         switch action {
-        case .click: return "clicking."
-        case .type: return "typing."
+        case .click, .clickRef: return "clicking."
+        case .type, .typeRef: return "typing."
         case .key: return "pressing a key."
         case .scroll: return "scrolling."
         case .openApp: return "opening an app."
@@ -105,8 +105,8 @@ public enum DriveNarration {
         case .foreground: return "Bring \(card.appName) to the front?"
         case .risk:
             switch card.action {
-            case .click: return "Press \(target(card)) in \(card.appName)?"
-            case .type(_, let into): return "Type into \(into.map(clip) ?? "this field") in \(card.appName)?"
+            case .click, .clickRef: return "Press \(target(card)) in \(card.appName)?"
+            case .type(_, let into), .typeRef(_, _, let into): return "Type into \(into.map(clip) ?? "this field") in \(card.appName)?"
             case .key(let combo): return "Press \(combo) in \(card.appName)?"
             case .scroll: return "Scroll in \(card.appName)?"
             case .openApp(let name): return "Open \(clip(name))?"
@@ -139,8 +139,8 @@ public enum DriveNarration {
         } else {
             switch (card.kind, card.action) {
             case (.foreground, _): head = "bring \(card.appName) to the front?"
-            case (_, .click): head = "press this button?"
-            case (_, .type): head = "type into this field?"
+            case (_, .click), (_, .clickRef): head = "press this button?"
+            case (_, .type), (_, .typeRef): head = "type into this field?"
             case (_, .key): head = "press this key combination?"
             case (_, .scroll): head = "scroll?"
             case (_, .openApp): head = "open another app?"
@@ -162,8 +162,8 @@ public enum DriveNarration {
     public static func noLabel(_ card: AgentCard) -> String {
         switch (card.kind, card.action) {
         case (.foreground, _): return "No, don't bring it to the front"
-        case (_, .click), (_, .key): return "No, don't press it"
-        case (_, .type): return "No, don't type it"
+        case (_, .click), (_, .clickRef), (_, .key): return "No, don't press it"
+        case (_, .type), (_, .typeRef): return "No, don't type it"
         case (_, .openApp), (_, .openURL): return "No, don't open it"
         default: return "No, don't do it"
         }
@@ -171,15 +171,20 @@ public enum DriveNarration {
 
     private static func phrase(_ card: AgentCard) -> String {
         switch card.action {
-        case .click: return "press \(target(card))"
-        case .type(_, let into): return "type into \(into.map(clip) ?? "the field")"
+        case .click, .clickRef: return "press \(target(card))"
+        case .type(_, let into), .typeRef(_, _, let into): return "type into \(into.map(clip) ?? "the field")"
         default: return stepText(card.action)
         }
     }
 
     private static func target(_ card: AgentCard) -> String {
         if let label = card.targetLabel, !label.isEmpty { return clip(label) }
-        if case .click(_, _, let label) = card.action, !label.isEmpty { return clip(label) }
+        switch card.action {
+        case .click(_, _, let label), .clickRef(_, let label):
+            if !label.isEmpty { return clip(label) }
+        default:
+            break
+        }
         return "this control"
     }
 

@@ -35,6 +35,8 @@ final class DriveAgentRun: AgentWorld {
     private let modelProfile: ModelProfile?
     private let model: String
     private let isVisionCapable: Bool
+    let executionMode: DriveExecutionMode
+    let accessibilityAvailable: Bool
     private let maxScreenshotEdge: Int?
     private let contextWindow: Int
     private let caps: AgentCaps
@@ -73,6 +75,8 @@ final class DriveAgentRun: AgentWorld {
     private var lastWindowFrame: CGRect?
     private var lastClickCGPoint: CGPoint?
     private var cachedElement: (originalTarget: AgentTarget, element: ScreenElement)?
+    private var indexedElements: [String: ScreenElement] = [:]
+    private var previousIndexedElements: [AXIndexedElement] = []
     private var accessBegunPids: Set<pid_t> = []
 
     private(set) var isActive = false
@@ -88,6 +92,8 @@ final class DriveAgentRun: AgentWorld {
         profile: ModelProfile? = nil,
         model: String,
         isVisionCapable: Bool = false,
+        executionMode: DriveExecutionMode? = nil,
+        accessibilityAvailable: Bool = true,
         maxScreenshotEdge: Int? = nil,
         contextWindow: Int,
         timeoutChoice: Int,
@@ -101,6 +107,16 @@ final class DriveAgentRun: AgentWorld {
         self.modelProfile = profile
         self.model = model
         self.isVisionCapable = isVisionCapable
+        self.accessibilityAvailable = accessibilityAvailable
+        self.executionMode = executionMode
+            ?? DriveModelGuard.executionMode(
+                model: model,
+                backend: backend,
+                profile: profile,
+                isVisionCapable: isVisionCapable,
+                accessibilityAvailable: accessibilityAvailable
+            )
+            ?? .visionAndAX
         self.maxScreenshotEdge = maxScreenshotEdge
         self.contextWindow = contextWindow
         self.caps = DriveSettings.caps(timeoutChoice: timeoutChoice)
@@ -123,6 +139,8 @@ final class DriveAgentRun: AgentWorld {
         stopFlag = false
         isDismissed = false
         interruptedByTalkPress = false
+        indexedElements.removeAll()
+        previousIndexedElements.removeAll()
         isActive = true
 
         if foreground { startForegroundInterlocks() }
@@ -137,12 +155,14 @@ final class DriveAgentRun: AgentWorld {
             screen: NSScreen.main ?? NSScreen.screens.first
         )
 
+        let systemPrompt = ComputerUsePrompts.systemPrompt(task: task, mode: executionMode)
         runTask = Task { [weak self] in
             guard let self else { return }
             let end = await AgentLoop(world: self, caps: caps, model: model).run(
                 task: task,
                 foreground: foreground,
-                taskHost: taskHost
+                taskHost: taskHost,
+                systemPrompt: systemPrompt
             )
             self.finishRunCleanup()
             onEnd(end)
@@ -176,6 +196,8 @@ final class DriveAgentRun: AgentWorld {
     private func finishRunCleanup() {
         isActive = false
         isAsking = false
+        indexedElements.removeAll()
+        previousIndexedElements.removeAll()
         stopForegroundInterlocks()
         ghost.hide()
         endAllWebContentAccess()
@@ -239,6 +261,7 @@ final class DriveAgentRun: AgentWorld {
         lastFrontPid = pid
         cachedElement = nil
         lastClickCGPoint = nil
+        indexedElements.removeAll()
 
         if pid != 0, WebPageReading.needsAssistiveClientNudge(bundleIdentifier: frontBundleID) {
             await ensureWebContentAccess(pid: pid)
@@ -248,19 +271,6 @@ final class DriveAgentRun: AgentWorld {
         let windowFrame = pid != 0 ? await backend.focusedWindowFrame(pid: pid) : nil
         lastWindowFrame = windowFrame
 
-        let capture: CompanionScreenCapture?
-        if let windowFrame {
-            let focusAppKitPoint = CGPoint(x: windowFrame.midX, y: primaryHeight - windowFrame.midY)
-            capture = try? await CompanionScreenCaptureUtility.captureDisplayAsJPEG(
-                containing: focusAppKitPoint,
-                maxLongEdge: maxScreenshotEdge
-            )
-        } else {
-            capture = try? await CompanionScreenCaptureUtility.captureCursorScreenAsJPEG(
-                maxLongEdge: maxScreenshotEdge
-            )
-        }
-
         var pageHost: String?
         if pid != 0, Self.isBrowser(bundleIdentifier: frontBundleID) {
             if let pageURL = await backend.pageState(pid: pid)?.pageURL {
@@ -268,59 +278,116 @@ final class DriveAgentRun: AgentWorld {
             }
         }
 
-        guard let capture else {
+        let capture: CompanionScreenCapture?
+        let jpeg: Data
+        let pixelWidth: Int
+        let pixelHeight: Int
+
+        if executionMode == .accessibilityOnly {
+            capture = nil
+            jpeg = Data()
+            pixelWidth = 0
+            pixelHeight = 0
             lastMapping = nil
-            lastCaptureScreen = nil
-            return Observation(
-                jpeg: Data(),
-                pixelWidth: 0,
-                pixelHeight: 0,
-                frontAppName: frontAppName,
-                frontBundleID: frontBundleID,
-                pageHost: pageHost,
-                accessibilitySummary: ""
-            )
+            if let windowFrame {
+                let focusAppKitPoint = CGPoint(x: windowFrame.midX, y: primaryHeight - windowFrame.midY)
+                lastCaptureScreen = NSScreen.screens.first { $0.frame.contains(focusAppKitPoint) }
+                    ?? NSScreen.main ?? NSScreen.screens.first
+            } else {
+                lastCaptureScreen = NSScreen.main ?? NSScreen.screens.first
+            }
+        } else {
+            if let windowFrame {
+                let focusAppKitPoint = CGPoint(x: windowFrame.midX, y: primaryHeight - windowFrame.midY)
+                capture = try? await CompanionScreenCaptureUtility.captureDisplayAsJPEG(
+                    containing: focusAppKitPoint,
+                    maxLongEdge: maxScreenshotEdge
+                )
+            } else {
+                capture = try? await CompanionScreenCaptureUtility.captureCursorScreenAsJPEG(
+                    maxLongEdge: maxScreenshotEdge
+                )
+            }
+            if let capture {
+                jpeg = capture.imageData
+                pixelWidth = capture.screenshotWidthInPixels
+                pixelHeight = capture.screenshotHeightInPixels
+                lastMapping = ScreenMapping(
+                    displayFrame: capture.displayFrame,
+                    displayWidthInPoints: capture.displayWidthInPoints,
+                    displayHeightInPoints: capture.displayHeightInPoints,
+                    screenshotWidthInPixels: capture.screenshotWidthInPixels,
+                    screenshotHeightInPixels: capture.screenshotHeightInPixels
+                )
+                lastCaptureScreen = NSScreen.screens.first { $0.frame == capture.displayFrame }
+            } else {
+                jpeg = Data()
+                pixelWidth = 0
+                pixelHeight = 0
+                lastMapping = nil
+                lastCaptureScreen = nil
+            }
         }
 
-        let mapping = ScreenMapping(
-            displayFrame: capture.displayFrame,
-            displayWidthInPoints: capture.displayWidthInPoints,
-            displayHeightInPoints: capture.displayHeightInPoints,
-            screenshotWidthInPixels: capture.screenshotWidthInPixels,
-            screenshotHeightInPixels: capture.screenshotHeightInPixels
-        )
-        lastMapping = mapping
-        lastCaptureScreen = NSScreen.screens.first { $0.frame == capture.displayFrame }
+        let maxChars = (executionMode == .accessibilityOnly)
+            ? DriveSettings.maxTextOnlySummaryCharacters
+            : DriveSettings.maxSummaryCharacters
 
-        let probeRect = windowFrame ?? Self.cgRect(forAppKitRect: capture.displayFrame, primaryHeight: primaryHeight)
-        let cgPoints = InkAccessibilityGrid.probePoints(in: probeRect, columns: 6, rows: 6)
         let axStart = ProcessInfo.processInfo.systemUptime
-        let records = await AccessibilityHarvester.harvest(atCGPoints: cgPoints, inkRect: probeRect)
-        let axMs = (ProcessInfo.processInfo.systemUptime - axStart) * 1000
-        onAXWalkMeasured?(axMs)
-        let rawSummary = AccessibilitySummary.summarize(
-            records,
-            heading: "Elements in the front window, in reading order:"
-        )
-        let clippedSummary = DriveSettings.clipped(summary: rawSummary)
+        let liveElements = pid != 0 ? await backend.interactiveElements(pid: pid, budget: 0.35) : []
+        let (indexed, refLookup) = Self.buildIndexedElements(from: liveElements)
+        indexedElements = refLookup
+
+        let summary: String
+        if !indexed.isEmpty {
+            let axMs = (ProcessInfo.processInfo.systemUptime - axStart) * 1000
+            onAXWalkMeasured?(axMs)
+            summary = ComputerUseRefFormatter.diffSummary(
+                previous: previousIndexedElements,
+                current: indexed,
+                maxCharacters: maxChars
+            )
+            previousIndexedElements = indexed
+        } else {
+            previousIndexedElements = []
+            let probeRect: CGRect? = windowFrame ?? capture.map {
+                Self.cgRect(forAppKitRect: $0.displayFrame, primaryHeight: primaryHeight)
+            }
+            if let probeRect {
+                let cgPoints = InkAccessibilityGrid.probePoints(in: probeRect, columns: 6, rows: 6)
+                let records = await AccessibilityHarvester.harvest(atCGPoints: cgPoints, inkRect: probeRect)
+                let axMs = (ProcessInfo.processInfo.systemUptime - axStart) * 1000
+                onAXWalkMeasured?(axMs)
+                let rawSummary = AccessibilitySummary.summarize(
+                    records,
+                    heading: "Elements in the front window, in reading order:"
+                )
+                summary = DriveSettings.clipped(summary: rawSummary, maxCharacters: maxChars)
+            } else {
+                let axMs = (ProcessInfo.processInfo.systemUptime - axStart) * 1000
+                onAXWalkMeasured?(axMs)
+                summary = ""
+            }
+        }
 
         return Observation(
-            jpeg: capture.imageData,
-            pixelWidth: capture.screenshotWidthInPixels,
-            pixelHeight: capture.screenshotHeightInPixels,
+            jpeg: jpeg,
+            pixelWidth: pixelWidth,
+            pixelHeight: pixelHeight,
             frontAppName: frontAppName,
             frontBundleID: frontBundleID,
             pageHost: pageHost,
-            accessibilitySummary: clippedSummary
+            accessibilitySummary: summary
         )
     }
 
     func askModel(system: String, history: [String], observation: Observation) async -> String {
-        guard DriveModelGuard.allows(
+        guard DriveModelGuard.allowsComputerUse(
             model: model,
             backend: inferenceBackend,
             profile: modelProfile,
-            isVisionCapable: isVisionCapable
+            isVisionCapable: isVisionCapable,
+            accessibilityAvailable: accessibilityAvailable
         ) else { return "" }
         guard !interrupted() else { return "" }
 
@@ -331,9 +398,18 @@ final class DriveAgentRun: AgentWorld {
             }
             return system
         }()
-        let userText = DriveModelInput.userText(history: history, observation: observation)
+        let maxSummaryCharacters = (executionMode == .accessibilityOnly)
+            ? DriveSettings.maxTextOnlySummaryCharacters
+            : DriveSettings.maxSummaryCharacters
+        let userText = DriveModelInput.userText(
+            history: history,
+            observation: observation,
+            maxSummaryCharacters: maxSummaryCharacters
+        )
 
-        let imageData: [Data] = observation.jpeg.isEmpty ? [] : [observation.jpeg]
+        let imageData: [Data] = (executionMode == .accessibilityOnly || observation.jpeg.isEmpty)
+            ? []
+            : [observation.jpeg]
         let request = InferenceChatRequest(
             backend: inferenceBackend,
             provider: modelProfile?.provider,
@@ -366,6 +442,21 @@ final class DriveAgentRun: AgentWorld {
         guard lastFrontPid != 0 else { return nil }
 
         switch action {
+        case .clickRef(let ref, _), .typeRef(let ref, _, _):
+            guard let element = indexedElements[ref] else {
+                cachedElement = nil
+                return nil
+            }
+            lastClickCGPoint = CGPoint(x: element.frame.midX, y: element.frame.midY)
+            let target = AgentTarget(
+                role: element.role,
+                label: element.label,
+                frame: element.frame,
+                isSecure: element.isSecure
+            )
+            cachedElement = (target, element)
+            return target
+
         case .click(let x, let y, _):
             guard let mapping = lastMapping else { return nil }
             let primaryHeight = NSScreen.screens.first?.frame.height ?? NSScreen.main?.frame.height ?? 0
@@ -404,10 +495,15 @@ final class DriveAgentRun: AgentWorld {
     }
 
     func needsForeground(_ action: AgentAction, target: AgentTarget?) -> Bool {
-        let canSetValue = target != nil
-            && cachedElement?.originalTarget == target
-            && cachedElement?.element.canSetValue == true
-        return DriveForeground.needs(action, hasTarget: target != nil, canSetValue: canSetValue)
+        let matchedElement = cachedScreenElement(for: target)
+        let canSetValue = matchedElement?.canSetValue ?? false
+        let canPress = matchedElement != nil
+        return DriveForeground.needs(
+            action,
+            hasTarget: target != nil,
+            canSetValue: canSetValue,
+            canPress: canPress
+        )
     }
 
     func readBack(_ target: AgentTarget) async -> AgentTarget? {
@@ -424,7 +520,7 @@ final class DriveAgentRun: AgentWorld {
 
     func execute(_ action: AgentAction, target: AgentTarget?, foreground: Bool) async -> ActionEffect {
         switch action {
-        case .click:
+        case .click, .clickRef:
             if let targetLabel = target?.label, !SendGuard.mayPress(label: targetLabel) {
                 return .noop
             }
@@ -450,6 +546,26 @@ final class DriveAgentRun: AgentWorld {
             }
             await Task.detached(priority: .userInitiated) {
                 ClickActionExecutor.click(atCGGlobalPoint: point)
+            }.value
+            return .unverifiable
+
+        case .typeRef(_, let text, _):
+            if !foreground, let element = cachedScreenElement(for: target), element.canSetValue {
+                return await backend.type(text, into: element)
+            }
+            await activateTargetAppIfNeeded()
+            if let point = lastClickCGPoint ?? target.map({ CGPoint(x: $0.frame.midX, y: $0.frame.midY) }) {
+                ghost.show(atCGGlobalPoint: point)
+                isExecutingForegroundMouseAction = true
+                await Task.detached(priority: .userInitiated) {
+                    ClickActionExecutor.click(atCGGlobalPoint: point)
+                }.value
+                interlockMonitor.resetMouseBaseline()
+                isExecutingForegroundMouseAction = false
+                try? await Task.sleep(nanoseconds: 120_000_000)
+            }
+            await Task.detached(priority: .userInitiated) {
+                DriveInputExecutor.type(text)
             }.value
             return .unverifiable
 
@@ -703,5 +819,60 @@ final class DriveAgentRun: AgentWorld {
 
     private static func cgRect(forAppKitRect rect: CGRect, primaryHeight: CGFloat) -> CGRect {
         CGRect(x: rect.minX, y: primaryHeight - rect.maxY, width: rect.width, height: rect.height)
+    }
+
+    private struct ElementMatchKey: Hashable {
+        let role: String
+        let label: String
+        let x: Int
+        let y: Int
+        let width: Int
+        let height: Int
+
+        init(role: String, label: String, frame: CGRect) {
+            self.role = role.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.label = label.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
+            self.x = frame.origin.x.isFinite ? Int(frame.origin.x.rounded()) : 0
+            self.y = frame.origin.y.isFinite ? Int(frame.origin.y.rounded()) : 0
+            self.width = frame.size.width.isFinite ? Int(frame.size.width.rounded()) : 0
+            self.height = frame.size.height.isFinite ? Int(frame.size.height.rounded()) : 0
+        }
+    }
+
+    /// Indexes live `ScreenElement` handles into deterministic `[e1]..[eN]` refs
+    /// and returns both the ordered `AXIndexedElement` list and a direct `[ref: ScreenElement]` lookup.
+    private static func buildIndexedElements(
+        from liveElements: [ScreenElement]
+    ) -> ([AXIndexedElement], [String: ScreenElement]) {
+        guard !liveElements.isEmpty else { return ([], [:]) }
+
+        var byKey: [ElementMatchKey: ScreenElement] = [:]
+        byKey.reserveCapacity(liveElements.count)
+        let rawItems = liveElements.map { element in
+            let key = ElementMatchKey(role: element.role, label: element.label, frame: element.frame)
+            if byKey[key] == nil {
+                byKey[key] = element
+            }
+            return (
+                role: element.role,
+                label: element.label,
+                value: element.value,
+                frame: element.frame,
+                canPress: !element.canSetValue,
+                canSetValue: element.canSetValue,
+                isSecure: element.isSecure
+            )
+        }
+
+        let indexed = ComputerUseRefFormatter.buildIndex(from: rawItems)
+        var lookup: [String: ScreenElement] = [:]
+        lookup.reserveCapacity(indexed.count)
+        for item in indexed {
+            let key = ElementMatchKey(role: item.role, label: item.label, frame: item.frame)
+            if let live = byKey[key] {
+                lookup[item.ref] = live
+            }
+        }
+        return (indexed, lookup)
     }
 }

@@ -31,7 +31,20 @@ public struct ScreenElement: @unchecked Sendable {
     public let isSecure: Bool
     /// True when its value can be set, and it is not a secure field.
     public let canSetValue: Bool
+    /// Short clipped text value for non-secure editable fields; nil otherwise.
+    public let value: String?
     let handle: AXUIElement
+
+    init(role: String, label: String, frame: CGRect, isSecure: Bool, canSetValue: Bool,
+         value: String? = nil, handle: AXUIElement) {
+        self.role = role
+        self.label = label
+        self.frame = frame
+        self.isSecure = isSecure
+        self.canSetValue = canSetValue
+        self.value = value
+        self.handle = handle
+    }
 }
 
 /// A text area of a mail page that a draft may write into (a compose body). `handle` is the live element.
@@ -159,6 +172,9 @@ public protocol ActionBackend: Sendable {
     func element(at point: CGPoint, pid: pid_t) async -> ScreenElement?
     /// The app's focused element.
     func focusedElement(pid: pid_t) async -> ScreenElement?
+    /// Walks the application's focused/main window (including any Chromium/Safari web area)
+    /// in reading order and returns actionable elements with live handles, skipping secure fields.
+    func interactiveElements(pid: pid_t, budget: TimeInterval) async -> [ScreenElement]
     /// The frame (Core Graphics global points) of the app's focused window, else its main window.
     func focusedWindowFrame(pid: pid_t) async -> CGRect?
     /// Presses the element (SendGuard applies).
@@ -175,6 +191,10 @@ public protocol ActionBackend: Sendable {
     /// before the run, but only if the run changed it, and forgets the browser. Reports what it wrote and read
     /// back. Safe to call more than once.
     @discardableResult func endWebContentAccess(pid: pid_t) -> WebContentRestoreReport
+}
+
+extension ActionBackend {
+    public func interactiveElements(pid: pid_t, budget: TimeInterval) async -> [ScreenElement] { [] }
 }
 
 /// The one place the backend is chosen. The plan's Cua Driver would replace this line after its probes pass.

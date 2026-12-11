@@ -12,8 +12,8 @@
       "sh",
       "mjs"
     ],
-    "analyzedAt": "2026-12-11T06:47:33.165Z",
-    "gitCommitHash": "6626846"
+    "analyzedAt": "2026-12-11T07:23:00.320Z",
+    "gitCommitHash": "b74cf57"
   },
   "nodes": [
     {
@@ -52,9 +52,9 @@
       "name": "README.md",
       "filePath": "README.md",
       "layer": "config-docs",
-      "lines": 478,
+      "lines": 513,
       "exports": [],
-      "summary": "README.md (478 lines)",
+      "summary": "README.md (513 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -198,7 +198,7 @@
       "name": "ActionAdapter.swift",
       "filePath": "Sources/LocalBrainKit/ActionAdapter.swift",
       "layer": "agents-actions-safety",
-      "lines": 214,
+      "lines": 241,
       "exports": [
         "ParseError",
         "ParsedReply",
@@ -217,7 +217,7 @@
       "name": "AgentAction.swift",
       "filePath": "Sources/LocalBrainKit/AgentAction.swift",
       "layer": "agents-actions-safety",
-      "lines": 70,
+      "lines": 76,
       "exports": [
         "ScrollDirection",
         "AgentAction",
@@ -236,7 +236,7 @@
       "name": "AgentLoop.swift",
       "filePath": "Sources/LocalBrainKit/AgentLoop.swift",
       "layer": "agents-actions-safety",
-      "lines": 394,
+      "lines": 399,
       "exports": [
         "Observation",
         "AgentTarget",
@@ -438,6 +438,42 @@
       "complexity": "medium"
     },
     {
+      "id": "Sources/LocalBrainKit/ComputerUseRefIndex.swift",
+      "type": "file",
+      "name": "ComputerUseRefIndex.swift",
+      "filePath": "Sources/LocalBrainKit/ComputerUseRefIndex.swift",
+      "layer": "routing-inference",
+      "lines": 360,
+      "exports": [
+        "AXIndexedElement",
+        "ComputerUseRefFormatter",
+        "ComputerUsePrompts"
+      ],
+      "summary": "ComputerUseRefIndex.swift  LocalBrainKit   Pure indexed Accessibility element table, formatter, diff helper, and unified  system prompts shared across Studio Broker (Vision + AX), T3 Pi (Vision + AX),  and text-only T3 Maple (AX-only, 0 scr",
+      "tags": [
+        "routing-inference",
+        "swift"
+      ],
+      "complexity": "high"
+    },
+    {
+      "id": "Sources/LocalBrainKit/ComputerUseRouting.swift",
+      "type": "file",
+      "name": "ComputerUseRouting.swift",
+      "filePath": "Sources/LocalBrainKit/ComputerUseRouting.swift",
+      "layer": "routing-inference",
+      "lines": 227,
+      "exports": [
+        "ComputerUseIntent"
+      ],
+      "summary": "ComputerUseRouting.swift  LocalBrainKit   Pure intent classifier for routing explicit or multi-step voice requests on  push-to-talk directly into the unified Computer Use / Drive runner across  Studio Broker, T3 Pi, and text-only T3 Maple. ",
+      "tags": [
+        "routing-inference",
+        "swift"
+      ],
+      "complexity": "medium"
+    },
+    {
       "id": "Sources/LocalBrainKit/ConsentAnswer.swift",
       "type": "file",
       "name": "ConsentAnswer.swift",
@@ -460,7 +496,7 @@
       "name": "ConversationRouter.swift",
       "filePath": "Sources/LocalBrainKit/ConversationRouter.swift",
       "layer": "routing-inference",
-      "lines": 549,
+      "lines": 557,
       "exports": [
         "ConversationRoute",
         "ConversationRouter",
@@ -581,7 +617,7 @@
       "name": "DriveCards.swift",
       "filePath": "Sources/LocalBrainKit/DriveCards.swift",
       "layer": "agents-actions-safety",
-      "lines": 285,
+      "lines": 290,
       "exports": [
         "AnnouncementPriority",
         "DriveNarration",
@@ -603,8 +639,9 @@
       "name": "DriveMode.swift",
       "filePath": "Sources/LocalBrainKit/DriveMode.swift",
       "layer": "agents-actions-safety",
-      "lines": 205,
+      "lines": 277,
       "exports": [
+        "DriveExecutionMode",
         "DriveModelGuard",
         "DriveSettings",
         "DriveTask",
@@ -620,7 +657,7 @@
         "agents-actions-safety",
         "swift"
       ],
-      "complexity": "medium"
+      "complexity": "high"
     },
     {
       "id": "Sources/LocalBrainKit/EmailDraftPlanner.swift",
@@ -1654,7 +1691,7 @@
       "name": "VisualStage.swift",
       "filePath": "Sources/LocalBrainKit/VisualStage.swift",
       "layer": "routing-inference",
-      "lines": 811,
+      "lines": 965,
       "exports": [
         "VisualStageIntent",
         "VisualStagePrompts",
@@ -1663,6 +1700,23 @@
         "VisualStageSandbox"
       ],
       "summary": "VisualStage.swift  LocalBrainKit   Pure intent detection, prompt, streaming parser, and offline HTML sandbox  for Phase 2 interactive SVG/CSS/Canvas2D visual explanations.",
+      "tags": [
+        "routing-inference",
+        "swift"
+      ],
+      "complexity": "high"
+    },
+    {
+      "id": "Sources/LocalBrainKit/VisualStage3DEngine.swift",
+      "type": "file",
+      "name": "VisualStage3DEngine.swift",
+      "filePath": "Sources/LocalBrainKit/VisualStage3DEngine.swift",
+      "layer": "routing-inference",
+      "lines": 1335,
+      "exports": [
+        "VisualStage3DEngine"
+      ],
+      "summary": "VisualStage3DEngine.swift  LocalBrainKit   Zero-dependency, 100% offline Canvas2D software 3D engine (`window.LC3D`)  embedded into VisualStageSandbox's offline HTML bootstrap alongside `window.LCInk`.  Supports interactive orbit/zoom/reset",
       "tags": [
         "routing-inference",
         "swift"
@@ -1907,7 +1961,7 @@
       "name": "DriveAgentRun.swift",
       "filePath": "Sources/LocalClicky/Agent/DriveAgentRun.swift",
       "layer": "agents-actions-safety",
-      "lines": 708,
+      "lines": 879,
       "exports": [
         "DriveAgentRun"
       ],
@@ -2013,7 +2067,7 @@
       "name": "CompanionManager.swift",
       "filePath": "Sources/LocalClicky/App/CompanionManager.swift",
       "layer": "app-shell-voice",
-      "lines": 4155,
+      "lines": 4183,
       "exports": [
         "CompanionVoiceState",
         "RecentTurnSummary",
@@ -2447,7 +2501,7 @@
       "name": "VisualStagePanel.swift",
       "filePath": "Sources/LocalClicky/Overlay/VisualStagePanel.swift",
       "layer": "vision-overlays-ui",
-      "lines": 548,
+      "lines": 591,
       "exports": [
         "VisualStageNSPanel",
         "Coordinator",
@@ -2466,7 +2520,7 @@
       "name": "CompanionPanelView.swift",
       "filePath": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
       "layer": "vision-overlays-ui",
-      "lines": 1940,
+      "lines": 2012,
       "exports": [
         "PanelLayoutMetrics",
         "CompanionPanelView"
@@ -2664,7 +2718,7 @@
       "name": "AccessibilityActions.swift",
       "filePath": "Sources/LocalClickyActions/AccessibilityActions.swift",
       "layer": "agents-actions-safety",
-      "lines": 797,
+      "lines": 917,
       "exports": [
         "AXBackend",
         "LockedList"
@@ -2700,7 +2754,7 @@
       "name": "ActionBackend.swift",
       "filePath": "Sources/LocalClickyActions/ActionBackend.swift",
       "layer": "agents-actions-safety",
-      "lines": 186,
+      "lines": 206,
       "exports": [
         "WebElement",
         "ScreenElement",
@@ -2759,7 +2813,7 @@
       "name": "main.swift",
       "filePath": "Sources/localbrain-harness/main.swift",
       "layer": "tests-harness-scripts",
-      "lines": 1297,
+      "lines": 1429,
       "exports": [
         "inkJPEG",
         "runSelfTest",
@@ -3015,6 +3069,23 @@
         "swift"
       ],
       "complexity": "low"
+    },
+    {
+      "id": "Tests/LocalBrainKitTests/ComputerUseUnifiedTests.swift",
+      "type": "file",
+      "name": "ComputerUseUnifiedTests.swift",
+      "filePath": "Tests/LocalBrainKitTests/ComputerUseUnifiedTests.swift",
+      "layer": "tests-harness-scripts",
+      "lines": 585,
+      "exports": [
+        "ComputerUseUnifiedTests"
+      ],
+      "summary": "Exports: ComputerUseUnifiedTests",
+      "tags": [
+        "tests-harness-scripts",
+        "swift"
+      ],
+      "complexity": "high"
     },
     {
       "id": "Tests/LocalBrainKitTests/ConsentAnswerTests.swift",
@@ -4137,7 +4208,7 @@
       "name": "VisualStageTests.swift",
       "filePath": "Tests/LocalBrainKitTests/VisualStageTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 399,
+      "lines": 553,
       "exports": [
         "VisualStageTests"
       ],
@@ -4666,6 +4737,30 @@
       "description": "references WebPageReading"
     },
     {
+      "source": "Sources/LocalBrainKit/ComputerUseRefIndex.swift",
+      "target": "Sources/LocalBrainKit/AccessibilitySummary.swift",
+      "type": "dependency",
+      "description": "references AccessibilitySummary, AccessibilityElementRecord"
+    },
+    {
+      "source": "Sources/LocalBrainKit/ComputerUseRefIndex.swift",
+      "target": "Sources/LocalBrainKit/DriveMode.swift",
+      "type": "dependency",
+      "description": "references DriveExecutionMode"
+    },
+    {
+      "source": "Sources/LocalBrainKit/ComputerUseRouting.swift",
+      "target": "Sources/LocalBrainKit/AppCommandPlanner.swift",
+      "type": "dependency",
+      "description": "references AppCommandPlanner"
+    },
+    {
+      "source": "Sources/LocalBrainKit/ComputerUseRouting.swift",
+      "target": "Sources/LocalBrainKit/ConversationRouter.swift",
+      "type": "dependency",
+      "description": "references ConversationRouter"
+    },
+    {
       "source": "Sources/LocalBrainKit/ConversationRouter.swift",
       "target": "Sources/LocalBrainKit/AgentTaskPlanner.swift",
       "type": "dependency",
@@ -4688,6 +4783,12 @@
       "target": "Sources/LocalBrainKit/ComputerActionPlanner.swift",
       "type": "dependency",
       "description": "references ComputerActionPlanner"
+    },
+    {
+      "source": "Sources/LocalBrainKit/ConversationRouter.swift",
+      "target": "Sources/LocalBrainKit/ComputerUseRouting.swift",
+      "type": "dependency",
+      "description": "references ComputerUseIntent"
     },
     {
       "source": "Sources/LocalBrainKit/ConversationRouter.swift",
@@ -5410,6 +5511,12 @@
       "description": "references SpokenTextSanitizer"
     },
     {
+      "source": "Sources/LocalBrainKit/VisualStage.swift",
+      "target": "Sources/LocalBrainKit/VisualStage3DEngine.swift",
+      "type": "dependency",
+      "description": "references VisualStage3DEngine"
+    },
+    {
       "source": "Sources/LocalBrainKit/WebContentAccess.swift",
       "target": "Sources/LocalBrainKit/AttemptGate.swift",
       "type": "dependency",
@@ -5621,21 +5728,27 @@
     },
     {
       "source": "Sources/LocalClicky/Agent/DriveAgentRun.swift",
+      "target": "Sources/LocalBrainKit/DriveMode.swift",
+      "type": "dependency",
+      "description": "references DriveExecutionMode, DriveModelGuard, DriveSettings"
+    },
+    {
+      "source": "Sources/LocalClicky/Agent/DriveAgentRun.swift",
       "target": "Sources/LocalBrainKit/InferenceProvider.swift",
       "type": "dependency",
       "description": "references InferenceProvider, InferenceBackend, ModelProfile"
     },
     {
       "source": "Sources/LocalClicky/Agent/DriveAgentRun.swift",
-      "target": "Sources/LocalBrainKit/DriveMode.swift",
-      "type": "dependency",
-      "description": "references DriveSettings, DriveModelGuard, DriveModelInput"
-    },
-    {
-      "source": "Sources/LocalClicky/Agent/DriveAgentRun.swift",
       "target": "Sources/LocalBrainKit/AgentRun.swift",
       "type": "dependency",
       "description": "references AgentCaps, ActionEffect, StepRecord"
+    },
+    {
+      "source": "Sources/LocalClicky/Agent/DriveAgentRun.swift",
+      "target": "Sources/LocalBrainKit/ComputerUseRefIndex.swift",
+      "type": "dependency",
+      "description": "references AXIndexedElement, ComputerUsePrompts, ComputerUseRefFormatter"
     },
     {
       "source": "Sources/LocalClicky/Agent/DriveAgentRun.swift",
@@ -5666,12 +5779,6 @@
       "target": "Sources/LocalClicky/Agent/AgentSessionSupport.swift",
       "type": "dependency",
       "description": "references AgentInterlockMonitor, AgentAccessibilityAnnouncement"
-    },
-    {
-      "source": "Sources/LocalClicky/Agent/DriveAgentRun.swift",
-      "target": "Sources/LocalClicky/Capture/CompanionScreenCaptureUtility.swift",
-      "type": "dependency",
-      "description": "references CompanionScreenCapture, CompanionScreenCaptureUtility"
     },
     {
       "source": "Sources/LocalClicky/Agent/DriveRunPanel.swift",
@@ -5837,6 +5944,12 @@
     },
     {
       "source": "Sources/LocalClicky/App/CompanionManager.swift",
+      "target": "Sources/LocalBrainKit/DriveMode.swift",
+      "type": "dependency",
+      "description": "references DriveTask, DriveModelGuard, DriveExecutionMode"
+    },
+    {
+      "source": "Sources/LocalClicky/App/CompanionManager.swift",
       "target": "Sources/LocalBrainKit/InkStroke.swift",
       "type": "dependency",
       "description": "references InkSample, InkStroke, InkGeometry"
@@ -5858,12 +5971,6 @@
       "target": "Sources/LocalBrainKit/DrawingRouting.swift",
       "type": "dependency",
       "description": "references DrawingRouting, DrawingIntent"
-    },
-    {
-      "source": "Sources/LocalClicky/App/CompanionManager.swift",
-      "target": "Sources/LocalBrainKit/DriveMode.swift",
-      "type": "dependency",
-      "description": "references DriveTask, DriveModelGuard"
     },
     {
       "source": "Sources/LocalClicky/App/LocalClickyApp.swift",
@@ -6341,6 +6448,12 @@
     },
     {
       "source": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
+      "target": "Sources/LocalBrainKit/DriveMode.swift",
+      "type": "dependency",
+      "description": "references DriveSettings, DriveExecutionMode, DriveModelGuard"
+    },
+    {
+      "source": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
       "target": "Sources/LocalBrainKit/InferenceProvider.swift",
       "type": "dependency",
       "description": "references InferenceBackend, ModelProfile, InferenceModelDescriptor"
@@ -6350,12 +6463,6 @@
       "target": "Sources/LocalClicky/Design/DesignSystem.swift",
       "type": "dependency",
       "description": "references Colors, Spacing, CornerRadius"
-    },
-    {
-      "source": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
-      "target": "Sources/LocalBrainKit/DriveMode.swift",
-      "type": "dependency",
-      "description": "references DriveSettings, DriveModelGuard"
     },
     {
       "source": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
@@ -6920,6 +7027,66 @@
       "target": "Sources/LocalBrainKit/ComposeTarget.swift",
       "type": "dependency",
       "description": "references ComposeTarget"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/ComputerUseUnifiedTests.swift",
+      "target": "Sources/LocalBrainKit/AgentLoop.swift",
+      "type": "dependency",
+      "description": "references AgentWorld, AgentTarget, Observation"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/ComputerUseUnifiedTests.swift",
+      "target": "Sources/LocalBrainKit/DriveMode.swift",
+      "type": "dependency",
+      "description": "references DriveSettings, DriveForeground, DriveExecutionMode"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/ComputerUseUnifiedTests.swift",
+      "target": "Sources/LocalBrainKit/ComputerUseRefIndex.swift",
+      "type": "dependency",
+      "description": "references AXIndexedElement, ComputerUseRefFormatter, ComputerUsePrompts"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/ComputerUseUnifiedTests.swift",
+      "target": "Sources/LocalBrainKit/AgentRun.swift",
+      "type": "dependency",
+      "description": "references StepRecord, ActionEffect"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/ComputerUseUnifiedTests.swift",
+      "target": "Sources/LocalBrainKit/ConversationRouter.swift",
+      "type": "dependency",
+      "description": "references ConversationRouter, Context"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/ComputerUseUnifiedTests.swift",
+      "target": "Sources/LocalBrainKit/RiskGate.swift",
+      "type": "dependency",
+      "description": "references StepContext, RiskGate"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/ComputerUseUnifiedTests.swift",
+      "target": "Sources/LocalBrainKit/ActionAdapter.swift",
+      "type": "dependency",
+      "description": "references ActionAdapter"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/ComputerUseUnifiedTests.swift",
+      "target": "Sources/LocalBrainKit/AgentAction.swift",
+      "type": "dependency",
+      "description": "references AgentAction"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/ComputerUseUnifiedTests.swift",
+      "target": "Sources/LocalBrainKit/ComputerUseRouting.swift",
+      "type": "dependency",
+      "description": "references ComputerUseIntent"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/ComputerUseUnifiedTests.swift",
+      "target": "Sources/LocalBrainKit/ConsentAnswer.swift",
+      "type": "dependency",
+      "description": "references ConsentAnswer"
     },
     {
       "source": "Tests/LocalBrainKitTests/ConsentAnswerTests.swift",
@@ -8074,6 +8241,12 @@
       "description": "references ClearMarksIntent"
     },
     {
+      "source": "Tests/LocalBrainKitTests/VisualStageTests.swift",
+      "target": "Sources/LocalBrainKit/VisualStage3DEngine.swift",
+      "type": "dependency",
+      "description": "references VisualStage3DEngine"
+    },
+    {
       "source": "Tests/LocalBrainKitTests/VoiceRoutingRegressionTests.swift",
       "target": "Sources/LocalBrainKit/ConversationRouter.swift",
       "type": "dependency",
@@ -8149,6 +8322,8 @@
         "Sources/LocalBrainKit/AppCommandPlanner.swift",
         "Sources/LocalBrainKit/BrowserCommandPlanner.swift",
         "Sources/LocalBrainKit/ComputerActionPlanner.swift",
+        "Sources/LocalBrainKit/ComputerUseRefIndex.swift",
+        "Sources/LocalBrainKit/ComputerUseRouting.swift",
         "Sources/LocalBrainKit/ConversationRouter.swift",
         "Sources/LocalBrainKit/CustomSites.swift",
         "Sources/LocalBrainKit/GatewayErrorSpeech.swift",
@@ -8165,6 +8340,7 @@
         "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
         "Sources/LocalBrainKit/TurnTimer.swift",
         "Sources/LocalBrainKit/VisualStage.swift",
+        "Sources/LocalBrainKit/VisualStage3DEngine.swift",
         "Sources/LocalBrainKit/WebReachTool.swift"
       ]
     },
@@ -8299,6 +8475,7 @@
         "Tests/LocalBrainKitTests/ChatTurnHeaderTests.swift",
         "Tests/LocalBrainKitTests/ClickGateTests.swift",
         "Tests/LocalBrainKitTests/ComposeTargetTests.swift",
+        "Tests/LocalBrainKitTests/ComputerUseUnifiedTests.swift",
         "Tests/LocalBrainKitTests/ConsentAnswerTests.swift",
         "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
         "Tests/LocalBrainKitTests/CustomSiteRoutingTests.swift",

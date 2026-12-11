@@ -39,11 +39,13 @@ final class VisualStageNSPanel: NSPanel {
 @MainActor
 private final class VisualStageModel: ObservableObject {
     @Published var title: String = "Interactive Visual"
+    @Published var is3D: Bool = false
     @Published var isLoading: Bool = true
     @Published var htmlDocument: String = ""
     @Published var isPaused: Bool = false
     @Published var speed: Double = 1.0
     @Published var replayToken: Int = 0
+    @Published var resetCameraToken: Int = 0
     @Published var compiledRuleList: WKContentRuleList?
 }
 
@@ -52,13 +54,15 @@ private struct OfflineStageWebView: NSViewRepresentable {
     let isPaused: Bool
     let speed: Double
     let replayToken: Int
+    let resetCameraToken: Int
     let compiledRuleList: WKContentRuleList?
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
             isPaused: isPaused,
             speed: speed,
-            replayToken: replayToken
+            replayToken: replayToken,
+            resetCameraToken: resetCameraToken
         )
     }
 
@@ -104,6 +108,7 @@ private struct OfflineStageWebView: NSViewRepresentable {
         let didLoadNewDocument = context.coordinator.loadIfChanged(htmlDocument, into: webView)
         if didLoadNewDocument {
             context.coordinator.lastReplayToken = replayToken
+            context.coordinator.lastResetCameraToken = resetCameraToken
             return
         }
 
@@ -127,6 +132,14 @@ private struct OfflineStageWebView: NSViewRepresentable {
             context.coordinator.lastReplayToken = replayToken
             context.coordinator.reloadCurrentDocument(into: webView)
         }
+
+        if context.coordinator.lastResetCameraToken != resetCameraToken {
+            context.coordinator.lastResetCameraToken = resetCameraToken
+            webView.evaluateJavaScript(
+                "window.__lcControl?.resetCamera?.();",
+                completionHandler: nil
+            )
+        }
     }
 
     @MainActor
@@ -138,13 +151,15 @@ private struct OfflineStageWebView: NSViewRepresentable {
         var lastPaused: Bool
         var lastSpeed: Double
         var lastReplayToken: Int
+        var lastResetCameraToken: Int
         var desiredPaused: Bool
         var desiredSpeed: Double
 
-        init(isPaused: Bool, speed: Double, replayToken: Int) {
+        init(isPaused: Bool, speed: Double, replayToken: Int, resetCameraToken: Int) {
             self.lastPaused = isPaused
             self.lastSpeed = speed
             self.lastReplayToken = replayToken
+            self.lastResetCameraToken = resetCameraToken
             self.desiredPaused = isPaused
             self.desiredSpeed = speed
         }
@@ -316,7 +331,7 @@ private struct VisualStageView: View {
                     ProgressView()
                         .controlSize(.regular)
                         .tint(accentBlue)
-                    Text("Building interactive visual...")
+                    Text(model.is3D ? "Building interactive 3D visual..." : "Building interactive visual...")
                         .font(.system(size: 13, weight: .medium))
                         .foregroundColor(Color.white.opacity(0.75))
                 }
@@ -328,6 +343,7 @@ private struct VisualStageView: View {
                 isPaused: model.isPaused,
                 speed: model.speed,
                 replayToken: model.replayToken,
+                resetCameraToken: model.resetCameraToken,
                 compiledRuleList: model.compiledRuleList
             )
             .frame(width: Self.contentWidth, height: Self.contentHeight)
@@ -376,7 +392,26 @@ private struct VisualStageView: View {
                 model.replayToken += 1
             }
 
-            Spacer()
+            if model.is3D {
+                toolbarButton(
+                    title: "Reset View",
+                    systemImage: "viewfinder",
+                    isActive: false,
+                    disabled: model.isLoading
+                ) {
+                    model.resetCameraToken += 1
+                }
+                .help("Reset 3D camera view (or double-click canvas)")
+            }
+
+            Spacer(minLength: 4)
+
+            if model.is3D {
+                Text("Drag to rotate · Scroll to zoom")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundColor(Color.white.opacity(0.55))
+                    .lineLimit(1)
+            }
 
             toolbarButton(
                 title: "Esc",
@@ -442,16 +477,19 @@ final class VisualStageWindowManager {
 
     func showLoading(
         title: String,
+        is3D: Bool = false,
         screen: NSScreen?,
         onClose: @escaping @MainActor () -> Void
     ) {
         precompileRuleListIfNeeded()
         model.title = title
+        model.is3D = is3D
         model.isLoading = true
         model.htmlDocument = ""
         model.isPaused = false
         model.speed = 1.0
         model.replayToken = 0
+        model.resetCameraToken = 0
         presentPanel(screen: screen, repositionIfScreenChanged: true, onClose: onClose)
     }
 
@@ -459,14 +497,17 @@ final class VisualStageWindowManager {
         title: String,
         htmlBody: String,
         reduceMotion: Bool,
+        is3D: Bool = false,
         screen: NSScreen?,
         onClose: @escaping @MainActor () -> Void
     ) {
         precompileRuleListIfNeeded()
         model.title = title
+        model.is3D = is3D
         model.isPaused = reduceMotion
         model.speed = 1.0
         model.replayToken = 0
+        model.resetCameraToken = 0
         model.htmlDocument = VisualStageSandbox.wrapOfflineDocument(
             body: htmlBody,
             reduceMotion: reduceMotion
@@ -481,8 +522,10 @@ final class VisualStageWindowManager {
         panel = nil
         hostingView = nil
         lastScreenFrame = nil
+        model.is3D = false
         model.isLoading = true
         model.htmlDocument = ""
+        model.resetCameraToken = 0
     }
 
     private func precompileRuleListIfNeeded() {

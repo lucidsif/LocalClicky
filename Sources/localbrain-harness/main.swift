@@ -930,9 +930,13 @@ private final class MockDriveWorld: AgentWorld {
     let consentSeconds = 0.5
     var replies: [String]
     var targetsByLabel: [String: AgentTarget]
+    var targetsByRef: [String: AgentTarget]
     var answers: [ConsentAnswer?]
+    var observationProvider: ((Int) -> Observation)?
 
     var modelCallCount = 0
+    var observedJpegs: [Data] = []
+    var seenSystemPrompts: [String] = []
     var cards: [AgentCard] = []
     var executed: [(action: AgentAction, foreground: Bool)] = []
     var announcements: [(line: String, kind: AnnouncementKind)] = []
@@ -941,15 +945,22 @@ private final class MockDriveWorld: AgentWorld {
     init(
         replies: [String],
         targetsByLabel: [String: AgentTarget],
-        answers: [ConsentAnswer?]
+        targetsByRef: [String: AgentTarget] = [:],
+        answers: [ConsentAnswer?],
+        observationProvider: ((Int) -> Observation)? = nil
     ) {
         self.replies = replies
         self.targetsByLabel = targetsByLabel
+        self.targetsByRef = targetsByRef
         self.answers = answers
+        self.observationProvider = observationProvider
     }
 
     func observe() async -> Observation {
-        Observation(
+        if let observationProvider {
+            return observationProvider(modelCallCount)
+        }
+        return Observation(
             jpeg: Data([0xFF, 0xD8, 0xFF, 0xD9]),
             pixelWidth: 1152,
             pixelHeight: 748,
@@ -962,6 +973,8 @@ private final class MockDriveWorld: AgentWorld {
 
     func askModel(system: String, history: [String], observation: Observation) async -> String {
         clock += modelSeconds
+        observedJpegs.append(observation.jpeg)
+        seenSystemPrompts.append(system)
         let index = min(modelCallCount, max(replies.count - 1, 0))
         modelCallCount += 1
         return replies[index]
@@ -971,8 +984,12 @@ private final class MockDriveWorld: AgentWorld {
         switch action {
         case .click(_, _, let label):
             return targetsByLabel[label]
+        case .clickRef(let ref, let label):
+            return targetsByRef[ref] ?? targetsByLabel[label]
         case .type(_, let into):
             return into.flatMap { targetsByLabel[$0] }
+        case .typeRef(let ref, _, let into):
+            return targetsByRef[ref] ?? into.flatMap { targetsByLabel[$0] }
         default:
             return nil
         }
@@ -1103,6 +1120,121 @@ func runDriveSim() async -> Never {
               && !DriveModelGuard.allows(model: "text-model", backend: backend, profile: nil, isVisionCapable: false)
               && !DriveModelGuard.allows(model: wrongBackendProfile.id, backend: backend, profile: wrongBackendProfile, isVisionCapable: true))
     }
+
+    // Unified Computer Use (text-only pi-maple AX-ref simulation, 0 screenshots).
+    print("\n=== LocalClicky Computer Use text-only AX-ref simulation (pi-maple) ===")
+
+    let mapleModeGranted = DriveModelGuard.executionMode(
+        model: "maple-text-model",
+        backend: .piMaple,
+        profile: nil,
+        isVisionCapable: false,
+        accessibilityAvailable: true
+    )
+    let mapleModeDenied = DriveModelGuard.executionMode(
+        model: "maple-text-model",
+        backend: .piMaple,
+        profile: nil,
+        isVisionCapable: false,
+        accessibilityAvailable: false
+    )
+    check("DriveModelGuard.executionMode (pi-maple text-only): .accessibilityOnly with AX, nil without AX",
+          mapleModeGranted == .accessibilityOnly
+          && mapleModeDenied == nil
+          && DriveModelGuard.allowsComputerUse(
+              model: "maple-text-model",
+              backend: .piMaple,
+              profile: nil,
+              isVisionCapable: false,
+              accessibilityAvailable: true
+          )
+          && !DriveModelGuard.allowsComputerUse(
+              model: "maple-text-model",
+              backend: .piMaple,
+              profile: nil,
+              isVisionCapable: false,
+              accessibilityAvailable: false
+          ),
+          detail: "granted=\(String(describing: mapleModeGranted)) denied=\(String(describing: mapleModeDenied))")
+
+    let mapleTask = "open mail.google.com, compose an email to alex@example.com in the To field, and send it"
+    let mapleSystemPrompt = ComputerUsePrompts.systemPrompt(task: mapleTask, mode: .accessibilityOnly)
+    let axSummary = """
+    [e1] button "Compose"
+    [e2] text field "To"
+    [e5] button "Send"
+    """
+    let mapleTargetsByRef: [String: AgentTarget] = [
+        "e1": AgentTarget(role: "AXButton", label: "Compose", frame: CGRect(x: 40, y: 120, width: 110, height: 36)),
+        "e2": AgentTarget(role: "AXTextField", label: "To", frame: CGRect(x: 520, y: 310, width: 280, height: 28)),
+        "e5": AgentTarget(role: "AXButton", label: "Send", frame: CGRect(x: 520, y: 640, width: 84, height: 34)),
+    ]
+    let mapleReplies = [
+        #"{"action":"open_url","url":"https://mail.google.com"}"#,
+        #"{"action":"click_ref","ref":"e1","label":"Compose"}"#,
+        #"{"action":"type_ref","ref":"e2","text":"alex@example.com","into":"To"}"#,
+        #"{"action":"click_ref","ref":"e5","label":"Send"}"#,
+        #"{"action":"done","summary":"draft ready"}"#,
+    ]
+    let mapleWorld = MockDriveWorld(
+        replies: mapleReplies,
+        targetsByLabel: [:],
+        targetsByRef: mapleTargetsByRef,
+        answers: [.yes],
+        observationProvider: { step in
+            if step == 0 {
+                return Observation(
+                    jpeg: Data(),
+                    pixelWidth: 0,
+                    pixelHeight: 0,
+                    frontAppName: "Finder",
+                    frontBundleID: "com.apple.finder",
+                    pageHost: nil,
+                    accessibilitySummary: ""
+                )
+            }
+            return Observation(
+                jpeg: Data(),
+                pixelWidth: 0,
+                pixelHeight: 0,
+                frontAppName: "Google Chrome",
+                frontBundleID: "com.google.Chrome",
+                pageHost: "mail.google.com",
+                accessibilitySummary: axSummary
+            )
+        }
+    )
+
+    let mapleLoop = AgentLoop(world: mapleWorld, caps: .drive, model: "maple-text-model")
+    let mapleEnd = await mapleLoop.run(
+        task: mapleTask,
+        foreground: false,
+        taskHost: DriveTask.host(in: mapleTask),
+        systemPrompt: mapleSystemPrompt
+    )
+
+    check("AX-only AgentLoop finishes with .done(\"draft ready\")",
+          mapleEnd == .done("draft ready"),
+          detail: "\(mapleEnd)")
+    check("AX-only simulation sends zero screenshots across every turn",
+          mapleWorld.observedJpegs.count == 5
+          && mapleWorld.observedJpegs.allSatisfy(\.isEmpty)
+          && mapleWorld.seenSystemPrompts.allSatisfy { $0.contains("there is no screenshot this turn") },
+          detail: "turns=\(mapleWorld.observedJpegs.count) nonEmpty=\(mapleWorld.observedJpegs.filter { !$0.isEmpty }.count)")
+    check("AX-only workflow executes open_url -> click_ref -> type_ref -> SendGuard click_ref",
+          mapleWorld.executed.map(\.action) == [
+              .openURL("https://mail.google.com"),
+              .clickRef(ref: "e1", label: "Compose"),
+              .typeRef(ref: "e2", text: "alex@example.com", into: "To"),
+              .clickRef(ref: "e5", label: "Send"),
+          ],
+          detail: "executed=\(mapleWorld.executed.map(\.action.caseName))")
+    check("RiskGate fires SendGuard consent card on click_ref(\"e5\", \"Send\")",
+          mapleWorld.cards.count == 1
+          && mapleWorld.cards[0].kind == .risk
+          && mapleWorld.cards[0].action == .clickRef(ref: "e5", label: "Send")
+          && mapleWorld.cards[0].reason == "that could send or discard something.",
+          detail: "cards=\(mapleWorld.cards.map { "\($0.action.caseName):\($0.reason)" })")
 
     print(failures == 0 ? "\nDRIVE SIMULATION PASSED" : "\n\(failures) DRIVE SIMULATION CHECK(S) FAILED")
     exit(failures == 0 ? 0 : 1)

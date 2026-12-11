@@ -1063,8 +1063,18 @@ struct CompanionPanelView: View {
             return stored
         }
         let visionModels = companionManager.providerCatalog.models(for: driveBackend, role: .vision)
-        return SelectionContext.preferredModel(for: .grounding, in: visionModels, backend: driveBackend)?.id
-            ?? visionModels.first?.id
+        if let preferredVision = SelectionContext.preferredModel(for: .grounding, in: visionModels, backend: driveBackend)?.id
+            ?? visionModels.first?.id {
+            return preferredVision
+        }
+        let chatModels = companionManager.providerCatalog.models(for: driveBackend, role: .chat)
+        if let preferredChat = SelectionContext.preferredModel(for: .chat, in: chatModels, backend: driveBackend)?.id
+            ?? chatModels.first?.id {
+            return preferredChat
+        }
+        let status = companionManager.providerCatalog.status(for: driveBackend)
+        return status?.defaultModel
+            ?? status?.models.first?.id
             ?? ""
     }
 
@@ -1075,7 +1085,7 @@ struct CompanionPanelView: View {
         }
         let id = effectiveDriveModelIdentifier
         if id.isEmpty {
-            return "Select vision model"
+            return "Select model"
         }
         if let descriptor = companionManager.providerCatalog.status(for: driveBackend)?.models.first(where: { $0.id == id || $0.name == id }) {
             return descriptor.name
@@ -1087,18 +1097,25 @@ struct CompanionPanelView: View {
         companionManager.providerCatalog.models(for: driveBackend, role: .vision)
     }
 
-    private var driveVisionProfiles: [ModelProfile] {
-        companionManager.customProfiles.filter { $0.backend == driveBackend && $0.supportsVision }
+    private var driveTextOnlyModelDescriptors: [InferenceModelDescriptor] {
+        companionManager.providerCatalog.models(for: driveBackend).filter { !$0.supportsVision }
     }
 
-    private var currentDriveRefusalReason: String? {
+    private var driveProfiles: [ModelProfile] {
+        companionManager.customProfiles.filter { $0.backend == driveBackend }
+    }
+
+    private var currentDriveExecutionMode: DriveExecutionMode? {
         _ = driveSelectionRevision
         let backend = driveBackend
+        let axGranted = companionManager.hasAccessibilityPermission
         if let profile = selectedDriveProfile {
-            return DriveModelGuard.refusalReason(
+            return DriveModelGuard.executionMode(
                 model: profile.baseModelId,
                 backend: backend,
-                isVisionCapable: profile.supportsVision
+                profile: profile,
+                isVisionCapable: profile.supportsVision,
+                accessibilityAvailable: axGranted
             )
         }
         let modelId = effectiveDriveModelIdentifier
@@ -1106,7 +1123,25 @@ struct CompanionPanelView: View {
             .models
             .first(where: { $0.id == modelId || $0.name == modelId })?
             .supportsVision ?? false
-        return DriveModelGuard.refusalReason(model: modelId, backend: backend, isVisionCapable: isVision)
+        return DriveModelGuard.executionMode(
+            model: modelId,
+            backend: backend,
+            profile: nil,
+            isVisionCapable: isVision,
+            accessibilityAvailable: axGranted
+        )
+    }
+
+    private var currentDriveRefusalReason: String? {
+        _ = driveSelectionRevision
+        guard currentDriveExecutionMode == nil else { return nil }
+        let hasModels = !(companionManager.providerCatalog.status(for: driveBackend)?.models.isEmpty ?? true)
+            || !driveProfiles.isEmpty
+        return DriveModelGuard.computerUseRefusalReason(
+            for: driveBackend,
+            hasModels: hasModels,
+            accessibilityAvailable: companionManager.hasAccessibilityPermission
+        )
     }
 
     private var drivingStatusRow: some View {
@@ -1195,8 +1230,8 @@ struct CompanionPanelView: View {
                 Spacer()
 
                 Menu {
-                    if driveVisionModelDescriptors.isEmpty && driveVisionProfiles.isEmpty {
-                        Text("No vision models available on \(driveBackend.displayName)")
+                    if driveVisionModelDescriptors.isEmpty && driveTextOnlyModelDescriptors.isEmpty && driveProfiles.isEmpty {
+                        Text("No models available on \(driveBackend.displayName)")
                     } else {
                         ForEach(driveVisionModelDescriptors) { model in
                             Button(action: {
@@ -1204,10 +1239,28 @@ struct CompanionPanelView: View {
                                 ModelPreferences.setSelectedDriveModel(model.id, for: driveBackend)
                                 driveSelectionRevision += 1
                             }) {
+                                let label = "\(model.name)  ·  Vision + AX"
                                 if effectiveDriveModelIdentifier == model.id && selectedDriveProfile == nil {
-                                    Label(model.name, systemImage: "checkmark")
+                                    Label(label, systemImage: "checkmark")
                                 } else {
-                                    Text(model.name)
+                                    Text(label)
+                                }
+                            }
+                        }
+                        if !driveVisionModelDescriptors.isEmpty && !driveTextOnlyModelDescriptors.isEmpty {
+                            Divider()
+                        }
+                        ForEach(driveTextOnlyModelDescriptors) { model in
+                            Button(action: {
+                                ModelPreferences.setSelectedDriveProfileID(nil, backend: driveBackend)
+                                ModelPreferences.setSelectedDriveModel(model.id, for: driveBackend)
+                                driveSelectionRevision += 1
+                            }) {
+                                let label = "\(model.name)  ·  AX-Only · No Screenshot"
+                                if effectiveDriveModelIdentifier == model.id && selectedDriveProfile == nil {
+                                    Label(label, systemImage: "checkmark")
+                                } else {
+                                    Text(label)
                                 }
                             }
                         }
@@ -1230,6 +1283,23 @@ struct CompanionPanelView: View {
                     .font(.system(size: 10, weight: .regular))
                     .foregroundColor(DS.Colors.warningText)
                     .fixedSize(horizontal: false, vertical: true)
+            } else if currentDriveExecutionMode == .accessibilityOnly {
+                HStack(spacing: 5) {
+                    Image(systemName: "accessibility")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundColor(DS.Colors.blue400)
+                    Text("AX-only Computer Use (no screenshots)")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundColor(DS.Colors.textSecondary)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(
+                    Capsule().fill(Color.white.opacity(0.06))
+                )
+                .overlay(
+                    Capsule().stroke(DS.Colors.borderSubtle, lineWidth: 0.5)
+                )
             }
 
             HStack {
@@ -1327,17 +1397,19 @@ struct CompanionPanelView: View {
 
     @ViewBuilder
     private func driveProfileMenuSection(for backend: InferenceBackend) -> some View {
-        if !driveVisionProfiles.isEmpty {
+        if !driveProfiles.isEmpty {
             Divider()
-            ForEach(driveVisionProfiles) { profile in
+            ForEach(driveProfiles) { profile in
                 Button(action: {
                     ModelPreferences.setSelectedDriveProfileID(profile.id, backend: backend)
                     driveSelectionRevision += 1
                 }) {
+                    let modeTag = profile.supportsVision ? "Vision + AX" : "AX-Only · No Screenshot"
+                    let label = "\(profile.name) (profile)  ·  \(modeTag)"
                     if selectedDriveProfile?.id == profile.id {
-                        Label("\(profile.name) (profile)", systemImage: "checkmark")
+                        Label(label, systemImage: "checkmark")
                     } else {
-                        Text("\(profile.name) (profile)")
+                        Text(label)
                     }
                 }
             }

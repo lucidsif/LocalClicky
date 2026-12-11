@@ -24,6 +24,41 @@ public enum VisualStageIntent {
         #"\b(?:a|an|the)\s+(?:star|cross)\b"#,
     ]
 
+    private static let explicit3DPatterns: [String] = [
+        #"\b3d\b"#,
+        #"\bthree[\s-]dimensional\b"#,
+        #"\bin\s+3d\b"#,
+    ]
+
+    private static let threeDGeometryPatterns: [String] = [
+        #"\bcubes?\b"#,
+        #"\bspheres?\b"#,
+        #"\btorus\b"#,
+        #"\bpyramids?\b"#,
+        #"\bcylinders?\b"#,
+        #"\bcones?\b"#,
+        #"\bpolyhedr(?:on|a)\b"#,
+        #"\bheli(?:x|ces)\b"#,
+        #"\bdna\b"#,
+        #"\bmolecules?\b"#,
+        #"\batoms?\b"#,
+        #"\bsolar\s+system\b"#,
+        #"\bplanets?\b"#,
+        #"\bglobes?\b"#,
+        #"\bterrains?\b"#,
+        #"\bsurface\s+plots?\b"#,
+        #"\bloss\s+landscapes?\b"#,
+        #"\bgradient\s+descent\b"#,
+        #"\bsaddle\s+points?\b"#,
+        #"\bquaternions?\b"#,
+        #"\bmeshes?\b"#,
+        #"\bwireframes?\b"#,
+        #"\beigenvectors?\b"#,
+        #"\bmatrix\s+transform(?:ation)?s?\b"#,
+        #"\b3d\s+vectors?\b"#,
+        #"\borbit(?:s|al|ing)?\b"#,
+    ]
+
     private static let simulationDomainPatterns: [String] = [
         #"\bphysics\b"#,
         #"\bsprings?\b"#,
@@ -50,7 +85,32 @@ public enum VisualStageIntent {
         #"\beas(?:e|ing)\b"#,
         #"\bbezier\b"#,
         #"\b3d\b"#,
+        #"\bthree[\s-]dimensional\b"#,
+        #"\bin\s+3d\b"#,
         #"\bcubes?\b"#,
+        #"\bspheres?\b"#,
+        #"\btorus\b"#,
+        #"\bpyramids?\b"#,
+        #"\bcylinders?\b"#,
+        #"\bcones?\b"#,
+        #"\bpolyhedr(?:on|a)\b"#,
+        #"\bheli(?:x|ces)\b"#,
+        #"\bdna\b"#,
+        #"\bmolecules?\b"#,
+        #"\batoms?\b"#,
+        #"\bsolar\s+system\b"#,
+        #"\bplanets?\b"#,
+        #"\bglobes?\b"#,
+        #"\bterrains?\b"#,
+        #"\bsurface\s+plots?\b"#,
+        #"\bloss\s+landscapes?\b"#,
+        #"\bgradient\s+descent\b"#,
+        #"\bsaddle\s+points?\b"#,
+        #"\bquaternions?\b"#,
+        #"\bmeshes?\b"#,
+        #"\bwireframes?\b"#,
+        #"\beigenvectors?\b"#,
+        #"\bmatrix\s+transform(?:ation)?s?\b"#,
         #"\bmatrix\b"#,
         #"\bvectors?\b"#,
         #"\bneural\b"#,
@@ -82,15 +142,17 @@ public enum VisualStageIntent {
         #"\bmap\s+out\b"#,
     ]
 
+    private static let threeDDisplayVerbPattern = #"\b(?:show|render|display|model|plot|graph|build|create|make|rotate|spin)\b"#
+
     private static let plainQuestionPrefixes: [String] = [
         "what is ", "what's ", "whats ", "what are ", "what does ", "what do ",
         "how does ", "how do ", "define ", "explain ",
     ]
 
     /// True ONLY when the transcript explicitly asks for a visual simulation or animation
-    /// (direct `simulate`/`simulation of`/`animate` verbs, or explicit visual verbs paired
-    /// with a dynamic/simulation domain keyword). Plain questions and standard step diagrams
-    /// return false.
+    /// (direct `simulate`/`simulation of`/`animate` verbs, explicit visual verbs paired
+    /// with a dynamic/simulation domain keyword, or explicit 3D visual requests).
+    /// Plain questions and standard step diagrams return false.
     public static func wantsSimulation(_ transcript: String) -> Bool {
         let text = transcript.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return false }
@@ -127,8 +189,34 @@ public enum VisualStageIntent {
         }
 
         // Explicit visual verb + simulation domain keyword.
-        guard hasDomainKeyword else { return false }
-        return visualVerbPatterns.contains(where: { matches($0, in: text) })
+        if hasDomainKeyword, visualVerbPatterns.contains(where: { matches($0, in: text) }) {
+            return true
+        }
+
+        // Explicit 3D visual requests (e.g., "show a 3D loss landscape", "show a molecule in 3D").
+        let hasExplicit3D = explicit3DPatterns.contains(where: { matches($0, in: text) })
+        if hasExplicit3D, matches(threeDDisplayVerbPattern, in: text) {
+            let hasIn3D = matches(#"\bin\s+3d\b"#, in: text)
+            let hasNonBare3DDomain = simulationDomainPatterns.contains { pattern in
+                !explicit3DPatterns.contains(pattern) && matches(pattern, in: text)
+            }
+            if hasIn3D || hasNonBare3DDomain {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    /// True when the transcript triggers `.visualStage` AND asks for an explicit 3D scene,
+    /// geometry, mathematical surface, or orbital/spatial visualization.
+    public static func wants3D(_ transcript: String) -> Bool {
+        guard wantsSimulation(transcript) else { return false }
+        let text = transcript.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        if explicit3DPatterns.contains(where: { matches($0, in: text) }) {
+            return true
+        }
+        return threeDGeometryPatterns.contains(where: { matches($0, in: text) })
     }
 
     /// True when the user asks to close or dismiss an active visual stage window.
@@ -235,6 +323,60 @@ public enum VisualStagePrompts {
           requestAnimationFrame(draw);
         </script>
         """
+
+    public static let systemPrompt3D = """
+        you are localclicky building a 100% offline interactive 3D visual explanation using the built-in `window.LC3D` engine.
+        output format (strict):
+        1. first line: `[SAY]` followed by 1 or 2 concise, lowercase spoken sentences explaining what the 3D scene demonstrates. plain text only: no markdown, no emojis, no backticks.
+        2. second line: `[STAGE]` followed on the next line by a self-contained HTML fragment containing `<canvas id="stage3d" style="width:100%;height:100%;display:block"></canvas>` and an inline `<script>` calling `window.LC3D.createScene('stage3d', ...)`.
+
+        rules:
+        - 100% offline: zero external libraries, CDNs, or URLs, zero `<script src=...>`, zero `<link href=...>`, zero `@import`, zero `fetch`, zero `XMLHttpRequest`, zero `WebSocket`.
+        - do not wrap output in markdown code fences.
+        - dark glass palette: background `#0d131e`, primary text `#e8edf5`, secondary text `#9fb0c7`, blue `#58a6ff`, amber `#ffc757`, green `#5ce0a8`, coral `#ff7e8a`, violet `#c49bff`.
+        - use `window.LC3D.createScene('stage3d', { yaw: 0.65, pitch: 0.42, distance: 7.5, fov: 46, autoRotate: 0.35, dragOrbit: true, zoom: true, style: 'shaded' })` (styles: `'shaded'`, `'sketchy'`, `'glass'`).
+        - built-in 3D primitives (each returns a mutable handle with `.pos`, `.rot`, `.scale`, `.setPosition(x,y,z)`, `.setRotation(rx,ry,rz)`, `.setScale(s)`):
+          - `scene.addCube({ size, pos, rot, color, opacity, wireframe, style })`
+          - `scene.addSphere({ radius, segments, pos, color, opacity, wireframe, style })`
+          - `scene.addCylinder({ radiusTop, radiusBottom, height, segments, pos, rot, color, opacity })`
+          - `scene.addCone({ radius, height, segments, pos, rot, color, opacity })`
+          - `scene.addTorus({ radius, tube, radialSegments, tubularSegments, pos, rot, color, opacity })`
+          - `scene.addPlane({ width, depth, pos, rot, color, opacity })`
+          - `scene.addGrid({ size, divisions, y, color })`
+          - `scene.addAxes({ length, labels })`
+          - `scene.addVector({ from, to, color, label, radius })`
+          - `scene.addCurve3D({ points, fn, segments, color, width, closed, dashed })`
+          - `scene.addSurface({ fn: (x, z, t) => y, xRange, zRange, steps, colorMode: 'height' | 'solid', color, wireframe })`
+          - `scene.addLabel3D({ text, pos, color })`
+        - animate smoothly with `scene.onUpdate((t, dt) => { ... })` so pause, speed, replay, and drag-to-orbit all stay in sync.
+
+        example:
+        [SAY] watch gradient descent roll down a 3d loss landscape toward the minimum while you can drag to orbit the surface.
+        [STAGE]
+        <canvas id="stage3d" style="width:100%;height:100%;display:block"></canvas>
+        <script>
+          const scene = window.LC3D.createScene('stage3d', { yaw: 0.72, pitch: 0.48, distance: 8.2, autoRotate: 0.28, style: 'shaded' });
+          scene.addGrid({ size: 6, divisions: 12, y: -1.4 });
+          scene.addAxes({ length: 2.8, labels: ['w1', 'Loss', 'w2'] });
+          const loss = (x, z) => 0.24 * (x * x + z * z) - 0.55 * Math.cos(x * 1.1) * Math.cos(z * 1.1);
+          scene.addSurface({ fn: loss, xRange: [-2.4, 2.4], zRange: [-2.4, 2.4], steps: 18, colorMode: 'height', wireframe: true });
+          const ball = scene.addSphere({ radius: 0.16, color: '#ffc757' });
+          const grad = scene.addVector({ from: [0, 0, 0], to: [0, 0, 0], color: '#ff7e8a', label: '-grad' });
+          scene.addLabel3D({ text: 'Global Min', pos: [0, loss(0, 0) + 0.35, 0], color: '#5ce0a8' });
+          scene.onUpdate((t) => {
+            const p = (t * 0.22) % 1;
+            const r = 2.1 * Math.pow(1 - p, 1.4);
+            const a = p * 5.2;
+            const x = r * Math.cos(a), z = r * Math.sin(a), y = loss(x, z) + 0.16;
+            ball.setPosition(x, y, z);
+            grad.setEndpoints([x, y, z], [x * 0.68, loss(x * 0.68, z * 0.68) + 0.16, z * 0.68]);
+          });
+        </script>
+        """
+
+    public static func systemPrompt(is3D: Bool) -> String {
+        is3D ? systemPrompt3D : systemPrompt
+    }
 }
 
 public struct ParsedVisualStage: Equatable, Sendable {
@@ -747,6 +889,8 @@ public enum VisualStageSandbox {
             }
           };
 
+          var resetCameraHooks = [];
+
           window.__lcControl = {
             setPaused: function(p) {
               paused = !!p;
@@ -759,6 +903,14 @@ public enum VisualStageSandbox {
               if (!isFinite(val) || val <= 0) val = 1.0;
               speed = val;
               syncCSSAnimations();
+            },
+            resetCamera: function() {
+              for (var i = 0; i < resetCameraHooks.length; i++) {
+                try { resetCameraHooks[i](); } catch (e) { console.error(e); }
+              }
+            },
+            _registerResetCamera: function(fn) {
+              if (typeof fn === "function") resetCameraHooks.push(fn);
             },
             replay: function() {
               virtualTime = 0;
@@ -786,6 +938,8 @@ public enum VisualStageSandbox {
               if (!paused) schedule();
             }
           };
+
+        \(VisualStage3DEngine.bootstrapScript)
 
           if (paused) {
             document.addEventListener("DOMContentLoaded", syncCSSAnimations);

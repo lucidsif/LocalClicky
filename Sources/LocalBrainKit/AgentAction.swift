@@ -15,8 +15,12 @@ public enum ScrollDirection: String, Equatable, Sendable, Codable {
 
 public enum AgentAction: Equatable, Sendable, Codable {
     case click(x: Int, y: Int, label: String)
+    /// Press an indexed Accessibility element (`"e1"`, `"e2"`, ...) directly by ref.
+    case clickRef(ref: String, label: String)
     /// `into` is the label of the field the model means, when it said one.
     case type(text: String, into: String?)
+    /// Type into an indexed Accessibility element (`"e1"`, `"e2"`, ...) directly by ref.
+    case typeRef(ref: String, text: String, into: String?)
     case key(combo: String)
     case scroll(direction: ScrollDirection, amount: Int)
     case openApp(name: String)
@@ -31,7 +35,9 @@ public enum AgentAction: Equatable, Sendable, Codable {
     public var caseName: String {
         switch self {
         case .click: return "click"
+        case .clickRef: return "click_ref"
         case .type: return "type"
+        case .typeRef: return "type_ref"
         case .key: return "key"
         case .scroll: return "scroll"
         case .openApp: return "open_app"
