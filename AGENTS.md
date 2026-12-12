@@ -122,24 +122,31 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   turn records `SketchHistory.note` ("(drew a star)") in history, not its sentence. A
   freeform sketch with tags but no sentence speaks `SketchLimits.drawnSentence`.
 - **Visual stage (2D & offline 3D)**: with drawing on, dynamic, simulation, and 3D requests
-  (`simulate`, `animate`, physics, sorting, curves, orbits, 3D geometry/surfaces/vector fields)
-  route via `VisualStageIntent.wantsSimulation` / `VisualStageIntent.wants3D(_:)` to
-  `.visualStage` on the `.chat` role with no screenshot — working identically across Studio
-  Broker, T3 Pi, and text-only `pi-maple` (`0` images) (`VisualStagePrompts.systemPrompt(is3D:)`,
-  `VisualStageParser`, `VisualStageSandbox`, `VisualStage3DEngine`, `VisualStagePanel`). The
-  model streams `[SAY]` narration (spoken early) followed by a `[STAGE]` HTML/SVG/CSS/Canvas2D
-  fragment rendered in a floating non-activating offline `WKWebView` with non-persistent storage,
-  `WKContentRuleList` network blocking + `about:blank`-only navigation, strict CSP
-  (`default-src 'none'`, zero external URLs), static HTML sanitization
-  (`sanitizeExternalReferences`), JS network neutralization (`fetch`/`XMLHttpRequest`/`WebSocket`/
-  `sendBeacon`), virtual-time controls (`Play`/`Pause`, `0.5×`/`1×`/`2×`, full document reload on
-  `Replay`, Reduce Motion support), multi-monitor centering, the built-in offline `window.LCInk`
-  Rough-style 2D SVG helper, and the zero-dependency offline **`window.LC3D`** Canvas2D software
-  3D renderer (`VisualStage3DEngine.swift`: `window.LC3D.createScene`, 12 built-in primitives
-  `addCube`/`addSphere`/`addCylinder`/`addCone`/`addTorus`/`addPlane`/`addGrid`/`addAxes`/
-  `addVector`/`addCurve3D`/dynamic `addSurface`/`addLabel3D`, 3 styles `shaded`/`sketchy`/`glass`,
-  depth-sorted Painter's Algorithm with Lambert/Blinn-Phong key+rim lighting and depth fog,
-  interactive drag-to-orbit, scroll-to-zoom, double-click & toolbar `"Reset View"` button via
+  (`simulate`, `animate`, physics, sorting, curves, orbits, 3D geometry/surfaces/vector fields, and
+  mechanical/anatomical/hardware/cutaway 3D models like V8 engines, jet turbines, human heart
+  cutaways, or F-35 hover) route via `VisualStageIntent.wantsSimulation` /
+  `VisualStageIntent.wants3D(_:)` to `.visualStage` on the `.chat` role (`maxTokens: 3600` for 3D)
+  with no screenshot — working identically across Studio Broker, T3 Pi, and text-only `pi-maple`
+  (`0` images) (`VisualStagePrompts.systemPrompt(is3D:)`, `VisualStageParser`, `VisualStageSandbox`,
+  `VisualStage3DEngine`, `VisualStagePanel`). The model streams `[SAY]` narration (spoken early)
+  followed by a `[STAGE]` HTML/SVG/CSS/Canvas2D/WebGL fragment rendered in a floating non-activating
+  offline `WKWebView` with non-persistent storage, `WKContentRuleList` network blocking +
+  `about:blank`-only navigation, strict CSP (`default-src 'none'`, zero external URLs), static HTML
+  sanitization (`sanitizeExternalReferences`), JS network neutralization
+  (`fetch`/`XMLHttpRequest`/`WebSocket`/`sendBeacon`), virtual-time controls (`Play`/`Pause`,
+  `0.5×`/`1×`/`2×`, full document reload on `Replay`, Reduce Motion support), header-only window
+  dragging (`isMovableByWindowBackground = false` + `WindowTitlebarDragHandle`) so pointer drags
+  always orbit the 3D scene smoothly, `820×520` 3D framing (clamped to the active screen's visible
+  frame), the built-in offline `window.LCInk` Rough-style 2D SVG helper, and the zero-dependency
+  100% offline **`window.LC3D`** hardware-accelerated WebGL1 PBR/Blinn-Phong 3D renderer (with
+  automatic Canvas2D Painter's Algorithm fallback; `VisualStage3DEngine.swift`:
+  `window.LC3D.createScene`, GPU `DEPTH_TEST`, two-pass opaque + back-to-front translucent cutaway
+  rendering, smooth crease-angle normals, metallic/roughness/emissive/Fresnel-rim shading,
+  hierarchical `createGroup` transforms, 16 built-in primitives — `addCube`, `addBox`, `addSphere`,
+  `addCylinder`, `addCone`, `addTorus`, `addGear`, `addCapsule`, `addTube`, `addPlane`, `addGrid`,
+  `addAxes`, `addVector`, `addCurve3D`, dynamic `addSurface`, `addLabel3D` — Retina HTML projected
+  3D callout labels, built-in `addToggle`/`addSlider` HUD controls, `shaded`/`sketchy`/`glass`
+  styles, interactive drag-to-orbit, scroll-to-zoom, and double-click & toolbar `"Reset View"` via
   `window.__lcControl.resetCamera()`).
 - **Pointing**: on a `.screenPoint` turn the grounding model emits a tag —
   `[POINT:x,y:label]`, qwen2.5‑vl's attribute form `[POINT x="x" y="y"]`, or a bare
@@ -225,8 +232,8 @@ See `docs/ARCHITECTURE.md` for the full pipeline.
 | `Sources/LocalBrainKit/InkTurnPolicy.swift`, `PointingTarget.swift`, `Sketch.swift` | Pure and unit‑tested: naming vs explain for an ink turn (`InkQuestion`), whether a pointing request names a window, and the sketch turn (`SketchIntent`, `ClearMarksIntent`, `SketchTemplate`, `SketchLimits`, `SketchTiming`), the step sketch and its record (`SketchPrompts.swift`, `SketchSteps.swift`, `SketchLabel.swift`, `SketchCanvas.swift`; a new file because `LocalPrompts.swift` is pinned). The prompts `inkExplain`, `windowTargetLine` and `screenSketchResponse` are pinned by sha256 in the tests; clicky-eval pins the same strings. |
 | `Sources/LocalBrainKit/HandDrawnStroke.swift` | Rough.js/Excalidraw-inspired organic bowed Bezier/spline stroke builder (`HandDrawnStrokeBuilder`) and length-proportional sequential pen pacing (`SketchDrawPacing`, trailing Pass 2 echo, delayed fill/label reveal). |
 | `Sources/LocalBrainKit/SketchMotion.swift` | Semantic 5-color palette (`SketchColor`), `[MOTION:...]` parser (`flow`/`pulse`/`move`/`orbit`), auto dark-glass backdrop bounds (`SketchBackdropBounds`), and arc-length/cursor-tip sampler (`SketchPathSampler`). |
-| `Sources/LocalBrainKit/VisualStage.swift`, `VisualStage3DEngine.swift` | Pure Phase 2 offline 2D/3D visual stage core: `VisualStageIntent` (`wantsSimulation`, `wants3D(_:)`), `VisualStagePrompts.systemPrompt(is3D:)`, streaming `[SAY]`/`[STAGE]` parser (`VisualStageParser`), strict-CSP HTML/JS/network sandbox (`VisualStageSandbox`) with built-in `window.LCInk` (2D) and `window.LC3D.createScene` (zero-dependency Canvas2D software 3D engine: 12 primitives, `shaded`/`sketchy`/`glass` styles, Painter's Algorithm, key+rim lighting, depth fog, orbit/zoom/reset). |
-| `Sources/LocalClicky/Overlay/VisualStagePanel.swift` | Floating non-activating offline `WKWebView` stage window (`VisualStageNSPanel`, `VisualStageWindowManager`) with `WKContentRuleList` blocking, `Play`/`Pause`, `0.5×`/`1×`/`2×`, `Replay` reload, `"Reset View"` (`window.__lcControl.resetCamera()`), Reduce Motion support, and multi-monitor centering. |
+| `Sources/LocalBrainKit/VisualStage.swift`, `VisualStage3DEngine.swift` | Pure Phase 2 offline 2D/3D visual stage core: `VisualStageIntent` (`wantsSimulation`, `wants3D(_:)` including mechanical/anatomical/hardware/cutaway 3D, `maxTokens: 3600` for 3D), `VisualStagePrompts.systemPrompt(is3D:)`, streaming `[SAY]`/`[STAGE]` parser (`VisualStageParser`), strict-CSP HTML/JS/network sandbox (`VisualStageSandbox`) with built-in `window.LCInk` (2D) and `window.LC3D.createScene` (zero-dependency offline WebGL1 PBR/Blinn-Phong 3D renderer with automatic Canvas2D Painter's Algorithm fallback: GPU `DEPTH_TEST`, two-pass opaque + translucent cutaways, crease-angle normals, metallic/roughness/emissive/Fresnel-rim shading, hierarchical `createGroup`, 16 primitives including `addBox`/`addGear`/`addCapsule`/`addTube`, Retina HTML 3D callout labels, `addToggle`/`addSlider` HUD controls, orbit/zoom/reset). |
+| `Sources/LocalClicky/Overlay/VisualStagePanel.swift` | Floating non-activating offline `WKWebView` stage window (`VisualStageNSPanel`, `VisualStageWindowManager`) with `WKContentRuleList` blocking, header-only dragging (`isMovableByWindowBackground = false` + `WindowTitlebarDragHandle`) so pointer drags orbit 3D scenes smoothly, `820×520` 3D framing clamped to the active screen's visible frame, `Play`/`Pause`, `0.5×`/`1×`/`2×`, `Replay` reload, `"Reset View"` (`window.__lcControl.resetCamera()`), and Reduce Motion support. |
 | `Sources/LocalClicky/Overlay/SketchControlsPillWindow.swift` | Floating non-activating dark-glass hover controls pill (`Pause`/`Play`, `Replay`, `Keep`, `Esc`) positioned below unkept conceptual sketches. |
 | `Sources/LocalBrainKit/PointThenDraw.swift` | Circle and arrow requests are drawn by the app from the grounding model's `[POINT]` (point route prompt), not from a model-written SHAPE tag: ring radius from the Accessibility frame under the point (at most 300 x 120 pt) else a named default, arrow tail toward the side with more room. Line, curve, polygon and highlight keep the shape-tag route, and `defaults write … drawCircleArrowWithModelShapeTags -bool YES` sends circle and arrow back to it for the eval. Placeholder radius and arrow length are set from DEV. The model's copy of the ink has a 3 px core floor (`InkTurn.minimumCoreWidthInImagePixels`) and its close-up is cut from the clean capture. |
 | `Sources/LocalBrainKit/AgentTaskPlanner.swift`, `AgentRun.swift`, `MediaRun{Machine,Driver}.swift`, `MediaResultPicker.swift`, `MediaPlaybackCheck.swift`, `AgentNarration.swift`, `ConsentAnswer.swift`, `InputInterlock.swift`, `WebPageReading.swift`, `AttemptGate.swift`, `WebContentAccess.swift`, `YouTubeSearchResults.swift`, `EmailDraftPlanner.swift`, `ComposeTarget.swift`, `SpelledAddress.swift`, `StrictURLEncoder.swift`, `DraftWriter.swift`, `DraftPrompts.swift`, `DraftRun.swift`, `LabelMap.swift`, `BearNotePlanner.swift`, `SendGuard.swift` | Computer use (and email drafts, Bear notes, the send guard), pure and unit‑tested: trigger, caps and step record, the state machine and its driver (`MediaRunWorld` is the seam), result picker, playback checks, fixed narration, spoken yes/no, takeover rules, page-reading decisions. |

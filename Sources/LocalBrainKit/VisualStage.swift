@@ -12,7 +12,8 @@ public enum VisualStageIntent {
     private static let screenMarkingCues: [String] = [
         #"\baround\s+(?:this|that|it|(?:the|my)\s+(?:[a-z]+\s+)?(?:button|menu|icon|field|tab|link|element|error|title|total|price|word|text))\b"#,
         #"\b(?:this|that|the)\s+(?:button|menu|icon|field|tab|link|element)\b"#,
-        #"\bto\s+the\s+(?:menu|button)\b"#,
+        #"\bto\s+the\s+(?:[a-z]+\s+)?(?:menu|button|icon|gear)\b"#,
+        #"\bsettings\s+gear\b"#,
     ]
 
     private static let staticTemplatePatterns: [String] = [
@@ -31,6 +32,7 @@ public enum VisualStageIntent {
     ]
 
     private static let threeDGeometryPatterns: [String] = [
+        // Mathematical & spatial geometry
         #"\bcubes?\b"#,
         #"\bspheres?\b"#,
         #"\btorus\b"#,
@@ -57,6 +59,60 @@ public enum VisualStageIntent {
         #"\bmatrix\s+transform(?:ation)?s?\b"#,
         #"\b3d\s+vectors?\b"#,
         #"\borbit(?:s|al|ing)?\b"#,
+        // Mechanical & aerospace assemblies
+        #"\bv[468]\b"#,
+        #"\bv1[02]\b"#,
+        #"\bengines?\b"#,
+        #"\bpistons?\b"#,
+        #"\bcrankshafts?\b"#,
+        #"\bcamshafts?\b"#,
+        #"\bturbines?\b"#,
+        #"\bjet\s+engines?\b"#,
+        #"\bmotors?\b"#,
+        #"\bgears?\b"#,
+        #"\bgearbox\b"#,
+        #"\btransmissions?\b"#,
+        #"\bdiff(?:erential)?\b"#,
+        #"\brotors?\b"#,
+        #"\bpropellers?\b"#,
+        #"\brockets?\b"#,
+        #"\bthrusters?\b"#,
+        #"\bf-?35\b"#,
+        #"\bairplanes?\b"#,
+        #"\baircraft\b"#,
+        #"\bhelicopters?\b"#,
+        #"\bmechanisms?\b"#,
+        #"\bclockwork\b"#,
+        #"\brobotic\s+arms?\b"#,
+        // Anatomical & biological structures
+        #"\bhearts?\b"#,
+        #"\bbrains?\b"#,
+        #"\blungs?\b"#,
+        #"\bskeletons?\b"#,
+        #"\bcells?\b"#,
+        #"\bmitochondria\b"#,
+        #"\bneurons?\b"#,
+        #"\bviruses?\b"#,
+        #"\bproteins?\b"#,
+        #"\bribosomes?\b"#,
+        // Hardware, cutaways & physical phenomena
+        #"\bcutaways?\b"#,
+        #"\bcross[- ]?sections?\b"#,
+        #"\bexploded\s+views?\b"#,
+        #"\btransistors?\b"#,
+        #"\bcpus?\b"#,
+        #"\bgpus?\b"#,
+        #"\bbatter(?:y|ies)\b"#,
+        #"\bsolar\s+panels?\b"#,
+        #"\btelescopes?\b"#,
+        #"\bmicroscopes?\b"#,
+        #"\bspeakers?\b"#,
+        #"\bbridges?\b"#,
+        #"\bvolcan(?:o|oes)\b"#,
+        #"\bblack\s+holes?\b"#,
+        #"\bgalax(?:y|ies)\b"#,
+        #"\bmagnetic\s+fields?\b"#,
+        #"\belectric\s+fields?\b"#,
     ]
 
     private static let simulationDomainPatterns: [String] = [
@@ -128,6 +184,61 @@ public enum VisualStageIntent {
         #"\bgame\s+of\s+life\b"#,
         #"\bfractals?\b"#,
         #"\bmandelbrot\b"#,
+        // Mechanical & aerospace
+        #"\bv[468]\b"#,
+        #"\bv1[02]\b"#,
+        #"\bengines?\b"#,
+        #"\bpistons?\b"#,
+        #"\bcrankshafts?\b"#,
+        #"\bcamshafts?\b"#,
+        #"\bturbines?\b"#,
+        #"\bjet\s+engines?\b"#,
+        #"\bmotors?\b"#,
+        #"\bgears?\b"#,
+        #"\bgearbox\b"#,
+        #"\btransmissions?\b"#,
+        #"\bdiff(?:erential)?\b"#,
+        #"\brotors?\b"#,
+        #"\bpropellers?\b"#,
+        #"\brockets?\b"#,
+        #"\bthrusters?\b"#,
+        #"\bf-?35\b"#,
+        #"\bairplanes?\b"#,
+        #"\baircraft\b"#,
+        #"\bhelicopters?\b"#,
+        #"\bmechanisms?\b"#,
+        #"\bclockwork\b"#,
+        #"\brobotic\s+arms?\b"#,
+        // Anatomical & biological (bare "heart" kept guarded so "draw/illustrate how a heart pumps blood" stays .screenSketch)
+        #"\bhuman\s+hearts?\b"#,
+        #"\bheart\s+(?:cutaway|anatomy|model|chambers?|valves?)\b"#,
+        #"\bbrains?\b"#,
+        #"\blungs?\b"#,
+        #"\bskeletons?\b"#,
+        #"\bcells?\b"#,
+        #"\bmitochondria\b"#,
+        #"\bneurons?\b"#,
+        #"\bviruses?\b"#,
+        #"\bproteins?\b"#,
+        #"\bribosomes?\b"#,
+        // Hardware, cutaways & physical phenomena
+        #"\bcutaways?\b"#,
+        #"\bcross[- ]?sections?\b"#,
+        #"\bexploded\s+views?\b"#,
+        #"\btransistors?\b"#,
+        #"\bcpus?\b"#,
+        #"\bgpus?\b"#,
+        #"\bbatter(?:y|ies)\b"#,
+        #"\bsolar\s+panels?\b"#,
+        #"\btelescopes?\b"#,
+        #"\bmicroscopes?\b"#,
+        #"\bspeakers?\b"#,
+        #"\bbridges?\b"#,
+        #"\bvolcan(?:o|oes)\b"#,
+        #"\bblack\s+holes?\b"#,
+        #"\bgalax(?:y|ies)\b"#,
+        #"\bmagnetic\s+fields?\b"#,
+        #"\belectric\s+fields?\b"#,
     ]
 
     private static let visualVerbPatterns: [String] = [
@@ -191,6 +302,25 @@ public enum VisualStageIntent {
         // Explicit visual verb + simulation domain keyword.
         if hasDomainKeyword, visualVerbPatterns.contains(where: { matches($0, in: text) }) {
             return true
+        }
+
+        // "visualize/visualise a heart" triggers 3D anatomy while "draw/illustrate how a heart pumps blood" stays .screenSketch.
+        if matches(#"\b(?:visualize|visualise)\b"#, in: text), matches(#"\bhearts?\b"#, in: text) {
+            return true
+        }
+
+        // Physical / 3D "how ... looks" or "show (me) how ... works/looks/hovers" requests.
+        let has3DGeometry = threeDGeometryPatterns.contains(where: { matches($0, in: text) })
+        if has3DGeometry {
+            let hasHowLooks = matches(#"\bhow\s+(?:a|an|the)?\s*.*\blooks?\b"#, in: text)
+            let hasVisualOrShowVerb = matches(#"\b(?:show(?:\s+me)?|visualize|visualise|sketch|draw|illustrate)\b"#, in: text)
+            if hasHowLooks && hasVisualOrShowVerb {
+                return true
+            }
+            if matches(#"\bshow(?:\s+me)?\s+how\b"#, in: text),
+               !matches(#"\bshow(?:\s+me)?\s+where\b"#, in: text) {
+                return true
+            }
         }
 
         // Explicit 3D visual requests (e.g., "show a 3D loss landscape", "show a molecule in 3D").
@@ -325,7 +455,7 @@ public enum VisualStagePrompts {
         """
 
     public static let systemPrompt3D = """
-        you are localclicky building a 100% offline interactive 3D visual explanation using the built-in `window.LC3D` engine.
+        you are localclicky building a 100% offline, hardware-accelerated WebGL 3D visual explanation using the built-in `window.LC3D` engine.
         output format (strict):
         1. first line: `[SAY]` followed by 1 or 2 concise, lowercase spoken sentences explaining what the 3D scene demonstrates. plain text only: no markdown, no emojis, no backticks.
         2. second line: `[STAGE]` followed on the next line by a self-contained HTML fragment containing `<canvas id="stage3d" style="width:100%;height:100%;display:block"></canvas>` and an inline `<script>` calling `window.LC3D.createScene('stage3d', ...)`.
@@ -333,22 +463,34 @@ public enum VisualStagePrompts {
         rules:
         - 100% offline: zero external libraries, CDNs, or URLs, zero `<script src=...>`, zero `<link href=...>`, zero `@import`, zero `fetch`, zero `XMLHttpRequest`, zero `WebSocket`.
         - do not wrap output in markdown code fences.
-        - dark glass palette: background `#0d131e`, primary text `#e8edf5`, secondary text `#9fb0c7`, blue `#58a6ff`, amber `#ffc757`, green `#5ce0a8`, coral `#ff7e8a`, violet `#c49bff`.
-        - use `window.LC3D.createScene('stage3d', { yaw: 0.65, pitch: 0.42, distance: 7.5, fov: 46, autoRotate: 0.35, dragOrbit: true, zoom: true, style: 'shaded' })` (styles: `'shaded'`, `'sketchy'`, `'glass'`).
-        - built-in 3D primitives (each returns a mutable handle with `.pos`, `.rot`, `.scale`, `.setPosition(x,y,z)`, `.setRotation(rx,ry,rz)`, `.setScale(s)`):
-          - `scene.addCube({ size, pos, rot, color, opacity, wireframe, style })`
-          - `scene.addSphere({ radius, segments, pos, color, opacity, wireframe, style })`
-          - `scene.addCylinder({ radiusTop, radiusBottom, height, segments, pos, rot, color, opacity })`
-          - `scene.addCone({ radius, height, segments, pos, rot, color, opacity })`
-          - `scene.addTorus({ radius, tube, radialSegments, tubularSegments, pos, rot, color, opacity })`
-          - `scene.addPlane({ width, depth, pos, rot, color, opacity })`
+        - dark glass palette: background `#0d131e`, primary text `#e8edf5`, secondary text `#9fb0c7`, blue `#58a6ff`, amber `#ffc757`, green `#5ce0a8`, coral `#ff7e8a`, violet `#c49bff`, steel `#8b9bb4`, copper `#e08b5a`, gold `#f0c259`.
+        - create scene: `window.LC3D.createScene('stage3d', { yaw: 0.65, pitch: 0.42, distance: 7.5, fov: 46, autoRotate: 0.3, dragOrbit: true, zoom: true, style: 'shaded' })` (styles: `'shaded'`, `'sketchy'`, `'glass'`).
+        - hierarchical assemblies: `const grp = scene.createGroup({ pos, rot, scale })` with `grp.add(child)` or pass `parent: grp` to any `add*` call so multi-part mechanisms pivot and move together cleanly.
+        - built-in 3D primitives (all accept `pos`, `rot`, `scale`, `color`, `opacity`, `metalness` 0..1, `roughness` 0.08..1, `emissive`, `emissiveIntensity`, `doubleSided`, `wireframe`, `style`, `parent`; every handle supports `.setPosition(x,y,z)`, `.setRotation(rx,ry,rz)`, `.setScale(s)`, `.setColor(hex)`, `.setOpacity(a)`, `.setEmissive(hex, intensity)`, `.setVisible(bool)`):
+          - `scene.addBox({ width, height, depth, pos, rot, color, metalness, roughness, opacity, parent })` (and `scene.addCube({ size, ... })`)
+          - `scene.addSphere({ radius, segments, pos, color, metalness, roughness, opacity, emissive, parent })`
+          - `scene.addCylinder({ radius, radiusTop, radiusBottom, height, segments, pos, rot, color, metalness, roughness, opacity, parent })`
+          - `scene.addCone({ radius, height, segments, pos, rot, color, metalness, roughness, opacity, parent })`
+          - `scene.addTorus({ radius, tube, radialSegments, tubularSegments, pos, rot, color, metalness, roughness, opacity, parent })`
+          - `scene.addGear({ radius, teeth, thickness, holeRadius, pos, rot, color, metalness, roughness, opacity, parent })`
+          - `scene.addCapsule({ radius, length, segments, pos, rot, color, metalness, roughness, opacity, parent })`
+          - `scene.addTube({ points, fn, segments, radius, radialSegments, closed, color, metalness, roughness, opacity, parent })`
+          - `scene.addPlane({ width, depth, pos, rot, color, opacity, parent })`
           - `scene.addGrid({ size, divisions, y, color })`
           - `scene.addAxes({ length, labels })`
           - `scene.addVector({ from, to, color, label, radius })`
           - `scene.addCurve3D({ points, fn, segments, color, width, closed, dashed })`
           - `scene.addSurface({ fn: (x, z, t) => y, xRange, zRange, steps, colorMode: 'height' | 'solid', color, wireframe })`
-          - `scene.addLabel3D({ text, pos, color })`
+          - `scene.addLabel3D({ text, pos, color, parent })`
+        - built-in interactive HUD controls (1-line, bottom-left overlay):
+          - `scene.addToggle('Cutaway', true, (on) => { ... })`
+          - `scene.addSlider('Speed', 0.2, 2.5, 1.0, (v) => { ... }, 0.1)`
         - animate smoothly with `scene.onUpdate((t, dt) => { ... })` so pause, speed, replay, and drag-to-orbit all stay in sync.
+
+        3d visual craft checklist:
+        - compose real multi-part hierarchical assemblies using `scene.createGroup(...)`, never 2 or 3 isolated floating boxes.
+        - use realistic metallic materials (`metalness: 0.75, roughness: 0.25`) for mechanical parts, translucent cutaway housings (`opacity: 0.22`) so internal moving pistons, gears, valves, or chambers stay clearly visible, and animated `emissive` accents for combustion flashes, sparks, energy, or signals.
+        - add 3 to 6 crisp `scene.addLabel3D` callouts on the major parts and 1 or 2 useful HUD controls (`scene.addToggle` for cutaway or labels, `scene.addSlider` for speed/RPM/phase).
 
         example:
         [SAY] watch gradient descent roll down a 3d loss landscape toward the minimum while you can drag to orbit the surface.
@@ -359,12 +501,15 @@ public enum VisualStagePrompts {
           scene.addGrid({ size: 6, divisions: 12, y: -1.4 });
           scene.addAxes({ length: 2.8, labels: ['w1', 'Loss', 'w2'] });
           const loss = (x, z) => 0.24 * (x * x + z * z) - 0.55 * Math.cos(x * 1.1) * Math.cos(z * 1.1);
-          scene.addSurface({ fn: loss, xRange: [-2.4, 2.4], zRange: [-2.4, 2.4], steps: 18, colorMode: 'height', wireframe: true });
-          const ball = scene.addSphere({ radius: 0.16, color: '#ffc757' });
+          scene.addSurface({ fn: loss, xRange: [-2.4, 2.4], zRange: [-2.4, 2.4], steps: 20, colorMode: 'height', wireframe: true });
+          const ball = scene.addSphere({ radius: 0.16, color: '#ffc757', metalness: 0.55, roughness: 0.22, emissive: '#ffc757', emissiveIntensity: 0.35 });
           const grad = scene.addVector({ from: [0, 0, 0], to: [0, 0, 0], color: '#ff7e8a', label: '-grad' });
-          scene.addLabel3D({ text: 'Global Min', pos: [0, loss(0, 0) + 0.35, 0], color: '#5ce0a8' });
+          const minLabel = scene.addLabel3D({ text: 'Global Min', pos: [0, loss(0, 0) + 0.35, 0], color: '#5ce0a8' });
+          let rate = 1.0;
+          scene.addSlider('Rate', 0.2, 2.5, 1.0, (v) => { rate = v; }, 0.1);
+          scene.addToggle('Labels', true, (on) => { minLabel.setVisible(on); });
           scene.onUpdate((t) => {
-            const p = (t * 0.22) % 1;
+            const p = (t * 0.22 * rate) % 1;
             const r = 2.1 * Math.pow(1 - p, 1.4);
             const a = p * 5.2;
             const x = r * Math.cos(a), z = r * Math.sin(a), y = loss(x, z) + 0.16;
@@ -645,6 +790,16 @@ public enum VisualStageSandbox {
             max-width: 100%;
             max-height: 100%;
             display: block;
+          }
+          .lc3d-btn {
+            transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
+          }
+          .lc3d-btn:hover {
+            border-color: rgba(88, 166, 255, 0.78) !important;
+          }
+          .lc3d-slider input[type="range"] {
+            margin: 0;
+            height: 14px;
           }
         </style>
         <script>

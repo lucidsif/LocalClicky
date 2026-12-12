@@ -60,7 +60,7 @@ See [`docs/UNDERSTAND-FOR-BOTH.md`](docs/UNDERSTAND-FOR-BOTH.md) for the full gu
 | Answering / reasoning | Claude (cloud) | **local model via Studio Broker, T3 Pi, or T3 Maple** |
 | Seeing your screen (vision) | Claude vision (cloud) | **local vision model + 100% on-device Apple Vision OCR fallback across Studio Broker, T3 Pi, and T3 Maple** |
 | Pointing the blue cursor | Claude `[POINT]` coords | **local grounding VLM `[POINT]` → same overlay** |
-| Animated sketches & visual stage | — | **smooth hand-drawn 120 FPS sketches + 100% offline 2D/3D interactive SVG/Canvas2D stage (`window.LCInk` & `window.LC3D`)** |
+| Animated sketches & visual stage | — | **smooth hand-drawn 120 FPS sketches + 100% offline 2D/3D interactive SVG/WebGL1/Canvas2D stage (`window.LCInk` & `window.LC3D`)** |
 | Text-to-speech | ElevenLabs (cloud) | **neural Piper voice on-device** (Apple voice fallback) |
 | Per-role routing & profiles | — | **mix engines per role (`chat`, `vision`, `grounding`, `drive`) + custom `ModelProfile`s** |
 | Open apps / browser / clipboard | — | **deterministic, on-device actions** |
@@ -248,18 +248,25 @@ scripts/release.sh            # build + DMG + publish the GitHub Release (mainta
 - **Interactive 2D & 3D Visual Stage (100% offline)** (drawing on): ask for a dynamic
   simulation, animation, or 3D visualization — *"simulate a double pendulum"*, *"animate
   bubble sort"*, *"visualize easing curves"*, *"visualize a 3D torus"*, *"plot a 3D saddle
-  surface"*, or *"simulate 3D planetary orbits"* — and LocalClicky opens a floating,
-  non-activating dark-glass stage window centered on your active display. Your local
+  surface"*, *"visualize how a V8 engine looks"*, *"show how a jet turbine works"*,
+  *"visualize a human heart cutaway"*, or *"show me how an F-35 hovers in 3D"* — and
+  LocalClicky opens a floating, non-activating dark-glass stage window centered on your
+  active display (`820×520` for 3D, clamped to the screen's visible frame). Your local
   **Text model** (working identically across **Studio Broker**, **T3 Pi**, and text-only
-  **T3 Maple**, with zero screenshots) narrates what is happening out loud while rendering
-  a self-contained HTML/SVG/CSS/Canvas2D scene inside a zero-network `WKWebView` locked
-  down by strict CSP (`default-src 'none'`), static HTML sanitization, content-rule
-  blocking, and neutralized network APIs. Built-in offline helpers include `window.LCInk`
-  (Rough-style 2D hand-drawn SVG) and **`window.LC3D`** (zero-dependency Canvas2D software
-  3D renderer with 12 primitives, `shaded`/`sketchy`/`glass` styles, depth-sorted
-  Lambert/Blinn-Phong key+rim lighting, and depth fog). Drag to orbit and scroll to zoom
-  in 3D scenes (double-click or click **Reset View** to reset the camera); use the toolbar
-  to **Play/Pause**, switch speed (**0.5× / 1× / 2×**), **Replay** from scratch, or press
+  **T3 Maple**, with zero screenshots and a `3600`-token budget for 3D) narrates what is
+  happening out loud while rendering a self-contained HTML/SVG/CSS/Canvas2D/WebGL scene
+  inside a zero-network `WKWebView` locked down by strict CSP (`default-src 'none'`),
+  static HTML sanitization, content-rule blocking, and neutralized network APIs. Built-in
+  offline helpers include `window.LCInk` (Rough-style 2D hand-drawn SVG) and
+  **`window.LC3D`** (zero-dependency hardware-accelerated WebGL1 PBR/Blinn-Phong 3D
+  renderer with automatic Canvas2D Painter's Algorithm fallback, GPU depth testing,
+  two-pass opaque + translucent cutaway rendering, smooth crease-angle normals,
+  metallic/roughness/emissive/Fresnel-rim shading, hierarchical `createGroup` transforms,
+  16 primitives including `addBox`/`addGear`/`addCapsule`/`addTube`, Retina HTML 3D
+  callout labels, and built-in `addToggle`/`addSlider` HUD controls). Only the header bar
+  drags the window, so dragging anywhere on the canvas orbits the 3D scene smoothly; scroll
+  to zoom, double-click or click **Reset View** to reset the camera, use the toolbar to
+  **Play/Pause**, switch speed (**0.5× / 1× / 2×**), **Replay** from scratch, or press
   **Esc** / say *"close the visual"* to dismiss it (Reduce Motion starts paused).
 - **Get an answer as text** beside the cursor: *"give me Martin Luther King's
   birthday in text"*, *"give text."* — a tight, honest answer in the blue bubble.

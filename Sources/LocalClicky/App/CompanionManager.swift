@@ -2679,7 +2679,7 @@ final class CompanionManager: ObservableObject {
                 role: .chat,
                 messages: stageMessages,
                 temperature: 0.35,
-                maxTokens: 2400,
+                maxTokens: is3D ? 3600 : 2400,
                 thinkingLevel: .off,
                 resetSession: true,
                 turnHeader: nil,

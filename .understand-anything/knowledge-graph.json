@@ -12,8 +12,8 @@
       "sh",
       "mjs"
     ],
-    "analyzedAt": "2026-12-11T19:17:41.000Z",
-    "gitCommitHash": "ea77696"
+    "analyzedAt": "2026-12-12T23:08:48.595Z",
+    "gitCommitHash": "5560620"
   },
   "nodes": [
     {
@@ -37,9 +37,9 @@
       "name": "AGENTS.md",
       "filePath": "AGENTS.md",
       "layer": "config-docs",
-      "lines": 279,
+      "lines": 290,
       "exports": [],
-      "summary": "AGENTS.md (279 lines)",
+      "summary": "AGENTS.md (290 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -52,9 +52,9 @@
       "name": "README.md",
       "filePath": "README.md",
       "layer": "config-docs",
-      "lines": 513,
+      "lines": 517,
       "exports": [],
-      "summary": "README.md (513 lines)",
+      "summary": "README.md (517 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -1691,7 +1691,7 @@
       "name": "VisualStage.swift",
       "filePath": "Sources/LocalBrainKit/VisualStage.swift",
       "layer": "routing-inference",
-      "lines": 971,
+      "lines": 1126,
       "exports": [
         "VisualStageIntent",
         "VisualStagePrompts",
@@ -1712,11 +1712,11 @@
       "name": "VisualStage3DEngine.swift",
       "filePath": "Sources/LocalBrainKit/VisualStage3DEngine.swift",
       "layer": "routing-inference",
-      "lines": 1335,
+      "lines": 3040,
       "exports": [
         "VisualStage3DEngine"
       ],
-      "summary": "VisualStage3DEngine.swift  LocalBrainKit   Zero-dependency, 100% offline Canvas2D software 3D engine (`window.LC3D`)  embedded into VisualStageSandbox's offline HTML bootstrap alongside `window.LCInk`.  Supports interactive orbit/zoom/reset",
+      "summary": "VisualStage3DEngine.swift  LocalBrainKit   Zero-dependency, 100% offline hardware-accelerated WebGL1 PBR/Blinn-Phong  3D engine (`window.LC3D`) with automatic Canvas2D Painter's Algorithm fallback,  embedded into VisualStageSandbox's offlin",
       "tags": [
         "routing-inference",
         "swift"
@@ -2518,9 +2518,10 @@
       "name": "VisualStagePanel.swift",
       "filePath": "Sources/LocalClicky/Overlay/VisualStagePanel.swift",
       "layer": "vision-overlays-ui",
-      "lines": 591,
+      "lines": 664,
       "exports": [
         "VisualStageNSPanel",
+        "DragHandleNSView",
         "Coordinator",
         "VisualStageWindowManager"
       ],
@@ -4227,7 +4228,7 @@
       "name": "VisualStageTests.swift",
       "filePath": "Tests/LocalBrainKitTests/VisualStageTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 553,
+      "lines": 716,
       "exports": [
         "VisualStageTests"
       ],

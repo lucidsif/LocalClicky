@@ -272,21 +272,25 @@ while keeping quick screen marks snappy and Reduce Motion instant with fade-in:
 
 ### Offline interactive Visual Stage (Phase 2: 2D & offline 3D)
 
-Dynamic simulations, physics, sorting algorithms, curves, orbits, and 3D visualizations route to a
-100% offline interactive HTML/SVG/CSS/Canvas2D stage window (`.visualStage` on the `.chat` role,
-zero screenshots — working identically on Studio Broker, T3 Pi, and text-only `pi-maple`):
+Dynamic simulations, physics, sorting algorithms, curves, orbits, and 3D visualizations (including
+mechanical, anatomical, hardware, and cutaway models) route to a 100% offline interactive
+HTML/SVG/CSS/Canvas2D/WebGL stage window (`.visualStage` on the `.chat` role, zero screenshots —
+working identically on Studio Broker, T3 Pi, and text-only `pi-maple`):
 
 - **Intent, prompt & streaming parser** (`Sources/LocalBrainKit/VisualStage.swift`):
   `VisualStageIntent.wantsSimulation` triggers on direct simulation/animation verbs (`simulate`,
   `simulation of`, `animate`) or explicit visual verbs paired with simulation domains (physics,
   springs, pendulums, orbits, waves, sorting, graphs, easing/Bezier curves, neural/attention,
   particles, fractals, etc.) while rejecting screen-marking cues, static template figures, and
-  plain informational questions. `VisualStageIntent.wants3D(_:)` detects 3D requests (explicit
-  3D phrasing, solids, surfaces, vector fields, 3D orbits/molecules/plots) and selects the 3D
-  prompt via `VisualStagePrompts.systemPrompt(is3D:)`, requesting `[SAY]` (1–2 spoken sentences)
-  followed by `[STAGE]` (640×360 dark-glass HTML/SVG/Canvas2D fragment).
-  `VisualStageParser.extractEarlyNarration` extracts `[SAY]` as soon as `[STAGE]` starts so TTS
-  speaks while the HTML finishes streaming; `parse` strips code fences and validates HTML tags.
+  plain informational questions. `VisualStageIntent.wants3D(_:)` detects 3D requests — explicit 3D
+  phrasing, solids, surfaces, vector fields, 3D orbits/molecules/plots, as well as mechanical,
+  anatomical, hardware, and cutaway 3D requests (*"visualize how a V8 engine looks"*, *"show how a
+  jet turbine works"*, *"visualize a human heart cutaway"*, *"show me how an F-35 hovers in 3D"*) —
+  and selects the 3D prompt (`maxTokens: 3600`) via `VisualStagePrompts.systemPrompt(is3D:)`,
+  requesting `[SAY]` (1–2 spoken sentences) followed by `[STAGE]` (dark-glass HTML/SVG/Canvas2D/WebGL
+  fragment). `VisualStageParser.extractEarlyNarration` extracts `[SAY]` as soon as `[STAGE]` starts
+  so TTS speaks while the HTML finishes streaming; `parse` strips code fences and validates HTML
+  tags.
 - **Zero-network sandbox & built-in `window.LCInk` + `window.LC3D`** (`VisualStageSandbox`,
   `Sources/LocalBrainKit/VisualStage3DEngine.swift`):
   `sanitizeExternalReferences` strips external `<script src>`, `<link href>`, `<iframe>`,
@@ -298,22 +302,28 @@ zero screenshots — working identically on Studio Broker, T3 Pi, and text-only 
   `requestAnimationFrame` + Web Animations bridge (`window.__lcControl` for `setPaused`,
   `setSpeed`, `replay`, and `resetCamera()`), and embeds two zero-dependency offline libraries:
   - `window.LCInk`: Rough-style 2D hand-drawn SVG helper.
-  - `window.LC3D` (`VisualStage3DEngine.swift`, `window.LC3D.createScene`): zero-dependency
-    Canvas2D software 3D renderer with 12 built-in primitives (`addCube`, `addSphere`,
-    `addCylinder`, `addCone`, `addTorus`, `addPlane`, `addGrid`, `addAxes`, `addVector`,
-    `addCurve3D`, dynamic `addSurface`, `addLabel3D`), 3 styles (`shaded`, `sketchy`, `glass`),
-    depth-sorted Painter's Algorithm with Lambert/Blinn-Phong key+rim lighting and depth fog, plus
-    interactive drag-to-orbit, scroll-to-zoom, double-click camera reset, and virtual-time
+  - `window.LC3D` (`VisualStage3DEngine.swift`, `window.LC3D.createScene`): zero-dependency 100%
+    offline hardware-accelerated WebGL1 PBR/Blinn-Phong 3D renderer (with automatic Canvas2D
+    Painter's Algorithm fallback) featuring GPU depth testing (`DEPTH_TEST`), two-pass opaque +
+    back-to-front translucent cutaway rendering, smooth crease-angle normals,
+    metallic/roughness/emissive/Fresnel-rim shading, hierarchical `createGroup` transforms, 16
+    built-in primitives (`addCube`, `addBox`, `addSphere`, `addCylinder`, `addCone`, `addTorus`,
+    `addGear`, `addCapsule`, `addTube`, `addPlane`, `addGrid`, `addAxes`, `addVector`,
+    `addCurve3D`, dynamic `addSurface`, `addLabel3D`), Retina HTML projected 3D callout labels,
+    built-in `addToggle`/`addSlider` HUD controls, 3 styles (`shaded`, `sketchy`, `glass`), depth
+    fog, interactive drag-to-orbit, scroll-to-zoom, double-click camera reset, and virtual-time
     animation.
 - **Floating stage panel** (`Sources/LocalClicky/Overlay/VisualStagePanel.swift`):
   `VisualStageWindowManager` presents a non-activating floating dark-glass `VisualStageNSPanel`
-  (`sharingType = .none`) centered on the active monitor via `AgentCardMargins`. Its `WKWebView`
-  uses `.nonPersistent()` website data, compiles and attaches `VisualStageSandbox.blockAllNetworkRuleListJSON`
-  as a `WKContentRuleList`, and enforces a `WKNavigationDelegate`/`WKUIDelegate` that allows only
-  `about:blank` and blocks popups. The toolbar exposes `Play`/`Pause`, `0.5×`/`1×`/`2×` virtual
-  time speed, full document reload on `Replay`, `"Reset View"` (invoking
-  `window.__lcControl.resetCamera()`), and `Esc` (plus voice dismiss via
-  `VisualStageIntent.wantsClose`); Reduce Motion starts paused.
+  (`sharingType = .none`) centered on the active monitor via `AgentCardMargins`, using `820×520`
+  3D framing (clamped to the active screen's visible frame) and header-only window dragging
+  (`isMovableByWindowBackground = false` + `WindowTitlebarDragHandle`) so pointer drags on the
+  stage always orbit the 3D scene smoothly. Its `WKWebView` uses `.nonPersistent()` website data,
+  compiles and attaches `VisualStageSandbox.blockAllNetworkRuleListJSON` as a `WKContentRuleList`,
+  and enforces a `WKNavigationDelegate`/`WKUIDelegate` that allows only `about:blank` and blocks
+  popups. The toolbar exposes `Play`/`Pause`, `0.5×`/`1×`/`2×` virtual time speed, full document
+  reload on `Replay`, `"Reset View"` (invoking `window.__lcControl.resetCamera()`), and `Esc`
+  (plus voice dismiss via `VisualStageIntent.wantsClose`); Reduce Motion starts paused.
 - **Studio Broker `thinkingLevel` forwarding & verification**:
   `OpenAICompatClient.buildChatRequestBody` forwards
   `chat_template_kwargs: {"enable_thinking": request.thinkingLevel != .off}` to local

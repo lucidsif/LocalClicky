@@ -549,4 +549,167 @@ final class VisualStageTests: XCTestCase {
             XCTAssertTrue(messages.allSatisfy { $0.images.isEmpty }, "3D Visual stage on \(backend) must attach 0 images")
         }
     }
+
+    // MARK: - 6. Mechanical, Anatomical & Cutaway 3D Routing + WebGL PBR Sandbox
+
+    func testMechanicalAnatomicalAndCutawayRequestsRouteTo3DVisualStageAcrossAllBackends() throws {
+        let positiveMechanicalAndAnatomical3D = [
+            "visualize how a V8 engine looks",
+            "visualize and sketch me out the V8 engine",
+            "sketch out a V8 engine",
+            "show me how a V8 engine looks",
+            "show me how an F-35 hovers in 3D",
+            "visualize a jet turbine cutaway",
+            "show how a jet turbine works",
+            "visualize a human heart cutaway",
+            "visualize a human heart in 3D",
+            "draw a 3D cutaway of a battery",
+        ]
+
+        for phrase in positiveMechanicalAndAnatomical3D {
+            XCTAssertTrue(VisualStageIntent.wantsSimulation(phrase), "Expected simulation intent for: \(phrase)")
+            XCTAssertTrue(VisualStageIntent.wants3D(phrase), "Expected wants3D == true for: \(phrase)")
+            XCTAssertEqual(
+                DrawingRouting.route(transcript: phrase, context: screenContext, hasUsableInk: false, drawingEnabled: true),
+                .visualStage,
+                "Expected .visualStage with vision on for: \(phrase)"
+            )
+            XCTAssertEqual(
+                DrawingRouting.route(transcript: phrase, context: noVisionContext, hasUsableInk: false, drawingEnabled: true),
+                .visualStage,
+                "Expected .visualStage without vision (text-only Maple parity) for: \(phrase)"
+            )
+            XCTAssertNotEqual(
+                DrawingRouting.route(transcript: phrase, context: noVisionContext, hasUsableInk: false, drawingEnabled: false),
+                .visualStage,
+                "Drawing off must not route to .visualStage for: \(phrase)"
+            )
+        }
+
+        let catalog = ProviderCatalog(statuses: [
+            .studioBroker: ProviderStatus(
+                backend: .studioBroker,
+                ready: true,
+                models: [InferenceModelDescriptor(id: "gemma-4-e4b", name: "Gemma 4 E4B", backend: .studioBroker, provider: "omlx", supportsVision: true)],
+                defaultModel: "gemma-4-e4b"
+            ),
+            .piT3: ProviderStatus(
+                backend: .piT3,
+                ready: true,
+                models: [InferenceModelDescriptor(id: "claude-sonnet-4", name: "Claude Sonnet 4", backend: .piT3, provider: "anthropic", supportsVision: true)],
+                defaultModel: "claude-sonnet-4"
+            ),
+            .piMaple: ProviderStatus(
+                backend: .piMaple,
+                ready: true,
+                models: [InferenceModelDescriptor(id: "llama-3.3-70b", name: "Llama 3.3 70B", backend: .piMaple, provider: "maple", supportsVision: false)],
+                defaultModel: "llama-3.3-70b"
+            ),
+        ])
+
+        for backend in [InferenceBackend.studioBroker, .piT3, .piMaple] {
+            let status = try XCTUnwrap(catalog.status(for: backend))
+            let target = try TurnTargetPlanner.resolveVisionAwareTarget(
+                role: .chat,
+                backend: backend,
+                requiresVision: false,
+                status: status,
+                catalog: catalog,
+                selectedModelId: nil,
+                selectedProfile: nil
+            )
+            XCTAssertFalse(target.modelId.isEmpty)
+            let messages: [InferenceChatMessage] = [
+                .system(VisualStagePrompts.systemPrompt(is3D: true)),
+                .user("visualize how a V8 engine looks"),
+            ]
+            XCTAssertTrue(messages.allSatisfy { $0.images.isEmpty }, "Mechanical 3D stage on \(backend) must attach 0 images")
+        }
+    }
+
+    func testPlainMechanicalQuestionsStayTextAndSoftwareDiagramsStayScreenSketch() {
+        let plainQuestions = [
+            "what is a V8 engine",
+            "how does a V8 engine work",
+            "what is a jet turbine?",
+            "what is a magnetic field",
+            "what is a 3D printer",
+        ]
+        for phrase in plainQuestions {
+            XCTAssertFalse(VisualStageIntent.wantsSimulation(phrase), "Plain question must not trigger visual stage: \(phrase)")
+            XCTAssertFalse(VisualStageIntent.wants3D(phrase), "Plain question must not trigger 3D: \(phrase)")
+            XCTAssertEqual(
+                DrawingRouting.route(transcript: phrase, context: screenContext, hasUsableInk: false, drawingEnabled: true),
+                .text,
+                "Plain question must stay .text: \(phrase)"
+            )
+        }
+
+        let softwareAndStepDiagrams = [
+            "visualize how a TLS handshake works",
+            "visualise how DNS works",
+            "explain visually how DNS works",
+            "show visually how TCP works",
+            "map out client cache database",
+            "draw out an event loop",
+            "draw how a heart pumps blood",
+            "illustrate how a heart pumps blood",
+        ]
+        for phrase in softwareAndStepDiagrams {
+            XCTAssertFalse(VisualStageIntent.wantsSimulation(phrase), "Diagram must not trigger visual stage: \(phrase)")
+            XCTAssertEqual(
+                DrawingRouting.route(transcript: phrase, context: screenContext, hasUsableInk: false, drawingEnabled: true),
+                .screenSketch,
+                "Diagram must stay .screenSketch: \(phrase)"
+            )
+        }
+
+        XCTAssertFalse(VisualStageIntent.wantsSimulation("draw an arrow to the settings gear"))
+        XCTAssertEqual(
+            DrawingRouting.route(transcript: "draw an arrow to the settings gear", context: screenContext, hasUsableInk: false, drawingEnabled: true),
+            .screenDraw
+        )
+    }
+
+    func testWrapOfflineDocumentInjectsWebGLPBRSceneGraphNewPrimitivesAndHUDWithStrictCSP() {
+        let html = "<canvas id=\"stage3d\" style=\"width:100%;height:100%;display:block\"></canvas>"
+        let wrapped = VisualStageSandbox.wrapOfflineDocument(body: html, reduceMotion: false)
+
+        XCTAssertTrue(wrapped.contains(VisualStageSandbox.cspHeader))
+        let requiredWebGLTokens = [
+            "DEPTH_TEST",
+            "depthMask",
+            "createGroup",
+            "addBox",
+            "addGear",
+            "addCapsule",
+            "addTube",
+            "addToggle",
+            "addSlider",
+            "setEmissive",
+            "setOpacity",
+            "setColor",
+            "setVisible",
+            "uMetalness",
+            "uRoughness",
+            "uEmissive",
+            "lc3d-labels",
+            "lc3d-hud",
+        ]
+        for token in requiredWebGLTokens {
+            XCTAssertTrue(wrapped.contains(token), "Missing WebGL PBR / HUD token in wrapped offline document: \(token)")
+        }
+
+        let prompt3D = VisualStagePrompts.systemPrompt(is3D: true)
+        for token in ["createGroup", "addBox", "addGear", "addCapsule", "addTube", "addToggle", "addSlider", "metalness", "roughness", "emissive"] {
+            XCTAssertTrue(prompt3D.contains(token), "Missing upgraded 3D prompt token: \(token)")
+        }
+
+        XCTAssertFalse(wrapped.lowercased().contains("http://"))
+        XCTAssertFalse(wrapped.lowercased().contains("https://"))
+        XCTAssertFalse(VisualStage3DEngine.bootstrapScript.lowercased().contains("http://"))
+        XCTAssertFalse(VisualStage3DEngine.bootstrapScript.lowercased().contains("https://"))
+        XCTAssertFalse(prompt3D.lowercased().contains("http://"))
+        XCTAssertFalse(prompt3D.lowercased().contains("https://"))
+    }
 }

@@ -25,7 +25,7 @@ final class VisualStageNSPanel: NSPanel {
         sharingType = .none
         isOpaque = false
         backgroundColor = .clear
-        isMovableByWindowBackground = true
+        isMovableByWindowBackground = false
         hidesOnDeactivate = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         isReleasedWhenClosed = false
@@ -36,10 +36,57 @@ final class VisualStageNSPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+private enum VisualStageLayout {
+    static let canvasSize2D = CGSize(width: 680, height: 400)
+    static let canvasSize3D = CGSize(width: 820, height: 520)
+    static let outerShadowPadding: CGFloat = 18
+    static let estimatedChromeHeight: CGFloat = 100
+
+    @MainActor
+    static func resolvedCanvasSize(is3D: Bool, screen: NSScreen?) -> CGSize {
+        let desired = is3D ? canvasSize3D : canvasSize2D
+        let visibleFrame = AgentCardMargins.visibleFrame(for: screen)
+        guard !visibleFrame.isEmpty else { return desired }
+        let marginInset = AgentCardMargins.edgeMargin * 2
+        let horizontalOverhead = (outerShadowPadding * 2) + marginInset
+        let verticalOverhead = (outerShadowPadding * 2) + estimatedChromeHeight + marginInset
+        let maxWidth = max(360, floor(visibleFrame.width - horizontalOverhead))
+        let maxHeight = max(240, floor(visibleFrame.height - verticalOverhead))
+        return CGSize(
+            width: min(desired.width, maxWidth),
+            height: min(desired.height, maxHeight)
+        )
+    }
+}
+
+/// Transparent AppKit drag handle placed behind the header bar's title region so
+/// dragging the header repositions the floating panel while pointer drags inside
+/// the WKWebView canvas pass straight through to interactive 3D/2D scenes.
+private struct WindowTitlebarDragHandle: NSViewRepresentable {
+    func makeNSView(context: Context) -> DragHandleNSView {
+        DragHandleNSView()
+    }
+
+    func updateNSView(_ nsView: DragHandleNSView, context: Context) {}
+
+    final class DragHandleNSView: NSView {
+        override var mouseDownCanMoveWindow: Bool { false }
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+            true
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            window?.performDrag(with: event)
+        }
+    }
+}
+
 @MainActor
 private final class VisualStageModel: ObservableObject {
     @Published var title: String = "Interactive Visual"
     @Published var is3D: Bool = false
+    @Published var canvasSize: CGSize = VisualStageLayout.canvasSize2D
     @Published var isLoading: Bool = true
     @Published var htmlDocument: String = ""
     @Published var isPaused: Bool = false
@@ -238,9 +285,6 @@ private struct VisualStageView: View {
     @ObservedObject var model: VisualStageModel
     let onClose: () -> Void
 
-    private static let contentWidth: CGFloat = 660
-    private static let contentHeight: CGFloat = 380
-
     private var stageBackground: Color {
         Color(red: 13.0 / 255.0, green: 19.0 / 255.0, blue: 30.0 / 255.0)
     }
@@ -261,7 +305,7 @@ private struct VisualStageView: View {
             Divider().background(Color.white.opacity(0.08))
             footerToolbar
         }
-        .frame(width: Self.contentWidth)
+        .frame(width: model.canvasSize.width)
         .background(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(stageBackground.opacity(0.96))
@@ -272,40 +316,47 @@ private struct VisualStageView: View {
         )
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .shadow(color: Color.black.opacity(0.45), radius: 22, x: 0, y: 10)
-        .padding(18)
+        .padding(VisualStageLayout.outerShadowPadding)
     }
 
     private var headerBar: some View {
         HStack(spacing: 10) {
-            Image(systemName: "sparkles.rectangle.stack")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(accentBlue)
+            HStack(spacing: 10) {
+                Image(systemName: "sparkles.rectangle.stack")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(accentBlue)
 
-            Text(model.title)
-                .font(.system(size: 13.5, weight: .semibold))
-                .foregroundColor(Color(red: 232.0 / 255.0, green: 237.0 / 255.0, blue: 245.0 / 255.0))
-                .lineLimit(1)
+                Text(model.title)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundColor(Color(red: 232.0 / 255.0, green: 237.0 / 255.0, blue: 245.0 / 255.0))
+                    .lineLimit(1)
 
-            Spacer(minLength: 8)
+                Spacer(minLength: 8)
 
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(offlineGreen)
-                    .frame(width: 6, height: 6)
-                Text("100% Offline")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(offlineGreen)
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(offlineGreen)
+                        .frame(width: 6, height: 6)
+                    Text("100% Offline")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(offlineGreen)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3.5)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(offlineGreen.opacity(0.12))
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .stroke(offlineGreen.opacity(0.26), lineWidth: 1)
+                        )
+                )
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3.5)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(offlineGreen.opacity(0.12))
-                    .overlay(
-                        Capsule(style: .continuous)
-                            .stroke(offlineGreen.opacity(0.26), lineWidth: 1)
-                    )
-            )
+            .frame(maxWidth: .infinity)
+            .padding(.leading, 14)
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+            .background(WindowTitlebarDragHandle())
 
             Button(action: onClose) {
                 Image(systemName: "xmark")
@@ -317,9 +368,8 @@ private struct VisualStageView: View {
             }
             .buttonStyle(.plain)
             .help("Close visual stage (Esc)")
+            .padding(.trailing, 14)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
     }
 
     @ViewBuilder
@@ -336,7 +386,7 @@ private struct VisualStageView: View {
                         .foregroundColor(Color.white.opacity(0.75))
                 }
             }
-            .frame(width: Self.contentWidth, height: Self.contentHeight)
+            .frame(width: model.canvasSize.width, height: model.canvasSize.height)
         } else {
             OfflineStageWebView(
                 htmlDocument: model.htmlDocument,
@@ -346,7 +396,7 @@ private struct VisualStageView: View {
                 resetCameraToken: model.resetCameraToken,
                 compiledRuleList: model.compiledRuleList
             )
-            .frame(width: Self.contentWidth, height: Self.contentHeight)
+            .frame(width: model.canvasSize.width, height: model.canvasSize.height)
         }
     }
 
@@ -470,6 +520,8 @@ final class VisualStageWindowManager {
     private let model = VisualStageModel()
     private var isCompilingRules = false
     private var lastScreenFrame: CGRect?
+    private var lastIs3D: Bool?
+    private var lastCanvasSize: CGSize?
 
     var isShowing: Bool {
         panel?.isVisible == true
@@ -484,6 +536,7 @@ final class VisualStageWindowManager {
         precompileRuleListIfNeeded()
         model.title = title
         model.is3D = is3D
+        model.canvasSize = VisualStageLayout.resolvedCanvasSize(is3D: is3D, screen: screen)
         model.isLoading = true
         model.htmlDocument = ""
         model.isPaused = false
@@ -504,6 +557,7 @@ final class VisualStageWindowManager {
         precompileRuleListIfNeeded()
         model.title = title
         model.is3D = is3D
+        model.canvasSize = VisualStageLayout.resolvedCanvasSize(is3D: is3D, screen: screen)
         model.isPaused = reduceMotion
         model.speed = 1.0
         model.replayToken = 0
@@ -522,7 +576,10 @@ final class VisualStageWindowManager {
         panel = nil
         hostingView = nil
         lastScreenFrame = nil
+        lastIs3D = nil
+        lastCanvasSize = nil
         model.is3D = false
+        model.canvasSize = VisualStageLayout.canvasSize2D
         model.isLoading = true
         model.htmlDocument = ""
         model.resetCameraToken = 0
@@ -565,16 +622,30 @@ final class VisualStageWindowManager {
 
         if let panel, let hostingView {
             hostingView.rootView = rootView
-            if repositionIfScreenChanged, screenFrame != lastScreenFrame {
-                let origin = centeredOrigin(for: panel.frame.size, on: screen)
-                panel.setFrameOrigin(origin)
+            hostingView.layoutSubtreeIfNeeded()
+            let desiredSize = hostingView.fittingSize
+            let sizeChanged =
+                abs(panel.frame.width - desiredSize.width) > 1
+                || abs(panel.frame.height - desiredSize.height) > 1
+                || lastIs3D != model.is3D
+                || lastCanvasSize != model.canvasSize
+            let screenChanged = repositionIfScreenChanged && screenFrame != lastScreenFrame
+
+            if sizeChanged || screenChanged {
+                let origin = centeredOrigin(for: desiredSize, on: screen)
+                let targetFrame = CGRect(origin: origin, size: desiredSize)
+                hostingView.frame = CGRect(origin: .zero, size: desiredSize)
+                panel.setFrame(targetFrame, display: true)
                 lastScreenFrame = screenFrame
+                lastIs3D = model.is3D
+                lastCanvasSize = model.canvasSize
             }
             panel.orderFrontRegardless()
             return
         }
 
         let hosting = NSHostingView(rootView: rootView)
+        hosting.layoutSubtreeIfNeeded()
         let size = hosting.fittingSize
         let clampedOrigin = centeredOrigin(for: size, on: screen)
         let frame = CGRect(origin: clampedOrigin, size: size)
@@ -585,6 +656,8 @@ final class VisualStageWindowManager {
         self.hostingView = hosting
         self.panel = newPanel
         self.lastScreenFrame = screenFrame
+        self.lastIs3D = model.is3D
+        self.lastCanvasSize = model.canvasSize
         newPanel.orderFrontRegardless()
     }
 }
