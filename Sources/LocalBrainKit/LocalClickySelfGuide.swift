@@ -469,7 +469,7 @@ public enum LocalClickySelfGuide {
 
         let pointingDescription: String = state.hasGroundingModel
             ? state.groundingBackend.shortName
-            : "Unavailable on text-only model — switch Pointing to Studio Broker or T3 Pi"
+            : "AX + On-device Apple Vision OCR (text-only model)"
 
         let driveUsesVision = state.driveBackend != .piMaple
             && (state.driveBackend == state.visionBackend ? state.hasVisionModel : true)
@@ -517,7 +517,7 @@ public enum LocalClickySelfGuide {
         - Bengali: STT installed \(bnSTT), TTS available \(bnTTS)\(bengaliHint)
 
         Capabilities & Triggers:
-        - Screen & circled-ink: all 3 engines (vision on Studio/Pi; OCR on text-only Maple).
+        - Screen, ink & pointing/clicking ([POINT:x,y]): all 3 engines (Vision, or OCR + Browser AX + Accessibility coordinate grounding on text-only models).
         - Browser pages: full Safari/Chrome/Arc/Brave/Edge/Firefox/Orion/Dia AX text (no scroll); opt-in web.
         - 2D sketch: "sketch ..." / "draw ..." (force 2D: "in 2D" / "flat diagram").
         - 3D WebGL stage: offline streaming 3D ("in 3D" / "3D model of ..."; auto for mechanical/anatomical/geometric).
@@ -527,7 +527,7 @@ public enum LocalClickySelfGuide {
         - Docs: docs/SHORTCUTS-AND-CAPABILITIES.md, docs/VOICE-AND-ADVOCATE.md.
 
         Honest Limitations:
-        - Pixel pointing ([POINT:x,y]) & screen-marking ([SHAPE]) need Studio/Pi vision; text-only Maple uses OCR, Browser AX, 2D/3D sketch, and AX-only Drive.
+        - Freehand [SHAPE] marks on non-text graphics work best with Vision; AX+OCR pointing/clicking covers controls & text on text-only models.
         - Bengali STT needs on-device Whisper (./scripts/fetch-bengali-voice.sh) or local Speech Server (127.0.0.1:8301); Apple Speech has no Bengali locale.
         - Never sends emails or clicks Send/Delete (SendGuard).
         """

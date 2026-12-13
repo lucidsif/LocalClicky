@@ -168,7 +168,8 @@ public enum TurnTargetPlanner {
         inkOCRText: String? = nil,
         inkAccessibilityBlock: String? = nil,
         screenOCRText: String? = nil,
-        hasBrowserPage: Bool = false
+        hasBrowserPage: Bool = false,
+        hasTextGrounding: Bool = false
     ) -> MapleNoVisionDecision {
         let trimmedOCR = inkOCRText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let hasCircledOCR = trimmedOCR.filter { !$0.isWhitespace && !$0.isNewline }.count >= 2
@@ -184,16 +185,28 @@ public enum TurnTargetPlanner {
             return .answerAsText(showAppTextNotice: false)
         }
 
+        if wantsGrounding && !wantsSketch && hasTextGrounding {
+            return .answerAsText(showAppTextNotice: false)
+        }
+
         let message: String
         switch backend {
         case .piMaple:
-            message = (wantsGrounding || wantsSketch)
-                ? "pi-maple lists all models as text-only — add image input in pi-maple config for vision, or switch to studio for pointing or drawing."
-                : "pi-maple lists all models as text-only, so i can't see what you circled — add image input in pi-maple config, highlight the text directly, or switch to studio."
+            if wantsGrounding && !wantsSketch {
+                message = "pi-maple lists all models as text-only, and i couldn't read on-screen controls or text via accessibility or ocr for pointing or drawing — add image input in pi-maple config or switch to a vision model."
+            } else if wantsSketch {
+                message = "pi-maple lists all models as text-only — add image input in pi-maple config for vision, or switch to studio for pointing or drawing."
+            } else {
+                message = "pi-maple lists all models as text-only, so i can't see what you circled — add image input in pi-maple config, highlight the text directly, or switch to studio."
+            }
         case .studioBroker, .piT3:
-            message = (wantsGrounding || wantsSketch)
-                ? "\(backend.displayName) has no vision model selected — select a vision model for pointing or drawing."
-                : "\(backend.displayName) has no vision model selected, so i can't see what you circled — select a vision model or highlight the text directly."
+            if wantsGrounding && !wantsSketch {
+                message = "\(backend.displayName) has no vision model selected, and i couldn't read on-screen controls or text via accessibility or ocr for pointing or drawing — select a vision model."
+            } else if wantsSketch {
+                message = "\(backend.displayName) has no vision model selected — select a vision model for pointing or drawing."
+            } else {
+                message = "\(backend.displayName) has no vision model selected, so i can't see what you circled — select a vision model or highlight the text directly."
+            }
         }
         return .refuse(message: message)
     }
@@ -268,6 +281,7 @@ public struct TurnPromptInput: Equatable, Sendable {
     public let screenOCRText: String?
     public let screenAppName: String?
     public let browserPage: BrowserPageSnapshot?
+    public let textGroundingBlock: String?
     public let responseLanguage: SpokenLanguage
 
     public init(
@@ -295,6 +309,7 @@ public struct TurnPromptInput: Equatable, Sendable {
         screenOCRText: String? = nil,
         screenAppName: String? = nil,
         browserPage: BrowserPageSnapshot? = nil,
+        textGroundingBlock: String? = nil,
         responseLanguage: SpokenLanguage = .english
     ) {
         self.transcript = transcript
@@ -321,6 +336,7 @@ public struct TurnPromptInput: Equatable, Sendable {
         self.screenOCRText = screenOCRText
         self.screenAppName = screenAppName
         self.browserPage = browserPage
+        self.textGroundingBlock = textGroundingBlock
         self.responseLanguage = responseLanguage
     }
 }
@@ -379,10 +395,19 @@ public enum TurnPromptPlanner {
 
         let trimmedScreenOCR = input.screenOCRText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let hasScreenOCR = !trimmedScreenOCR.isEmpty
+        let trimmedTextGrounding = input.textGroundingBlock?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let hasTextGrounding = input.mapleTextOnlyFallbackFromScreen && wantsGrounding && !trimmedTextGrounding.isEmpty
         let hasPageQA = input.browserPage != nil && !wantsGrounding && !input.wantsSketch && input.usableInk == nil
         let effectiveScreenshotData = (input.mapleTextOnlyFallbackFromScreen || input.wantsSketch) ? nil : input.screenshotImageData
         if input.wantsSketch {
             systemPrompt = input.wantsExtend ? SketchPrompts.extend : SketchPrompts.stepSketch
+        } else if hasTextGrounding {
+            systemPrompt = TextGroundingContext.pointSystemPrompt(
+                imageWidthInPixels: input.screenshotWidthInPixels,
+                imageHeightInPixels: input.screenshotHeightInPixels,
+                performClick: input.performClick,
+                drawKind: resolvedPointThenDrawKind
+            )
         } else if let screenshotData = effectiveScreenshotData {
             if let usableInk = input.usableInk, !wantsGrounding, let markedCrop = usableInk.markedCropImageData {
                 // Send ONLY the zoomed-in close-up with the user's highlight ring/line
@@ -470,7 +495,15 @@ public enum TurnPromptPlanner {
         }
 
         var turnLabel = input.baseTurnLabel
-        if hasPageQA {
+        if hasTextGrounding {
+            if input.performClick {
+                turnLabel = "Click→AX+OCR"
+            } else if input.wantsPointing {
+                turnLabel = "Point→AX+OCR"
+            } else {
+                turnLabel = "Draw→AX+OCR"
+            }
+        } else if hasPageQA {
             turnLabel = userImages.isEmpty ? "Page" : "Page (\(userImages.count) img)"
         } else if !userImages.isEmpty {
             let baseLabel = (input.usableInk != nil && !wantsGrounding) ? "Ink" : input.baseTurnLabel
@@ -497,7 +530,7 @@ public enum TurnPromptPlanner {
            !customSystem.isEmpty {
             systemWithContext += "\n\n" + customSystem
         }
-        if !(wantsGrounding || input.wantsSketch || input.inkPlan?.kind == .naming) {
+        if (!wantsGrounding || hasTextGrounding) && !input.wantsSketch && input.inkPlan?.kind != .naming {
             systemWithContext = SpokenLanguageDetector.appendingResponseLanguageInstruction(
                 to: systemWithContext,
                 for: input.responseLanguage
@@ -529,7 +562,19 @@ public enum TurnPromptPlanner {
             userText += "\n\n" + LocalPrompts.windowTargetLine
         }
 
-        if let usableInk = input.usableInk, !input.wantsSketch {
+        if hasTextGrounding {
+            userText += "\n\n" + trimmedTextGrounding
+            if let usableInk = input.usableInk, !input.wantsSketch {
+                let trimmedSummary = usableInk.gestureSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+                let trimmedInkOCR = usableInk.ocrText.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmedSummary.isEmpty {
+                    userText += "\n\nMarked area hint: \(trimmedSummary)"
+                }
+                if !trimmedInkOCR.isEmpty {
+                    userText += "\nMarked area OCR text: \(trimmedInkOCR)"
+                }
+            }
+        } else if let usableInk = input.usableInk, !input.wantsSketch {
             if input.inkPlan?.kind == .explain || input.mapleTextOnlyFallbackFromScreen {
                 let effectiveContextOCR: String
                 if !usableInk.contextOCRText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -589,7 +634,7 @@ public enum TurnPromptPlanner {
             userText += "\n\n" + SelectionContext.promptBlock(for: selectedText)
         }
 
-        if !(wantsGrounding || input.wantsSketch || input.inkPlan?.kind == .naming) {
+        if (!wantsGrounding || hasTextGrounding) && !input.wantsSketch && input.inkPlan?.kind != .naming {
             userText = SpokenLanguageDetector.appendingUserTurnLanguageReminder(
                 to: userText,
                 for: input.responseLanguage
@@ -608,8 +653,9 @@ public enum TurnPromptPlanner {
     }
 
     /// True when `messages` carry extracted text context (highlighted text, Accessibility
-    /// labels, open webpage content, circled-ink OCR, or full-screen OCR) that allows a
-    /// text-only Maple failover to answer accurately once images are stripped.
+    /// labels, open webpage content, circled-ink OCR, full-screen OCR, or AX+OCR
+    /// coordinate grounding targets) that allows a text-only Maple failover to answer
+    /// accurately once images are stripped.
     public static func supportsTextOnlyBusyFailover(messages: [InferenceChatMessage]) -> Bool {
         let textContextMarkers = [
             "Highlighted text (from ",
@@ -617,6 +663,7 @@ public enum TurnPromptPlanner {
             "Open webpage content (from ",
             "Exact text inside the user's ",
             "Visible screen text (from ",
+            TextGroundingContext.headerMarker,
         ]
         return messages.contains { message in
             textContextMarkers.contains { message.content.contains($0) }

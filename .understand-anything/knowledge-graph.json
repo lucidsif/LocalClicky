@@ -12,8 +12,8 @@
       "sh",
       "mjs"
     ],
-    "analyzedAt": "2026-12-13T05:30:57.528Z",
-    "gitCommitHash": "82e2d9c"
+    "analyzedAt": "2026-12-13T05:42:17.755Z",
+    "gitCommitHash": "b38c37f"
   },
   "nodes": [
     {
@@ -37,9 +37,9 @@
       "name": "AGENTS.md",
       "filePath": "AGENTS.md",
       "layer": "config-docs",
-      "lines": 500,
+      "lines": 523,
       "exports": [],
-      "summary": "AGENTS.md (500 lines)",
+      "summary": "AGENTS.md (523 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -52,9 +52,9 @@
       "name": "README.md",
       "filePath": "README.md",
       "layer": "config-docs",
-      "lines": 572,
+      "lines": 575,
       "exports": [],
-      "summary": "README.md (572 lines)",
+      "summary": "README.md (575 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -1032,7 +1032,7 @@
       "name": "LocalModels.swift",
       "filePath": "Sources/LocalBrainKit/LocalModels.swift",
       "layer": "routing-inference",
-      "lines": 108,
+      "lines": 117,
       "exports": [
         "LocalModels",
         "ModelRole"
@@ -1797,6 +1797,25 @@
       "complexity": "low"
     },
     {
+      "id": "Sources/LocalBrainKit/TextGroundingContext.swift",
+      "type": "file",
+      "name": "TextGroundingContext.swift",
+      "filePath": "Sources/LocalBrainKit/TextGroundingContext.swift",
+      "layer": "routing-inference",
+      "lines": 363,
+      "exports": [
+        "OCRTextBox",
+        "TextGroundingAXElement",
+        "TextGroundingContext"
+      ],
+      "summary": "TextGroundingContext.swift  LocalBrainKit   Zero-image coordinate grounding context (Accessibility controls + on-device  Apple Vision OCR text boxes) so text-only models across Studio Broker,  T3 Pi, and T3 Maple can emit exact `[POINT:x,y:",
+      "tags": [
+        "routing-inference",
+        "swift"
+      ],
+      "complexity": "high"
+    },
+    {
       "id": "Sources/LocalBrainKit/TurnActivityStatus.swift",
       "type": "file",
       "name": "TurnActivityStatus.swift",
@@ -1820,7 +1839,7 @@
       "name": "TurnExecutionPlanner.swift",
       "filePath": "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
       "layer": "routing-inference",
-      "lines": 655,
+      "lines": 702,
       "exports": [
         "PlannedRoleTarget",
         "MapleNoVisionDecision",
@@ -2225,7 +2244,7 @@
       "name": "CompanionManager.swift",
       "filePath": "Sources/LocalClicky/App/CompanionManager.swift",
       "layer": "app-shell-voice",
-      "lines": 6353,
+      "lines": 6486,
       "exports": [
         "CompanionVoiceState",
         "RecentTurnSummary",
@@ -2386,16 +2405,17 @@
       "name": "ScreenTextRecognizer.swift",
       "filePath": "Sources/LocalClicky/Capture/ScreenTextRecognizer.swift",
       "layer": "vision-overlays-ui",
-      "lines": 175,
+      "lines": 269,
       "exports": [
-        "ScreenTextRecognizer"
+        "ScreenTextRecognizer",
+        "RankedBox"
       ],
       "summary": "ScreenTextRecognizer.swift  LocalClicky   100% on-device Apple Vision OCR (`VNRecognizeTextRequest`) for reading text  inside a user's circled/underlined region or close-up crop. Never touches  the network, always executes off the main acto",
       "tags": [
         "vision-overlays-ui",
         "swift"
       ],
-      "complexity": "medium"
+      "complexity": "high"
     },
     {
       "id": "Sources/LocalClicky/Capture/SelectedTextReader.swift",
@@ -2772,7 +2792,7 @@
       "name": "CompanionPanelView.swift",
       "filePath": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
       "layer": "vision-overlays-ui",
-      "lines": 3266,
+      "lines": 3311,
       "exports": [
         "PanelLayoutMetrics",
         "CompanionPanelView"
@@ -3940,7 +3960,7 @@
       "name": "LocalClickySelfGuideTests.swift",
       "filePath": "Tests/LocalBrainKitTests/LocalClickySelfGuideTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 285,
+      "lines": 286,
       "exports": [
         "LocalClickySelfGuideTests"
       ],
@@ -4619,6 +4639,23 @@
         "swift"
       ],
       "complexity": "medium"
+    },
+    {
+      "id": "Tests/LocalBrainKitTests/TextGroundingTests.swift",
+      "type": "file",
+      "name": "TextGroundingTests.swift",
+      "filePath": "Tests/LocalBrainKitTests/TextGroundingTests.swift",
+      "layer": "tests-harness-scripts",
+      "lines": 484,
+      "exports": [
+        "TextGroundingTests"
+      ],
+      "summary": "Exports: TextGroundingTests",
+      "tags": [
+        "tests-harness-scripts",
+        "swift"
+      ],
+      "complexity": "high"
     },
     {
       "id": "Tests/LocalBrainKitTests/TurnTimerTests.swift",
@@ -6006,6 +6043,12 @@
       "description": "references ModelRole"
     },
     {
+      "source": "Sources/LocalBrainKit/TextGroundingContext.swift",
+      "target": "Sources/LocalBrainKit/PointThenDraw.swift",
+      "type": "dependency",
+      "description": "references PointDrawKind"
+    },
+    {
       "source": "Sources/LocalBrainKit/TurnActivityStatus.swift",
       "target": "Sources/LocalBrainKit/BrowserPageContext.swift",
       "type": "dependency",
@@ -6694,6 +6737,12 @@
       "target": "Sources/LocalClicky/Capture/AccessibilityHarvester.swift",
       "type": "dependency",
       "description": "references AccessibilityHarvester"
+    },
+    {
+      "source": "Sources/LocalClicky/Capture/ScreenTextRecognizer.swift",
+      "target": "Sources/LocalBrainKit/TextGroundingContext.swift",
+      "type": "dependency",
+      "description": "references OCRTextBox"
     },
     {
       "source": "Sources/LocalClicky/Capture/SelectedTextReader.swift",
@@ -9120,6 +9169,60 @@
       "description": "references StudioFailoverPolicy"
     },
     {
+      "source": "Tests/LocalBrainKitTests/TextGroundingTests.swift",
+      "target": "Sources/LocalBrainKit/TextGroundingContext.swift",
+      "type": "dependency",
+      "description": "references TextGroundingContext, TextGroundingAXElement, OCRTextBox"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/TextGroundingTests.swift",
+      "target": "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
+      "type": "dependency",
+      "description": "references TurnTargetPlanner, TurnPromptPlanner, TurnPromptInput"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/TextGroundingTests.swift",
+      "target": "Sources/LocalBrainKit/LocalClickySelfGuide.swift",
+      "type": "dependency",
+      "description": "references LocalClickyRuntimeCapabilities, LocalClickySelfGuide"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/TextGroundingTests.swift",
+      "target": "Sources/LocalBrainKit/InferenceProvider.swift",
+      "type": "dependency",
+      "description": "references InferenceBackend"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/TextGroundingTests.swift",
+      "target": "Sources/LocalBrainKit/LocalModels.swift",
+      "type": "dependency",
+      "description": "references LocalModels"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/TextGroundingTests.swift",
+      "target": "Sources/LocalBrainKit/LocalPrompts.swift",
+      "type": "dependency",
+      "description": "references LocalPrompts"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/TextGroundingTests.swift",
+      "target": "Sources/LocalBrainKit/PointingTag.swift",
+      "type": "dependency",
+      "description": "references PointingTagParser"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/TextGroundingTests.swift",
+      "target": "Sources/LocalBrainKit/SpokenLanguage.swift",
+      "type": "dependency",
+      "description": "references SpokenLanguageDetector"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/TextGroundingTests.swift",
+      "target": "Sources/LocalBrainKit/WebContentAccess.swift",
+      "type": "dependency",
+      "description": "references Action"
+    },
+    {
       "source": "Tests/LocalBrainKitTests/TurnTimerTests.swift",
       "target": "Sources/LocalBrainKit/TurnTimer.swift",
       "type": "dependency",
@@ -9271,6 +9374,7 @@
         "Sources/LocalBrainKit/SpokenTextSanitizer.swift",
         "Sources/LocalBrainKit/SpokenTextSegmenter.swift",
         "Sources/LocalBrainKit/StudioFailoverPolicy.swift",
+        "Sources/LocalBrainKit/TextGroundingContext.swift",
         "Sources/LocalBrainKit/TurnActivityStatus.swift",
         "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
         "Sources/LocalBrainKit/TurnTimer.swift",
@@ -9483,6 +9587,7 @@
         "Tests/LocalBrainKitTests/StreamingPointDetectorTests.swift",
         "Tests/LocalBrainKitTests/StrictURLEncoderTests.swift",
         "Tests/LocalBrainKitTests/StudioFailoverPolicyTests.swift",
+        "Tests/LocalBrainKitTests/TextGroundingTests.swift",
         "Tests/LocalBrainKitTests/TurnTimerTests.swift",
         "Tests/LocalBrainKitTests/VisualStageTests.swift",
         "Tests/LocalBrainKitTests/VoiceRoutingRegressionTests.swift",

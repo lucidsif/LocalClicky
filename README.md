@@ -65,7 +65,7 @@ Key feature references:
 | Answering / reasoning | Claude (cloud) | **local model via Studio Broker, T3 Pi, or T3 Maple** |
 | Seeing your screen (vision) | Claude vision (cloud) | **local vision model + 100% on-device Apple Vision OCR fallback across Studio Broker, T3 Pi, and T3 Maple** |
 | Full-page browser Q&A | viewport screenshot only | **reads the full open webpage below the fold locally via Accessibility (Safari, Chrome, Brave, Edge, Arc, Orion, Firefox, Dia) with zero scrolling** |
-| Pointing the blue cursor | Claude `[POINT]` coords | **local grounding VLM `[POINT]` → same overlay** |
+| Pointing the blue cursor | Claude `[POINT]` coords | **local grounding VLM or zero-image `AX + On-device OCR` `[POINT]` across Studio Broker, T3 Pi, and T3 Maple → same overlay** |
 | Animated sketches & visual stage | — | **smooth hand-drawn 120 FPS sketches + 100% offline 2D/3D interactive SVG/WebGL1/Canvas2D stage (`window.LCInk` & `window.LC3D`)** |
 | Text-to-speech | ElevenLabs (cloud) | **configurable local TTS: Studio Speech Server (`svara-tts`), on-device CPU neural (`Kokoro-82M` / Piper / `vits-coqui-bn-custom_female`), or Apple Voice (`Auto` defaults to on-device CPU in Maple mode)** |
 | Silent Advocate & Answer Cue | — | **toggleable (`Option + Shift + Space`) 3-mode silent overlay (`Coach` \| `Answer Cue` \| `Both`): Claims Ledger coaching, live-streaming talking points with 6 tactical moves (`ANSWER`, `STAY SILENT`, `PAUSE`, `SLOW DOWN`, `ASK BACK`, `REFRAME`), local Personal Facts, 100% silent & screen-share-invisible across all 3 backends** |
@@ -179,9 +179,9 @@ scripts/release.sh            # build + DMG + publish the GitHub Release (mainta
   [`docs/SHORTCUTS-AND-CAPABILITIES.md`](docs/SHORTCUTS-AND-CAPABILITIES.md).
 - **Ask LocalClicky about itself (built-in self-introspection):** no need to memorize
   hotkeys or engine rules — just ask *"what are your shortcuts?"*, *"what can you do?"*,
-  *"which engine and voice stack am I using?"*, or *"why can't T3 Maple point with the
-  cursor?"*. LocalClicky injects its live configured shortcuts, engines, and capabilities
-  into the turn across **Studio Broker**, **T3 Pi**, and **T3 Maple**.
+  *"which engine and voice stack am I using?"*, or *"how does T3 Maple see my screen and
+  point with the cursor?"*. LocalClicky injects its live configured shortcuts, engines,
+  and capabilities into the turn across **Studio Broker**, **T3 Pi**, and **T3 Maple**.
 - **Speak & respond in Bengali (বাংলা) + configurable local voice stack:** pick
   **Auto (EN + বাংলা)**, **English**, or **বাংলা** in the panel's **Voice & Language**
   section — or switch naturally by voice (*"respond to me in Bangla"*, *"বাংলায় কথা বলো"*,
@@ -491,9 +491,12 @@ Per-role pickers:
 
 - **Text model** — reasoning when the screen isn't needed, plus conceptual sketches
   and the offline Visual Stage (no screenshot required).
-- **Vision model** — sees the screen (filtered to vision-capable models).
-- **Pointing model** — grounds UI elements (`[POINT]`) and on-screen marks (filtered
-  to grounding-capable vision models).
+- **Vision model** — sees the screen using vision-capable models when available, or
+  **`On-device OCR + Page AX`** (`0` images) with selectable text models on text-only
+  backends (including **T3 Maple**).
+- **Pointing model** — grounds UI elements (`[POINT]`), screen clicks, and point-then-draw
+  marks using vision/grounding models when available, or **`AX + On-device OCR`** (`0`
+  images) with selectable text models on text-only backends (including **T3 Maple**).
 - **Drive model** — powers Drive mode and voice-triggered Computer Use. Supports both
   vision-capable models (`Vision + AX`, screenshot + `[e1]..[eN]` AX refs) and text-only
   models such as **T3 Maple** (`AX-only`, zero screenshots, when Accessibility permission

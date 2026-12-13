@@ -54,10 +54,18 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   Studio Broker, T3 Pi, and T3 Maple, selecting any discovered model or custom
   `ModelProfile` (`ModelProfileStore`). `ModelCreatorSheet` creates and manages local
   role profiles (system prompt, thinking level, screenshot edge cap) across all three
-  engines. Vision/grounding roles filter by `supportsVision` (and
-  `LocalModels.isLikelyGroundingCapable` for grounding); the `drive` role accepts both
-  vision-capable (`Vision + AX`) and text-only (`AX-only`, including `pi-maple`) models
-  when Accessibility is available (`DriveModelGuard.executionMode` / `allowsComputerUse`).
+  engines. Vision/grounding roles prefer vision-capable models (`supportsVision`, with
+  `LocalModels.visionModelIdMarkers` covering modern VLM families including `qwen2-vl`,
+  `qwen2.5-vl`, `qwen-vl`, `ui-tars`, `molmo`, `smolvlm`, `phi-4-multimodal`, `glm-4.6v`,
+  `glm-5v`, and `LocalModels.isLikelyGroundingCapable` for grounding); when a backend has
+  text models but no vision-flagged models (e.g., `pi-maple` today, or text-only Studio
+  Broker / T3 Pi), `CompanionPanelView.perRoleEngineAndModelRow` shows `On-device OCR + Page AX`
+  for Vision and `AX + On-device OCR` for Pointing with a working dropdown offering `Auto`
+  plus every discovered text model on that backend (labeled `· OCR + AX` / `· AX + OCR`) —
+  respected by `CompanionManager.selectedIdentifier` / `resolveTarget` — with no "Needs vision"
+  dead-end. The `drive` role accepts both vision-capable (`Vision + AX`) and text-only
+  (`AX-only`, including `pi-maple`) models when Accessibility is available
+  (`DriveModelGuard.executionMode` / `allowsComputerUse`).
 - **Routing**: `ConversationRouter` picks, per turn, among: `copyLastAnswer` /
   `showText` ("give me X in text" → concise blue side‑text) / `webReach` (opt‑in
   internet) / `computerUse` (multi-step interactive workflows via `ComputerUseIntent`,
@@ -203,10 +211,12 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
       (unverified)]`, advocate exclusively for `[You]`, and emit `noop`/`NOOP` on `[You]`
       utterances. See `docs/VOICE-AND-ADVOCATE.md`.
 - **Self-Introspection**: `SelfIntrospectionIntent` detects questions about LocalClicky itself
-  (shortcuts, modes, active engine/voice stack, capabilities, or why T3 Maple behaves differently
-  on vision vs pointing) and `LocalClickySelfGuide` injects a live runtime snapshot of configured
-  shortcuts, per-role backends, capabilities, and engine limitations into the prompt across all 3
-  engines (`0` images, zero token overhead on normal turns). See `docs/SHORTCUTS-AND-CAPABILITIES.md`.
+  (shortcuts, modes, active engine/voice stack, capabilities, or how text-only backends like T3
+  Maple handle vision and pointing via on-device OCR + AX) and `LocalClickySelfGuide` injects a
+  live runtime snapshot of configured shortcuts, per-role backends, capabilities, and engine notes
+  (accurately reporting `AX + On-device Apple Vision OCR (text-only model)` for Pointing when no
+  vision model is active) into the prompt across all 3 engines (`0` images, zero token overhead on
+  normal turns). See `docs/SHORTCUTS-AND-CAPABILITIES.md`.
 - **Actions (all deterministic + structurally safe)**:
   - **Browser**: `BrowserCommandPlanner` (NL → known URLs) + `BrowserActionExecutor`
     (`NSWorkspace.open`). Navigation only — can't click/submit/send.
@@ -359,6 +369,18 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   point onto the matching window's title bar (title or app name, else menu bar, containing,
   nearest within 60 pt) or the matching small Accessibility element (radius 120 pt, label overlap
   0.5, no containers, 150 ms budget). "Title bar" is a window cue, "menu bar" a control noun. Prompt text is never changed for any of this.
+  **Zero-image AX + OCR grounding (all 3 engines):** when the selected backend/model for
+  `.screenPoint`, `.screenClick`, or point-then-draw marks (`circle/underline/arrow the Save
+  button`) is text-only (Studio Broker, T3 Pi, or T3 Maple), `CompanionManager` skips image
+  attachments (`0` images) and combines `AXBackend().interactiveElements` (mapped from CG global
+  points into screenshot pixels via `ScreenMapping`) + deduplicated on-device Apple Vision
+  `OCRTextBox` items (`ScreenTextRecognizer.recognizeTextBoxes`) via
+  `TextGroundingContext.promptBlock(...)` and `TextGroundingContext.pointSystemPrompt(...)`
+  (`turnLabel`: `Point→AX+OCR`, `Click→AX+OCR`, or `Draw→AX+OCR`), while keeping
+  `cursorScreenCapture` so `PointingTagParser` (bypassing normalized `0..1000` rescaling),
+  `PointSnapper`, `BlueCursorView`, `scheduleRealClick`, and `lastPointingDiagnostic` run
+  identically across vision and text-only models. Vision-capable models continue using native
+  vision pointing automatically.
 - **Email drafts and Bear notes**: "draft an email to X in gmail saying ...", natural "hey, email <address/name> ...", and
   "send an email to <address/name> ..." (`EmailDraftPlanner`, route `.draftEmail`) alongside
   "write a note in bear: ..." (`BearNotePlanner`, route `.bearNote`) are checked first in `ConversationRouter.route`. A
@@ -418,6 +440,7 @@ See `docs/ARCHITECTURE.md` for the full pipeline.
 | `Sources/LocalClicky/App/VoiceSessionController.swift` | Coordinates Talk (`Hold` / `Tap toggle`) shortcut transitions, audio power updates, and dictation lifecycle for `CompanionManager`. |
 | `Sources/LocalClicky/App/OverlaySceneCoordinator.swift` | Manages multi-monitor cursor overlay windows, transient fade-out, assistant marks, and kept-sketch windows for `CompanionManager`. |
 | `Sources/LocalBrainKit/PointingTag.swift` | Parses `[POINT:…]` / bounding boxes → a single center point. |
+| `Sources/LocalBrainKit/TextGroundingContext.swift` | Zero-image coordinate grounding core (`OCRTextBox`, `TextGroundingAXElement`, `TextGroundingContext.promptBlock`, `TextGroundingContext.pointSystemPrompt`) enabling `.screenPoint`, `.screenClick`, and point-then-draw marks (`Point→AX+OCR` / `Click→AX+OCR` / `Draw→AX+OCR`) on text-only models across all 3 engines. |
 | `Sources/LocalBrainKit/LocalPrompts.swift` | System prompts (with LocalClicky identity) for screen / text / onboarding. |
 | `Sources/LocalBrainKit/ConversationRouter.swift` | Per‑turn routing: clipboard / app‑launch / browser command vs screen vs text (with page-first routing for open browser pages). |
 | `Sources/LocalBrainKit/BrowserPageContext.swift` | Pure full-page browser Q&A core: `BrowserPageSnapshot`, `BrowserPageIntent` (explicit page reference, named browser matching, ambient check filter, supplemental web search, live-gap enrichment cues), `BrowserPageContext` (supported browser detection, ambient overlap check `hasRelevantOverlap`, 12,000-char relevance excerpter, injection-safe untrusted-data `promptBlock`, page/page+web system prompts, and grounded `webSearchQuery`). |
@@ -444,7 +467,7 @@ See `docs/ARCHITECTURE.md` for the full pipeline.
 | `Sources/LocalBrainKit/SpokenTextSegmenter.swift` | Splits a streaming answer into speakable sentences on `.`/`!`/`?` and Bengali dari (`।`), skipping `[POINT]` tags (`SpokenTextSanitizer` expands email addresses and standalone domains, caps chunks at `150` chars, preserves `U+0980..U+09FF` and conjunct joiners, and `prepareForBengaliVITS` normalizes Bengali `৭`/`৯`, ASCII `0–9`, and unsupported ASCII punctuation for `vits-coqui-bn-custom_female`). |
 | `Sources/LocalBrainKit/BrowserCommandPlanner.swift`, `CustomSites.swift` | Maps a spoken command → concrete browser URLs (known‑site table, Gmail compose, plus the user's own `ModelPreferences.customSites` name → address table, empty by default, tried first). |
 | `Sources/LocalBrainKit/AppCommandPlanner.swift` | Pure NL → app‑name extraction + deterministic install‑name matching (used by the launcher and unit‑tested). |
-| `Sources/LocalBrainKit/LocalModels.swift` | Default backend (`.studioBroker`), `ModelRole`, per‑role context windows, `isLikelyGroundingCapable`. |
+| `Sources/LocalBrainKit/LocalModels.swift` | Default backend (`.studioBroker`), `ModelRole`, per‑role context windows, `visionModelIdMarkers`, `isLikelyGroundingCapable`. |
 | `Sources/LocalBrainKit/WebReachTool.swift` | The one opt‑in cloud call: web read + search via Jina Reader (`r.jina.ai`). |
 | `Sources/LocalClicky/App/CompanionManager.swift` | Central state machine; answer pipeline + actions (browser/app/clipboard/give‑text/web‑reach) + per‑role backend/model selection + blue side‑text (intro/joke) + streaming TTS. |
 | `Sources/LocalClicky/App/LocalClickyApp.swift` | Menu‑bar app entry point. |
@@ -460,7 +483,7 @@ See `docs/ARCHITECTURE.md` for the full pipeline.
 | `Sources/LocalClicky/Panel/*` | Menu‑bar panel UI. |
 | `Sources/LocalClicky/Capture/CompanionScreenCaptureUtility.swift` | ScreenCaptureKit screenshots. |
 | `Sources/LocalClicky/Capture/InkTurnPreparer.swift`, `AccessibilityHarvester.swift` | At key up: composite the ink onto the press‑time JPEG, cut the close‑up, harvest AX elements under the ink (200 ms budget, off main). |
-| `Sources/LocalClicky/Capture/ScreenTextRecognizer.swift` | 100% on‑device Apple Vision OCR (`VNRecognizeTextRequest`) on `InkTurn.tightOCRRect` (plus nearby crop context) and full‑screen OCR fallback (`Ink→OCR` / `Screen→OCR`) for text‑only backends/models. |
+| `Sources/LocalClicky/Capture/ScreenTextRecognizer.swift` | 100% on‑device Apple Vision OCR (`VNRecognizeTextRequest`) on `InkTurn.tightOCRRect` (plus nearby crop context), full‑screen OCR fallback (`Ink→OCR` / `Screen→OCR`), and `recognizeTextBoxes` (top-left screenshot pixel coordinates for `TextGroundingContext`). |
 | `Sources/localbrain-harness/main.swift` | Headless end‑to‑end verification CLI. |
 | `docs/SHORTCUTS-AND-CAPABILITIES.md` | Complete reference for keyboard shortcuts, conflict rules, per-engine capability/limitation matrix, voice triggers, and self-introspection. |
 | `docs/VOICE-AND-ADVOCATE.md` | Guide to multilingual EN/বাংলা voice, configurable local STT/TTS stack, Maple-mode `0%` Studio default, and Silent Conversational Advocate. |

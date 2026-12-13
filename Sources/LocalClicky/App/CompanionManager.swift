@@ -767,15 +767,23 @@ final class CompanionManager: ObservableObject {
         selectionRevision &+= 1
     }
 
-    func setSelection(_ identifier: String, for role: ModelRole, backend: InferenceBackend? = nil) {
+    func setSelection(_ identifier: String?, for role: ModelRole, backend: InferenceBackend? = nil) {
         let targetBackend = backend ?? roleBackend(for: role)
-        if ModelPreferences.isProfileIdentifier(identifier) {
-            ModelPreferences.setSelectedProfileID(identifier, for: role, backend: targetBackend)
+        let trimmed = identifier?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if trimmed.isEmpty {
+            ModelPreferences.setSelectedProfileID(nil, for: role, backend: targetBackend)
+            ModelPreferences.setSelectedModel(nil, for: targetBackend, role: role)
+        } else if ModelPreferences.isProfileIdentifier(trimmed) {
+            ModelPreferences.setSelectedProfileID(trimmed, for: role, backend: targetBackend)
         } else {
             ModelPreferences.setSelectedProfileID(nil, for: role, backend: targetBackend)
-            ModelPreferences.setSelectedModel(identifier, for: targetBackend, role: role)
+            ModelPreferences.setSelectedModel(trimmed, for: targetBackend, role: role)
         }
         selectionRevision &+= 1
+    }
+
+    func clearSelection(for role: ModelRole, backend: InferenceBackend? = nil) {
+        setSelection(nil, for: role, backend: backend)
     }
 
     private func preferredDriveModelIdForPreset(backend: InferenceBackend) -> String? {
@@ -851,6 +859,12 @@ final class CompanionManager: ObservableObject {
                 if roleModels.contains(where: { $0.id == stored || $0.name == stored })
                     || providerCatalog.status(for: targetBackend) == nil {
                     return stored
+                }
+                if roleModels.isEmpty {
+                    let chatModels = providerCatalog.models(for: targetBackend, role: .chat)
+                    if chatModels.contains(where: { $0.id == stored || $0.name == stored }) {
+                        return stored
+                    }
                 }
             }
             return SelectionContext.preferredModel(for: role, in: roleModels, backend: targetBackend)?.id
@@ -2052,6 +2066,8 @@ final class CompanionManager: ObservableObject {
                 var mapleTextOnlyFallbackFromScreen = false
                 var fallbackScreenOCR: String? = nil
                 var fallbackScreenAppName: String? = nil
+                var fallbackTextGroundingBlock: String? = nil
+                var fallbackGroundingCapture: CompanionScreenCapture? = nil
 
                 if !useScreen { claimedPressCapture?.task.cancel() }
                 // With ink, the turn's screenshot is the press-time capture with
@@ -2128,10 +2144,82 @@ final class CompanionManager: ObservableObject {
                 do {
                     resolvedTarget = try await resolveTargetForTurn(role: roleForTurn, requiresVision: useScreen)
                 } catch InferenceError.visionUnsupported where useScreen {
-                    // Generalized text-only screen & ink OCR fallback across all 3 backends
-                    // (Studio Broker, T3 Pi, and Strict Maple).
+                    // Generalized text-only screen, ink OCR, and AX+OCR pointing fallback
+                    // across all 3 backends (Studio Broker, T3 Pi, and Strict Maple).
                     let fallbackBackend = roleBackend(for: roleForTurn)
-                    if usableInk == nil, browserPage == nil, !wantsGrounding, !wantsSketch {
+                    if wantsGrounding && !wantsSketch {
+                        setActivityStatus(.readingScreen(isCircledInk: false))
+                        if let cap = await screenCaptureForTurn(
+                            claimed: claimedPressCapture,
+                            timer: timer,
+                            maxLongEdge: 1440
+                        ) {
+                            fallbackGroundingCapture = cap
+                            let mapping = ScreenMapping(
+                                displayFrame: cap.displayFrame,
+                                displayWidthInPoints: cap.displayWidthInPoints,
+                                displayHeightInPoints: cap.displayHeightInPoints,
+                                screenshotWidthInPixels: cap.screenshotWidthInPixels,
+                                screenshotHeightInPixels: cap.screenshotHeightInPixels
+                            )
+                            let primaryHeight = NSScreen.screens.first?.frame.height ?? cap.displayFrame.height
+                            let frontApp = NSWorkspace.shared.frontmostApplication
+                            let frontPid = frontApp?.processIdentifier ?? 0
+                            async let ocrBoxesTask = ScreenTextRecognizer.recognizeTextBoxes(
+                                inJPEG: cap.imageData,
+                                accurate: false,
+                                maxBoxes: 90,
+                                timeoutSeconds: 0.7
+                            )
+                            async let liveAXTask = Self.fetchInteractiveElements(
+                                pid: frontPid,
+                                budget: 0.35
+                            )
+                            let (ocrBoxes, liveAX) = await (ocrBoxesTask, liveAXTask)
+                            let imageWidthPx = CGFloat(cap.screenshotWidthInPixels)
+                            let imageHeightPx = CGFloat(cap.screenshotHeightInPixels)
+                            let axTargets: [TextGroundingAXElement] = liveAX.compactMap { el in
+                                let topLeftPx = mapping.imagePoint(
+                                    forCGGlobalPoint: CGPoint(x: el.frame.minX, y: el.frame.minY),
+                                    primaryScreenHeight: primaryHeight
+                                )
+                                let bottomRightPx = mapping.imagePoint(
+                                    forCGGlobalPoint: CGPoint(x: el.frame.maxX, y: el.frame.maxY),
+                                    primaryScreenHeight: primaryHeight
+                                )
+                                let centerPx = CGPoint(
+                                    x: (topLeftPx.x + bottomRightPx.x) / 2,
+                                    y: (topLeftPx.y + bottomRightPx.y) / 2
+                                )
+                                guard centerPx.x >= 0, centerPx.x <= imageWidthPx,
+                                      centerPx.y >= 0, centerPx.y <= imageHeightPx else {
+                                    return nil
+                                }
+                                let framePx = CGRect(
+                                    x: min(topLeftPx.x, bottomRightPx.x),
+                                    y: min(topLeftPx.y, bottomRightPx.y),
+                                    width: abs(bottomRightPx.x - topLeftPx.x),
+                                    height: abs(bottomRightPx.y - topLeftPx.y)
+                                )
+                                return TextGroundingAXElement(
+                                    role: el.role,
+                                    label: el.label,
+                                    value: el.value,
+                                    centerInImagePixels: centerPx,
+                                    frameInImagePixels: framePx,
+                                    isInteractive: true
+                                )
+                            }
+                            fallbackTextGroundingBlock = TextGroundingContext.promptBlock(
+                                appName: frontApp?.localizedName,
+                                imageWidth: cap.screenshotWidthInPixels,
+                                imageHeight: cap.screenshotHeightInPixels,
+                                axElements: axTargets,
+                                ocrBoxes: ocrBoxes
+                            )
+                            fallbackScreenAppName = frontApp?.localizedName
+                        }
+                    } else if usableInk == nil, browserPage == nil, !wantsGrounding, !wantsSketch {
                         if liveActivityStatus?.kind != .pageFallback {
                             setActivityStatus(.readingScreen(isCircledInk: false))
                         }
@@ -2159,16 +2247,47 @@ final class CompanionManager: ObservableObject {
                         inkOCRText: usableInk?.ocrText,
                         inkAccessibilityBlock: usableInk?.accessibilityBlock,
                         screenOCRText: fallbackScreenOCR,
-                        hasBrowserPage: browserPage != nil
+                        hasBrowserPage: browserPage != nil,
+                        hasTextGrounding: fallbackTextGroundingBlock != nil
                     ) {
                     case .answerAsText(let showAppTextNotice):
                         mapleTextOnlyFallbackFromScreen = true
                         useScreen = false
+                        let originalRole = roleForTurn
                         roleForTurn = .chat
                         claimedPressCapture?.task.cancel()
-                        resolvedTarget = try await resolveTarget(role: .chat, backend: fallbackBackend, requiresVision: false)
+                        let explicitStoredModel = ModelPreferences.selectedModel(for: fallbackBackend, role: originalRole)
+                        let hasExplicitStoredModel: Bool = {
+                            guard let explicitStoredModel, !explicitStoredModel.isEmpty else { return false }
+                            if let status = providerCatalog.status(for: fallbackBackend), !status.models.isEmpty {
+                                return status.models.contains {
+                                    $0.id == explicitStoredModel || $0.name == explicitStoredModel
+                                }
+                            }
+                            return true
+                        }()
+                        let hasExplicitRoleSelection =
+                            hasExplicitStoredModel
+                            || resolvedProfile(for: originalRole, backend: fallbackBackend) != nil
+                        if hasExplicitRoleSelection,
+                           let explicitTarget = try? await resolveTarget(
+                               role: originalRole,
+                               backend: fallbackBackend,
+                               requiresVision: false
+                           ) {
+                            resolvedTarget = explicitTarget
+                        } else {
+                            resolvedTarget = try await resolveTarget(
+                                role: .chat,
+                                backend: fallbackBackend,
+                                requiresVision: false
+                            )
+                        }
                         if showAppTextNotice {
-                            streamSideText("\(fallbackBackend.shortName.lowercased()) is text-only — using screen text", holdSeconds: 3.5, autoDismiss: true)
+                            let notice = fallbackTextGroundingBlock != nil
+                                ? "\(fallbackBackend.shortName.lowercased()) is text-only — using AX + OCR"
+                                : "\(fallbackBackend.shortName.lowercased()) is text-only — using screen text"
+                            streamSideText(notice, holdSeconds: 3.5, autoDismiss: true)
                         }
                     case .refuse(let msg):
                         claimedPressCapture?.task.cancel()
@@ -2206,7 +2325,7 @@ final class CompanionManager: ObservableObject {
                 let activeSketchMapping: ScreenMapping? = wantsSketch
                     ? (wantsExtend ? (sketchMapping ?? activeDisplayScreenMapping()) : activeDisplayScreenMapping())
                     : nil
-                if let capture = screenCapture {
+                if let capture = screenCapture ?? fallbackGroundingCapture {
                     cursorScreenCapture = capture
                 }
                 if wantsSketch, let mapping = activeSketchMapping {
@@ -2254,8 +2373,8 @@ final class CompanionManager: ObservableObject {
                         },
                         selectedText: selectedText,
                         screenshotImageData: screenCapture?.imageData,
-                        screenshotWidthInPixels: screenCapture?.screenshotWidthInPixels ?? 0,
-                        screenshotHeightInPixels: screenCapture?.screenshotHeightInPixels ?? 0,
+                        screenshotWidthInPixels: screenCapture?.screenshotWidthInPixels ?? fallbackGroundingCapture?.screenshotWidthInPixels ?? 0,
+                        screenshotHeightInPixels: screenCapture?.screenshotHeightInPixels ?? fallbackGroundingCapture?.screenshotHeightInPixels ?? 0,
                         modelId: resolvedTarget.modelId,
                         mapleTextOnlyFallbackFromScreen: mapleTextOnlyFallbackFromScreen,
                         environmentContext: turnEnvironmentContext,
@@ -2268,6 +2387,7 @@ final class CompanionManager: ObservableObject {
                         screenOCRText: fallbackScreenOCR,
                         screenAppName: fallbackScreenAppName,
                         browserPage: browserPage,
+                        textGroundingBlock: fallbackTextGroundingBlock,
                         responseLanguage: responseLanguage
                     )
                 )
@@ -2413,7 +2533,7 @@ final class CompanionManager: ObservableObject {
                 } else {
                     let baseContextNote: String? = usableInk != nil
                         ? "Read mark"
-                        : ((screenCapture != nil || fallbackScreenOCR != nil) ? "Read screen" : nil)
+                        : ((screenCapture != nil || fallbackScreenOCR != nil || fallbackTextGroundingBlock != nil) ? "Read screen" : nil)
                     let contextNote: String? = responseLanguage == .bengali
                         ? (baseContextNote.map { "\($0) · বাংলা" } ?? "বাংলা")
                         : baseContextNote
@@ -2427,6 +2547,7 @@ final class CompanionManager: ObservableObject {
                 let isVisualStructuredTurn = useScreen || wantsSketch || wantsGrounding
                 let turnThinkingLevel: ThinkingLevel = isVisualStructuredTurn ? .off : (resolvedTarget.profile?.thinkingLevel ?? .off)
                 let shouldResetSession = isVisualStructuredTurn || mapleTextOnlyFallbackFromScreen || plannedPrompt.messages.count > 2
+                let useExactPixelPointingCoordinates = mapleTextOnlyFallbackFromScreen
                 let (responseText, turnMetrics) = try await streamInferenceTurn(
                     target: resolvedTarget,
                     role: roleForTurn,
@@ -2461,12 +2582,14 @@ final class CompanionManager: ObservableObject {
                         }
                         if let capture = pointingCapture,
                            let rawTag = pointDetector.feed(accumulated: accumulated) {
-                            let tag = PointingTagParser.rescaledIfNeeded(
-                                rawTag,
-                                modelId: model,
-                                imageWidth: capture.screenshotWidthInPixels,
-                                imageHeight: capture.screenshotHeightInPixels
-                            )
+                            let tag = useExactPixelPointingCoordinates
+                                ? rawTag
+                                : PointingTagParser.rescaledIfNeeded(
+                                    rawTag,
+                                    modelId: model,
+                                    imageWidth: capture.screenshotWidthInPixels,
+                                    imageHeight: capture.screenshotHeightInPixels
+                                )
                             if let center = tag.centerInImagePixels {
                                 Task { @MainActor [weak self] in
                                     guard let self,
@@ -2502,12 +2625,14 @@ final class CompanionManager: ObservableObject {
                 var drawnFromPointSentence: String?
                 if let kind = drawFromPointKind, let scheduler, let capture = cursorScreenCapture, !Task.isCancelled {
                     let rawReply = PointingTagParser.parse(from: responseText)
-                    let reply = PointingTagParser.rescaledIfNeeded(
-                        rawReply,
-                        modelId: turnMetrics.modelId,
-                        imageWidth: capture.screenshotWidthInPixels,
-                        imageHeight: capture.screenshotHeightInPixels
-                    )
+                    let reply = useExactPixelPointingCoordinates
+                        ? rawReply
+                        : PointingTagParser.rescaledIfNeeded(
+                            rawReply,
+                            modelId: turnMetrics.modelId,
+                            imageWidth: capture.screenshotWidthInPixels,
+                            imageHeight: capture.screenshotHeightInPixels
+                        )
                     if let centre = reply.centerInImagePixels {
                         let plan = PointThenDraw.plan(
                             kind: kind,
@@ -2548,7 +2673,7 @@ final class CompanionManager: ObservableObject {
                 }
 
                 let rawPointing = PointingTagParser.parse(from: responseText)
-                let pointing = cursorScreenCapture.map { capture in
+                let pointing = (!useExactPixelPointingCoordinates ? cursorScreenCapture : nil).map { capture in
                     PointingTagParser.rescaledIfNeeded(
                         rawPointing,
                         modelId: turnMetrics.modelId,
@@ -5662,6 +5787,14 @@ final class CompanionManager: ObservableObject {
                       displayHeightInPoints: capture.displayHeightInPoints,
                       screenshotWidthInPixels: capture.screenshotWidthInPixels,
                       screenshotHeightInPixels: capture.screenshotHeightInPixels)
+    }
+
+    nonisolated private static func fetchInteractiveElements(
+        pid: pid_t,
+        budget: TimeInterval
+    ) async -> [ScreenElement] {
+        guard pid != 0 else { return [] }
+        return await AXBackend().interactiveElements(pid: pid, budget: budget)
     }
 
     private func activeDisplayScreenMapping() -> ScreenMapping {

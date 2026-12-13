@@ -205,10 +205,11 @@ final class LocalClickySelfGuideTests: XCTestCase {
         XCTAssertTrue(block.contains("Drawing: off"))
         XCTAssertTrue(block.contains("Auto web on page gap: off"))
 
-        // Maple text-only honesty: OCR + Browser AX, pointing unavailable, Drive AX-only.
+        // Maple text-only honesty: OCR + Browser AX, AX+OCR pointing, Drive AX-only.
         XCTAssertTrue(block.contains("Default: T3 Maple"))
         XCTAssertTrue(block.contains("On-device Apple Vision OCR + Browser Page AX (text-only model)"))
-        XCTAssertTrue(block.contains("Unavailable on text-only model — switch Pointing to Studio Broker or T3 Pi"))
+        XCTAssertTrue(block.contains("AX + On-device Apple Vision OCR (text-only model)"))
+        XCTAssertFalse(block.contains("Unavailable on text-only model"))
         XCTAssertTrue(block.contains("Drive: T3 Maple (AX-only)"))
 
         // Maple Auto voice resolves strictly to on-device CPU (0% Studio).

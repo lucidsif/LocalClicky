@@ -51,16 +51,17 @@ If you reassign a shortcut to one that collides with another active shortcut, Lo
 
 LocalClicky supports three 100% local inference engines — **Studio Broker** (`http://127.0.0.1:8895/v1`, default), **T3 Pi** (`~/.local/bin/pi-t3`), and **T3 Maple** (`~/.local/bin/pi-maple`) — and lets you mix engines independently per role (**Chat**, **Vision**, **Grounding**, **Drive**, and optional **Advocate** override).
 
-### Why T3 Maple Shows `On-device OCR + Page AX` for Vision and `Needs vision (Studio/Pi)` for Pointing
+### How Text-Only Backends (Including T3 Maple) Handle Vision (`On-device OCR + Page AX`) and Pointing (`AX + On-device OCR`)
 
-`pi-maple` advertises text-only models (`input: ["text"]`), so it does not accept raw image attachments. Rather than disabling screen awareness in Maple mode, LocalClicky automatically grounds T3 Maple using 100% on-device macOS APIs:
+`pi-maple` (and any text-only model on Studio Broker or T3 Pi) advertises text-only input (`input: ["text"]`), so it does not accept raw image attachments. Rather than disabling screen awareness or cursor pointing, LocalClicky automatically grounds every screen, ink, webpage, pointing, clicking, marking, and Drive workflow using 100% on-device macOS APIs (`0` images sent to the model):
 
 - **General screen questions (`Screen→OCR`)** — On-device Apple Vision OCR (`VNRecognizeTextRequest`) extracts screen text + frontmost app context (`0` images sent).
 - **Circled / underlined screen ink (`Ink→OCR`)** — On-device Apple Vision OCR reads the tight crop around your ink mark plus nearby context (`0` images sent), even for short terms like `"headless node"`.
 - **Safari & Chromium browser webpages (`Page`)** — Accessibility (`AXWebArea`) reads the full webpage text in document order, including sections scrolled below the viewport (`0` images sent).
+- **Cursor Pointing, Clicking & Point-Then-Draw (`Point→AX+OCR` / `Click→AX+OCR` / `Draw→AX+OCR`)** — Combines Accessibility interactive controls (`AXBackend.interactiveElements`, mapped from Core Graphics global points into screenshot pixels via `ScreenMapping`) with deduplicated on-device Apple Vision OCR text boxes (`ScreenTextRecognizer.recognizeTextBoxes`) via `TextGroundingContext` (`0` images sent). The blue cursor, `[POINT]` parser, `PointSnapper`, real-click confirmation, and point-then-draw marks all work identically across all 3 engines.
 - **Computer Use / Drive (`AX-only`)** — Runs `AgentLoop` using reading-ordered `[e1]..[eN]` interactive Accessibility refs (up to `3,600` chars per step) plus app/URL/key/scroll actions (`0` images sent).
 
-The **only** capability that genuinely requires a multimodal image-input model is **pixel-coordinate cursor pointing** (`[POINT:x,y]` / screen clicking & visual marking), which is why Maple displays **`Needs vision (Studio/Pi)`** for Pointing. You can keep T3 Maple as your default engine and assign **Studio Broker** or **T3 Pi** solely to the **Grounding** role if you want mixed-backend pointing.
+In the menu-bar **Models** picker, Vision and Pointing list vision-capable models whenever a backend has them (automatically using native multimodal vision). When a backend only has text models (e.g. T3 Maple today, or text-only Studio Broker / T3 Pi), Vision displays **`On-device OCR + Page AX`** and Pointing displays **`AX + On-device OCR`**, with a working dropdown offering **`Auto`** plus every discovered text model on that backend (labeled `· OCR + AX` / `· AX + OCR`). You can still assign a vision-capable **Studio Broker** or **T3 Pi** model to Vision or Grounding anytime you want native image understanding for photos, colors, or unlabeled icons.
 
 ### Full Engine Capability Matrix
 
@@ -68,8 +69,8 @@ The **only** capability that genuinely requires a multimodal image-input model i
 |---|---|---|---|
 | **Voice Chat** | Full support (streaming TTS, thinking control, custom profiles) | Full support (warm JSON-RPC worker) | Full support (warm JSON-RPC worker, `0%` Studio GPU) |
 | **Full Safari / Browser Page Q&A** | Full support (`AXWebArea` full-page text, below-the-fold, `0` images; Safari, Chrome, Brave, Edge, Arc, Orion, Firefox, Dia) | Full support (`AXWebArea`, `0` images) | Full support (`AXWebArea`, `0` images) |
-| **Screen & Circled-Ink Reading** | Native VLM vision (`supportsVision` models) + OCR fallback if a text-only model is chosen | Native VLM vision (when a vision model is selected) + OCR fallback for text-only models | **`On-device OCR + Page AX`** — automatic `Screen→OCR` + `Ink→OCR` + browser `Page` (`0` images) |
-| **Pixel Cursor Pointing (`[POINT:x,y]`)** | Full support (grounding-capable VLM + AX/window titlebar snapping) | Full support (when a grounding/vision model is selected) | **`Needs vision (Studio/Pi)`** — text-only models cannot output pixel coordinates; assign Studio Broker or T3 Pi to the Grounding role for pointing |
+| **Screen & Circled-Ink Reading** | Native VLM vision (`supportsVision` models) + **`On-device OCR + Page AX`** (`Screen→OCR` / `Ink→OCR`) when a text-only model is chosen | Native VLM vision (when a vision model is selected) + **`On-device OCR + Page AX`** for text-only models | **`On-device OCR + Page AX`** — automatic `Screen→OCR` + `Ink→OCR` + browser `Page` (`0` images); native vision automatically if image input is enabled |
+| **Cursor Pointing (`[POINT:x,y]`), Clicking & Point-Then-Draw** | Full support — native grounding VLM + AX/titlebar snapping, or **`AX + On-device OCR`** (`0` images) on text-only models | Full support — native grounding/vision model, or **`AX + On-device OCR`** (`0` images) on text-only models | Full support — **`AX + On-device OCR`** (`Point→AX+OCR` / `Click→AX+OCR` / `Draw→AX+OCR`, `0` images) via `TextGroundingContext` + `PointSnapper`; native vision automatically if image input is enabled |
 | **2D Hand-Drawn Sketching** | Full support (`0` images, streaming step-by-step Rough-style strokes, 120 FPS motion, `Keep` / `Add` / `Undo`) | Full support (`0` images, full parity) | Full support (`0` images, full parity) |
 | **Real-Time Streaming 3D WebGL Stage** | Full support (`0` images, offline `window.LC3D` WebGL1 PBR renderer, live primitive streaming & progressive draw-in) | Full support (`0` images, full parity) | Full support (`0` images, full parity) |
 | **Computer Use / Drive** | Full support — **`Vision + AX`** (screenshot + `[e1]..[eN]` AX refs) or **`AX-only`** for text models | Full support — **`Vision + AX`** or **`AX-only`** depending on selected model | Full support — **`AX-only`** (`[e1]..[eN]` refs up to `3,600` chars + `open_app` / `open_url` / `key` / `scroll`, `0` images) |
@@ -177,20 +178,20 @@ Toggle with `Option + Shift + Space` (configurable) and switch among **3 silent 
 | **Clipboard** | *"copy your answer"*, *"put that on my clipboard"* | Copies the last spoken answer to `NSPasteboard`. |
 | **Side-Text Display** | *"give me that in text"*, *"give me the regex in text"*, *"show me the text"* | Renders concise copyable text beside the blue cursor. |
 | **Apps & Browser** | *"open Notes"*, *"launch Calendar"*, *"open a new tab and go to GitHub"*, *"google Swift concurrency"* | Deterministic app launch (`LocalAppLauncher`) or URL navigation (`NSWorkspace.open`, never clicks/submits). |
-| **Pointing & Clicking** | *"where is the Settings button?"*, *"point at the search bar"*, *"point out to me again"* | Flies the blue cursor to the target element (requires a vision-capable Grounding model on Studio Broker or T3 Pi). |
+| **Pointing, Clicking & Point-Then-Draw** | *"where is the Settings button?"*, *"point at the search bar"*, *"click the Save button"*, *"circle the Save button"*, *"point out to me again"* | Flies the blue cursor to (or clicks / marks) the target element across **all 3 engines** — uses native vision grounding when a vision model is active, or zero-image **`AX + On-device OCR`** (`Point→AX+OCR` / `Click→AX+OCR` / `Draw→AX+OCR`) on text-only models including T3 Maple. |
 | **Computer Use / Drive** | Speak via Talk (`Control + Option`) or Live Companion (`Shift + Control + Space`): *"do this for me"*, *"do that for me"*, *"go ahead and …"*, *"fill out …"*, *"type … into …"*, *"sign in to …"*, *"download … from …"*, *"upload … to …"*, *"drive …"*, or multi-step chains like *"open Safari and search …"* | No separate shortcut required — runs the shared `AgentLoop` (`Vision + AX` or `AX-only`) with `RiskGate` + `SendGuard` consent cards (`Return` = Yes, `Escape` = No). |
 
 ---
 
 ## 4. Built-In Self-Introspection (`LocalClickySelfGuide`)
 
-You never have to memorize this document. Whenever you ask LocalClicky about **itself** — its keyboard shortcuts, current active engine, per-role model assignments, voice/STT/TTS stack, Bengali setup, or why a capability behaves differently on T3 Maple vs. Studio Broker / T3 Pi — LocalClicky automatically injects live runtime self-knowledge via **`LocalClickySelfGuide`** into the turn prompt.
+You never have to memorize this document. Whenever you ask LocalClicky about **itself** — its keyboard shortcuts, current active engine, per-role model assignments, voice/STT/TTS stack, Bengali setup, or how text-only models like T3 Maple handle vision and pointing via on-device OCR + AX — LocalClicky automatically injects live runtime self-knowledge via **`LocalClickySelfGuide`** into the turn prompt (accurately reporting `AX + On-device Apple Vision OCR (text-only model)` for Pointing when no vision model is active).
 
 - **Works identically across all 3 engines** (Studio Broker, T3 Pi, and T3 Maple — `0` images required).
 - **Reflects your live configuration** (your currently bound shortcuts, active Talk trigger mode, selected engines per role, active STT/TTS stack, and language mode — not just static defaults).
 - **Try asking directly by voice:**
   - *"What are your keyboard shortcuts?"*
   - *"Which engine and voice stack am I using right now?"*
-  - *"Why can't T3 Maple point with the cursor, and what can it still see on my screen?"*
+  - *"How does T3 Maple see my screen and point with the cursor without images?"*
   - *"How do I turn on Continuous Live Companion or Silent Advocate mode?"*
   - *"How do I switch you to Bengali?"*

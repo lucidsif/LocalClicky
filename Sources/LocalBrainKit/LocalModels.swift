@@ -46,9 +46,16 @@ public enum LocalModels {
         "-vl",
         "vl-",
         "2.5vl",
+        "qwen2-vl",
+        "qwen2.5-vl",
+        "qwen-vl",
         "qwen3-vl",
         "qwen3.5",
         "qwen4",
+        "ui-tars",
+        "molmo",
+        "smolvlm",
+        "phi-4-multimodal",
         "llava",
         "moondream",
         "minicpm-v",
@@ -66,7 +73,9 @@ public enum LocalModels {
         "scout",
         "mistral-small-3",
         "glm-4.5v",
+        "glm-4.6v",
         "glm-4v",
+        "glm-5v",
     ]
 
     /// Shared fallback heuristic for identifying multimodal/vision-capable models

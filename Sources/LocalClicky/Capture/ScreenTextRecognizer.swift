@@ -12,6 +12,7 @@ import AppKit
 import CoreGraphics
 import Foundation
 import ImageIO
+import LocalBrainKit
 import Vision
 
 enum ScreenTextRecognizer {
@@ -28,7 +29,7 @@ enum ScreenTextRecognizer {
     ) async -> String {
         guard !jpegData.isEmpty, maxCharacters > 0, timeoutSeconds > 0 else { return "" }
         return await withCheckedContinuation { continuation in
-            let gate = ResumeOnce(continuation: continuation)
+            let gate = ResumeOnce<String>(continuation: continuation)
             DispatchQueue.global(qos: .userInitiated).async {
                 let text = recognizeSync(
                     inJPEG: jpegData,
@@ -44,7 +45,59 @@ enum ScreenTextRecognizer {
         }
     }
 
+    /// Runs 100% on-device Apple Vision text recognition (`VNRecognizeTextRequest`) on a JPEG
+    /// and returns bounding-boxed OCR hits in top-left screenshot pixel coordinates, ordered
+    /// top-to-bottom then left-to-right and capped at `maxBoxes` (or empty on failure/timeout).
+    static func recognizeTextBoxes(
+        inJPEG jpegData: Data,
+        accurate: Bool = false,
+        maxBoxes: Int = 90,
+        timeoutSeconds: Double = 0.7
+    ) async -> [OCRTextBox] {
+        guard !jpegData.isEmpty, maxBoxes > 0, timeoutSeconds > 0 else { return [] }
+        return await withCheckedContinuation { continuation in
+            let gate = ResumeOnce<[OCRTextBox]>(continuation: continuation)
+            DispatchQueue.global(qos: .userInitiated).async {
+                let boxes = recognizeBoxesSync(
+                    inJPEG: jpegData,
+                    accurate: accurate,
+                    maxBoxes: maxBoxes
+                )
+                gate.finish(boxes)
+            }
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + timeoutSeconds) {
+                gate.finish([])
+            }
+        }
+    }
+
     // MARK: - Synchronous Vision pipeline (background queue only)
+
+    private static func decodeCGImage(from jpegData: Data) -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(jpegData as CFData, nil) else {
+            return nil
+        }
+        return CGImageSourceCreateImageAtIndex(source, 0, nil)
+    }
+
+    private static func runVisionTextRequest(
+        on targetImage: CGImage,
+        accurate: Bool
+    ) -> [VNRecognizedTextObservation] {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = accurate ? .accurate : .fast
+        request.usesLanguageCorrection = true
+        request.automaticallyDetectsLanguage = true
+
+        let handler = VNImageRequestHandler(cgImage: targetImage, options: [:])
+        do {
+            try handler.perform([request])
+        } catch {
+            return []
+        }
+
+        return request.results ?? []
+    }
 
     private static func recognizeSync(
         inJPEG jpegData: Data,
@@ -52,10 +105,7 @@ enum ScreenTextRecognizer {
         accurate: Bool,
         maxCharacters: Int
     ) -> String {
-        guard let source = CGImageSourceCreateWithData(jpegData as CFData, nil),
-              let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
-            return ""
-        }
+        guard let cgImage = decodeCGImage(from: jpegData) else { return "" }
 
         let targetImage: CGImage
         if let cropRectInImagePixels {
@@ -70,20 +120,64 @@ enum ScreenTextRecognizer {
             targetImage = cgImage
         }
 
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = accurate ? .accurate : .fast
-        request.usesLanguageCorrection = true
-        request.automaticallyDetectsLanguage = true
+        let observations = runVisionTextRequest(on: targetImage, accurate: accurate)
+        guard !observations.isEmpty else { return "" }
+        return formatObservations(observations, maxCharacters: maxCharacters)
+    }
 
-        let handler = VNImageRequestHandler(cgImage: targetImage, options: [:])
-        do {
-            try handler.perform([request])
-        } catch {
-            return ""
+    private static func recognizeBoxesSync(
+        inJPEG jpegData: Data,
+        accurate: Bool,
+        maxBoxes: Int
+    ) -> [OCRTextBox] {
+        guard let cgImage = decodeCGImage(from: jpegData),
+              cgImage.width > 0,
+              cgImage.height > 0 else {
+            return []
         }
 
-        guard let observations = request.results, !observations.isEmpty else { return "" }
-        return formatObservations(observations, maxCharacters: maxCharacters)
+        let observations = runVisionTextRequest(on: cgImage, accurate: accurate)
+        guard !observations.isEmpty else { return [] }
+
+        let imageWidth = CGFloat(cgImage.width)
+        let imageHeight = CGFloat(cgImage.height)
+
+        struct RankedBox {
+            let band: Int
+            let box: OCRTextBox
+        }
+
+        var ranked: [RankedBox] = []
+        ranked.reserveCapacity(observations.count)
+
+        for observation in observations {
+            guard let candidate = observation.topCandidates(1).first else { continue }
+            let collapsed = collapseInlineWhitespace(candidate.string)
+            guard !collapsed.isEmpty else { continue }
+
+            let bbox = observation.boundingBox
+            let x = bbox.minX * imageWidth
+            let y = (1.0 - bbox.maxY) * imageHeight
+            let w = bbox.width * imageWidth
+            let h = bbox.height * imageHeight
+            guard w >= 1, h >= 1 else { continue }
+
+            let band = Int(floor((1.0 - bbox.midY) * 40.0))
+            let rect = CGRect(x: x, y: y, width: w, height: h)
+            ranked.append(RankedBox(band: band, box: OCRTextBox(text: collapsed, rectInImagePixels: rect)))
+        }
+
+        guard !ranked.isEmpty else { return [] }
+
+        ranked.sort { lhs, rhs in
+            if lhs.band != rhs.band { return lhs.band < rhs.band }
+            if lhs.box.rectInImagePixels.minX != rhs.box.rectInImagePixels.minX {
+                return lhs.box.rectInImagePixels.minX < rhs.box.rectInImagePixels.minX
+            }
+            return lhs.box.rectInImagePixels.minY < rhs.box.rectInImagePixels.minY
+        }
+
+        return Array(ranked.prefix(maxBoxes).map(\.box))
     }
 
     private struct RecognizedPiece {
@@ -155,20 +249,20 @@ enum ScreenTextRecognizer {
 
     /// Resumes the caller exactly once: when Vision finishes or the timeout
     /// fires, whichever comes first.
-    private final class ResumeOnce: @unchecked Sendable {
+    private final class ResumeOnce<Value: Sendable>: @unchecked Sendable {
         private let lock = NSLock()
-        private var continuation: CheckedContinuation<String, Never>?
+        private var continuation: CheckedContinuation<Value, Never>?
 
-        init(continuation: CheckedContinuation<String, Never>) {
+        init(continuation: CheckedContinuation<Value, Never>) {
             self.continuation = continuation
         }
 
-        func finish(_ text: String) {
+        func finish(_ value: Value) {
             lock.lock()
             let pending = continuation
             continuation = nil
             lock.unlock()
-            pending?.resume(returning: text)
+            pending?.resume(returning: value)
         }
     }
 }

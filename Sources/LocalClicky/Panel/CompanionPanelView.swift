@@ -2673,17 +2673,34 @@ struct CompanionPanelView: View {
         let matchingProfiles = companionManager.customProfiles.filter {
             $0.backend == effectiveBackend && $0.roles.contains(role)
         }
+        let textFallbackModels = (role == .vision || role == .grounding)
+            ? companionManager.providerCatalog.models(for: effectiveBackend, role: .chat)
+            : []
+        let isTextOnlyRoleMode = (role == .vision || role == .grounding)
+            && discovered.isEmpty
+            && matchingProfiles.isEmpty
+            && !textFallbackModels.isEmpty
+        let isBackendReady = companionManager.providerCatalog.status(for: effectiveBackend)?.ready ?? false
+        let autoTextModeLabel = role == .grounding ? "AX + On-device OCR" : "On-device OCR + Page AX"
         let currentIdentifier = companionManager.selectedIdentifier(for: role, backend: effectiveBackend)
+        let selectedTextFallbackModel: InferenceModelDescriptor? = {
+            guard isTextOnlyRoleMode, let currentIdentifier, !currentIdentifier.isEmpty else { return nil }
+            return textFallbackModels.first { $0.id == currentIdentifier || $0.name == currentIdentifier }
+        }()
         let currentLabel: String = {
+            if isTextOnlyRoleMode {
+                if let selectedTextFallbackModel {
+                    let badge = role == .grounding ? "AX+OCR" : "OCR+AX"
+                    return "\(displayLabel(forIdentifier: selectedTextFallbackModel.id, backend: effectiveBackend)) · \(badge)"
+                }
+                return autoTextModeLabel
+            }
             if let currentIdentifier, !currentIdentifier.isEmpty {
                 return displayLabel(forIdentifier: currentIdentifier, backend: effectiveBackend)
             }
             if discovered.isEmpty && matchingProfiles.isEmpty {
-                if role == .vision {
-                    return "On-device OCR + Page AX"
-                }
-                if role == .grounding {
-                    return "Needs vision (Studio/Pi)"
+                if role == .vision || role == .grounding {
+                    return isBackendReady ? autoTextModeLabel : "None"
                 }
             }
             return "None"
@@ -2735,9 +2752,7 @@ struct CompanionPanelView: View {
             .pointerCursor()
 
             Menu {
-                if discovered.isEmpty && matchingProfiles.isEmpty {
-                    Text("No compatible models on \(effectiveBackend.displayName)")
-                } else {
+                if !discovered.isEmpty || !matchingProfiles.isEmpty {
                     ForEach(discovered) { model in
                         Button(action: {
                             companionManager.setSelection(model.id, for: role, backend: effectiveBackend)
@@ -2765,6 +2780,36 @@ struct CompanionPanelView: View {
                             }
                         }
                     }
+                } else if isTextOnlyRoleMode {
+                    let isAutoSelected = selectedTextFallbackModel == nil
+                    Button(action: {
+                        companionManager.clearSelection(for: role, backend: effectiveBackend)
+                        selectionRevision += 1
+                    }) {
+                        let label = "Auto (\(autoTextModeLabel))"
+                        if isAutoSelected {
+                            Label(label, systemImage: "checkmark")
+                        } else {
+                            Text(label)
+                        }
+                    }
+                    Divider()
+                    ForEach(textFallbackModels) { model in
+                        Button(action: {
+                            companionManager.setSelection(model.id, for: role, backend: effectiveBackend)
+                            selectionRevision += 1
+                        }) {
+                            let badge = role == .grounding ? "AX + OCR" : "OCR + AX"
+                            let label = "\(model.name) · \(badge)"
+                            if selectedTextFallbackModel?.id == model.id {
+                                Label(label, systemImage: "checkmark")
+                            } else {
+                                Text(label)
+                            }
+                        }
+                    }
+                } else {
+                    Text("No models loaded on \(effectiveBackend.displayName)")
                 }
             } label: {
                 MenuChip(text: currentLabel)
