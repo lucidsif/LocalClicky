@@ -152,6 +152,26 @@ final class CompanionManager: ObservableObject {
     /// default; with it off, routing is exactly what it was.
     @Published private(set) var drawingEnabled: Bool = ModelPreferences.drawingEnabled
 
+    /// Spoken & response language preference (`auto`, `english`, or `bengali`).
+    /// Persisted to UserDefaults; changing it reloads optional local voices and
+    /// swaps the on-device speech-to-text provider cleanly.
+    @Published var spokenLanguageMode: SpokenLanguageMode = ModelPreferences.spokenLanguageMode {
+        didSet {
+            guard spokenLanguageMode != oldValue else { return }
+            ModelPreferences.spokenLanguageMode = spokenLanguageMode
+            refreshVoiceEngines()
+        }
+    }
+    @Published private(set) var voiceEngineRevision: Int = 0
+
+    var isBengaliSTTInstalled: Bool { SherpaWhisperTranscriptionProvider.isModelInstalled }
+    var isBengaliTTSAvailable: Bool { speechSynthesizer.hasBengaliVoice }
+    var bengaliTTSDescription: String { speechSynthesizer.bengaliVoiceDescription }
+
+    private var missingVoiceAccumulatedText: String = ""
+    private var missingVoiceTurnIdentifier: UUID?
+    private var hasLoggedMissingBengaliVoiceHint = false
+
     /// Active inference backend and multi-backend catalog/diagnostics.
     @Published private(set) var activeBackend: InferenceBackend = ModelPreferences.activeBackend
     @Published private(set) var providerCatalog: ProviderCatalog = ProviderCatalog()
@@ -413,6 +433,58 @@ final class CompanionManager: ObservableObject {
     var hasSeenIntro: Bool {
         get { UserDefaults.standard.bool(forKey: "hasSeenIntro") }
         set { UserDefaults.standard.set(newValue, forKey: "hasSeenIntro") }
+    }
+
+    init() {
+        configureMissingVoiceFallback()
+    }
+
+    private func configureMissingVoiceFallback() {
+        speechSynthesizer.onMissingVoiceForLanguage = { [weak self] language, text in
+            guard let self, language == .bengali else { return }
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            if !self.hasLoggedMissingBengaliVoiceHint {
+                self.hasLoggedMissingBengaliVoiceHint = true
+                print("ℹ️ Bengali TTS voice not installed — showing Bengali reply beside cursor. Run ./scripts/fetch-bengali-voice.sh for spoken Bengali audio.")
+            }
+            if self.missingVoiceTurnIdentifier != self.currentResponseIdentifier {
+                self.missingVoiceTurnIdentifier = self.currentResponseIdentifier
+                self.missingVoiceAccumulatedText = trimmed
+            } else if self.missingVoiceAccumulatedText.isEmpty {
+                self.missingVoiceAccumulatedText = trimmed
+            } else if !self.missingVoiceAccumulatedText.contains(trimmed) {
+                self.missingVoiceAccumulatedText += " " + trimmed
+            }
+            self.showImmediateSideText(self.missingVoiceAccumulatedText, holdSeconds: 10)
+        }
+    }
+
+    func setSpokenLanguageMode(_ mode: SpokenLanguageMode) {
+        guard mode != spokenLanguageMode else { return }
+        spokenLanguageMode = mode
+    }
+
+    func refreshVoiceEngines() {
+        speechSynthesizer.reloadOptionalVoices()
+        if speechSynthesizer.hasBengaliVoice {
+            hasLoggedMissingBengaliVoiceHint = false
+        }
+        buddyDictationManager.setTranscriptionProvider(
+            BuddyTranscriptionProviderFactory.makeProvider(for: spokenLanguageMode)
+        )
+        voiceEngineRevision &+= 1
+    }
+
+    private func effectiveResponseLanguage(for transcript: String) -> SpokenLanguage {
+        let historyForLanguage = conversationHistory.map {
+            TurnHistoryExchange(userTranscript: $0.userTranscript, assistantResponse: $0.assistantResponse)
+        }
+        return SpokenLanguageDetector.effectiveResponseLanguage(
+            mode: spokenLanguageMode,
+            transcript: transcript,
+            conversationHistory: historyForLanguage
+        )
     }
 
     func start() {
@@ -850,11 +922,46 @@ final class CompanionManager: ObservableObject {
     func dismissSideText() {
         sideTextStreamTask?.cancel()
         sideTextStreamTask = nil
+        missingVoiceAccumulatedText = ""
+        missingVoiceTurnIdentifier = nil
         guard companionSideText != nil else { return }
         withAnimation(.easeOut(duration: 0.25)) { companionSideTextOpacity = 0.0 }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
             guard let self, self.companionSideTextOpacity == 0.0 else { return }
             self.companionSideText = nil
+        }
+    }
+
+    /// Shows `message` immediately in the blue side-text bubble (updating cleanly
+    /// in place without restarting typewriter animations), then auto-dismisses
+    /// after `holdSeconds`.
+    private func showImmediateSideText(_ message: String, holdSeconds: TimeInterval = 10.0) {
+        sideTextStreamTask?.cancel()
+        companionSideText = message
+        if companionSideTextOpacity < 1.0 {
+            withAnimation(.easeIn(duration: 0.2)) { companionSideTextOpacity = 1.0 }
+        }
+        sideTextStreamTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(holdSeconds * 1_000_000_000))
+            if Task.isCancelled { return }
+            self?.dismissSideText()
+        }
+    }
+
+    /// Ensures Bengali replies are visibly shown beside the cursor when no local
+    /// Bengali TTS voice is installed yet, so the companion never goes silent.
+    private func presentBengaliVoiceFallbackTextIfNeeded(
+        spokenText: String,
+        responseLanguage: SpokenLanguage
+    ) {
+        guard responseLanguage == .bengali, !speechSynthesizer.hasBengaliVoice else { return }
+        let cleanBengali = SpokenTextSanitizer.sanitize(spokenText)
+        guard !cleanBengali.isEmpty else { return }
+        let display = cleanBengali + "\n\n(Run ./scripts/fetch-bengali-voice.sh for spoken Bengali audio)"
+        if companionSideText == nil {
+            streamSideText(display, holdSeconds: 10, autoDismiss: true)
+        } else {
+            showImmediateSideText(display, holdSeconds: 10)
         }
     }
 
@@ -1521,6 +1628,8 @@ final class CompanionManager: ObservableObject {
 
         let responseIdentifier = UUID()
         currentResponseIdentifier = responseIdentifier
+        missingVoiceAccumulatedText = ""
+        missingVoiceTurnIdentifier = responseIdentifier
         let timer = turnTimer
         let claimedPressCapture = pressCapture
         pressCapture = nil
@@ -1575,6 +1684,7 @@ final class CompanionManager: ObservableObject {
                     drawingEnabled: drawingEnabled,
                     sketchCanvas: sketchCanvas.status
                 )
+                let responseLanguage = effectiveResponseLanguage(for: transcript)
                 previousTurnWasPointing = (route == .screenPoint || route == .screenClick)
                 let drawnAtPress = marksShownAtPress
                 marksShownAtPress = false
@@ -1603,7 +1713,11 @@ final class CompanionManager: ObservableObject {
                     return
                 }
                 if route == .showText {
-                    await handleShowTextCommand(transcript: transcript, selectedText: selectedText)
+                    await handleShowTextCommand(
+                        transcript: transcript,
+                        selectedText: selectedText,
+                        responseLanguage: responseLanguage
+                    )
                     settleAfterAction()
                     return
                 }
@@ -1940,7 +2054,8 @@ final class CompanionManager: ObservableObject {
                         baseTurnLabel: inferenceTurnLabel,
                         screenOCRText: fallbackScreenOCR,
                         screenAppName: fallbackScreenAppName,
-                        browserPage: browserPage
+                        browserPage: browserPage,
+                        responseLanguage: responseLanguage
                     )
                 )
                 let inkCloseUpAttached = plannedPrompt.inkCloseUpAttached
@@ -1998,9 +2113,9 @@ final class CompanionManager: ObservableObject {
                     if wantsDrawing { return 260 }
                     // Up to SketchLimits.maxSteps steps and maxStepTags tags (the number is justified there).
                     if wantsSketch { return SketchLimits.freeformAnswerMaxTokens }
-                    if browserPage != nil { return 480 }
-                    if cursorScreenCapture == nil { return 420 }
-                    return 320
+                    if browserPage != nil { return responseLanguage == .bengali ? 600 : 480 }
+                    if cursorScreenCapture == nil { return responseLanguage == .bengali ? 540 : 420 }
+                    return responseLanguage == .bengali ? 420 : 320
                 }()
                 // Fly the cursor as soon as the tag's closing bracket streams in,
                 // rather than after the stream ends. The final parse below still
@@ -2079,9 +2194,12 @@ final class CompanionManager: ObservableObject {
                         )
                     )
                 } else {
-                    let contextNote: String? = usableInk != nil
+                    let baseContextNote: String? = usableInk != nil
                         ? "Read mark"
                         : ((screenCapture != nil || fallbackScreenOCR != nil) ? "Read screen" : nil)
+                    let contextNote: String? = responseLanguage == .bengali
+                        ? (baseContextNote.map { "\($0) · বাংলা" } ?? "বাংলা")
+                        : baseContextNote
                     setActivityStatus(
                         .thinking(
                             backendShortName: resolvedTarget.backend.shortName,
@@ -2370,6 +2488,12 @@ final class CompanionManager: ObservableObject {
                 // Wait until every sentence has been synthesized and queued, then
                 // reflect that we're speaking.
                 await speakingTask.value
+                if !Task.isCancelled {
+                    presentBengaliVoiceFallbackTextIfNeeded(
+                        spokenText: trimmedSpoken,
+                        responseLanguage: responseLanguage
+                    )
+                }
                 // Every sentence is with the speech client now: a step sketch's held marks wait only for its clips.
                 scheduler?.markSpeechQueued()
                 // Let the first mark reach the screen before the turn record is
@@ -2958,7 +3082,11 @@ final class CompanionManager: ObservableObject {
     /// Answers a "give me X in text" command: a concise, honest answer rendered
     /// in the blue side-text beside the cursor (and spoken). Uses the fast text
     /// model; the conciseText prompt forces brevity and forbids made-up facts.
-    private func handleShowTextCommand(transcript: String, selectedText: SelectedTextSnapshot? = nil) async {
+    private func handleShowTextCommand(
+        transcript: String,
+        selectedText: SelectedTextSnapshot? = nil,
+        responseLanguage: SpokenLanguage = .english
+    ) async {
         voiceState = .processing
         var answer = ""
         var failureMessage: String?
@@ -2966,6 +3094,10 @@ final class CompanionManager: ObservableObject {
         var turnBackend = roleBackend(for: .chat)
         var turnModelId = selectedIdentifier(for: .chat, backend: turnBackend) ?? turnBackend.shortName
         let userMessage = selectedText.map { "\(transcript)\n\n\(SelectionContext.promptBlock(for: $0))" } ?? transcript
+        var systemPrompt = LocalPrompts.conciseText
+        if let languageInstruction = SpokenLanguageDetector.responseLanguageInstruction(for: responseLanguage) {
+            systemPrompt += "\n\n" + languageInstruction
+        }
         do {
             let target = try await resolveTargetForTurn(role: .chat, requiresVision: false)
             turnBackend = target.backend
@@ -2973,9 +3105,9 @@ final class CompanionManager: ObservableObject {
             let (text, metrics) = try await streamInferenceTurn(
                 target: target,
                 role: .chat,
-                messages: [.system(LocalPrompts.conciseText), .user(userMessage)],
+                messages: [.system(systemPrompt), .user(userMessage)],
                 temperature: 0.2,
-                maxTokens: 64,
+                maxTokens: responseLanguage == .bengali ? 160 : 64,
                 thinkingLevel: .off,
                 resetSession: true,
                 turnHeader: nil,
@@ -3362,7 +3494,8 @@ final class CompanionManager: ObservableObject {
         let startedAt = Date()
         var turnBackend = roleBackend(for: .chat)
         var turnModelId = selectedIdentifier(for: .chat, backend: turnBackend) ?? turnBackend.shortName
-        let systemPrompt: String
+        let responseLanguage = effectiveResponseLanguage(for: transcript)
+        var systemPrompt: String
         let turnLabel: String
         let userMessage: String
         let hasWebResults = results.map { !$0.isEmpty } ?? false
@@ -3395,16 +3528,20 @@ final class CompanionManager: ObservableObject {
                 userMessage = "question: \(transcript)\n\nfetched web content (source of truth):\n\(results ?? "")"
             }
         }
+        if let languageInstruction = SpokenLanguageDetector.responseLanguageInstruction(for: responseLanguage) {
+            systemPrompt += "\n\n" + languageInstruction
+        }
         do {
             let target = try await resolveTargetForTurn(role: .chat, requiresVision: false)
             turnBackend = target.backend
             turnModelId = target.modelId
-            let contextNote: String
+            let baseContextNote: String
             if let browserPage {
-                contextNote = hasWebResults ? "Page + Web" : "Read \(browserPage.appName)"
+                baseContextNote = hasWebResults ? "Page + Web" : "Read \(browserPage.appName)"
             } else {
-                contextNote = "Web results"
+                baseContextNote = "Web results"
             }
+            let contextNote = responseLanguage == .bengali ? "\(baseContextNote) · বাংলা" : baseContextNote
             setActivityStatus(.thinking(backendShortName: turnBackend.shortName, contextNote: contextNote))
             let (text, metrics) = try await streamInferenceTurn(
                 target: target,
@@ -3412,7 +3549,7 @@ final class CompanionManager: ObservableObject {
                 messages: [.system(systemPrompt),
                            .user(userMessage)],
                 temperature: 0.0,
-                maxTokens: 320,
+                maxTokens: responseLanguage == .bengali ? 480 : 320,
                 thinkingLevel: .off,
                 resetSession: true,
                 turnHeader: nil,
@@ -3454,6 +3591,12 @@ final class CompanionManager: ObservableObject {
         voiceState = .responding
         do { try await speechSynthesizer.speakText(answer) }
         catch { print("⚠️ TTS error during web-reach: \(error)") }
+        if !Task.isCancelled {
+            presentBengaliVoiceFallbackTextIfNeeded(
+                spokenText: answer,
+                responseLanguage: responseLanguage
+            )
+        }
     }
 
     // MARK: - Computer use (timer + Spotify)

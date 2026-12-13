@@ -268,6 +268,7 @@ public struct TurnPromptInput: Equatable, Sendable {
     public let screenOCRText: String?
     public let screenAppName: String?
     public let browserPage: BrowserPageSnapshot?
+    public let responseLanguage: SpokenLanguage
 
     public init(
         transcript: String,
@@ -293,7 +294,8 @@ public struct TurnPromptInput: Equatable, Sendable {
         baseTurnLabel: String = "Chat",
         screenOCRText: String? = nil,
         screenAppName: String? = nil,
-        browserPage: BrowserPageSnapshot? = nil
+        browserPage: BrowserPageSnapshot? = nil,
+        responseLanguage: SpokenLanguage = .english
     ) {
         self.transcript = transcript
         self.groundingTranscript = groundingTranscript ?? transcript
@@ -319,6 +321,7 @@ public struct TurnPromptInput: Equatable, Sendable {
         self.screenOCRText = screenOCRText
         self.screenAppName = screenAppName
         self.browserPage = browserPage
+        self.responseLanguage = responseLanguage
     }
 }
 
@@ -494,6 +497,10 @@ public enum TurnPromptPlanner {
            !customSystem.isEmpty {
             systemWithContext += "\n\n" + customSystem
         }
+        if !(wantsGrounding || input.wantsSketch || input.inkPlan?.kind == .naming),
+           let languageLine = SpokenLanguageDetector.responseLanguageInstruction(for: input.responseLanguage) {
+            systemWithContext += "\n\n" + languageLine
+        }
 
         var chatMessages: [InferenceChatMessage] = [.system(systemWithContext)]
         let includeHistoryForSketchFollowUp = input.wantsSketch && !input.wantsExtend
@@ -603,7 +610,12 @@ public enum TurnPromptPlanner {
                 if message.content == SelectionContext.inkQuestionSystemPrompt
                     || lower.contains("screenshot")
                     || lower.contains("zoomed in on what they marked") {
-                    updatedContent = SelectionContext.selectedTextQuestionSystemPrompt
+                    if let bengaliLine = SpokenLanguageDetector.responseLanguageInstruction(for: .bengali),
+                       message.content.contains(bengaliLine) {
+                        updatedContent = SelectionContext.selectedTextQuestionSystemPrompt + "\n\n" + bengaliLine
+                    } else {
+                        updatedContent = SelectionContext.selectedTextQuestionSystemPrompt
+                    }
                 } else {
                     updatedContent = message.content
                 }

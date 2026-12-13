@@ -130,6 +130,10 @@ struct CompanionPanelView: View {
                             .padding(.horizontal, DS.Spacing.lg)
                             .padding(.top, DS.Spacing.sm)
 
+                        voiceLanguageSection
+                            .padding(.horizontal, DS.Spacing.lg)
+                            .padding(.top, DS.Spacing.sm)
+
                         driveModeSection
                             .padding(.horizontal, DS.Spacing.lg)
                             .padding(.top, DS.Spacing.sm)
@@ -1127,6 +1131,124 @@ struct CompanionPanelView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    // MARK: - Voice & Language
+
+    private var voiceLanguageSection: some View {
+        _ = companionManager.voiceEngineRevision
+        let mode = companionManager.spokenLanguageMode
+        let sttReady = companionManager.isBengaliSTTInstalled
+        let ttsReady = companionManager.isBengaliTTSAvailable
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text("VOICE & LANGUAGE")
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .foregroundColor(DS.Colors.textTertiary)
+                    .accessibilityAddTraits(.isHeader)
+
+                Spacer()
+
+                if mode != .english {
+                    Button(action: { companionManager.refreshVoiceEngines() }) {
+                        HStack(spacing: 3) {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 9, weight: .semibold))
+                            Text("Reload")
+                                .font(.system(size: 10, weight: .medium))
+                        }
+                        .foregroundColor(DS.Colors.blue400)
+                    }
+                    .buttonStyle(.plain)
+                    .pointerCursor()
+                    .help("Reload on-device Bengali voice and Whisper STT")
+                    .accessibilityLabel("Reload voice engines")
+                }
+            }
+
+            HStack {
+                Text("Spoken language")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(DS.Colors.textSecondary)
+
+                Spacer()
+
+                Menu {
+                    ForEach(SpokenLanguageMode.allCases, id: \.self) { option in
+                        Button(action: {
+                            companionManager.setSpokenLanguageMode(option)
+                        }) {
+                            if option == mode {
+                                Label(option.displayName, systemImage: "checkmark")
+                            } else {
+                                Text(option.displayName)
+                            }
+                        }
+                    }
+                } label: {
+                    MenuChip(text: mode.displayName)
+                }
+                .accessibilityLabel("Spoken language")
+                .accessibilityValue(mode.displayName)
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(maxWidth: 165, alignment: .trailing)
+                .pointerCursor()
+            }
+            .padding(.vertical, 2)
+
+            if mode != .english {
+                VStack(alignment: .leading, spacing: 4) {
+                    voiceEngineStatusRow(
+                        label: "Bengali mic",
+                        detail: sttReady
+                            ? "Whisper ready"
+                            : "English mic only · run scripts/fetch-bengali-voice.sh",
+                        isReady: sttReady
+                    )
+                    voiceEngineStatusRow(
+                        label: "Bengali voice",
+                        detail: ttsReady
+                            ? companionManager.bengaliTTSDescription
+                            : "Text fallback · run scripts/fetch-bengali-voice.sh",
+                        isReady: ttsReady
+                    )
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
+                        .fill(DS.Colors.surface1)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
+                        .stroke(DS.Colors.borderSubtle, lineWidth: 0.5)
+                )
+            }
+        }
+    }
+
+    private func voiceEngineStatusRow(label: String, detail: String, isReady: Bool) -> some View {
+        let dotColor = isReady ? DS.Colors.success : DS.Colors.warning
+        return HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Circle()
+                .fill(dotColor)
+                .frame(width: 6, height: 6)
+                .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + 3 }
+            Text("\(label):")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundColor(DS.Colors.textSecondary)
+                .fixedSize(horizontal: true, vertical: false)
+            Text(detail)
+                .font(.system(size: 10, weight: .regular))
+                .foregroundColor(isReady ? DS.Colors.textSecondary : DS.Colors.warningText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(label)
+        .accessibilityValue(detail)
     }
 
     // MARK: - Drive Mode

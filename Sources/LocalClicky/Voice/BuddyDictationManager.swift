@@ -303,7 +303,7 @@ final class BuddyDictationManager: NSObject, ObservableObject {
     /// session. The turn timer uses it to measure the cold engine start.
     var onListeningStarted: (() -> Void)?
 
-    private let transcriptionProvider: any BuddyTranscriptionProvider
+    private var transcriptionProvider: any BuddyTranscriptionProvider
     private let audioEngine = AVAudioEngine()
     private var activeTranscriptionSession: (any BuddyStreamingTranscriptionSession)?
     private var activeStartSource: BuddyDictationStartSource?
@@ -332,6 +332,31 @@ final class BuddyDictationManager: NSObject, ObservableObject {
         self.transcriptionProvider = transcriptionProvider
         self.transcriptionProviderDisplayName = transcriptionProvider.displayName
         super.init()
+        if let whisper = transcriptionProvider as? SherpaWhisperTranscriptionProvider {
+            whisper.warmUp()
+        }
+    }
+
+    /// Swaps the active on-device transcription provider when not actively
+    /// recording or finalizing a session. If switching between two Whisper
+    /// configurations (e.g. Auto ↔ বাংলা), updates `languageHint` in place to
+    /// keep the loaded ONNX recognizer resident without reloading weights.
+    func setTranscriptionProvider(_ provider: any BuddyTranscriptionProvider) {
+        guard !isDictationInProgress else { return }
+        if !provider.requiresSpeechRecognitionPermission && currentPermissionProblem == .speechRecognitionDenied {
+            currentPermissionProblem = nil
+        }
+        if let existingWhisper = transcriptionProvider as? SherpaWhisperTranscriptionProvider,
+           let incomingWhisper = provider as? SherpaWhisperTranscriptionProvider {
+            existingWhisper.languageHint = incomingWhisper.languageHint
+            transcriptionProviderDisplayName = existingWhisper.displayName
+            return
+        }
+        transcriptionProvider = provider
+        transcriptionProviderDisplayName = provider.displayName
+        if let whisper = provider as? SherpaWhisperTranscriptionProvider {
+            whisper.warmUp()
+        }
     }
 
     func updateContextualKeyterms(_ contextualKeyterms: [String]) {

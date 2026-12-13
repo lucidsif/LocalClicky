@@ -46,9 +46,21 @@ if [ -f "$ROOT/vendor/sherpa/voice/en_US-ryan-medium.onnx" ]; then
   cp "$ROOT/vendor/sherpa/lib/libsherpa-onnx-c-api.dylib" "$SHERPA_DST/lib/"
   cp "$ROOT/vendor/sherpa/lib/libonnxruntime.1.24.4.dylib" "$SHERPA_DST/lib/"
   cp -R "$ROOT/vendor/sherpa/voice/." "$SHERPA_DST/voice/"
-  xattr -dr com.apple.quarantine "$SHERPA_DST" 2>/dev/null || true
 else
   echo "   (vendor/sherpa missing — run scripts/fetch-tts.sh; app will fall back to the Apple voice)"
+fi
+if [ -d "$ROOT/vendor/sherpa/voice-bn" ]; then
+  echo "    bundling optional Bengali neural voice (voice-bn)…"
+  mkdir -p "$SHERPA_DST/voice-bn"
+  cp -R "$ROOT/vendor/sherpa/voice-bn/." "$SHERPA_DST/voice-bn/"
+fi
+if [ -d "$ROOT/vendor/sherpa/asr-whisper" ]; then
+  echo "    bundling optional offline Whisper STT (asr-whisper)…"
+  mkdir -p "$SHERPA_DST/asr-whisper"
+  cp -R "$ROOT/vendor/sherpa/asr-whisper/." "$SHERPA_DST/asr-whisper/"
+fi
+if [ -d "$SHERPA_DST" ]; then
+  xattr -dr com.apple.quarantine "$SHERPA_DST" 2>/dev/null || true
 fi
 
 echo "==> Building app icon…"

@@ -64,6 +64,33 @@ final class SpokenTextSegmenterTests: XCTestCase {
         let first = SpokenTextSegmenter.nextCompleteSentences(speakable: speakable, alreadySpoken: 0)
         XCTAssertEqual(first?.text, "That is the save button. Click it.")
     }
+
+    func testBengaliDariStreamsSentenceBySentence() {
+        // Dari at streaming edge with no following space waits for next token.
+        let edge = "আমি ভালো আছি।"
+        XCTAssertNil(SpokenTextSegmenter.nextCompleteSentences(speakable: edge, alreadySpoken: 0))
+
+        // Once whitespace follows dari, first sentence emits immediately while second streams.
+        let streaming = "আমি ভালো আছি। আপনি কেমন"
+        let first = SpokenTextSegmenter.nextCompleteSentences(speakable: streaming, alreadySpoken: 0)
+        XCTAssertEqual(first?.text, "আমি ভালো আছি।")
+        let spokenCount = first?.newSpokenLength ?? 0
+        XCTAssertGreaterThan(spokenCount, 0)
+
+        // Second sentence completes once finished and flushed via remainder.
+        let completed = "আমি ভালো আছি। আপনি কেমন আছেন?"
+        XCTAssertNil(SpokenTextSegmenter.nextCompleteSentences(speakable: completed, alreadySpoken: spokenCount))
+        XCTAssertEqual(
+            SpokenTextSegmenter.remainder(speakable: completed, alreadySpoken: spokenCount),
+            "আপনি কেমন আছেন?"
+        )
+    }
+
+    func testTagFirstBengaliAnswerStreamsOnDari() {
+        let speakable = SpokenTextSegmenter.speakablePrefix("[SHAPE:circle:1,2;3,4:x] এটা সেভ বাটন। ক্লিক করুন। ")
+        let first = SpokenTextSegmenter.nextCompleteSentences(speakable: speakable, alreadySpoken: 0)
+        XCTAssertEqual(first?.text, "এটা সেভ বাটন। ক্লিক করুন।")
+    }
 }
 
 final class PointingTagShapeStripTests: XCTestCase {

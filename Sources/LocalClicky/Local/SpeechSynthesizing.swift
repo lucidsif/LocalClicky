@@ -69,46 +69,157 @@ extension SpeechSynthesizing {
     }
 }
 
-/// Prefers the neural Piper voice; falls back to Apple's synthesizer. The
-/// fallback is automatic and per-utterance, so a transient failure in the neural
-/// path never leaves the companion silent.
+/// Prefers on-device neural voices (English Piper + optional Bengali VITS via
+/// sherpa-onnx); falls back per utterance to Apple's synthesizer when available.
+/// English and Bengali neural voices track failures independently so a hiccup in
+/// one never disables the other.
 @MainActor
 final class SpeechSynthesisCoordinator: SpeechSynthesizing {
     private var neural: PiperSpeechSynthesisClient?
+    private var bengaliNeural: PiperSpeechSynthesisClient?
     private let fallback: AppleSpeechSynthesisClient
     private var hasDisabledNeuralVoice = false
     private var consecutiveNeuralFailures = 0
-    /// Only give up on the neural voice for the rest of the session after this
+    private var hasDisabledBengaliNeuralVoice = false
+    private var consecutiveBengaliNeuralFailures = 0
+    /// Only give up on a neural voice for the rest of the session after this
     /// many *consecutive* failures. A single slow or stalled synthesis — e.g. the
     /// one-time graph warm-up cost on the very first utterance, or a momentary CPU
     /// spike — must not be enough to lose the good-sounding voice for good.
     private let neuralFailureToleranceBeforeFallback = 3
 
-    /// True if the high-quality neural voice is the one in use.
+    /// True if the high-quality English neural voice is active.
     var isUsingNeuralVoice: Bool { neural != nil && !hasDisabledNeuralVoice }
+
+    /// True if at least one on-device Bengali voice (sherpa-onnx neural or
+    /// installed Apple Bengali voice) is currently available.
+    var hasBengaliVoice: Bool {
+        (bengaliNeural != nil && !hasDisabledBengaliNeuralVoice)
+            || AppleSpeechSynthesisClient.hasInstalledBengaliVoice
+    }
+
+    /// Human-readable status of the Bengali voice for settings/panel display.
+    var bengaliVoiceDescription: String {
+        if bengaliNeural != nil && !hasDisabledBengaliNeuralVoice {
+            return "Bengali neural voice (sherpa-onnx)"
+        }
+        if AppleSpeechSynthesisClient.hasInstalledBengaliVoice {
+            return "Apple Bengali voice"
+        }
+        return "Not installed"
+    }
+
+    /// Called when an utterance needs a language with no installed local voice
+    /// (e.g. Bengali when neither the sherpa-onnx Bengali model nor an Apple
+    /// Bengali voice is installed), so the UI can show the text visibly instead
+    /// of going silent.
+    var onMissingVoiceForLanguage: (@MainActor (SpokenLanguage, String) -> Void)?
 
     init() {
         neural = PiperSpeechSynthesisClient.make()
+        bengaliNeural = PiperSpeechSynthesisClient.makeBengali()
         fallback = AppleSpeechSynthesisClient()
         if neural == nil {
             print("⚠️ Piper neural voice unavailable — using Apple voice fallback.")
         } else {
             print("🔊 Using Piper neural voice (en_US-ryan, via sherpa-onnx).")
         }
+        if bengaliNeural != nil {
+            print("🔊 Using Bengali neural voice (via sherpa-onnx).")
+        } else if AppleSpeechSynthesisClient.hasInstalledBengaliVoice {
+            print("🔊 Bengali neural voice not installed — using Apple Bengali voice.")
+        }
     }
 
-    var isPlaying: Bool { (neural?.isPlaying ?? false) || fallback.isPlaying }
+    var isPlaying: Bool {
+        (neural?.isPlaying ?? false)
+            || (bengaliNeural?.isPlaying ?? false)
+            || fallback.isPlaying
+    }
 
-    /// Forwarded to both voices, so a clip's start is reported whichever one
+    /// Forwarded to all voices, so a clip's start is reported whichever one
     /// speaks it.
     var onClipStart: (@MainActor (SpeechClipStart) -> Void)? {
         didSet {
             neural?.onClipStart = onClipStart
+            bengaliNeural?.onClipStart = onClipStart
             fallback.onClipStart = onClipStart
         }
     }
 
+    /// Re-scans disk for optional neural voices (such as a newly installed
+    /// Bengali sherpa-onnx model) without restarting the app.
+    func reloadOptionalVoices() {
+        if bengaliNeural == nil, let loaded = PiperSpeechSynthesisClient.makeBengali() {
+            loaded.onClipStart = onClipStart
+            bengaliNeural = loaded
+            hasDisabledBengaliNeuralVoice = false
+            consecutiveBengaliNeuralFailures = 0
+            print("🔊 Loaded Bengali neural voice (via sherpa-onnx).")
+        }
+    }
+
     func speakText(_ text: String, clipID: Int?) async throws {
+        try Task.checkCancellation()
+        let cleaned = SpokenTextSanitizer.sanitize(text)
+        guard !cleaned.isEmpty else { return }
+
+        let language = SpokenLanguageDetector.detectSpeechLanguage(of: cleaned)
+        switch language {
+        case .bengali:
+            try await speakBengaliText(text, cleaned: cleaned, clipID: clipID)
+        case .english:
+            try await speakEnglishText(text, clipID: clipID)
+        }
+    }
+
+    private func speakBengaliText(_ text: String, cleaned: String, clipID: Int?) async throws {
+        if let bengaliNeural, !hasDisabledBengaliNeuralVoice {
+            if let englishNeural = neural, englishNeural.isPlaying {
+                await waitForNeuralPlaybackToDrain(englishNeural, maxSeconds: 8)
+                try Task.checkCancellation()
+            }
+            do {
+                try await speakWithNeuralTimeout(bengaliNeural, text: text, clipID: clipID)
+                consecutiveBengaliNeuralFailures = 0
+                return
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                let previousBengaliNeural = bengaliNeural
+                consecutiveBengaliNeuralFailures += 1
+                if consecutiveBengaliNeuralFailures >= neuralFailureToleranceBeforeFallback {
+                    print("⚠️ Bengali neural TTS failed \(consecutiveBengaliNeuralFailures)× in a row (\(error)); disabling Bengali neural voice for the rest of this session.")
+                    self.bengaliNeural = nil
+                    hasDisabledBengaliNeuralVoice = true
+                } else {
+                    print("⚠️ Bengali neural TTS hiccup #\(consecutiveBengaliNeuralFailures) (\(error)); falling back for this line.")
+                }
+                await waitForNeuralPlaybackToDrain(previousBengaliNeural, maxSeconds: 8)
+                try Task.checkCancellation()
+            }
+        }
+
+        if AppleSpeechSynthesisClient.hasInstalledBengaliVoice {
+            if let englishNeural = neural, englishNeural.isPlaying {
+                await waitForNeuralPlaybackToDrain(englishNeural, maxSeconds: 8)
+                try Task.checkCancellation()
+            }
+            if let bengaliNeural, bengaliNeural.isPlaying {
+                await waitForNeuralPlaybackToDrain(bengaliNeural, maxSeconds: 8)
+                try Task.checkCancellation()
+            }
+            try await fallback.speakText(text, clipID: clipID)
+        } else {
+            onMissingVoiceForLanguage?(.bengali, cleaned)
+        }
+    }
+
+    private func speakEnglishText(_ text: String, clipID: Int?) async throws {
+        if let bengaliNeural, bengaliNeural.isPlaying {
+            await waitForNeuralPlaybackToDrain(bengaliNeural, maxSeconds: 8)
+            try Task.checkCancellation()
+        }
         if let neural, !hasDisabledNeuralVoice {
             do {
                 try await speakWithNeuralTimeout(neural, text: text, clipID: clipID)
@@ -142,8 +253,8 @@ final class SpeechSynthesisCoordinator: SpeechSynthesizing {
         try await fallback.speakText(text, clipID: clipID)
     }
 
-    /// Waits (capped) until the neural voice isn't actively playing, so an Apple
-    /// fallback line doesn't overlap neural clips that are still draining.
+    /// Waits (capped) until the neural voice isn't actively playing, so a fallback
+    /// or cross-language line doesn't overlap neural clips that are still draining.
     private func waitForNeuralPlaybackToDrain(_ client: PiperSpeechSynthesisClient, maxSeconds: Double) async {
         let deadline = Date().addingTimeInterval(maxSeconds)
         while client.isPlaying && Date() < deadline {
@@ -180,10 +291,12 @@ final class SpeechSynthesisCoordinator: SpeechSynthesizing {
 
     func stopPlayback() {
         neural?.stopPlayback()
+        bengaliNeural?.stopPlayback()
         fallback.stopPlayback()
     }
 
-    /// Pays the one-time graph warm-up so the first real answer speaks instantly.
+    /// Pays the one-time graph warm-up for English so the first real answer
+    /// speaks instantly; Bengali warms up lazily when first used.
     func warmUp() {
         neural?.warmUp()
     }

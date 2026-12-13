@@ -73,7 +73,7 @@ public enum SpokenTextSegmenter {
             let character = pending[index]
             if character == "\n" {
                 lastBoundary = index + 1
-            } else if character == "." || character == "!" || character == "?" {
+            } else if character == "." || character == "!" || character == "?" || character == "\u{0964}" {
                 // Only a real boundary if a space follows — so "3.5" stays intact
                 // and a terminator at the very edge waits for the next token.
                 let nextIndex = index + 1

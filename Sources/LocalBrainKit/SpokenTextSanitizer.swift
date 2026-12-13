@@ -164,8 +164,9 @@ public enum SpokenTextSanitizer {
         text = text.replacingOccurrences(of: "::", with: " ")
         text = text.replacingOccurrences(of: "&", with: " and ")
 
-        // 7. Keep only ASCII letters, digits, whitespace, and basic punctuation
-        //    supported cleanly by espeak-ng + Piper tokens.txt.
+        // 7. Keep only ASCII letters/digits/punctuation plus Bengali script
+        //    (and Bengali dari / conjunct joiners) supported by on-device TTS.
+        let hasBengali = SpokenLanguageDetector.containsBengaliScript(text)
         var filtered = String()
         filtered.reserveCapacity(text.count)
         for scalar in text.unicodeScalars {
@@ -174,6 +175,9 @@ public enum SpokenTextSanitizer {
                 (v >= 0x41 && v <= 0x5A) // A-Z
                 || (v >= 0x61 && v <= 0x7A) // a-z
                 || (v >= 0x30 && v <= 0x39) // 0-9
+                || (v >= 0x0980 && v <= 0x09FF) // Bengali block (letters, vowel signs, hasanta, digits)
+                || v == 0x0964 || v == 0x0965 // Bengali dari (।) and double dari (॥)
+                || (hasBengali && (v == 0x200C || v == 0x200D)) // ZWNJ / ZWJ for Bengali conjuncts
                 || scalar == " " || scalar == "\n" || scalar == "\t"
                 || scalar == "." || scalar == "," || scalar == "!" || scalar == "?"
                 || scalar == ":" || scalar == ";" || scalar == "'" || scalar == "-"
@@ -186,6 +190,8 @@ public enum SpokenTextSanitizer {
         }
 
         // 8. Collapse repeated punctuation and whitespace.
+        filtered = filtered.replacingOccurrences(of: "\u{0965}", with: "\u{0964}")
+        filtered = replacingRegex(filtered, pattern: "\u{0964}{2,}", with: "\u{0964}")
         filtered = replacingRegex(filtered, pattern: #"\.{2,}"#, with: ".")
         filtered = replacingRegex(filtered, pattern: #"!{2,}"#, with: "!")
         filtered = replacingRegex(filtered, pattern: #"\?{2,}"#, with: "?")
@@ -195,12 +201,22 @@ public enum SpokenTextSanitizer {
 
         // 9. Drop punctuation-only / bare single-digit list-marker fragments so
         //    Piper never synthesizes vocalized noise on empty phoneme inputs.
-        let alnumCount = filtered.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.count
-        guard alnumCount >= 2 else { return "" }
-        let letterCount = filtered.unicodeScalars.filter { CharacterSet.letters.contains($0) }.count
-        if letterCount == 0 {
-            let strippedDigits = filtered.unicodeScalars.filter { CharacterSet.decimalDigits.contains($0) }.count
-            guard strippedDigits >= 2 else { return "" }
+        if hasBengali {
+            let speakableLetterOrDigitCount = filtered.unicodeScalars.filter {
+                CharacterSet.alphanumerics.contains($0) || ($0.value >= 0x0980 && $0.value <= 0x09FF)
+            }.count
+            let bengaliLetterCount = filtered.unicodeScalars.filter {
+                CharacterSet.letters.contains($0) && $0.value >= 0x0980 && $0.value <= 0x09FF
+            }.count
+            guard speakableLetterOrDigitCount >= 1 && bengaliLetterCount >= 1 else { return "" }
+        } else {
+            let alnumCount = filtered.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.count
+            guard alnumCount >= 2 else { return "" }
+            let letterCount = filtered.unicodeScalars.filter { CharacterSet.letters.contains($0) }.count
+            if letterCount == 0 {
+                let strippedDigits = filtered.unicodeScalars.filter { CharacterSet.decimalDigits.contains($0) }.count
+                guard strippedDigits >= 2 else { return "" }
+            }
         }
 
         return filtered
@@ -240,6 +256,9 @@ public enum SpokenTextSanitizer {
     /// Used as a safety check against Piper VITS stochastic runaway-babble spikes.
     public static func maxPlausibleAudioDurationSeconds(for text: String) -> Double {
         let count = max(1, text.count)
+        if SpokenLanguageDetector.containsBengaliScript(text) {
+            return max(5.0, Double(count) / 2.5 + 3.5)
+        }
         // Normal speech is ~12-18 chars/sec. Allowing 4.5 chars/sec + 3.0 s margin
         // never rejects legitimate slow speech while catching runaway 10+ s babble.
         return max(4.0, Double(count) / 4.5 + 3.0)
@@ -262,15 +281,28 @@ public enum SpokenTextSanitizer {
         var i = 0
         while i < chars.count {
             let c = chars[i]
-            if (c == "." || c == "!" || c == "?"),
-               i + 1 < chars.count,
-               chars[i + 1].isWhitespace {
-                let piece = String(chars[start...i]).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !piece.isEmpty { sentences.append(piece) }
-                i += 1
-                while i < chars.count && chars[i].isWhitespace { i += 1 }
-                start = i
-                continue
+            let isAsciiTerminator = (c == "." || c == "!" || c == "?")
+            let isDari = (c == "\u{0964}")
+            if (isAsciiTerminator || isDari), i + 1 < chars.count {
+                let next = chars[i + 1]
+                let shouldSplit: Bool
+                if next.isWhitespace {
+                    shouldSplit = true
+                } else if isDari {
+                    shouldSplit = next.unicodeScalars.first.map {
+                        CharacterSet.letters.contains($0) && $0.value >= 0x0980 && $0.value <= 0x09FF
+                    } ?? false
+                } else {
+                    shouldSplit = false
+                }
+                if shouldSplit {
+                    let piece = String(chars[start...i]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !piece.isEmpty { sentences.append(piece) }
+                    i += 1
+                    while i < chars.count && chars[i].isWhitespace { i += 1 }
+                    start = i
+                    continue
+                }
             }
             i += 1
         }
@@ -307,11 +339,19 @@ public enum SpokenTextSanitizer {
 
     private static func finalizeChunk(_ chunk: String) -> String? {
         let trimmed = chunk.trimmingCharacters(in: .whitespacesAndNewlines)
-        let alnum = trimmed.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.count
-        guard alnum >= 2 else { return nil }
-        if let last = trimmed.last, last == "." || last == "!" || last == "?" {
+        let hasBengali = SpokenLanguageDetector.containsBengaliScript(trimmed)
+        if hasBengali {
+            let bengaliLetters = trimmed.unicodeScalars.filter {
+                CharacterSet.letters.contains($0) && $0.value >= 0x0980 && $0.value <= 0x09FF
+            }.count
+            guard bengaliLetters >= 1 else { return nil }
+        } else {
+            let alnum = trimmed.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.count
+            guard alnum >= 2 else { return nil }
+        }
+        if let last = trimmed.last, last == "." || last == "!" || last == "?" || last == "\u{0964}" {
             return trimmed
         }
-        return trimmed + "."
+        return trimmed + (hasBengali ? "\u{0964}" : ".")
     }
 }

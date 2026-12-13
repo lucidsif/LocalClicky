@@ -35,9 +35,16 @@ final class AppleSpeechSynthesisClient: NSObject, SpeechSynthesizing {
         speechSynthesizer.delegate = self
     }
 
-    /// Speaks `text` with the best installed US-English voice. Returns as soon as
-    /// speech is queued (the "returns when playback starts" contract the rest of
-    /// the app relies on for state transitions).
+    /// True if at least one Bengali (`bn-BD` / `bn-IN`) Apple system voice is
+    /// installed on this Mac.
+    static var hasInstalledBengaliVoice: Bool {
+        bestAvailableVoice(for: .bengali) != nil
+    }
+
+    /// Speaks `text` with the best installed voice for the detected script
+    /// (English or Bengali). Returns as soon as speech is queued (the "returns
+    /// when playback starts" contract the rest of the app relies on for state
+    /// transitions).
     func speakText(_ text: String, clipID: Int?) async throws {
         try Task.checkCancellation()
 
@@ -46,8 +53,11 @@ final class AppleSpeechSynthesisClient: NSObject, SpeechSynthesizing {
         let cleaned = SpokenTextSanitizer.sanitize(text)
         guard !cleaned.isEmpty else { return }
 
+        let language = SpokenLanguageDetector.detectSpeechLanguage(of: cleaned)
+        guard let voice = Self.bestAvailableVoice(for: language) else { return }
+
         let utterance = AVSpeechUtterance(string: cleaned)
-        utterance.voice = Self.bestAvailableEnglishVoice()
+        utterance.voice = voice
 
         let key = ObjectIdentifier(utterance)
         activeUtterances.insert(key)
@@ -63,15 +73,49 @@ final class AppleSpeechSynthesisClient: NSObject, SpeechSynthesizing {
         isPlaying = false
     }
 
-    /// Highest-quality installed en-US voice. Premium/enhanced voices only exist
-    /// if the user downloaded them in System Settings → Spoken Content; the
-    /// compact default is the floor, not the goal.
-    private static func bestAvailableEnglishVoice() -> AVSpeechSynthesisVoice? {
-        let englishVoices = AVSpeechSynthesisVoice.speechVoices()
-            .filter { $0.language == "en-US" }
-        let premiumVoice = englishVoices.first { $0.quality == .premium }
-        let enhancedVoice = englishVoices.first { $0.quality == .enhanced }
-        return premiumVoice ?? enhancedVoice ?? AVSpeechSynthesisVoice(language: "en-US")
+    /// Highest-quality installed voice for `language`.
+    /// - For `.english`: prefers `en-US` premium, then enhanced, then the system
+    ///   `en-US` default.
+    /// - For `.bengali`: matches installed `bn*` voices (`bn-BD` / `bn-IN`, e.g.
+    ///   macOS Piya), preferring `.premium` > `.enhanced` > `.default` and
+    ///   `bn-BD` / `bn-IN` if multiple exist. Returns `nil` when no Bengali
+    ///   voice is installed (never falls back to an English voice, which skips
+    ///   Bengali Unicode silently).
+    static func bestAvailableVoice(for language: SpokenLanguage) -> AVSpeechSynthesisVoice? {
+        switch language {
+        case .english:
+            let englishVoices = AVSpeechSynthesisVoice.speechVoices()
+                .filter { $0.language == "en-US" }
+            let premiumVoice = englishVoices.first { $0.quality == .premium }
+            let enhancedVoice = englishVoices.first { $0.quality == .enhanced }
+            return premiumVoice ?? enhancedVoice ?? AVSpeechSynthesisVoice(language: "en-US")
+
+        case .bengali:
+            let bengaliVoices = AVSpeechSynthesisVoice.speechVoices()
+                .filter { $0.language.lowercased().hasPrefix("bn") }
+            guard !bengaliVoices.isEmpty else { return nil }
+            return bengaliVoices.max { bengaliVoiceRank($0) < bengaliVoiceRank($1) }
+        }
+    }
+
+    private static func bengaliVoiceRank(_ voice: AVSpeechSynthesisVoice) -> (Int, Int) {
+        let qualityRank: Int
+        switch voice.quality {
+        case .premium: qualityRank = 3
+        case .enhanced: qualityRank = 2
+        default: qualityRank = 1
+        }
+
+        let normalizedLocale = voice.language.lowercased()
+        let localeRank: Int
+        if normalizedLocale == "bn-bd" {
+            localeRank = 3
+        } else if normalizedLocale == "bn-in" {
+            localeRank = 2
+        } else {
+            localeRank = 1
+        }
+        return (qualityRank, localeRank)
     }
 }
 

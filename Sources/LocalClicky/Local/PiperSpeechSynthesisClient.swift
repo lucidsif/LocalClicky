@@ -2,7 +2,8 @@
 //  PiperSpeechSynthesisClient.swift
 //  LocalClicky
 //
-//  On-device neural text-to-speech. Plays a Piper voice (en_US-ryan-medium) via
+//  On-device neural text-to-speech. Plays a Piper/VITS voice (bundled English
+//  en_US-ryan-medium, or optional Bengali vits-coqui-bn-custom_female) via
 //  the sherpa-onnx runtime, linked in-process through its C API so the model is
 //  loaded once and every subsequent utterance synthesizes in well under a tenth
 //  of a second (≈20× real-time on an M2). This is the natural-sounding
@@ -20,6 +21,16 @@ import LocalBrainKit
 
 @MainActor
 final class PiperSpeechSynthesisClient: NSObject, SpeechSynthesizing, AVAudioPlayerDelegate {
+
+    private struct VoiceModelFiles {
+        let modelURL: URL
+        let tokensURL: URL
+        /// Optional `espeak-ng-data` directory. Character-level VITS models
+        /// (such as `vits-coqui-bn-custom_female`) must pass an empty `data_dir`.
+        let dataDirURL: URL?
+    }
+
+    let language: SpokenLanguage
 
     /// Opaque `const SherpaOnnxOfflineTts *`. Wrapped so it can cross to the
     /// synthesis background task; owned by `SynthesisEngine` so it is never
@@ -50,18 +61,38 @@ final class PiperSpeechSynthesisClient: NSObject, SpeechSynthesizing, AVAudioPla
     /// Called when a clip queued with an id starts playing (see SpeechSynthesizing).
     var onClipStart: (@MainActor (SpeechClipStart) -> Void)?
 
-    /// Returns nil if the bundled voice can't be found or the model won't load,
+    /// Returns nil if the bundled English voice can't be found or the model won't load,
     /// so the coordinator can fall back to the Apple voice. (A factory rather
     /// than a failable `init()` to avoid colliding with `NSObject.init()`.)
     static func make() -> PiperSpeechSynthesisClient? {
         guard let voiceDirectory = locateVoiceDirectory() else { return nil }
-        return PiperSpeechSynthesisClient(voiceDirectory: voiceDirectory)
+        let files = VoiceModelFiles(
+            modelURL: voiceDirectory.appendingPathComponent("en_US-ryan-medium.onnx"),
+            tokensURL: voiceDirectory.appendingPathComponent("tokens.txt"),
+            dataDirURL: voiceDirectory.appendingPathComponent("espeak-ng-data")
+        )
+        return PiperSpeechSynthesisClient(language: .english, files: files)
     }
 
-    private init?(voiceDirectory: URL) {
-        let modelPath = voiceDirectory.appendingPathComponent("en_US-ryan-medium.onnx").path
-        let tokensPath = voiceDirectory.appendingPathComponent("tokens.txt").path
-        let dataDirPath = voiceDirectory.appendingPathComponent("espeak-ng-data").path
+    /// True if an optional on-device Bengali VITS model (`sherpa/voice-bn`) is
+    /// present on disk in any of the searched locations.
+    static var isBengaliModelInstalled: Bool {
+        locateBengaliVoiceFiles() != nil
+    }
+
+    /// Loads the optional on-device Bengali neural VITS voice
+    /// (`vits-coqui-bn-custom_female` or another VITS `.onnx` + `tokens.txt`
+    /// placed under `sherpa/voice-bn`), or returns nil if not installed or
+    /// unable to load.
+    static func makeBengali() -> PiperSpeechSynthesisClient? {
+        guard let files = locateBengaliVoiceFiles() else { return nil }
+        return PiperSpeechSynthesisClient(language: .bengali, files: files)
+    }
+
+    private init?(language: SpokenLanguage, files: VoiceModelFiles) {
+        let modelPath = files.modelURL.path
+        let tokensPath = files.tokensURL.path
+        let dataDirPath = files.dataDirURL?.path ?? ""
 
         // strdup so the C strings outlive the call; sherpa copies them internally,
         // so we free right after creating the engine.
@@ -76,7 +107,7 @@ final class PiperSpeechSynthesisClient: NSObject, SpeechSynthesizing, AVAudioPla
         config.model.vits.tokens = UnsafePointer(cTokens)
         config.model.vits.data_dir = UnsafePointer(cData)
         // Slightly tighter stochastic variance than Piper's raw defaults (0.667 / 0.8)
-        // reduces duration-predictor glitches while keeping Ryan natural-sounding.
+        // reduces duration-predictor glitches while keeping voices natural-sounding.
         config.model.vits.noise_scale = 0.55
         config.model.vits.noise_scale_w = 0.60
         config.model.vits.length_scale = 1.0
@@ -91,6 +122,7 @@ final class PiperSpeechSynthesisClient: NSObject, SpeechSynthesizing, AVAudioPla
             return nil
         }
         let ttsHandle = TTSHandle(pointer: ttsPointer)
+        self.language = language
         self.sampleRate = Int(SherpaOnnxOfflineTtsSampleRate(ttsPointer))
         self.engine = SynthesisEngine(handle: ttsHandle)
         super.init()
@@ -143,8 +175,9 @@ final class PiperSpeechSynthesisClient: NSObject, SpeechSynthesizing, AVAudioPla
     /// request before warm-up finishes, the two syntheses queue instead of racing.
     func warmUp() {
         let engine = self.engine
+        let sampleText: String = (language == .bengali) ? "প্রস্তুত।" : "ready."
         Task.detached(priority: .utility) {
-            _ = await engine.synthesize("ready.")
+            _ = await engine.synthesize(sampleText)
         }
     }
 
@@ -292,7 +325,7 @@ final class PiperSpeechSynthesisClient: NSObject, SpeechSynthesizing, AVAudioPla
         }
     }
 
-    // MARK: - Locating the bundled voice
+    // MARK: - Locating bundled and optional voices
 
     private static func locateVoiceDirectory() -> URL? {
         let voiceFile = "en_US-ryan-medium.onnx"
@@ -317,6 +350,100 @@ final class PiperSpeechSynthesisClient: NSObject, SpeechSynthesizing, AVAudioPla
             directory = current.deletingLastPathComponent()
         }
         return nil
+    }
+
+    private static func locateBengaliVoiceFiles() -> VoiceModelFiles? {
+        var searchRoots: [URL] = []
+
+        // 1) Inside LocalClicky.app: Contents/Resources/sherpa/voice-bn
+        if let resources = Bundle.main.resourceURL {
+            searchRoots.append(resources.appendingPathComponent("sherpa/voice-bn", isDirectory: true))
+        }
+
+        // 2) User Application Support: ~/Library/Application Support/LocalClicky/sherpa/voice-bn
+        if let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+            searchRoots.append(appSupport.appendingPathComponent("LocalClicky/sherpa/voice-bn", isDirectory: true))
+        }
+
+        // 3) Development (`swift run`): walk up from the executable to the repo
+        //    root and look in vendor/sherpa/voice-bn.
+        var directory = Bundle.main.executableURL?.deletingLastPathComponent()
+        for _ in 0..<5 {
+            guard let current = directory else { break }
+            searchRoots.append(current.appendingPathComponent("vendor/sherpa/voice-bn", isDirectory: true))
+            directory = current.deletingLastPathComponent()
+        }
+
+        let fm = FileManager.default
+        for root in searchRoots {
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: root.path, isDirectory: &isDir), isDir.boolValue else {
+                continue
+            }
+            if let direct = resolveBengaliVoiceFiles(in: root) {
+                return direct
+            }
+            // Also check one subdirectory level deep (e.g. voice-bn/vits-coqui-bn-custom_female/).
+            if let children = try? fm.contentsOfDirectory(
+                at: root,
+                includingPropertiesForKeys: [.isDirectoryKey],
+                options: [.skipsHiddenFiles]
+            ) {
+                let subdirs = children
+                    .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+                    .sorted { $0.lastPathComponent < $1.lastPathComponent }
+                for subdir in subdirs {
+                    if let nested = resolveBengaliVoiceFiles(in: subdir) {
+                        return nested
+                    }
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func resolveBengaliVoiceFiles(in directory: URL) -> VoiceModelFiles? {
+        let fm = FileManager.default
+        let tokensURL = directory.appendingPathComponent("tokens.txt")
+        var tokensIsDir: ObjCBool = false
+        guard fm.fileExists(atPath: tokensURL.path, isDirectory: &tokensIsDir), !tokensIsDir.boolValue else {
+            return nil
+        }
+
+        // Prefer model.onnx; otherwise accept the first *.onnx file in the directory.
+        let preferredModel = directory.appendingPathComponent("model.onnx")
+        var preferredIsDir: ObjCBool = false
+        let modelURL: URL
+        if fm.fileExists(atPath: preferredModel.path, isDirectory: &preferredIsDir), !preferredIsDir.boolValue {
+            modelURL = preferredModel
+        } else if let entries = try? fm.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) {
+            let onnxFiles = entries
+                .filter {
+                    $0.pathExtension.lowercased() == "onnx"
+                        && (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+                }
+                .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            guard let firstModel = onnxFiles.first else { return nil }
+            modelURL = firstModel
+        } else {
+            return nil
+        }
+
+        // Pass espeak-ng-data ONLY when explicitly present inside this Bengali
+        // voice directory; character-level models like vits-coqui-bn-custom_female
+        // must receive an empty data_dir.
+        let candidateDataDir = directory.appendingPathComponent("espeak-ng-data", isDirectory: true)
+        var dataDirIsDir: ObjCBool = false
+        let dataDirURL: URL? =
+            (fm.fileExists(atPath: candidateDataDir.path, isDirectory: &dataDirIsDir) && dataDirIsDir.boolValue)
+            ? candidateDataDir
+            : nil
+
+        return VoiceModelFiles(modelURL: modelURL, tokensURL: tokensURL, dataDirURL: dataDirURL)
     }
 
     enum PiperError: Error { case synthesisFailed, playbackFailed }

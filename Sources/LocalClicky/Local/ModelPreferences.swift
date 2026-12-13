@@ -28,6 +28,7 @@ enum ModelPreferences {
     static let maxScreenshotEdgeKey = "localClicky.maxScreenshotEdge"
     static let autoFailoverToMapleKey = "localClicky.autoFailoverToMaple"
     static let autoWebSearchOnPageGapKey = "localClicky.autoWebSearchOnPageGap"
+    static let spokenLanguageModeKey = "localClicky.spokenLanguageMode"
     static let defaultMapleWorkingDirectory = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
         .appendingPathComponent("code/LocalClicky", isDirectory: true).path
     static let defaultMaxScreenshotEdge = 1440
@@ -162,6 +163,16 @@ enum ModelPreferences {
     static var autoWebSearchOnPageGap: Bool {
         get { UserDefaults.standard.bool(forKey: autoWebSearchOnPageGapKey) }
         set { UserDefaults.standard.set(newValue, forKey: autoWebSearchOnPageGapKey) }
+    }
+
+    /// Preferred spoken & response language mode (`auto`, `english`, or `bengali`).
+    /// Defaults to `.auto` (EN + বাংলা).
+    static var spokenLanguageMode: SpokenLanguageMode {
+        get {
+            UserDefaults.standard.string(forKey: spokenLanguageModeKey)
+                .flatMap(SpokenLanguageMode.init(rawValue:)) ?? .auto
+        }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: spokenLanguageModeKey) }
     }
 
     static var driveBackend: InferenceBackend {
