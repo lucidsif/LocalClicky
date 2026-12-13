@@ -295,13 +295,21 @@ scripts/release.sh            # build + DMG + publish the GitHub Release (mainta
   surface"*, *"visualize how a V8 engine looks"*, *"show how a jet turbine works"*,
   *"visualize a human heart cutaway"*, or *"show me how an F-35 hovers in 3D"* — and
   LocalClicky opens a floating, non-activating dark-glass stage window centered on your
-  active display (`820×520` for 3D, clamped to the screen's visible frame). Your local
-  **Text model** (working identically across **Studio Broker**, **T3 Pi**, and text-only
-  **T3 Maple**, with zero screenshots and a `3600`-token budget for 3D) narrates what is
-  happening out loud while rendering a self-contained HTML/SVG/CSS/Canvas2D/WebGL scene
-  inside a zero-network `WKWebView` locked down by strict CSP (`default-src 'none'`),
-  static HTML sanitization, content-rule blocking, and neutralized network APIs. Built-in
-  offline helpers include `window.LCInk` (Rough-style 2D hand-drawn SVG) and
+  active display (`820×520` for 3D, clamped to the screen's visible frame). **Choosing 3D
+  vs 2D:** say **"in 3D"** or **"3D …"** (e.g., *"show me a 3D house"*, *"sketch a 3D
+  guitar"*, *"build a 3D model of a chair"*) to render any object in 3D; physical,
+  mechanical, anatomical, and geometric subjects automatically use 3D; say **"in 2D"** or
+  **"flat diagram"** (e.g., *"sketch a V8 engine in 2D"*) to force a 2D hand-drawn sketch
+  instead. Your local **Text model** (working identically across **Studio Broker**, **T3
+  Pi**, and text-only **T3 Maple**, with zero screenshots and a `3600`-token budget for
+  3D) narrates what is happening out loud while rendering a self-contained
+  HTML/SVG/CSS/Canvas2D/WebGL scene inside a zero-network `WKWebView` locked down by
+  strict CSP (`default-src 'none'`), static HTML sanitization, content-rule blocking, and
+  neutralized network APIs. Just like 2D sketching, **3D scenes stream and assemble
+  progressively in real time**: an orbiting 3D blueprint grid appears right away and each
+  part sketches in from **blueprint wireframe → solid PBR materialize** as the model
+  generates it (and clicking **Replay** always replays the progressive draw-in from 0%).
+  Built-in offline helpers include `window.LCInk` (Rough-style 2D hand-drawn SVG) and
   **`window.LC3D`** (zero-dependency hardware-accelerated WebGL1 PBR/Blinn-Phong 3D
   renderer with automatic Canvas2D Painter's Algorithm fallback, GPU depth testing,
   two-pass opaque + translucent cutaway rendering, smooth crease-angle normals,

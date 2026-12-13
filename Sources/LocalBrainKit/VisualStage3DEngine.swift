@@ -192,6 +192,56 @@ public enum VisualStage3DEngine {
               ]);
             }
 
+            function lerp3(a, b, u) {
+              return [
+                a[0] + (b[0] - a[0]) * u,
+                a[1] + (b[1] - a[1]) * u,
+                a[2] + (b[2] - a[2]) * u
+              ];
+            }
+
+            function mat4ScaleAround(wm, s, center) {
+              if (Math.abs(s - 1) < 1e-5) return wm;
+              var cx = center ? center[0] : 0;
+              var cy = center ? center[1] : 0;
+              var cz = center ? center[2] : 0;
+              var tx = cx * (1 - s);
+              var ty = cy * (1 - s);
+              var tz = cz * (1 - s);
+              var localS = new Float32Array([
+                s, 0, 0, 0,
+                0, s, 0, 0,
+                0, 0, s, 0,
+                tx, ty, tz, 1
+              ]);
+              return mat4Mul(wm, localS);
+            }
+
+            function easeOutBackScale(p) {
+              if (p <= 0) return 0.08;
+              if (p >= 1) return 1.0;
+              var c1 = 1.1;
+              var c3 = c1 + 1.0;
+              var u = p - 1.0;
+              var eased = 1.0 + c3 * u * u * u + c1 * u * u;
+              return 0.08 + 0.92 * eased;
+            }
+
+            function blueprintGLColor(rgb) {
+              return [
+                clamp(rgb[0] * 0.42 + 0.345 * 0.58 + 0.08, 0, 1),
+                clamp(rgb[1] * 0.42 + 0.651 * 0.58 + 0.10, 0, 1),
+                clamp(rgb[2] * 0.42 + 1.000 * 0.58 + 0.08, 0, 1)
+              ];
+            }
+
+            function blueprint2DColor(rgb, alpha) {
+              var r = clamp(rgb[0] * 0.42 + 88 * 0.58 + 20, 0, 255);
+              var g = clamp(rgb[1] * 0.42 + 166 * 0.58 + 24, 0, 255);
+              var b = clamp(rgb[2] * 0.42 + 255 * 0.58 + 20, 0, 255);
+              return rgbaStr(r, g, b, alpha);
+            }
+
             function parseColor(c, fallback) {
               if (Array.isArray(c) && c.length >= 3) {
                 return [c[0], c[1], c[2], c.length > 3 ? c[3] : 1];
@@ -1041,6 +1091,7 @@ public enum VisualStage3DEngine {
               var rootNodes = [];
               var updateCallbacks = [];
               var nextNodeId = 1;
+              var nextBuildIndex = 0;
               var disposed = false;
               var rafId = 0;
               var lastT = 0;
@@ -1053,6 +1104,27 @@ public enum VisualStage3DEngine {
               var lastPointerX = 0;
               var lastPointerY = 0;
 
+              function isReduceMotionActive() {
+                return typeof window !== "undefined" && window.__lcReduceMotion === true;
+              }
+
+              var initialProgressiveOption = o.progressiveBuild;
+              var globalProgressiveDisabled = (typeof window !== "undefined" && window.__lc3DProgressiveBuild === false);
+              var progressiveBuildEnabled = !isReduceMotionActive() &&
+                initialProgressiveOption !== false &&
+                (!globalProgressiveDisabled || initialProgressiveOption === true);
+              var explicitBuildDuration = (o.buildDuration != null && isFinite(Number(o.buildDuration)) && Number(o.buildDuration) > 0)
+                ? Number(o.buildDuration)
+                : null;
+
+              function buildCategoryForType(type) {
+                if (type === "grid" || type === "axes") return 0;
+                if (type === "mesh" || type === "surface") return 1;
+                if (type === "curve3d" || type === "vector") return 2;
+                if (type === "label3d") return 3;
+                return -1;
+              }
+
               // DOM overlays for Retina 3D callout labels and interactive HUD
               var hasDOMOverlay = !!(
                 typeof document !== "undefined" &&
@@ -1063,6 +1135,8 @@ public enum VisualStage3DEngine {
               var labelLayer = null;
               var labelElements = Object.create(null);
               var hudLayer = null;
+              var buildPill = null;
+              var buildPillText = null;
 
               if (hasDOMOverlay) {
                 try {
@@ -1282,6 +1356,9 @@ public enum VisualStage3DEngine {
                   wireframe: !!cfg.wireframe,
                   doubleSided: cfg.doubleSided != null ? !!cfg.doubleSided : !!def.doubleSided,
                   style: cfg.style || null,
+                  _buildIndex: type === "group" ? -1 : nextBuildIndex++,
+                  _buildCategory: buildCategoryForType(type),
+                  _addedAtT: hasLastT ? Math.max(0.001, lastT) : 0,
                   _gl: null
                 };
                 return attachHandleMethods(node);
@@ -1705,6 +1782,267 @@ public enum VisualStage3DEngine {
                 return scene;
               };
 
+              var FULL_BUILD_STATE = {
+                visible: true,
+                p: 1,
+                scaleFactor: 1,
+                solidAlphaFactor: 1,
+                wireAlpha: 0,
+                segmentProgress: 1,
+                labelSlideY: 0,
+                labelAlphaFactor: 1
+              };
+
+              function computeBuildLayout(entries) {
+                var byCat = [[], [], [], []];
+                var dynamicCount = 0;
+                for (var i = 0; i < entries.length; i++) {
+                  var n = entries[i].node;
+                  if (!n || n._buildCategory < 0) continue;
+                  if (n._addedAtT > 0) {
+                    dynamicCount++;
+                  } else if (n._buildCategory >= 0 && n._buildCategory <= 3) {
+                    byCat[n._buildCategory].push(n);
+                  }
+                }
+                var ranks = Object.create(null);
+                var counts = [0, 0, 0, 0];
+                for (var c = 0; c < 4; c++) {
+                  var arr = byCat[c];
+                  arr.sort(function(a, b) { return a._buildIndex - b._buildIndex; });
+                  counts[c] = arr.length;
+                  for (var r = 0; r < arr.length; r++) {
+                    ranks[arr[r].id] = r;
+                  }
+                }
+                var startupNonStructural = counts[1] + counts[2] + counts[3];
+                var duration = explicitBuildDuration != null
+                  ? explicitBuildDuration
+                  : clamp(1.6 + startupNonStructural * 0.085, 2.0, 4.2);
+                return {
+                  counts: counts,
+                  ranks: ranks,
+                  startupNonStructural: startupNonStructural,
+                  dynamicCount: dynamicCount,
+                  duration: duration
+                };
+              }
+
+              function computeBuildState(node, t, layout) {
+                if (!progressiveBuildEnabled || !node || node._buildCategory < 0) {
+                  return FULL_BUILD_STATE;
+                }
+                var cat = node._buildCategory;
+                var startT = 0;
+                var dur = 0.48;
+                if (node._addedAtT > 0) {
+                  startT = node._addedAtT;
+                  dur = 0.50;
+                } else {
+                  var rank = layout.ranks[node.id] || 0;
+                  var count = layout.counts[cat] || 1;
+                  var frac = count > 1 ? (rank / (count - 1)) : 0;
+                  if (cat === 0) {
+                    startT = 0.0;
+                    dur = 0.45;
+                  } else if (cat === 1) {
+                    dur = 0.48;
+                    var maxMeshStart = Math.max(0.25, layout.duration * 0.78 - dur * 0.5);
+                    startT = 0.25 + frac * (maxMeshStart - 0.25);
+                  } else if (cat === 2) {
+                    dur = 0.45;
+                    var maxCurveStart = Math.max(0.35, layout.duration * 0.85 - dur * 0.5);
+                    startT = 0.35 + frac * (maxCurveStart - 0.35);
+                  } else {
+                    dur = 0.32;
+                    var minLblStart = layout.duration * 0.55;
+                    var maxLblStart = Math.max(minLblStart, layout.duration - dur);
+                    startT = minLblStart + frac * (maxLblStart - minLblStart);
+                  }
+                }
+
+                var p = clamp((t - startT) / Math.max(0.05, dur), 0, 1);
+                if (p <= 0.001) {
+                  return {
+                    visible: false,
+                    p: 0,
+                    scaleFactor: 0.001,
+                    solidAlphaFactor: 0,
+                    wireAlpha: 0,
+                    segmentProgress: 0,
+                    labelSlideY: 10,
+                    labelAlphaFactor: 0
+                  };
+                }
+                if (p >= 0.999) {
+                  return FULL_BUILD_STATE;
+                }
+
+                var easeOut = 1 - Math.pow(1 - p, 3);
+                if (cat === 0) {
+                  return {
+                    visible: true,
+                    p: p,
+                    scaleFactor: 0.05 + 0.95 * easeOut,
+                    solidAlphaFactor: easeOut,
+                    wireAlpha: 0,
+                    segmentProgress: easeOut,
+                    labelSlideY: 0,
+                    labelAlphaFactor: easeOut
+                  };
+                }
+                if (cat === 1) {
+                  var scaleFactor = easeOutBackScale(p);
+                  var solidAlphaFactor;
+                  var wireAlpha;
+                  if (p <= 0.42) {
+                    var u1 = clamp(p / 0.42, 0, 1);
+                    solidAlphaFactor = 0.15 * u1 * u1;
+                    wireAlpha = 0.78 * (1 - Math.pow(1 - u1, 2));
+                  } else {
+                    var u2 = clamp((p - 0.42) / 0.58, 0, 1);
+                    var e2 = 1 - Math.pow(1 - u2, 3);
+                    solidAlphaFactor = 0.15 + 0.85 * e2;
+                    wireAlpha = node.wireframe ? 0 : (0.75 * (1 - e2));
+                  }
+                  return {
+                    visible: true,
+                    p: p,
+                    scaleFactor: scaleFactor,
+                    solidAlphaFactor: solidAlphaFactor,
+                    wireAlpha: wireAlpha,
+                    segmentProgress: 1,
+                    labelSlideY: 0,
+                    labelAlphaFactor: 1
+                  };
+                }
+                if (cat === 2) {
+                  return {
+                    visible: true,
+                    p: p,
+                    scaleFactor: 1,
+                    solidAlphaFactor: clamp(p * 2.5, 0, 1),
+                    wireAlpha: 0,
+                    segmentProgress: easeOut,
+                    labelSlideY: 0,
+                    labelAlphaFactor: clamp((p - 0.45) / 0.55, 0, 1)
+                  };
+                }
+                return {
+                  visible: true,
+                  p: p,
+                  scaleFactor: 1,
+                  solidAlphaFactor: 1,
+                  wireAlpha: 0,
+                  segmentProgress: 1,
+                  labelSlideY: (1 - easeOut) * 10,
+                  labelAlphaFactor: easeOut
+                };
+              }
+
+              function computeBuildProgress(t, entries, layout) {
+                if (!progressiveBuildEnabled) return 1;
+                if (layout.dynamicCount > 0) {
+                  var sum = 0;
+                  var total = 0;
+                  for (var i = 0; i < entries.length; i++) {
+                    var n = entries[i].node;
+                    if (!n || n._buildCategory <= 0) continue;
+                    sum += computeBuildState(n, t, layout).p;
+                    total++;
+                  }
+                  return total > 0 ? clamp(sum / total, 0, 1) : 1;
+                }
+                if (layout.startupNonStructural === 0) {
+                  return clamp(t / 0.45, 0, 1);
+                }
+                return clamp(t / Math.max(0.1, layout.duration), 0, 1);
+              }
+
+              function syncBuildPill(progress) {
+                if (!hasDOMOverlay) return;
+                var liveStreamActive = (typeof window !== "undefined" && window.__lcLiveStreamActive === true);
+                if (!progressiveBuildEnabled || liveStreamActive || progress >= 0.99) {
+                  if (buildPill && buildPill.style) {
+                    buildPill.style.opacity = "0";
+                    buildPill.style.pointerEvents = "none";
+                    if (progress >= 0.999 || !progressiveBuildEnabled || liveStreamActive) {
+                      buildPill.style.display = "none";
+                    }
+                  }
+                  return;
+                }
+                if (!buildPill) {
+                  try {
+                    buildPill = document.createElement("div");
+                    buildPill.className = "lc3d-build-pill";
+                    if (buildPill.style) {
+                      buildPill.style.position = "absolute";
+                      buildPill.style.left = "12px";
+                      buildPill.style.bottom = hudLayer ? "48px" : "12px";
+                      buildPill.style.zIndex = "5";
+                      buildPill.style.display = "inline-flex";
+                      buildPill.style.alignItems = "center";
+                      buildPill.style.gap = "6px";
+                      buildPill.style.padding = "4px 10px";
+                      buildPill.style.borderRadius = "999px";
+                      buildPill.style.border = "1px solid rgba(88,166,255,0.42)";
+                      buildPill.style.background = "rgba(13,19,30,0.86)";
+                      buildPill.style.color = "#cfe3ff";
+                      buildPill.style.fontSize = "11px";
+                      buildPill.style.fontWeight = "600";
+                      buildPill.style.fontFamily = "-apple-system, BlinkMacSystemFont, system-ui, sans-serif";
+                      buildPill.style.fontVariantNumeric = "tabular-nums";
+                      buildPill.style.pointerEvents = "none";
+                      buildPill.style.backdropFilter = "blur(8px)";
+                      buildPill.style.transition = "opacity 240ms ease";
+                    }
+                    var pDot = document.createElement("span");
+                    if (pDot.style) {
+                      pDot.style.width = "6px";
+                      pDot.style.height = "6px";
+                      pDot.style.borderRadius = "50%";
+                      pDot.style.background = "#58a6ff";
+                      pDot.style.display = "inline-block";
+                    }
+                    buildPillText = document.createElement("span");
+                    buildPill.appendChild(pDot);
+                    buildPill.appendChild(buildPillText);
+                    canvas.parentNode.appendChild(buildPill);
+                  } catch (_) {
+                    buildPill = null;
+                    return;
+                  }
+                }
+                if (buildPill && buildPill.style) {
+                  buildPill.style.bottom = hudLayer ? "48px" : "12px";
+                  buildPill.style.display = "inline-flex";
+                  buildPill.style.opacity = "1";
+                }
+                if (buildPillText) {
+                  var pct = Math.round(clamp(progress, 0, 1) * 100);
+                  buildPillText.textContent = "Assembling 3D \u00B7 " + pct + "%";
+                }
+              }
+
+              scene.setProgressiveBuild = function(enabled, durationSeconds) {
+                progressiveBuildEnabled = !!enabled && !isReduceMotionActive();
+                if (durationSeconds != null && isFinite(Number(durationSeconds)) && Number(durationSeconds) > 0) {
+                  explicitBuildDuration = Number(durationSeconds);
+                }
+                scene.renderFrame(lastT);
+                return scene;
+              };
+
+              scene.getBuildProgress = function(tSeconds) {
+                var t = (tSeconds != null && isFinite(Number(tSeconds))) ? Number(tSeconds) : lastT;
+                if (!progressiveBuildEnabled) return 1;
+                var entries = [];
+                collectVisibleNodes(rootNodes, null, entries);
+                var layout = computeBuildLayout(entries);
+                return computeBuildProgress(t, entries, layout);
+              };
+
               function evaluateSurface(node, t) {
                 if (node._cachedGrid && !node.animated && !isNaN(node._cachedTime)) {
                   return node._cachedGrid;
@@ -1944,15 +2282,19 @@ public enum VisualStage3DEngine {
                 var opaqueQueue = [];
                 var translucentQueue = [];
                 var lineQueue = [];
+                var postLineQueue = [];
                 var labelItems = [];
                 var coneQueue = [];
 
                 var identityMat = mat4Identity();
+                var buildLayout = computeBuildLayout(entries);
 
                 for (var ei = 0; ei < entries.length; ei++) {
                   var entry = entries[ei];
                   var node = entry.node;
                   var wm = entry.worldMat;
+                  var bs = computeBuildState(node, t, buildLayout);
+                  if (!bs.visible) continue;
                   var style = node.style || sceneStyle;
                   var isGlass = style === "glass";
 
@@ -1961,18 +2303,22 @@ public enum VisualStage3DEngine {
                       var compiled = compileMeshBuffers(node.mesh.verts, node.mesh.faces, null, node.mesh.creaseCos);
                       ensureNodeGLBuffers(node, compiled, false);
                     }
-                    var worldCenter = mat4TransformPoint(wm, node._gl.center);
+                    var drawWM = bs.scaleFactor !== 1 ? mat4ScaleAround(wm, bs.scaleFactor, node._gl.center) : wm;
+                    var effOpacity = node.opacity * bs.solidAlphaFactor;
+                    var worldCenter = mat4TransformPoint(drawWM, node._gl.center);
                     var viewDepth = dot3(sub3(worldCenter, cam.eye), cam.forward);
                     var meshJob = {
                       node: node,
                       glBuf: node._gl,
-                      worldMat: wm,
+                      worldMat: drawWM,
                       style: style,
                       isGlass: isGlass,
                       useVertexColor: false,
+                      effectiveOpacity: effOpacity,
+                      build: bs,
                       depth: viewDepth
                     };
-                    if (isGlass || node.opacity < 0.99) translucentQueue.push(meshJob);
+                    if (isGlass || effOpacity < 0.99) translucentQueue.push(meshJob);
                     else opaqueQueue.push(meshJob);
                   } else if (node.type === "surface") {
                     var surf = evaluateSurface(node, t);
@@ -1985,24 +2331,30 @@ public enum VisualStage3DEngine {
                       );
                       ensureNodeGLBuffers(node, surfCompiled, node.animated);
                     }
-                    var sCenter = mat4TransformPoint(wm, node._gl.center);
+                    var sDrawWM = bs.scaleFactor !== 1 ? mat4ScaleAround(wm, bs.scaleFactor, node._gl.center) : wm;
+                    var sEffOpacity = node.opacity * bs.solidAlphaFactor;
+                    var sCenter = mat4TransformPoint(sDrawWM, node._gl.center);
                     var sDepth = dot3(sub3(sCenter, cam.eye), cam.forward);
                     var surfJob = {
                       node: node,
                       glBuf: node._gl,
-                      worldMat: wm,
+                      worldMat: sDrawWM,
                       style: style,
                       isGlass: isGlass,
                       useVertexColor: node.colorMode === "height" && node._gl.hasVertexColors,
+                      effectiveOpacity: sEffOpacity,
+                      build: bs,
                       depth: sDepth
                     };
-                    if (isGlass || node.opacity < 0.99) translucentQueue.push(surfJob);
+                    if (isGlass || sEffOpacity < 0.99) translucentQueue.push(surfJob);
                     else opaqueQueue.push(surfJob);
                   } else if (node.type === "grid") {
                     var half = node.size * 0.5;
                     var divs = node.divisions;
                     var step = node.size / divs;
                     var gy = node.y;
+                    var gWM = bs.scaleFactor !== 1 ? mat4ScaleAround(wm, bs.scaleFactor, [0, gy, 0]) : wm;
+                    var gOpacity = node.opacity * bs.solidAlphaFactor;
                     var regPts = [];
                     var accPts = [];
                     for (var gi = 0; gi <= divs; gi++) {
@@ -2015,16 +2367,16 @@ public enum VisualStage3DEngine {
                       var rc = parseColor(node.color, "rgba(159,176,199,0.22)");
                       lineQueue.push({
                         positions: new Float32Array(regPts),
-                        worldMat: wm,
-                        color: [rc[0] / 255, rc[1] / 255, rc[2] / 255, rc[3] * node.opacity]
+                        worldMat: gWM,
+                        color: [rc[0] / 255, rc[1] / 255, rc[2] / 255, rc[3] * gOpacity]
                       });
                     }
                     if (accPts.length > 0) {
                       var ac = parseColor(node.accentColor, "rgba(159,176,199,0.42)");
                       lineQueue.push({
                         positions: new Float32Array(accPts),
-                        worldMat: wm,
-                        color: [ac[0] / 255, ac[1] / 255, ac[2] / 255, ac[3] * node.opacity]
+                        worldMat: gWM,
+                        color: [ac[0] / 255, ac[1] / 255, ac[2] / 255, ac[3] * gOpacity]
                       });
                     }
                   } else if (node.type === "axes") {
@@ -2033,7 +2385,8 @@ public enum VisualStage3DEngine {
                       { dir: [0, 1, 0], color: PALETTE.green, label: node.labels ? node.labels[1] : null },
                       { dir: [0, 0, 1], color: PALETTE.blue, label: node.labels ? node.labels[2] : null }
                     ];
-                    var alen = node.length;
+                    var alen = node.length * bs.scaleFactor;
+                    var aOpacity = node.opacity * bs.solidAlphaFactor;
                     var originW = mat4TransformPoint(wm, [0, 0, 0]);
                     for (var ai = 0; ai < axisDefs.length; ai++) {
                       var ad = axisDefs[ai];
@@ -2047,14 +2400,16 @@ public enum VisualStage3DEngine {
                       lineQueue.push({
                         positions: new Float32Array([startW[0], startW[1], startW[2], coneBase[0], coneBase[1], coneBase[2]]),
                         worldMat: identityMat,
-                        color: [adRgb[0] / 255, adRgb[1] / 255, adRgb[2] / 255, node.opacity]
+                        color: [adRgb[0] / 255, adRgb[1] / 255, adRgb[2] / 255, aOpacity]
                       });
-                      coneQueue.push({
-                        worldMat: mat4BasisFromAxis(coneBase, axisDir, headLen * 0.38, headLen),
-                        color: [adRgb[0] / 255, adRgb[1] / 255, adRgb[2] / 255],
-                        opacity: node.opacity
-                      });
-                      if (ad.label) {
+                      if (headLen > 1e-4) {
+                        coneQueue.push({
+                          worldMat: mat4BasisFromAxis(coneBase, axisDir, headLen * 0.38, headLen),
+                          color: [adRgb[0] / 255, adRgb[1] / 255, adRgb[2] / 255],
+                          opacity: aOpacity
+                        });
+                      }
+                      if (ad.label && bs.p > 0.35) {
                         var lPos = add3(tipW, mul3(axisDir, 0.25));
                         var lp = projectPoint(lPos, cam);
                         if (lp) {
@@ -2069,37 +2424,46 @@ public enum VisualStage3DEngine {
                             borderColor: rgbaStr(adRgb[0], adRgb[1], adRgb[2], 0.45),
                             background: "rgba(13,19,30,0.86)",
                             fontSize: 11,
-                            opacity: node.opacity
+                            opacity: aOpacity
                           });
                         }
                       }
                     }
                   } else if (node.type === "vector") {
                     var vFrom = mat4TransformPoint(wm, node.from);
-                    var vTo = mat4TransformPoint(wm, node.to);
+                    var vFullTo = mat4TransformPoint(wm, node.to);
+                    var vTo = bs.segmentProgress < 0.999 ? lerp3(vFrom, vFullTo, bs.segmentProgress) : vFullTo;
                     var vDelta = sub3(vTo, vFrom);
                     var vLen = len3(vDelta);
                     if (vLen > 1e-5) {
                       var vDir = mul3(vDelta, 1 / vLen);
-                      var hLen = node.headLength != null ? node.headLength : clamp(vLen * 0.18, 0.16, 0.36);
+                      var vFullLen = len3(sub3(vFullTo, vFrom));
+                      var hLen = node.headLength != null ? node.headLength : clamp(vFullLen * 0.18, 0.16, 0.36);
                       var hRad = node.headRadius != null ? node.headRadius : Math.max(node.radius * 1.9, hLen * 0.36);
-                      var vConeBase = sub3(vTo, mul3(vDir, hLen));
+                      var headScale = bs.segmentProgress > 0.15 ? clamp((bs.segmentProgress - 0.15) / 0.85, 0.05, 1) : 0;
+                      var curHLen = Math.min(vLen, hLen * headScale);
+                      var curHRad = hRad * headScale;
+                      var vConeBase = headScale > 0 ? sub3(vTo, mul3(vDir, curHLen)) : vTo;
+                      var vOpacity = node.opacity * bs.solidAlphaFactor;
                       var vRgb = parseColor(node.color, PALETTE.amber);
                       lineQueue.push({
                         positions: new Float32Array([vFrom[0], vFrom[1], vFrom[2], vConeBase[0], vConeBase[1], vConeBase[2]]),
                         worldMat: identityMat,
-                        color: [vRgb[0] / 255, vRgb[1] / 255, vRgb[2] / 255, node.opacity]
+                        color: [vRgb[0] / 255, vRgb[1] / 255, vRgb[2] / 255, vOpacity]
                       });
-                      coneQueue.push({
-                        worldMat: mat4BasisFromAxis(vConeBase, vDir, hRad, hLen),
-                        color: [vRgb[0] / 255, vRgb[1] / 255, vRgb[2] / 255],
-                        opacity: node.opacity
-                      });
-                      if (node.label) {
+                      if (headScale > 0 && curHLen > 1e-4) {
+                        coneQueue.push({
+                          worldMat: mat4BasisFromAxis(vConeBase, vDir, curHRad, curHLen),
+                          color: [vRgb[0] / 255, vRgb[1] / 255, vRgb[2] / 255],
+                          opacity: vOpacity
+                        });
+                      }
+                      if (node.label && bs.labelAlphaFactor > 0.01) {
                         var vlPt = add3(vTo, mul3(vDir, 0.24));
                         var vlp = projectPoint(vlPt, cam);
                         if (vlp) {
-                          var vColStr = rgbaStr(vRgb[0], vRgb[1], vRgb[2], node.opacity);
+                          var vlOp = node.opacity * bs.labelAlphaFactor;
+                          var vColStr = rgbaStr(vRgb[0], vRgb[1], vRgb[2], vlOp);
                           labelItems.push({
                             key: "vec-" + node.id,
                             x: vlp[0],
@@ -2111,7 +2475,7 @@ public enum VisualStage3DEngine {
                             borderColor: rgbaStr(vRgb[0], vRgb[1], vRgb[2], 0.45),
                             background: "rgba(13,19,30,0.86)",
                             fontSize: 11.5,
-                            opacity: node.opacity
+                            opacity: vlOp
                           });
                         }
                       }
@@ -2130,19 +2494,28 @@ public enum VisualStage3DEngine {
                     }
                     if (cPts.length >= 2) {
                       var segCount = node.closed ? cPts.length : (cPts.length - 1);
+                      var drawLimit = bs.segmentProgress < 0.999 ? (segCount * bs.segmentProgress) : segCount;
+                      var fullSegs = Math.floor(drawLimit);
+                      var partialFrac = drawLimit - fullSegs;
                       var cArr = [];
-                      for (var si = 0; si < segCount; si++) {
+                      for (var si = 0; si < Math.min(segCount, fullSegs); si++) {
                         if (node.dashed && (si & 1) === 1) continue;
                         var aPt = cPts[si];
                         var bPt = cPts[(si + 1) % cPts.length];
                         cArr.push(aPt[0], aPt[1], aPt[2], bPt[0], bPt[1], bPt[2]);
+                      }
+                      if (fullSegs < segCount && partialFrac > 0.001 && !(node.dashed && (fullSegs & 1) === 1)) {
+                        var pStart = cPts[fullSegs];
+                        var pNext = cPts[(fullSegs + 1) % cPts.length];
+                        var pTip = lerp3(pStart, pNext, partialFrac);
+                        cArr.push(pStart[0], pStart[1], pStart[2], pTip[0], pTip[1], pTip[2]);
                       }
                       if (cArr.length > 0) {
                         var cRgb = parseColor(node.color, PALETTE.blue);
                         lineQueue.push({
                           positions: new Float32Array(cArr),
                           worldMat: wm,
-                          color: [cRgb[0] / 255, cRgb[1] / 255, cRgb[2] / 255, node.opacity]
+                          color: [cRgb[0] / 255, cRgb[1] / 255, cRgb[2] / 255, node.opacity * bs.solidAlphaFactor]
                         });
                       }
                     }
@@ -2156,7 +2529,7 @@ public enum VisualStage3DEngine {
                         labelItems.push({
                           key: "lbl-" + node.id,
                           x: projL[0] + (node.offset ? node.offset[0] : 0),
-                          y: projL[1] + (node.offset ? node.offset[1] : 0),
+                          y: projL[1] + (node.offset ? node.offset[1] : 0) + bs.labelSlideY,
                           depth: projL[2],
                           text: node.text,
                           color: lColStr,
@@ -2164,7 +2537,7 @@ public enum VisualStage3DEngine {
                           borderColor: node.borderColor || rgbaStr(lRgb[0], lRgb[1], lRgb[2], 0.42),
                           background: node.background || "rgba(13,19,30,0.86)",
                           fontSize: node.fontSize || 11.5,
-                          opacity: node.opacity
+                          opacity: node.opacity * bs.labelAlphaFactor
                         });
                       }
                     }
@@ -2189,6 +2562,35 @@ public enum VisualStage3DEngine {
                 var opaqueDraws = 0;
                 var translucentDraws = 0;
 
+                function flushLines(queue) {
+                  if (!queue || queue.length === 0) return;
+                  gl.useProgram(glState.lineProg);
+                  gl.depthMask(false);
+                  gl.disable(gl.CULL_FACE);
+                  gl.uniformMatrix4fv(lLoc.uViewProj, false, cam.viewProj);
+                  if (mLoc.aNormal >= 0 && mLoc.aNormal !== lLoc.aPos) gl.disableVertexAttribArray(mLoc.aNormal);
+                  if (mLoc.aColor >= 0 && mLoc.aColor !== lLoc.aPos) gl.disableVertexAttribArray(mLoc.aColor);
+                  for (var li = 0; li < queue.length; li++) {
+                    var lj = queue[li];
+                    var vCount = lj.vertexCount || 0;
+                    if (lj.glBuf) {
+                      gl.bindBuffer(gl.ARRAY_BUFFER, lj.glBuf);
+                    } else if (lj.positions && lj.positions.length >= 6) {
+                      gl.bindBuffer(gl.ARRAY_BUFFER, glState.lineDynBuf);
+                      gl.bufferData(gl.ARRAY_BUFFER, lj.positions, gl.DYNAMIC_DRAW);
+                      vCount = lj.positions.length / 3;
+                    } else {
+                      continue;
+                    }
+                    gl.enableVertexAttribArray(lLoc.aPos);
+                    gl.vertexAttribPointer(lLoc.aPos, 3, gl.FLOAT, false, 0, 0);
+                    gl.uniformMatrix4fv(lLoc.uModel, false, lj.worldMat);
+                    gl.uniform4f(lLoc.uColor, lj.color[0], lj.color[1], lj.color[2], lj.color[3]);
+                    gl.drawArrays(gl.LINES, 0, vCount);
+                    totalStrokes += vCount / 2;
+                  }
+                }
+
                 function drawMeshJob(job, isTranslucentPass) {
                   var n = job.node;
                   var g = job.glBuf;
@@ -2197,17 +2599,19 @@ public enum VisualStage3DEngine {
                   var wireOnly = n.wireframe && n.type !== "surface" && !job.isGlass;
                   var rgb = colorToGL3(n.color, PALETTE.blue);
                   var emRgb = n.emissive ? colorToGL3(n.emissive, "#000000") : [0, 0, 0];
+                  var effOpacity = job.effectiveOpacity != null ? job.effectiveOpacity : n.opacity;
+                  var bs = job.build || FULL_BUILD_STATE;
 
-                  if (!wireOnly) {
+                  if (!wireOnly && effOpacity > 0.004) {
                     gl.uniformMatrix4fv(mLoc.uModel, false, job.worldMat);
                     gl.uniformMatrix3fv(mLoc.uNormalMat, false, mat4NormalMatrix3(job.worldMat));
                     gl.uniform3f(mLoc.uBaseColor, rgb[0], rgb[1], rgb[2]);
                     gl.uniform1f(mLoc.uUseVertexColor, job.useVertexColor ? 1.0 : 0.0);
-                    gl.uniform1f(mLoc.uOpacity, n.opacity);
+                    gl.uniform1f(mLoc.uOpacity, effOpacity);
                     gl.uniform1f(mLoc.uMetalness, n.metalness);
                     gl.uniform1f(mLoc.uRoughness, n.roughness);
                     gl.uniform3f(mLoc.uEmissive, emRgb[0], emRgb[1], emRgb[2]);
-                    gl.uniform1f(mLoc.uEmissiveIntensity, n.emissiveIntensity);
+                    gl.uniform1f(mLoc.uEmissiveIntensity, n.emissiveIntensity * bs.solidAlphaFactor);
                     gl.uniform1f(mLoc.uIsGlass, job.isGlass ? 1.0 : 0.0);
 
                     gl.bindBuffer(gl.ARRAY_BUFFER, g.posBuf);
@@ -2256,17 +2660,28 @@ public enum VisualStage3DEngine {
                     totalTriangles += g.vertexCount / 3;
                   }
 
+                  var targetLines = isTranslucentPass ? postLineQueue : lineQueue;
                   if ((n.wireframe || job.style === "sketchy" || job.isGlass) && g.wireVertexCount > 0) {
+                    var baseEdgeScale = n.wireframe ? (bs.p < 1 ? clamp(bs.p * 1.6, 0.15, 1) : 1) : bs.solidAlphaFactor;
                     var edgeAlpha = n.wireframe
-                      ? clamp(n.opacity * (n.type === "surface" ? 0.22 : 0.85), 0.14, 0.92)
-                      : (job.isGlass ? clamp(n.opacity * 0.42, 0.15, 0.72) : clamp(n.opacity * 0.65, 0.2, 0.85));
-                    lineQueue.push({
+                      ? clamp(n.opacity * baseEdgeScale * (n.type === "surface" ? 0.22 : 0.85), 0.10, 0.92)
+                      : (job.isGlass ? clamp(effOpacity * 0.42, 0.08, 0.72) : clamp(effOpacity * 0.65, 0.12, 0.85));
+                    targetLines.push({
                       glBuf: g.wireBuf,
                       vertexCount: g.wireVertexCount,
                       worldMat: job.worldMat,
                       color: n.type === "surface"
                         ? [0.91, 0.93, 0.96, edgeAlpha]
                         : [clamp(rgb[0] * 1.2, 0, 1), clamp(rgb[1] * 1.2, 0, 1), clamp(rgb[2] * 1.2, 0, 1), edgeAlpha]
+                    });
+                  }
+                  if (bs.wireAlpha > 0.01 && g.wireVertexCount > 0) {
+                    var bpCol = blueprintGLColor(rgb);
+                    postLineQueue.push({
+                      glBuf: g.wireBuf,
+                      vertexCount: g.wireVertexCount,
+                      worldMat: job.worldMat,
+                      color: [bpCol[0], bpCol[1], bpCol[2], clamp(bs.wireAlpha, 0, 0.95)]
                     });
                   }
                 }
@@ -2308,36 +2723,10 @@ public enum VisualStage3DEngine {
                   }
                 }
 
-                // Line / Wireframe Pass (depth test ON, depth write OFF)
-                if (lineQueue.length > 0) {
-                  gl.useProgram(glState.lineProg);
-                  gl.depthMask(false);
-                  gl.disable(gl.CULL_FACE);
-                  gl.uniformMatrix4fv(lLoc.uViewProj, false, cam.viewProj);
-                  if (mLoc.aNormal >= 0 && mLoc.aNormal !== lLoc.aPos) gl.disableVertexAttribArray(mLoc.aNormal);
-                  if (mLoc.aColor >= 0 && mLoc.aColor !== lLoc.aPos) gl.disableVertexAttribArray(mLoc.aColor);
-                  for (var li = 0; li < lineQueue.length; li++) {
-                    var lj = lineQueue[li];
-                    var vCount = lj.vertexCount || 0;
-                    if (lj.glBuf) {
-                      gl.bindBuffer(gl.ARRAY_BUFFER, lj.glBuf);
-                    } else if (lj.positions && lj.positions.length >= 6) {
-                      gl.bindBuffer(gl.ARRAY_BUFFER, glState.lineDynBuf);
-                      gl.bufferData(gl.ARRAY_BUFFER, lj.positions, gl.DYNAMIC_DRAW);
-                      vCount = lj.positions.length / 3;
-                    } else {
-                      continue;
-                    }
-                    gl.enableVertexAttribArray(lLoc.aPos);
-                    gl.vertexAttribPointer(lLoc.aPos, 3, gl.FLOAT, false, 0, 0);
-                    gl.uniformMatrix4fv(lLoc.uModel, false, lj.worldMat);
-                    gl.uniform4f(lLoc.uColor, lj.color[0], lj.color[1], lj.color[2], lj.color[3]);
-                    gl.drawArrays(gl.LINES, 0, vCount);
-                    totalStrokes += vCount / 2;
-                  }
-                }
+                // Line / Wireframe Pass for opaque geometry & axes/grid/curves
+                flushLines(lineQueue);
 
-                // PASS 2: Translucent / Cutaway / Glass meshes (depth write OFF, sorted back-to-front)
+                // PASS 2: Translucent / Cutaway / Glass / Assembling meshes (depth write OFF, sorted back-to-front)
                 if (translucentQueue.length > 0) {
                   translucentQueue.sort(function(a, b) {
                     return b.depth - a.depth;
@@ -2349,10 +2738,14 @@ public enum VisualStage3DEngine {
                   }
                 }
 
+                // Blueprint wireframe & translucent-edge overlay pass
+                flushLines(postLineQueue);
+
                 gl.depthMask(true);
 
-                // PASS 3: Projected HTML 3D callout labels
+                // PASS 3: Projected HTML 3D callout labels & assembly progress pill
                 syncDOMLabels(labelItems);
+                syncBuildPill(computeBuildProgress(t, entries, buildLayout));
 
                 scene.lastFrameStats = {
                   renderer: "webgl",
@@ -2369,7 +2762,7 @@ public enum VisualStage3DEngine {
               }
 
               // --- Canvas2D Fallback Renderer ---
-              function shadeColor2D(baseRGB, normal, worldCenter, cam, style, node) {
+              function shadeColor2D(baseRGB, normal, worldCenter, cam, style, node, opacityOverride, emissiveScale) {
                 var viewDir = norm3(sub3(cam.eye, worldCenter));
                 var nd = dot3(normal, viewDir);
                 var n = nd < 0 ? [-normal[0], -normal[1], -normal[2]] : normal;
@@ -2383,11 +2776,12 @@ public enum VisualStage3DEngine {
                 var g = baseRGB[1] * light + RIM_RGB[1] * rim * 0.22 + (255 * (1 - node.metalness) + baseRGB[1] * node.metalness) * spec;
                 var b = baseRGB[2] * light + RIM_RGB[2] * rim * 0.22 + (255 * (1 - node.metalness) + baseRGB[2] * node.metalness) * spec;
 
-                if (node.emissive && node.emissiveIntensity > 0) {
+                var emScale = emissiveScale != null ? emissiveScale : 1;
+                if (node.emissive && node.emissiveIntensity > 0 && emScale > 0) {
                   var em = parseColor(node.emissive, "#000000");
-                  r += em[0] * node.emissiveIntensity;
-                  g += em[1] * node.emissiveIntensity;
-                  b += em[2] * node.emissiveIntensity;
+                  r += em[0] * node.emissiveIntensity * emScale;
+                  g += em[1] * node.emissiveIntensity * emScale;
+                  b += em[2] * node.emissiveIntensity * emScale;
                 }
 
                 if (fogEnabled) {
@@ -2398,7 +2792,8 @@ public enum VisualStage3DEngine {
                   b = b + (FOG_RGB[2] - b) * fogK;
                 }
 
-                var alpha = node.opacity * (baseRGB[3] != null ? baseRGB[3] : 1);
+                var baseOpacity = opacityOverride != null ? opacityOverride : node.opacity;
+                var alpha = baseOpacity * (baseRGB[3] != null ? baseRGB[3] : 1);
                 if (style === "glass") alpha *= 0.36;
                 else if (style === "sketchy") alpha *= 0.82;
                 return rgbaStr(r, g, b, alpha);
@@ -2428,11 +2823,24 @@ public enum VisualStage3DEngine {
                 ctx.stroke();
               }
 
-              function pushMeshItems2D(drawList, worldVerts, faces, faceColors, node, cam, styleOverride) {
+              function computeVertsCenter(verts) {
+                if (!verts || verts.length === 0) return [0, 0, 0];
+                var cx = 0, cy = 0, cz = 0;
+                for (var i = 0; i < verts.length; i++) {
+                  cx += verts[i][0]; cy += verts[i][1]; cz += verts[i][2];
+                }
+                return [cx / verts.length, cy / verts.length, cz / verts.length];
+              }
+
+              function pushMeshItems2D(drawList, worldVerts, faces, faceColors, node, cam, styleOverride, buildState, forceSolid) {
                 var style = styleOverride || node.style || sceneStyle;
                 var isGlass = style === "glass";
-                var doubleSided = node.doubleSided || isGlass || node.wireframe;
+                var bs = buildState || FULL_BUILD_STATE;
+                var wireFlag = forceSolid ? false : !!node.wireframe;
+                var blueprintActive = bs.wireAlpha > 0.01;
+                var doubleSided = node.doubleSided || isGlass || wireFlag || blueprintActive;
                 var defaultRGB = parseColor(node.color, PALETTE.blue);
+                var effOpacity = node.opacity * bs.solidAlphaFactor;
 
                 for (var fi = 0; fi < faces.length; fi++) {
                   var f = faces[fi];
@@ -2470,15 +2878,24 @@ public enum VisualStage3DEngine {
                   }
 
                   var rgb = faceColors ? faceColors[fi] : defaultRGB;
-                  var fillStyle = node.wireframe && !isGlass
+                  var fillStyle = (wireFlag && !isGlass) || effOpacity <= 0.004
                     ? null
-                    : shadeColor2D(rgb, normal, center, cam, style, node);
-                  var edgeAlpha = node.wireframe
-                    ? clamp(node.opacity * 0.85, 0.2, 1)
-                    : (isGlass ? clamp(node.opacity * 0.65, 0.18, 0.85) : (style === "sketchy" ? clamp(node.opacity * 0.78, 0.2, 0.9) : 0.14 * node.opacity));
-                  var strokeStyle = (node.wireframe || isGlass || style === "sketchy")
-                    ? rgbaStr(rgb[0] * 1.15, rgb[1] * 1.15, rgb[2] * 1.15, edgeAlpha)
-                    : rgbaStr(232, 237, 245, edgeAlpha);
+                    : shadeColor2D(rgb, normal, center, cam, style, node, effOpacity, bs.solidAlphaFactor);
+
+                  var strokeStyle;
+                  var strokeWidth;
+                  if (blueprintActive) {
+                    strokeStyle = blueprint2DColor(rgb, clamp(bs.wireAlpha, 0, 0.92));
+                    strokeWidth = 1.2;
+                  } else {
+                    var edgeAlpha = wireFlag
+                      ? clamp(node.opacity * (bs.p < 1 ? clamp(bs.p * 1.6, 0.15, 1) : 1) * 0.85, 0.12, 1)
+                      : (isGlass ? clamp(effOpacity * 0.65, 0.08, 0.85) : (style === "sketchy" ? clamp(effOpacity * 0.78, 0.12, 0.9) : 0.14 * effOpacity));
+                    strokeStyle = (wireFlag || isGlass || style === "sketchy")
+                      ? rgbaStr(rgb[0] * 1.15, rgb[1] * 1.15, rgb[2] * 1.15, edgeAlpha)
+                      : rgbaStr(232, 237, 245, edgeAlpha);
+                    strokeWidth = style === "sketchy" ? 1.15 : (wireFlag ? 1.05 : 0.75);
+                  }
 
                   drawList.push({
                     kind: "poly",
@@ -2486,8 +2903,8 @@ public enum VisualStage3DEngine {
                     pts: ppts,
                     fill: fillStyle,
                     stroke: strokeStyle,
-                    lineWidth: style === "sketchy" ? 1.15 : (node.wireframe ? 1.05 : 0.75),
-                    style: style,
+                    lineWidth: strokeWidth,
+                    style: blueprintActive ? "shaded" : style,
                     seed: node.id * 997 + fi * 31
                   });
                 }
@@ -2523,6 +2940,7 @@ public enum VisualStage3DEngine {
 
                 var drawList = [];
                 var domLabels = [];
+                var buildLayout = computeBuildLayout(entries);
 
                 function pushLabel2D(key, wp, text, colorStr, bgStr, borderStr, fontSize, offset, opacity) {
                   if (!text) return;
@@ -2562,19 +2980,25 @@ public enum VisualStage3DEngine {
                 for (var ni = 0; ni < entries.length; ni++) {
                   var node = entries[ni].node;
                   var wm = entries[ni].worldMat;
+                  var bs = computeBuildState(node, t, buildLayout);
+                  if (!bs.visible) continue;
 
                   if (node.type === "mesh") {
+                    if (!node.mesh._center) node.mesh._center = computeVertsCenter(node.mesh.verts);
+                    var drawWM = bs.scaleFactor !== 1 ? mat4ScaleAround(wm, bs.scaleFactor, node.mesh._center) : wm;
                     var wVerts = [];
                     var srcVerts = node.mesh.verts;
                     for (var vi = 0; vi < srcVerts.length; vi++) {
-                      wVerts.push(mat4TransformPoint(wm, srcVerts[vi]));
+                      wVerts.push(mat4TransformPoint(drawWM, srcVerts[vi]));
                     }
-                    pushMeshItems2D(drawList, wVerts, node.mesh.faces, null, node, cam, null);
+                    pushMeshItems2D(drawList, wVerts, node.mesh.faces, null, node, cam, null, bs, false);
                   } else if (node.type === "surface") {
                     var surf = evaluateSurface(node, t);
+                    var surfCenter = surf._center || (surf._center = computeVertsCenter(surf.verts));
+                    var sDrawWM = bs.scaleFactor !== 1 ? mat4ScaleAround(wm, bs.scaleFactor, surfCenter) : wm;
                     var swVerts = [];
                     for (var svi = 0; svi < surf.verts.length; svi++) {
-                      swVerts.push(mat4TransformPoint(wm, surf.verts[svi]));
+                      swVerts.push(mat4TransformPoint(sDrawWM, surf.verts[svi]));
                     }
                     var faceColors = null;
                     if (node.colorMode === "height") {
@@ -2583,15 +3007,16 @@ public enum VisualStage3DEngine {
                         faceColors.push(heightGradientRGB(surf.faceHeights[sfi]));
                       }
                     }
-                    var prevWire = node.wireframe;
-                    node.wireframe = false;
-                    pushMeshItems2D(drawList, swVerts, surf.faces, faceColors, node, cam, null);
-                    node.wireframe = prevWire;
+                    pushMeshItems2D(drawList, swVerts, surf.faces, faceColors, node, cam, null, bs, true);
                     if (node.wireframe) {
+                      var swAlpha = clamp(0.16 * bs.solidAlphaFactor + bs.wireAlpha * 0.45, 0.05, 0.72);
+                      var swCol = bs.wireAlpha > 0.01
+                        ? rgbaStr(88, 166, 255, swAlpha)
+                        : rgbaStr(232, 237, 245, swAlpha);
                       for (var wfi = 0; wfi < surf.faces.length; wfi++) {
                         var wf = surf.faces[wfi];
-                        pushLineItem2D(drawList, swVerts[wf[0]], swVerts[wf[1]], "rgba(232,237,245,0.16)", 0.7, false, cam, wfi, "shaded");
-                        pushLineItem2D(drawList, swVerts[wf[1]], swVerts[wf[2]], "rgba(232,237,245,0.16)", 0.7, false, cam, wfi + 1, "shaded");
+                        pushLineItem2D(drawList, swVerts[wf[0]], swVerts[wf[1]], swCol, 0.7, false, cam, wfi, "shaded");
+                        pushLineItem2D(drawList, swVerts[wf[1]], swVerts[wf[2]], swCol, 0.7, false, cam, wfi + 1, "shaded");
                       }
                     }
                   } else if (node.type === "grid") {
@@ -2599,17 +3024,23 @@ public enum VisualStage3DEngine {
                     var divs = node.divisions;
                     var step = node.size / divs;
                     var gy = node.y;
+                    var gWM = bs.scaleFactor !== 1 ? mat4ScaleAround(wm, bs.scaleFactor, [0, gy, 0]) : wm;
+                    var gOp = node.opacity * bs.solidAlphaFactor;
+                    var gRegRgb = parseColor(node.color, "rgba(159,176,199,0.22)");
+                    var gAccRgb = parseColor(node.accentColor, "rgba(159,176,199,0.42)");
+                    var gRegStr = rgbaStr(gRegRgb[0], gRegRgb[1], gRegRgb[2], gRegRgb[3] * gOp);
+                    var gAccStr = rgbaStr(gAccRgb[0], gAccRgb[1], gAccRgb[2], gAccRgb[3] * gOp);
                     for (var gi = 0; gi <= divs; gi++) {
                       var coord = -half + gi * step;
                       var isAxis = Math.abs(coord) < 1e-5;
-                      var gCol = isAxis ? node.accentColor : node.color;
+                      var gCol = isAxis ? gAccStr : gRegStr;
                       var gW = isAxis ? 1.25 : 0.85;
                       var subSegs = Math.min(divs, 8);
                       for (var gs = 0; gs < subSegs; gs++) {
                         var t0 = -half + node.size * (gs / subSegs);
                         var t1 = -half + node.size * ((gs + 1) / subSegs);
-                        pushLineItem2D(drawList, mat4TransformPoint(wm, [coord, gy, t0]), mat4TransformPoint(wm, [coord, gy, t1]), gCol, gW, false, cam, gi * 13 + gs, "shaded");
-                        pushLineItem2D(drawList, mat4TransformPoint(wm, [t0, gy, coord]), mat4TransformPoint(wm, [t1, gy, coord]), gCol, gW, false, cam, gi * 29 + gs, "shaded");
+                        pushLineItem2D(drawList, mat4TransformPoint(gWM, [coord, gy, t0]), mat4TransformPoint(gWM, [coord, gy, t1]), gCol, gW, false, cam, gi * 13 + gs, "shaded");
+                        pushLineItem2D(drawList, mat4TransformPoint(gWM, [t0, gy, coord]), mat4TransformPoint(gWM, [t1, gy, coord]), gCol, gW, false, cam, gi * 29 + gs, "shaded");
                       }
                     }
                   } else if (node.type === "axes") {
@@ -2618,7 +3049,8 @@ public enum VisualStage3DEngine {
                       { dir: [0, 1, 0], color: PALETTE.green, label: node.labels ? node.labels[1] : null },
                       { dir: [0, 0, 1], color: PALETTE.blue, label: node.labels ? node.labels[2] : null }
                     ];
-                    var alen = node.length;
+                    var alen = node.length * bs.scaleFactor;
+                    var aOp = node.opacity * bs.solidAlphaFactor;
                     var origin = mat4TransformPoint(wm, [0, 0, 0]);
                     for (var ai = 0; ai < axisDefs.length; ai++) {
                       var ad = axisDefs[ai];
@@ -2626,54 +3058,68 @@ public enum VisualStage3DEngine {
                       var startPt = node.showNegative ? mat4TransformPoint(wm, mul3(ad.dir, -alen)) : origin;
                       var headLen = Math.min(0.28, alen * 0.14);
                       var shaftEnd = sub3(tip, mul3(norm3(sub3(tip, origin)), headLen * 0.7));
-                      pushLineItem2D(drawList, startPt, shaftEnd, ad.color, 2.0, false, cam, ai + 1, node.style || sceneStyle);
-                      var cone = buildOrientedConeWorld(tip, sub3(tip, origin), headLen, headLen * 0.38, 10);
-                      pushMeshItems2D(drawList, cone.verts, cone.faces, null, {
-                        id: node.id * 10 + ai,
-                        color: ad.color,
-                        opacity: node.opacity,
-                        metalness: 0.25,
-                        roughness: 0.4,
-                        emissive: null,
-                        emissiveIntensity: 0,
-                        wireframe: false,
-                        doubleSided: false,
-                        style: "shaded"
-                      }, cam, "shaded");
-                      if (ad.label) {
+                      var adRgb = parseColor(ad.color, PALETTE.white);
+                      var adColStr = rgbaStr(adRgb[0], adRgb[1], adRgb[2], aOp);
+                      pushLineItem2D(drawList, startPt, shaftEnd, adColStr, 2.0, false, cam, ai + 1, node.style || sceneStyle);
+                      if (headLen > 1e-4) {
+                        var cone = buildOrientedConeWorld(tip, sub3(tip, origin), headLen, headLen * 0.38, 10);
+                        pushMeshItems2D(drawList, cone.verts, cone.faces, null, {
+                          id: node.id * 10 + ai,
+                          color: ad.color,
+                          opacity: aOp,
+                          metalness: 0.25,
+                          roughness: 0.4,
+                          emissive: null,
+                          emissiveIntensity: 0,
+                          wireframe: false,
+                          doubleSided: false,
+                          style: "shaded"
+                        }, cam, "shaded", FULL_BUILD_STATE, true);
+                      }
+                      if (ad.label && bs.p > 0.35) {
                         var labelPos = add3(tip, mul3(norm3(sub3(tip, origin)), 0.25));
-                        pushLabel2D("axis-" + node.id + "-" + ai, labelPos, ad.label, ad.color, "rgba(13,19,30,0.86)", ad.color, 11, [0, 0], node.opacity);
+                        pushLabel2D("axis-" + node.id + "-" + ai, labelPos, ad.label, ad.color, "rgba(13,19,30,0.86)", ad.color, 11, [0, 0], aOp);
                       }
                     }
                   } else if (node.type === "vector") {
                     var vFrom = mat4TransformPoint(wm, node.from);
-                    var vTo = mat4TransformPoint(wm, node.to);
+                    var vFullTo = mat4TransformPoint(wm, node.to);
+                    var vTo = bs.segmentProgress < 0.999 ? lerp3(vFrom, vFullTo, bs.segmentProgress) : vFullTo;
                     var vDelta = sub3(vTo, vFrom);
                     var vLen = len3(vDelta);
                     if (vLen > 1e-5) {
                       var vDir = mul3(vDelta, 1 / vLen);
-                      var hLen = node.headLength != null ? node.headLength : clamp(vLen * 0.18, 0.16, 0.36);
+                      var vFullLen = len3(sub3(vFullTo, vFrom));
+                      var hLen = node.headLength != null ? node.headLength : clamp(vFullLen * 0.18, 0.16, 0.36);
                       var hRad = node.headRadius != null ? node.headRadius : Math.max(node.radius * 1.9, hLen * 0.36);
-                      var vShaftEnd = sub3(vTo, mul3(vDir, hLen * 0.75));
+                      var headScale = bs.segmentProgress > 0.15 ? clamp((bs.segmentProgress - 0.15) / 0.85, 0.05, 1) : 0;
+                      var curHLen = Math.min(vLen, hLen * headScale);
+                      var curHRad = hRad * headScale;
+                      var vShaftEnd = headScale > 0 ? sub3(vTo, mul3(vDir, curHLen * 0.75)) : vTo;
+                      var vOp = node.opacity * bs.solidAlphaFactor;
                       var vRgb = parseColor(node.color, PALETTE.amber);
-                      var vColStr = rgbaStr(vRgb[0], vRgb[1], vRgb[2], node.opacity);
+                      var vColStr = rgbaStr(vRgb[0], vRgb[1], vRgb[2], vOp);
                       pushLineItem2D(drawList, vFrom, vShaftEnd, vColStr, node.width, false, cam, node.id, node.style || sceneStyle);
-                      var vCone = buildOrientedConeWorld(vTo, vDir, hLen, hRad, 12);
-                      pushMeshItems2D(drawList, vCone.verts, vCone.faces, null, {
-                        id: node.id,
-                        color: node.color,
-                        opacity: node.opacity,
-                        metalness: 0.25,
-                        roughness: 0.4,
-                        emissive: null,
-                        emissiveIntensity: 0,
-                        wireframe: false,
-                        doubleSided: false,
-                        style: "shaded"
-                      }, cam, "shaded");
-                      if (node.label) {
+                      if (headScale > 0 && curHLen > 1e-4) {
+                        var vCone = buildOrientedConeWorld(vTo, vDir, curHLen, curHRad, 12);
+                        pushMeshItems2D(drawList, vCone.verts, vCone.faces, null, {
+                          id: node.id,
+                          color: node.color,
+                          opacity: vOp,
+                          metalness: 0.25,
+                          roughness: 0.4,
+                          emissive: null,
+                          emissiveIntensity: 0,
+                          wireframe: false,
+                          doubleSided: false,
+                          style: "shaded"
+                        }, cam, "shaded", FULL_BUILD_STATE, true);
+                      }
+                      if (node.label && bs.labelAlphaFactor > 0.01) {
                         var vLabelPt = add3(vTo, mul3(vDir, 0.24));
-                        pushLabel2D("vec-" + node.id, vLabelPt, node.label, vColStr, "rgba(13,19,30,0.86)", vColStr, 11.5, [0, -6], node.opacity);
+                        var vlOp = node.opacity * bs.labelAlphaFactor;
+                        var vlColStr = rgbaStr(vRgb[0], vRgb[1], vRgb[2], vlOp);
+                        pushLabel2D("vec-" + node.id, vLabelPt, node.label, vlColStr, "rgba(13,19,30,0.86)", vlColStr, 11.5, [0, -6], vlOp);
                       }
                     }
                   } else if (node.type === "curve3d") {
@@ -2690,20 +3136,31 @@ public enum VisualStage3DEngine {
                     }
                     if (cPts.length >= 2) {
                       var cRgb = parseColor(node.color, PALETTE.blue);
-                      var cCol = rgbaStr(cRgb[0], cRgb[1], cRgb[2], node.opacity);
+                      var cCol = rgbaStr(cRgb[0], cRgb[1], cRgb[2], node.opacity * bs.solidAlphaFactor);
                       var count = node.closed ? cPts.length : cPts.length - 1;
-                      for (var si = 0; si < count; si++) {
+                      var drawLimit = bs.segmentProgress < 0.999 ? (count * bs.segmentProgress) : count;
+                      var fullSegs = Math.floor(drawLimit);
+                      var partialFrac = drawLimit - fullSegs;
+                      for (var si = 0; si < Math.min(count, fullSegs); si++) {
                         var pA = mat4TransformPoint(wm, cPts[si]);
                         var pB = mat4TransformPoint(wm, cPts[(si + 1) % cPts.length]);
                         pushLineItem2D(drawList, pA, pB, cCol, node.width, node.dashed, cam, node.id * 101 + si, node.style || sceneStyle);
+                      }
+                      if (fullSegs < count && partialFrac > 0.001) {
+                        var pStart = mat4TransformPoint(wm, cPts[fullSegs]);
+                        var pNext = mat4TransformPoint(wm, cPts[(fullSegs + 1) % cPts.length]);
+                        var pTip = lerp3(pStart, pNext, partialFrac);
+                        pushLineItem2D(drawList, pStart, pTip, cCol, node.width, node.dashed, cam, node.id * 101 + fullSegs, node.style || sceneStyle);
                       }
                     }
                   } else if (node.type === "label3d") {
                     var lp = mat4TransformPoint(wm, [0, 0, 0]);
                     var lRgb = parseColor(node.color, PALETTE.white);
-                    var lCol = rgbaStr(lRgb[0], lRgb[1], lRgb[2], node.opacity);
-                    var bCol = node.borderColor || rgbaStr(lRgb[0], lRgb[1], lRgb[2], 0.42 * node.opacity);
-                    pushLabel2D("lbl-" + node.id, lp, node.text, lCol, node.background, bCol, node.fontSize, node.offset, node.opacity);
+                    var lOp = node.opacity * bs.labelAlphaFactor;
+                    var lCol = rgbaStr(lRgb[0], lRgb[1], lRgb[2], lOp);
+                    var bCol = node.borderColor || rgbaStr(lRgb[0], lRgb[1], lRgb[2], 0.42 * lOp);
+                    var lOffset = node.offset ? [node.offset[0], node.offset[1] + bs.labelSlideY] : [0, -10 + bs.labelSlideY];
+                    pushLabel2D("lbl-" + node.id, lp, node.text, lCol, node.background, bCol, node.fontSize, lOffset, lOp);
                   }
                 }
 
@@ -2804,6 +3261,7 @@ public enum VisualStage3DEngine {
                 if (labelLayer) {
                   syncDOMLabels(domLabels);
                 }
+                syncBuildPill(computeBuildProgress(t, entries, buildLayout));
 
                 scene.lastFrameStats = {
                   renderer: "2d",
@@ -2957,6 +3415,17 @@ public enum VisualStage3DEngine {
                   if (!disposed) scene.resetCamera();
                 });
               }
+              if (typeof window !== "undefined" && window.__lcControl && typeof window.__lcControl._registerReplay === "function") {
+                window.__lcControl._registerReplay(function() {
+                  if (disposed) return;
+                  if (initialProgressiveOption !== false && !isReduceMotionActive()) {
+                    progressiveBuildEnabled = true;
+                  }
+                  lastT = 0;
+                  hasLastT = false;
+                  scene.renderFrame(0);
+                });
+              }
 
               function loop(virtualMs) {
                 if (disposed) return;
@@ -3009,6 +3478,7 @@ public enum VisualStage3DEngine {
                 }
                 if (labelLayer && labelLayer.parentNode) labelLayer.parentNode.removeChild(labelLayer);
                 if (hudLayer && hudLayer.parentNode) hudLayer.parentNode.removeChild(hudLayer);
+                if (buildPill && buildPill.parentNode) buildPill.parentNode.removeChild(buildPill);
               };
 
               // Paint initial static frame once synchronous scene setup completes

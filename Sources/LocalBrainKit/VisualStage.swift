@@ -25,11 +25,21 @@ public enum VisualStageIntent {
         #"\b(?:a|an|the)\s+(?:star|cross)\b"#,
     ]
 
+    private static let explicit2DPatterns: [String] = [
+        #"\b2d\b"#,
+        #"\btwo[\s-]dimensional\b"#,
+        #"\bflat\s+diagram\b"#,
+        #"\bin\s+2d\b"#,
+    ]
+
     private static let explicit3DPatterns: [String] = [
         #"\b3d\b"#,
         #"\bthree[\s-]dimensional\b"#,
         #"\bin\s+3d\b"#,
     ]
+
+    private static let direct3DVisualNounPattern =
+        #"\b(?:3d|three[\s-]dimensional)\s+(?:model|visualization|visualisation|view|diagram|render|scene|cutaway|sketch|drawing)\s+of\b"#
 
     private static let threeDGeometryPatterns: [String] = [
         // Mathematical & spatial geometry
@@ -294,8 +304,29 @@ public enum VisualStageIntent {
             return false
         }
 
+        let hasExplicit2D = explicit2DPatterns.contains(where: { matches($0, in: text) })
+        let hasExplicit3D = explicit3DPatterns.contains(where: { matches($0, in: text) })
+        let hasDirectSimVerb = matches(#"\bsimulate\b|\bsimulation\s+of\b|\banimate\b"#, in: text)
+
+        // Explicit 2D sketch/diagram override ("sketch a V8 engine in 2D", "draw a heart in 2D")
+        // routes cleanly to native 2D hand-drawn `.screenSketch` unless a simulation verb is used.
+        if hasExplicit2D, !hasExplicit3D, !hasDirectSimVerb,
+           matches(#"\b(?:draw|sketch|diagram|illustrate|map\s+out)\b"#, in: text) {
+            return false
+        }
+
         // Direct simulation / animation verbs.
-        if matches(#"\bsimulate\b|\bsimulation\s+of\b|\banimate\b"#, in: text) {
+        if hasDirectSimVerb {
+            return true
+        }
+
+        // Explicit 3D visual requests for ANY object (e.g., "show me a 3D house", "sketch a 3D guitar",
+        // "draw a car in 3D", "make a 3D tree", "build a 3D model of a chair", "3D visualization of a bicycle").
+        if hasExplicit3D,
+           !matches(#"\bshow(?:\s+me)?\s+where\b"#, in: text),
+           (visualVerbPatterns.contains(where: { matches($0, in: text) })
+                || matches(threeDDisplayVerbPattern, in: text)
+                || matches(direct3DVisualNounPattern, in: text)) {
             return true
         }
 
@@ -323,18 +354,6 @@ public enum VisualStageIntent {
             }
         }
 
-        // Explicit 3D visual requests (e.g., "show a 3D loss landscape", "show a molecule in 3D").
-        let hasExplicit3D = explicit3DPatterns.contains(where: { matches($0, in: text) })
-        if hasExplicit3D, matches(threeDDisplayVerbPattern, in: text) {
-            let hasIn3D = matches(#"\bin\s+3d\b"#, in: text)
-            let hasNonBare3DDomain = simulationDomainPatterns.contains { pattern in
-                !explicit3DPatterns.contains(pattern) && matches(pattern, in: text)
-            }
-            if hasIn3D || hasNonBare3DDomain {
-                return true
-            }
-        }
-
         return false
     }
 
@@ -343,7 +362,11 @@ public enum VisualStageIntent {
     public static func wants3D(_ transcript: String) -> Bool {
         guard wantsSimulation(transcript) else { return false }
         let text = transcript.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        if explicit3DPatterns.contains(where: { matches($0, in: text) }) {
+        let hasExplicit3D = explicit3DPatterns.contains(where: { matches($0, in: text) })
+        if explicit2DPatterns.contains(where: { matches($0, in: text) }), !hasExplicit3D {
+            return false
+        }
+        if hasExplicit3D {
             return true
         }
         return threeDGeometryPatterns.contains(where: { matches($0, in: text) })
@@ -489,6 +512,7 @@ public enum VisualStagePrompts {
 
         3d visual craft checklist:
         - compose real multi-part hierarchical assemblies using `scene.createGroup(...)`, never 2 or 3 isolated floating boxes.
+        - build primitives in logical assembly order (base/frame first -> core mechanism -> details -> callout labels) with clean, readable literal configs so live streaming sketches the model in a natural sequence.
         - use realistic metallic materials (`metalness: 0.75, roughness: 0.25`) for mechanical parts, translucent cutaway housings (`opacity: 0.22`) so internal moving pistons, gears, valves, or chambers stay clearly visible, and animated `emissive` accents for combustion flashes, sparks, energy, or signals.
         - add 3 to 6 crisp `scene.addLabel3D` callouts on the major parts and 1 or 2 useful HUD controls (`scene.addToggle` for cutaway or labels, `scene.addSlider` for speed/RPM/phase).
 
@@ -654,6 +678,698 @@ public enum VisualStageParser {
     }
 }
 
+public struct Streamed3DPrimitive: Equatable, Sendable {
+    public let method: String
+    public let configJSON: String
+
+    public init(method: String, configJSON: String) {
+        self.method = method
+        self.configJSON = configJSON
+    }
+}
+
+/// Pure, incremental extractor that scans streaming LLM 3D stage output for completed
+/// `scene.add*( { ... } )` primitive calls and normalizes their JS object literals into
+/// strict JSON suitable for live progressive rendering in `window.__lcLiveStream`.
+public enum VisualStage3DStreamExtractor {
+    public static let supportedMethods: Set<String> = [
+        "addBox",
+        "addCube",
+        "addSphere",
+        "addCylinder",
+        "addCone",
+        "addTorus",
+        "addGear",
+        "addCapsule",
+        "addTube",
+        "addPlane",
+        "addGrid",
+        "addAxes",
+        "addVector",
+        "addCurve3D",
+        "addLabel3D",
+    ]
+
+    private static let droppedNonJSONKeys: Set<String> = [
+        "parent",
+        "fn",
+        "onChange",
+    ]
+
+    private static let paletteColors: [String: String] = [
+        "blue": "#58a6ff",
+        "amber": "#ffc757",
+        "green": "#5ce0a8",
+        "coral": "#ff7e8a",
+        "violet": "#c49bff",
+        "steel": "#8b9bb4",
+        "copper": "#e08b5a",
+        "gold": "#f0c259",
+        "white": "#e8edf5",
+        "slate": "#9fb0c7",
+        "bg": "#0d131e",
+    ]
+
+    private static let stageMarkerRegex = try! NSRegularExpression(
+        pattern: #"(?i)\[STAGE\]\s*:?"#,
+        options: []
+    )
+    private static let scriptTagRegex = try! NSRegularExpression(
+        pattern: #"(?i)<script\b[^>]*>"#,
+        options: []
+    )
+
+    public static func extractPrimitives(from accumulatedOutput: String) -> [Streamed3DPrimitive] {
+        var cleaned = SpokenTextSanitizer.stripThinkingBlocks(accumulatedOutput)
+        if let openThink = cleaned.range(of: "<think", options: .caseInsensitive) {
+            cleaned = String(cleaned[..<openThink.lowerBound])
+        }
+        if let openThought = cleaned.range(of: "<thought", options: .caseInsensitive) {
+            cleaned = String(cleaned[..<openThought.lowerBound])
+        }
+        guard !cleaned.isEmpty else { return [] }
+
+        let fullRange = NSRange(cleaned.startIndex..., in: cleaned)
+        let scanStart: String.Index
+        if let stageMatch = stageMarkerRegex.firstMatch(in: cleaned, range: fullRange),
+           let stageRange = Range(stageMatch.range, in: cleaned) {
+            scanStart = stageRange.upperBound
+        } else if let scriptMatch = scriptTagRegex.firstMatch(in: cleaned, range: fullRange),
+                  let scriptRange = Range(scriptMatch.range, in: cleaned) {
+            scanStart = scriptRange.upperBound
+        } else {
+            return []
+        }
+
+        let chars = Array(cleaned[scanStart...])
+        var results: [Streamed3DPrimitive] = []
+        var i = 0
+        let n = chars.count
+
+        while i < n {
+            let ch = chars[i]
+
+            // Skip line comments
+            if ch == "/", i + 1 < n, chars[i + 1] == "/" {
+                i += 2
+                while i < n && chars[i] != "\n" && chars[i] != "\r" { i += 1 }
+                continue
+            }
+            // Skip block comments
+            if ch == "/", i + 1 < n, chars[i + 1] == "*" {
+                i += 2
+                while i + 1 < n && !(chars[i] == "*" && chars[i + 1] == "/") { i += 1 }
+                i = min(n, i + 2)
+                continue
+            }
+            // Skip quoted strings
+            if ch == "\"" || ch == "'" || ch == "`" {
+                i = skipQuotedString(chars, from: i)
+                continue
+            }
+
+            if ch == "." {
+                var j = i + 1
+                j = skipWSAndComments(chars, from: j)
+                let identStart = j
+                while j < n && isIdentPart(chars[j]) { j += 1 }
+                if j > identStart {
+                    let methodName = String(chars[identStart..<j])
+                    if supportedMethods.contains(methodName) {
+                        var k = skipWSAndComments(chars, from: j)
+                        if k < n && chars[k] == "(" {
+                            k += 1
+                            k = skipWSAndComments(chars, from: k)
+                            if k < n && chars[k] == "{" {
+                                if let objEnd = findMatchingBrace(chars, openIndex: k) {
+                                    let afterObj = skipWSAndComments(chars, from: objEnd + 1)
+                                    if afterObj < n && chars[afterObj] == ")" {
+                                        let objectSlice = Array(chars[k...objEnd])
+                                        if let json = normalizeJSObjectToJSON(objectSlice) {
+                                            results.append(Streamed3DPrimitive(method: methodName, configJSON: json))
+                                        }
+                                        i = afterObj + 1
+                                        continue
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            i += 1
+        }
+
+        return results
+    }
+
+    private static func isIdentStart(_ ch: Character) -> Bool {
+        guard let scalar = ch.unicodeScalars.first, ch.unicodeScalars.count == 1 else { return false }
+        let v = scalar.value
+        return (v >= 65 && v <= 90) || (v >= 97 && v <= 122) || v == 95 || v == 36
+    }
+
+    private static func isIdentPart(_ ch: Character) -> Bool {
+        if isIdentStart(ch) { return true }
+        guard let scalar = ch.unicodeScalars.first, ch.unicodeScalars.count == 1 else { return false }
+        let v = scalar.value
+        return v >= 48 && v <= 57
+    }
+
+    private static func skipQuotedString(_ chars: [Character], from start: Int) -> Int {
+        let n = chars.count
+        guard start < n else { return n }
+        let quote = chars[start]
+        var i = start + 1
+        while i < n {
+            if chars[i] == "\\" {
+                i += 2
+                continue
+            }
+            if chars[i] == quote {
+                return i + 1
+            }
+            i += 1
+        }
+        return n
+    }
+
+    private static func skipWSAndComments(_ chars: [Character], from start: Int) -> Int {
+        let n = chars.count
+        var i = start
+        while i < n {
+            let c = chars[i]
+            if c.isWhitespace {
+                i += 1
+            } else if c == "/", i + 1 < n, chars[i + 1] == "/" {
+                i += 2
+                while i < n && chars[i] != "\n" && chars[i] != "\r" { i += 1 }
+            } else if c == "/", i + 1 < n, chars[i + 1] == "*" {
+                i += 2
+                while i + 1 < n && !(chars[i] == "*" && chars[i + 1] == "/") { i += 1 }
+                i = min(n, i + 2)
+            } else {
+                break
+            }
+        }
+        return i
+    }
+
+    private static func findMatchingBrace(_ chars: [Character], openIndex: Int) -> Int? {
+        let n = chars.count
+        guard openIndex < n && chars[openIndex] == "{" else { return nil }
+        var depth = 0
+        var i = openIndex
+        while i < n {
+            let c = chars[i]
+            if c == "/", i + 1 < n, chars[i + 1] == "/" {
+                i += 2
+                while i < n && chars[i] != "\n" && chars[i] != "\r" { i += 1 }
+                continue
+            }
+            if c == "/", i + 1 < n, chars[i + 1] == "*" {
+                i += 2
+                while i + 1 < n && !(chars[i] == "*" && chars[i + 1] == "/") { i += 1 }
+                i = min(n, i + 2)
+                continue
+            }
+            if c == "\"" || c == "'" || c == "`" {
+                let next = skipQuotedString(chars, from: i)
+                if next >= n && (next == i + 1 || chars[n - 1] != c) {
+                    return nil
+                }
+                i = next
+                continue
+            }
+            if c == "{" {
+                depth += 1
+            } else if c == "}" {
+                depth -= 1
+                if depth == 0 { return i }
+            }
+            i += 1
+        }
+        return nil
+    }
+
+    private static func normalizeJSObjectToJSON(_ chars: [Character]) -> String? {
+        var parser = JSObjectLiteralParser(chars: chars)
+        guard let object = parser.parseRootObject() else { return nil }
+        guard JSONSerialization.isValidJSONObject(object) else { return nil }
+        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
+              (try? JSONSerialization.jsonObject(with: data)) != nil,
+              let jsonString = String(data: data, encoding: .utf8) else {
+            return nil
+        }
+        return jsonString
+    }
+
+    private struct JSObjectLiteralParser {
+        let chars: [Character]
+        var idx: Int = 0
+
+        var isAtEnd: Bool { idx >= chars.count }
+
+        mutating func parseRootObject() -> [String: Any]? {
+            skipWSAndComments()
+            guard let dict = parseObject() else { return nil }
+            skipWSAndComments()
+            return isAtEnd ? dict : nil
+        }
+
+        mutating func skipWSAndComments() {
+            idx = VisualStage3DStreamExtractor.skipWSAndComments(chars, from: idx)
+        }
+
+        mutating func parseObject() -> [String: Any]? {
+            skipWSAndComments()
+            guard !isAtEnd, chars[idx] == "{" else { return nil }
+            idx += 1
+            var result: [String: Any] = [:]
+
+            while true {
+                skipWSAndComments()
+                guard !isAtEnd else { return nil }
+                if chars[idx] == "}" {
+                    idx += 1
+                    return result
+                }
+
+                guard let key = parseKey() else { return nil }
+                skipWSAndComments()
+                guard !isAtEnd, chars[idx] == ":" else { return nil }
+                idx += 1
+                skipWSAndComments()
+
+                if VisualStage3DStreamExtractor.droppedNonJSONKeys.contains(key) {
+                    guard skipArbitraryValue() else { return nil }
+                } else {
+                    guard let value = parseValue() else { return nil }
+                    result[key] = value
+                }
+
+                skipWSAndComments()
+                guard !isAtEnd else { return nil }
+                if chars[idx] == "," {
+                    idx += 1
+                    continue
+                } else if chars[idx] == "}" {
+                    idx += 1
+                    return result
+                } else {
+                    return nil
+                }
+            }
+        }
+
+        mutating func parseKey() -> String? {
+            skipWSAndComments()
+            guard !isAtEnd else { return nil }
+            let c = chars[idx]
+            if c == "\"" || c == "'" {
+                return parseString()
+            }
+            guard VisualStage3DStreamExtractor.isIdentStart(c) else { return nil }
+            let start = idx
+            while !isAtEnd && VisualStage3DStreamExtractor.isIdentPart(chars[idx]) {
+                idx += 1
+            }
+            return String(chars[start..<idx])
+        }
+
+        mutating func parseArray() -> [Any]? {
+            skipWSAndComments()
+            guard !isAtEnd, chars[idx] == "[" else { return nil }
+            idx += 1
+            var items: [Any] = []
+
+            while true {
+                skipWSAndComments()
+                guard !isAtEnd else { return nil }
+                if chars[idx] == "]" {
+                    idx += 1
+                    return items
+                }
+                guard let val = parseValue() else { return nil }
+                items.append(val)
+                skipWSAndComments()
+                guard !isAtEnd else { return nil }
+                if chars[idx] == "," {
+                    idx += 1
+                    continue
+                } else if chars[idx] == "]" {
+                    idx += 1
+                    return items
+                } else {
+                    return nil
+                }
+            }
+        }
+
+        mutating func parseValue() -> Any? {
+            skipWSAndComments()
+            guard !isAtEnd else { return nil }
+            let c = chars[idx]
+
+            if c == "\"" || c == "'" || c == "`" {
+                return parseString()
+            }
+            if c == "[" {
+                return parseArray()
+            }
+            if c == "{" {
+                return parseObject()
+            }
+            if consumeKeyword("true") {
+                return true
+            }
+            if consumeKeyword("false") {
+                return false
+            }
+            if consumeKeyword("null") {
+                return NSNull()
+            }
+            if let paletteHex = tryParsePaletteColor() {
+                return paletteHex
+            }
+            if let number = parseMathExpression(), number.isFinite {
+                return number
+            }
+            return nil
+        }
+
+        mutating func parseString() -> String? {
+            guard !isAtEnd else { return nil }
+            let quote = chars[idx]
+            guard quote == "\"" || quote == "'" || quote == "`" else { return nil }
+            idx += 1
+            var out = ""
+            while !isAtEnd {
+                let c = chars[idx]
+                if c == "\\" {
+                    idx += 1
+                    guard !isAtEnd else { return nil }
+                    let esc = chars[idx]
+                    idx += 1
+                    switch esc {
+                    case "n": out.append("\n")
+                    case "r": out.append("\r")
+                    case "t": out.append("\t")
+                    case "\\": out.append("\\")
+                    case "\"": out.append("\"")
+                    case "'": out.append("'")
+                    case "`": out.append("`")
+                    default: out.append(esc)
+                    }
+                    continue
+                }
+                if quote == "`", c == "$", idx + 1 < chars.count, chars[idx + 1] == "{" {
+                    // Dynamic template interpolation is not a static literal
+                    return nil
+                }
+                if c == quote {
+                    idx += 1
+                    return out
+                }
+                out.append(c)
+                idx += 1
+            }
+            return nil
+        }
+
+        mutating func tryParsePaletteColor() -> String? {
+            let saved = idx
+            let prefixes = [
+                ["PALETTE"],
+                ["LC3D", "palette"],
+                ["window", "LC3D", "palette"],
+            ]
+            for prefix in prefixes {
+                idx = saved
+                var matched = true
+                for segment in prefix {
+                    guard consumeIdentifier(exact: segment) else {
+                        matched = false
+                        break
+                    }
+                    skipWSAndComments()
+                    guard !isAtEnd, chars[idx] == "." else {
+                        matched = false
+                        break
+                    }
+                    idx += 1
+                    skipWSAndComments()
+                }
+                if matched, let colorKey = readIdentifier()?.lowercased(),
+                   let hex = VisualStage3DStreamExtractor.paletteColors[colorKey] {
+                    return hex
+                }
+            }
+            idx = saved
+            return nil
+        }
+
+        mutating func consumeKeyword(_ word: String) -> Bool {
+            let saved = idx
+            guard let ident = readIdentifier(), ident == word else {
+                idx = saved
+                return false
+            }
+            return true
+        }
+
+        mutating func consumeIdentifier(exact word: String) -> Bool {
+            let saved = idx
+            guard let ident = readIdentifier(), ident == word else {
+                idx = saved
+                return false
+            }
+            return true
+        }
+
+        mutating func readIdentifier() -> String? {
+            skipWSAndComments()
+            guard !isAtEnd, VisualStage3DStreamExtractor.isIdentStart(chars[idx]) else { return nil }
+            let start = idx
+            while !isAtEnd && VisualStage3DStreamExtractor.isIdentPart(chars[idx]) {
+                idx += 1
+            }
+            return String(chars[start..<idx])
+        }
+
+        mutating func parseMathExpression() -> Double? {
+            guard var lhs = parseMultiplicative() else { return nil }
+            while true {
+                skipWSAndComments()
+                guard !isAtEnd else { break }
+                let op = chars[idx]
+                if op == "+" || op == "-" {
+                    idx += 1
+                    guard let rhs = parseMultiplicative() else { return nil }
+                    lhs = op == "+" ? (lhs + rhs) : (lhs - rhs)
+                } else {
+                    break
+                }
+            }
+            return lhs.isFinite ? lhs : nil
+        }
+
+        mutating func parseMultiplicative() -> Double? {
+            guard var lhs = parseUnary() else { return nil }
+            while true {
+                skipWSAndComments()
+                guard !isAtEnd else { break }
+                let op = chars[idx]
+                if op == "*" || op == "/" {
+                    idx += 1
+                    guard let rhs = parseUnary() else { return nil }
+                    if op == "/" {
+                        guard abs(rhs) > 1e-12 else { return nil }
+                        lhs /= rhs
+                    } else {
+                        lhs *= rhs
+                    }
+                } else {
+                    break
+                }
+            }
+            return lhs.isFinite ? lhs : nil
+        }
+
+        mutating func parseUnary() -> Double? {
+            skipWSAndComments()
+            guard !isAtEnd else { return nil }
+            if chars[idx] == "+" {
+                idx += 1
+                return parseUnary()
+            }
+            if chars[idx] == "-" {
+                idx += 1
+                guard let v = parseUnary() else { return nil }
+                return -v
+            }
+            return parsePrimary()
+        }
+
+        mutating func parsePrimary() -> Double? {
+            skipWSAndComments()
+            guard !isAtEnd else { return nil }
+            let c = chars[idx]
+
+            if c == "(" {
+                idx += 1
+                guard let inner = parseMathExpression() else { return nil }
+                skipWSAndComments()
+                guard !isAtEnd, chars[idx] == ")" else { return nil }
+                idx += 1
+                return inner
+            }
+
+            if c.isNumber || (c == "." && idx + 1 < chars.count && chars[idx + 1].isNumber) {
+                return parseNumberLiteral()
+            }
+
+            let saved = idx
+            if consumeIdentifier(exact: "Math") {
+                skipWSAndComments()
+                guard !isAtEnd, chars[idx] == "." else {
+                    idx = saved
+                    return nil
+                }
+                idx += 1
+                guard let member = readIdentifier() else {
+                    idx = saved
+                    return nil
+                }
+                switch member {
+                case "PI": return Double.pi
+                case "E": return M_E
+                case "SQRT2": return 2.0.squareRoot()
+                case "LN2": return log(2.0)
+                case "sin", "cos", "tan", "sqrt", "abs", "floor", "ceil", "round":
+                    skipWSAndComments()
+                    guard !isAtEnd, chars[idx] == "(" else { idx = saved; return nil }
+                    idx += 1
+                    guard let arg = parseMathExpression() else { idx = saved; return nil }
+                    skipWSAndComments()
+                    guard !isAtEnd, chars[idx] == ")" else { idx = saved; return nil }
+                    idx += 1
+                    switch member {
+                    case "sin": return sin(arg)
+                    case "cos": return cos(arg)
+                    case "tan": return tan(arg)
+                    case "sqrt": return arg >= 0 ? sqrt(arg) : nil
+                    case "abs": return abs(arg)
+                    case "floor": return floor(arg)
+                    case "ceil": return ceil(arg)
+                    case "round": return arg.rounded()
+                    default: return nil
+                    }
+                case "pow", "min", "max":
+                    skipWSAndComments()
+                    guard !isAtEnd, chars[idx] == "(" else { idx = saved; return nil }
+                    idx += 1
+                    guard let a = parseMathExpression() else { idx = saved; return nil }
+                    skipWSAndComments()
+                    guard !isAtEnd, chars[idx] == "," else { idx = saved; return nil }
+                    idx += 1
+                    guard let b = parseMathExpression() else { idx = saved; return nil }
+                    skipWSAndComments()
+                    guard !isAtEnd, chars[idx] == ")" else { idx = saved; return nil }
+                    idx += 1
+                    switch member {
+                    case "pow": return pow(a, b)
+                    case "min": return min(a, b)
+                    case "max": return max(a, b)
+                    default: return nil
+                    }
+                default:
+                    idx = saved
+                    return nil
+                }
+            }
+
+            idx = saved
+            return nil
+        }
+
+        mutating func parseNumberLiteral() -> Double? {
+            let start = idx
+            var sawDigit = false
+            while !isAtEnd && chars[idx].isNumber {
+                sawDigit = true
+                idx += 1
+            }
+            if !isAtEnd && chars[idx] == "." {
+                idx += 1
+                while !isAtEnd && chars[idx].isNumber {
+                    sawDigit = true
+                    idx += 1
+                }
+            }
+            guard sawDigit else {
+                idx = start
+                return nil
+            }
+            if !isAtEnd && (chars[idx] == "e" || chars[idx] == "E") {
+                let expStart = idx
+                idx += 1
+                if !isAtEnd && (chars[idx] == "+" || chars[idx] == "-") {
+                    idx += 1
+                }
+                var sawExpDigit = false
+                while !isAtEnd && chars[idx].isNumber {
+                    sawExpDigit = true
+                    idx += 1
+                }
+                if !sawExpDigit {
+                    idx = expStart
+                }
+            }
+            return Double(String(chars[start..<idx]))
+        }
+
+        mutating func skipArbitraryValue() -> Bool {
+            var parenDepth = 0
+            var bracketDepth = 0
+            var braceDepth = 0
+            var consumedAny = false
+
+            while !isAtEnd {
+                skipWSAndComments()
+                guard !isAtEnd else { break }
+                let c = chars[idx]
+                if parenDepth == 0 && bracketDepth == 0 && braceDepth == 0 && (c == "," || c == "}") {
+                    return consumedAny
+                }
+                consumedAny = true
+                if c == "\"" || c == "'" || c == "`" {
+                    idx = VisualStage3DStreamExtractor.skipQuotedString(chars, from: idx)
+                    continue
+                }
+                switch c {
+                case "(": parenDepth += 1
+                case ")":
+                    guard parenDepth > 0 else { return false }
+                    parenDepth -= 1
+                case "[": bracketDepth += 1
+                case "]":
+                    guard bracketDepth > 0 else { return false }
+                    bracketDepth -= 1
+                case "{": braceDepth += 1
+                case "}":
+                    guard braceDepth > 0 else { return false }
+                    braceDepth -= 1
+                default:
+                    break
+                }
+                idx += 1
+            }
+            return consumedAny && parenDepth == 0 && bracketDepth == 0 && braceDepth == 0
+        }
+    }
+}
+
 public enum VisualStageSandbox {
     public static let cspHeader = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:;"
 
@@ -749,10 +1465,15 @@ public enum VisualStageSandbox {
     }
 
     /// Wraps a sanitized HTML fragment in a self-contained dark-glass HTML5 document with
-    /// strict CSP and the `window.__lcControl` bridge controlling CSS + Canvas2D animations.
-    public static func wrapOfflineDocument(body: String, reduceMotion: Bool = false) -> String {
+    /// strict CSP and the `window.__lcControl` bridge controlling CSS + Canvas2D + LC3D animations.
+    public static func wrapOfflineDocument(
+        body: String,
+        reduceMotion: Bool = false,
+        progressiveBuild3D: Bool = true
+    ) -> String {
         let safeBody = sanitizeExternalReferences(in: body)
         let initialPaused = reduceMotion ? "true" : "false"
+        let initialProgressive = progressiveBuild3D ? "true" : "false"
 
         return """
         <!doctype html>
@@ -901,6 +1622,8 @@ public enum VisualStageSandbox {
           }
 
           var reduceMotion = \(initialPaused);
+          window.__lcReduceMotion = \(initialPaused);
+          window.__lc3DProgressiveBuild = \(initialProgressive);
           var inkAnimations = [];
 
           var inkState = 0x13579bdf;
@@ -1051,6 +1774,7 @@ public enum VisualStageSandbox {
           };
 
           var resetCameraHooks = [];
+          var replayHooks = [];
 
           window.__lcControl = {
             setPaused: function(p) {
@@ -1073,9 +1797,13 @@ public enum VisualStageSandbox {
             _registerResetCamera: function(fn) {
               if (typeof fn === "function") resetCameraHooks.push(fn);
             },
+            _registerReplay: function(fn) {
+              if (typeof fn === "function") replayHooks.push(fn);
+            },
             replay: function() {
               virtualTime = 0;
               lastRealTime = performance.now();
+              window.__lc3DProgressiveBuild = true;
               for (var k = 0; k < inkAnimations.length; k++) {
                 var a = inkAnimations[k];
                 a.start = a.delay;
@@ -1084,6 +1812,9 @@ public enum VisualStageSandbox {
                   a.active = true;
                   window.requestAnimationFrame(a.step);
                 }
+              }
+              for (var r = 0; r < replayHooks.length; r++) {
+                try { replayHooks[r](); } catch (e) { console.error(e); }
               }
               if (document.getAnimations) {
                 var anims = document.getAnimations();
@@ -1116,6 +1847,132 @@ public enum VisualStageSandbox {
         </body>
         </html>
         """
+    }
+
+    /// Builds a 100% offline, CSP-locked HTML document for live streaming 3D construction.
+    /// Mounts an interactive orbiting blueprint grid immediately and exposes
+    /// `window.__lcLiveStream = { appendPrimitive(method, cfgObj), setPartCount(n) }`
+    /// so completed 3D primitives sketch in progressively as tokens arrive.
+    public static func live3DStreamingHTML(title: String, reduceMotion: Bool = false) -> String {
+        let escapedTitle = escapeHTML(title)
+        let body = """
+        <style>
+          #lc-live-badge {
+            position: absolute;
+            left: 12px;
+            bottom: 12px;
+            z-index: 6;
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            padding: 5px 11px;
+            border-radius: 999px;
+            border: 1px solid rgba(88, 166, 255, 0.44);
+            background: rgba(13, 19, 30, 0.88);
+            color: #d6e6ff;
+            font-size: 11.5px;
+            font-weight: 600;
+            font-variant-numeric: tabular-nums;
+            pointer-events: none;
+            backdrop-filter: blur(8px);
+            box-shadow: 0 4px 14px rgba(0, 0, 0, 0.36);
+          }
+          #lc-live-dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: #58a6ff;
+            box-shadow: 0 0 8px rgba(88, 166, 255, 0.85);
+            animation: lcLivePulse 1.3s ease-in-out infinite;
+          }
+          @keyframes lcLivePulse {
+            0%, 100% { opacity: 0.45; transform: scale(0.88); }
+            50% { opacity: 1.0; transform: scale(1.18); }
+          }
+        </style>
+        <canvas id="stage3d" aria-label="\(escapedTitle)" style="width:100%;height:100%;display:block"></canvas>
+        <div id="lc-live-badge"><span id="lc-live-dot"></span><span id="lc-live-text">Sketching 3D live…</span></div>
+        <script>
+        (function() {
+          window.__lcLiveStreamActive = true;
+          var reduce = window.__lcReduceMotion === true;
+          var scene = window.LC3D.createScene("stage3d", {
+            yaw: 0.68,
+            pitch: 0.42,
+            distance: 7.6,
+            fov: 46,
+            autoRotate: 0.34,
+            dragOrbit: true,
+            zoom: true,
+            style: "shaded",
+            progressiveBuild: !reduce
+          });
+          var defaultGrid = scene.addGrid({
+            size: 7,
+            divisions: 14,
+            y: -1.4,
+            color: "rgba(88,166,255,0.16)",
+            accentColor: "rgba(88,166,255,0.34)"
+          });
+          var partCount = 0;
+          var textEl = document.getElementById("lc-live-text");
+
+          function renderBadge() {
+            if (!textEl) return;
+            if (partCount <= 0) {
+              textEl.textContent = "Sketching 3D live\\u2026";
+            } else {
+              textEl.textContent = "Sketching 3D live \\u00B7 " + partCount + (partCount === 1 ? " part" : " parts");
+            }
+          }
+
+          window.__lcLiveStream = {
+            appendPrimitive: function(method, cfgObj) {
+              if (!method || typeof scene[method] !== "function") return false;
+              var cfg = cfgObj;
+              if (typeof cfg === "string") {
+                try { cfg = JSON.parse(cfg); } catch (_) { return false; }
+              }
+              if (!cfg || typeof cfg !== "object") cfg = {};
+              if (method === "addGrid" && defaultGrid) {
+                try { defaultGrid.remove(); } catch (_) {}
+                defaultGrid = null;
+              }
+              try {
+                scene[method](cfg);
+                partCount += 1;
+                renderBadge();
+                if (reduce) {
+                  scene.renderFrame();
+                }
+                return true;
+              } catch (e) {
+                if (typeof console !== "undefined" && console.error) console.error(e);
+                return false;
+              }
+            },
+            setPartCount: function(n) {
+              var val = Math.max(0, Math.round(Number(n) || 0));
+              partCount = val;
+              renderBadge();
+            },
+            getPartCount: function() {
+              return partCount;
+            }
+          };
+        })();
+        </script>
+        """
+        return wrapOfflineDocument(body: body, reduceMotion: reduceMotion, progressiveBuild3D: true)
+    }
+
+    private static func escapeHTML(_ text: String) -> String {
+        text
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+            .replacingOccurrences(of: "'", with: "&#39;")
     }
 
     private static func replace(_ regex: NSRegularExpression, in text: String, with template: String) -> String {

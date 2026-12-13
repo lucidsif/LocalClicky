@@ -277,22 +277,30 @@ mechanical, anatomical, hardware, and cutaway models) route to a 100% offline in
 HTML/SVG/CSS/Canvas2D/WebGL stage window (`.visualStage` on the `.chat` role, zero screenshots —
 working identically on Studio Broker, T3 Pi, and text-only `pi-maple`):
 
-- **Intent, prompt & streaming parser** (`Sources/LocalBrainKit/VisualStage.swift`):
+- **Intent, explicit 3D/2D overrides, prompt & streaming parsers** (`Sources/LocalBrainKit/VisualStage.swift`):
   `VisualStageIntent.wantsSimulation` triggers on direct simulation/animation verbs (`simulate`,
-  `simulation of`, `animate`) or explicit visual verbs paired with simulation domains (physics,
+  `simulation of`, `animate`), explicit 3D visual/show/build/sketch phrasing for *any* object
+  (`explicit3DPatterns` + `direct3DVisualNounPattern`, e.g. `"3D"`, `"three-dimensional"`,
+  `"in 3D"`, `"3D model of …"`), or explicit visual verbs paired with simulation domains (physics,
   springs, pendulums, orbits, waves, sorting, graphs, easing/Bezier curves, neural/attention,
   particles, fractals, etc.) while rejecting screen-marking cues, static template figures, and
-  plain informational questions. `VisualStageIntent.wants3D(_:)` detects 3D requests — explicit 3D
-  phrasing, solids, surfaces, vector fields, 3D orbits/molecules/plots, as well as mechanical,
-  anatomical, hardware, and cutaway 3D requests (*"visualize how a V8 engine looks"*, *"show how a
-  jet turbine works"*, *"visualize a human heart cutaway"*, *"show me how an F-35 hovers in 3D"*) —
-  and selects the 3D prompt (`maxTokens: 3600`) via `VisualStagePrompts.systemPrompt(is3D:)`,
-  requesting `[SAY]` (1–2 spoken sentences) followed by `[STAGE]` (dark-glass HTML/SVG/Canvas2D/WebGL
-  fragment). `VisualStageParser.extractEarlyNarration` extracts `[SAY]` as soon as `[STAGE]` starts
-  so TTS speaks while the HTML finishes streaming; `parse` strips code fences and validates HTML
-  tags.
-- **Zero-network sandbox & built-in `window.LCInk` + `window.LC3D`** (`VisualStageSandbox`,
-  `Sources/LocalBrainKit/VisualStage3DEngine.swift`):
+  plain informational questions. Explicit 2D overrides (`explicit2DPatterns`: `"2D"`,
+  `"two-dimensional"`, `"in 2D"`, `"flat diagram"`) route sketch/draw/diagram requests back to
+  native 2D `.screenSketch` (and keep `wants3D` false) unless paired with a simulation verb or
+  explicit 3D. `VisualStageIntent.wants3D(_:)` detects both explicit 3D requests (regardless of
+  domain keyword) and geometric/mechanical/anatomical/hardware/cutaway 3D subjects (*"visualize
+  how a V8 engine looks"*, *"show how a jet turbine works"*, *"visualize a human heart cutaway"*,
+  *"show me how an F-35 hovers in 3D"*) and selects the 3D prompt (`maxTokens: 3600`) via
+  `VisualStagePrompts.systemPrompt(is3D:)`, requesting `[SAY]` (1–2 spoken sentences) followed by
+  `[STAGE]` (dark-glass HTML/SVG/Canvas2D/WebGL fragment). `VisualStageParser.extractEarlyNarration`
+  extracts `[SAY]` as soon as `[STAGE]` starts so TTS speaks while the HTML finishes streaming;
+  `parse` strips code fences and validates HTML tags. For 3D turns,
+  `VisualStage3DStreamExtractor.extractPrimitives(from:)` incrementally scans streaming `[STAGE]`
+  JS for completed `scene.add*( { ... } )` calls (normalizing object literals and palette colors
+  into strict JSON while dropping non-JSON keys like `parent`/`fn`), dispatched live every ~120 ms
+  via `Live3DStreamState` in `CompanionManager`.
+- **Zero-network sandbox, live streaming & built-in `window.LCInk` + `window.LC3D`**
+  (`VisualStageSandbox`, `Sources/LocalBrainKit/VisualStage3DEngine.swift`):
   `sanitizeExternalReferences` strips external `<script src>`, `<link href>`, `<iframe>`,
   `<object>`, `<embed>`, `<meta http-equiv="refresh">`, CSS `@import`, external `http(s)://`/`//`
   attributes, `javascript:`/`data:text/html` URIs, and external CSS `url(...)`.
@@ -312,18 +320,33 @@ working identically on Studio Broker, T3 Pi, and text-only `pi-maple`):
     `addCurve3D`, dynamic `addSurface`, `addLabel3D`), Retina HTML projected 3D callout labels,
     built-in `addToggle`/`addSlider` HUD controls, 3 styles (`shaded`, `sketchy`, `glass`), depth
     fog, interactive drag-to-orbit, scroll-to-zoom, double-click camera reset, and virtual-time
-    animation.
+    animation. Built-in **`progressiveBuild`** (enabled by default unless Reduce Motion is active;
+    toggleable via `scene.setProgressiveBuild` / queried via `scene.getBuildProgress`) animates
+    every 3D primitive sequentially via non-mutating **blueprint-wireframe → solid PBR
+    materialize** (`easeOutBackScale` + wireframe-to-solid alpha crossfade), tip-to-tail 3D
+    curves/vectors, staggered callout labels, and an `Assembling 3D · N%` pill synced to virtual
+    time (`Pause`/`0.5×`/`1×`/`2×`/`Replay`).
+  - `VisualStageSandbox.live3DStreamingHTML`: a 100% offline CSP-locked streaming shell that
+    mounts an interactive orbiting 3D blueprint grid immediately and exposes
+    `window.__lcLiveStream` (`appendPrimitive`, `setPartCount`, `getPartCount`) so extracted
+    primitives materialize live as LLM tokens arrive.
 - **Floating stage panel** (`Sources/LocalClicky/Overlay/VisualStagePanel.swift`):
   `VisualStageWindowManager` presents a non-activating floating dark-glass `VisualStageNSPanel`
   (`sharingType = .none`) centered on the active monitor via `AgentCardMargins`, using `820×520`
   3D framing (clamped to the active screen's visible frame) and header-only window dragging
   (`isMovableByWindowBackground = false` + `WindowTitlebarDragHandle`) so pointer drags on the
-  stage always orbit the 3D scene smoothly. Its `WKWebView` uses `.nonPersistent()` website data,
-  compiles and attaches `VisualStageSandbox.blockAllNetworkRuleListJSON` as a `WKContentRuleList`,
-  and enforces a `WKNavigationDelegate`/`WKUIDelegate` that allows only `about:blank` and blocks
-  popups. The toolbar exposes `Play`/`Pause`, `0.5×`/`1×`/`2×` virtual time speed, full document
-  reload on `Replay`, `"Reset View"` (invoking `window.__lcControl.resetCamera()`), and `Esc`
-  (plus voice dismiss via `VisualStageIntent.wantsClose`); Reduce Motion starts paused.
+  stage always orbit the 3D scene smoothly. On 3D turns, `showLiveStreaming3D` mounts
+  `VisualStageSandbox.live3DStreamingHTML` immediately and `appendLive3DPrimitives` dispatches
+  extracted primitives into `window.__lcLiveStream`; when the stream completes, `render(...)`
+  swaps in the full interactive scene (passing `progressiveBuild3D: streamedCount < 3` to avoid
+  double-drawing already-streamed scenes while keeping `replayHTMLDocument` at
+  `progressiveBuild3D: true` so `Replay` always replays the wireframe-to-solid draw-in from 0%).
+  Its `WKWebView` uses `.nonPersistent()` website data, compiles and attaches
+  `VisualStageSandbox.blockAllNetworkRuleListJSON` as a `WKContentRuleList`, and enforces a
+  `WKNavigationDelegate`/`WKUIDelegate` that allows only `about:blank` and blocks popups. The
+  toolbar exposes `Play`/`Pause`, `0.5×`/`1×`/`2×` virtual time speed, full document reload on
+  `Replay`, `"Reset View"` (invoking `window.__lcControl.resetCamera()`), and `Esc` (plus voice
+  dismiss via `VisualStageIntent.wantsClose`); Reduce Motion starts paused.
 - **Studio Broker `thinkingLevel` forwarding & verification**:
   `OpenAICompatClient.buildChatRequestBody` forwards
   `chat_template_kwargs: {"enable_thinking": request.thinkingLevel != .off}` to local

@@ -197,10 +197,14 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   cutaways, or F-35 hover) route via `VisualStageIntent.wantsSimulation` /
   `VisualStageIntent.wants3D(_:)` to `.visualStage` on the `.chat` role (`maxTokens: 3600` for 3D)
   with no screenshot — working identically across Studio Broker, T3 Pi, and text-only `pi-maple`
-  (`0` images) (`VisualStagePrompts.systemPrompt(is3D:)`, `VisualStageParser`, `VisualStageSandbox`,
-  `VisualStage3DEngine`, `VisualStagePanel`). The model streams `[SAY]` narration (spoken early)
-  followed by a `[STAGE]` HTML/SVG/CSS/Canvas2D/WebGL fragment rendered in a floating non-activating
-  offline `WKWebView` with non-persistent storage, `WKContentRuleList` network blocking +
+  (`0` images) (`VisualStagePrompts.systemPrompt(is3D:)`, `VisualStageParser`,
+  `VisualStage3DStreamExtractor`, `VisualStageSandbox`, `VisualStage3DEngine`, `VisualStagePanel`).
+  **Predictable explicit 3D/2D routing:** any visual/show/build/sketch request mentioning `"3D"` /
+  `"three-dimensional"` / `"3D model of …"` routes to 3D regardless of domain keyword, while
+  explicit `"in 2D"` / `"flat diagram"` overrides back to native 2D sketching (unless paired with a
+  simulation verb or explicit 3D). The model streams `[SAY]` narration (spoken early) followed by a
+  `[STAGE]` HTML/SVG/CSS/Canvas2D/WebGL fragment rendered in a floating non-activating offline
+  `WKWebView` with non-persistent storage, `WKContentRuleList` network blocking +
   `about:blank`-only navigation, strict CSP (`default-src 'none'`, zero external URLs), static HTML
   sanitization (`sanitizeExternalReferences`), JS network neutralization
   (`fetch`/`XMLHttpRequest`/`WebSocket`/`sendBeacon`), virtual-time controls (`Play`/`Pause`,
@@ -217,7 +221,14 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   `addAxes`, `addVector`, `addCurve3D`, dynamic `addSurface`, `addLabel3D` — Retina HTML projected
   3D callout labels, built-in `addToggle`/`addSlider` HUD controls, `shaded`/`sketchy`/`glass`
   styles, interactive drag-to-orbit, scroll-to-zoom, and double-click & toolbar `"Reset View"` via
-  `window.__lcControl.resetCamera()`).
+  `window.__lcControl.resetCamera()`). **Real-time 3D streaming & progressive draw-in:** while the
+  LLM streams `[STAGE]` code, `VisualStagePanel`'s `showLiveStreaming3D` mounts
+  `VisualStageSandbox.live3DStreamingHTML` immediately (live orbiting 3D grid +
+  `window.__lcLiveStream`) and `VisualStage3DStreamExtractor` dispatches completed `add*`
+  primitives live every ~120 ms; inside `window.LC3D`, `progressiveBuild` draws every 3D primitive
+  sequentially via non-mutating **blueprint-wireframe → solid PBR materialize** (plus tip-to-tail
+  3D curves/vectors and staggered labels) synced to virtual time (`Pause`/`0.5×`/`1×`/`2×`, with
+  `Replay` always replaying progressive draw-in from 0%).
 - **Pointing**: on a `.screenPoint` turn the grounding model emits a tag —
   `[POINT:x,y:label]`, qwen2.5‑vl's attribute form `[POINT x="x" y="y"]`, or a bare
   box — which `PointingTagParser` reduces to a center point in screenshot‑pixel

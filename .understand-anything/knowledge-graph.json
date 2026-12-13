@@ -12,8 +12,8 @@
       "sh",
       "mjs"
     ],
-    "analyzedAt": "2026-12-13T02:52:17.138Z",
-    "gitCommitHash": "025a69c"
+    "analyzedAt": "2026-12-13T03:09:19.175Z",
+    "gitCommitHash": "56c3576"
   },
   "nodes": [
     {
@@ -37,9 +37,9 @@
       "name": "AGENTS.md",
       "filePath": "AGENTS.md",
       "layer": "config-docs",
-      "lines": 347,
+      "lines": 373,
       "exports": [],
-      "summary": "AGENTS.md (347 lines)",
+      "summary": "AGENTS.md (373 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -52,9 +52,9 @@
       "name": "README.md",
       "filePath": "README.md",
       "layer": "config-docs",
-      "lines": 551,
+      "lines": 573,
       "exports": [],
-      "summary": "README.md (551 lines)",
+      "summary": "README.md (573 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -67,9 +67,9 @@
       "name": "ARCHITECTURE.md",
       "filePath": "docs/ARCHITECTURE.md",
       "layer": "config-docs",
-      "lines": 810,
+      "lines": 877,
       "exports": [],
-      "summary": "docs/ARCHITECTURE.md (810 lines)",
+      "summary": "docs/ARCHITECTURE.md (877 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -1797,12 +1797,14 @@
       "name": "VisualStage.swift",
       "filePath": "Sources/LocalBrainKit/VisualStage.swift",
       "layer": "routing-inference",
-      "lines": 1126,
+      "lines": 1983,
       "exports": [
         "VisualStageIntent",
         "VisualStagePrompts",
         "ParsedVisualStage",
         "VisualStageParser",
+        "Streamed3DPrimitive",
+        "VisualStage3DStreamExtractor",
         "VisualStageSandbox"
       ],
       "summary": "VisualStage.swift  LocalBrainKit   Pure intent detection, prompt, streaming parser, and offline HTML sandbox  for Phase 2 interactive SVG/CSS/Canvas2D visual explanations.",
@@ -1818,7 +1820,7 @@
       "name": "VisualStage3DEngine.swift",
       "filePath": "Sources/LocalBrainKit/VisualStage3DEngine.swift",
       "layer": "routing-inference",
-      "lines": 3040,
+      "lines": 3510,
       "exports": [
         "VisualStage3DEngine"
       ],
@@ -2173,7 +2175,7 @@
       "name": "CompanionManager.swift",
       "filePath": "Sources/LocalClicky/App/CompanionManager.swift",
       "layer": "app-shell-voice",
-      "lines": 5342,
+      "lines": 5408,
       "exports": [
         "CompanionVoiceState",
         "RecentTurnSummary",
@@ -2646,7 +2648,7 @@
       "name": "VisualStagePanel.swift",
       "filePath": "Sources/LocalClicky/Overlay/VisualStagePanel.swift",
       "layer": "vision-overlays-ui",
-      "lines": 664,
+      "lines": 831,
       "exports": [
         "VisualStageNSPanel",
         "DragHandleNSView",
@@ -4467,7 +4469,7 @@
       "name": "VisualStageTests.swift",
       "filePath": "Tests/LocalBrainKitTests/VisualStageTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 716,
+      "lines": 1009,
       "exports": [
         "VisualStageTests"
       ],
@@ -6287,6 +6289,12 @@
     },
     {
       "source": "Sources/LocalClicky/App/CompanionManager.swift",
+      "target": "Sources/LocalBrainKit/VisualStage.swift",
+      "type": "dependency",
+      "description": "references VisualStageIntent, VisualStagePrompts, VisualStageParser"
+    },
+    {
+      "source": "Sources/LocalClicky/App/CompanionManager.swift",
       "target": "Sources/LocalBrainKit/SketchSteps.swift",
       "type": "dependency",
       "description": "references SketchStepStream, SketchStep, SketchReply"
@@ -6302,12 +6310,6 @@
       "target": "Sources/LocalBrainKit/DriveMode.swift",
       "type": "dependency",
       "description": "references DriveTask, DriveModelGuard, DriveExecutionMode"
-    },
-    {
-      "source": "Sources/LocalClicky/App/CompanionManager.swift",
-      "target": "Sources/LocalBrainKit/InkStroke.swift",
-      "type": "dependency",
-      "description": "references InkSample, InkStroke, InkGeometry"
     },
     {
       "source": "Sources/LocalClicky/App/LocalClickyApp.swift",
@@ -6851,15 +6853,15 @@
     },
     {
       "source": "Sources/LocalClicky/Overlay/VisualStagePanel.swift",
-      "target": "Sources/LocalBrainKit/ConversationRouter.swift",
+      "target": "Sources/LocalBrainKit/VisualStage.swift",
       "type": "dependency",
-      "description": "references Context"
+      "description": "references Streamed3DPrimitive, VisualStageSandbox"
     },
     {
       "source": "Sources/LocalClicky/Overlay/VisualStagePanel.swift",
-      "target": "Sources/LocalBrainKit/VisualStage.swift",
+      "target": "Sources/LocalBrainKit/ConversationRouter.swift",
       "type": "dependency",
-      "description": "references VisualStageSandbox"
+      "description": "references Context"
     },
     {
       "source": "Sources/LocalClicky/Overlay/VisualStagePanel.swift",

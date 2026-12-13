@@ -88,7 +88,11 @@ private final class VisualStageModel: ObservableObject {
     @Published var is3D: Bool = false
     @Published var canvasSize: CGSize = VisualStageLayout.canvasSize2D
     @Published var isLoading: Bool = true
+    @Published var isStreamingLive3D: Bool = false
     @Published var htmlDocument: String = ""
+    @Published var replayHTMLDocument: String = ""
+    @Published var livePrimitives: [Streamed3DPrimitive] = []
+    @Published var liveStreamGeneration: Int = 0
     @Published var isPaused: Bool = false
     @Published var speed: Double = 1.0
     @Published var replayToken: Int = 0
@@ -98,6 +102,9 @@ private final class VisualStageModel: ObservableObject {
 
 private struct OfflineStageWebView: NSViewRepresentable {
     let htmlDocument: String
+    let replayHTMLDocument: String
+    let livePrimitives: [Streamed3DPrimitive]
+    let liveStreamGeneration: Int
     let isPaused: Bool
     let speed: Double
     let replayToken: Int
@@ -124,15 +131,26 @@ private struct OfflineStageWebView: NSViewRepresentable {
             context.coordinator.installedRuleList = true
         }
 
+        context.coordinator.replayDocument = replayHTMLDocument
+        context.coordinator.pendingLivePrimitives = livePrimitives
+
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
         webView.underPageBackgroundColor = NSColor(red: 13.0 / 255.0, green: 19.0 / 255.0, blue: 30.0 / 255.0, alpha: 1.0)
 
         if compiledRuleList == nil {
-            context.coordinator.compileRulesAndLoad(into: webView, htmlDocument: htmlDocument)
+            context.coordinator.compileRulesAndLoad(
+                into: webView,
+                htmlDocument: htmlDocument,
+                generation: liveStreamGeneration
+            )
         } else {
-            context.coordinator.loadIfChanged(htmlDocument, into: webView)
+            context.coordinator.loadIfChanged(
+                htmlDocument,
+                generation: liveStreamGeneration,
+                into: webView
+            )
         }
 
         return webView
@@ -146,17 +164,28 @@ private struct OfflineStageWebView: NSViewRepresentable {
 
         context.coordinator.desiredPaused = isPaused
         context.coordinator.desiredSpeed = speed
+        context.coordinator.replayDocument = replayHTMLDocument
+        context.coordinator.pendingLivePrimitives = livePrimitives
 
         guard !context.coordinator.isWaitingForRuleCompilation else {
             context.coordinator.pendingDocument = htmlDocument
+            context.coordinator.pendingGeneration = liveStreamGeneration
             return
         }
 
-        let didLoadNewDocument = context.coordinator.loadIfChanged(htmlDocument, into: webView)
+        let didLoadNewDocument = context.coordinator.loadIfChanged(
+            htmlDocument,
+            generation: liveStreamGeneration,
+            into: webView
+        )
         if didLoadNewDocument {
             context.coordinator.lastReplayToken = replayToken
             context.coordinator.lastResetCameraToken = resetCameraToken
             return
+        }
+
+        if context.coordinator.isPageFinishedLoading {
+            context.coordinator.flushPendingLivePrimitives(into: webView)
         }
 
         if context.coordinator.lastPaused != isPaused {
@@ -192,7 +221,14 @@ private struct OfflineStageWebView: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         var loadedDocument: String = ""
+        var loadedGeneration: Int = -1
         var pendingDocument: String = ""
+        var pendingGeneration: Int = 0
+        var replayDocument: String = ""
+        var pendingLivePrimitives: [Streamed3DPrimitive] = []
+        var lastDispatchedGeneration: Int = -1
+        var lastDispatchedPrimitiveCount: Int = 0
+        var isPageFinishedLoading = false
         var installedRuleList = false
         var isWaitingForRuleCompilation = false
         var lastPaused: Bool
@@ -211,10 +247,11 @@ private struct OfflineStageWebView: NSViewRepresentable {
             self.desiredSpeed = speed
         }
 
-        func compileRulesAndLoad(into webView: WKWebView, htmlDocument: String) {
+        func compileRulesAndLoad(into webView: WKWebView, htmlDocument: String, generation: Int) {
             pendingDocument = htmlDocument
+            pendingGeneration = generation
             guard let store = WKContentRuleListStore.default() else {
-                loadIfChanged(pendingDocument, into: webView)
+                loadIfChanged(pendingDocument, generation: pendingGeneration, into: webView)
                 return
             }
             isWaitingForRuleCompilation = true
@@ -229,15 +266,24 @@ private struct OfflineStageWebView: NSViewRepresentable {
                         webView.configuration.userContentController.add(ruleList)
                         self.installedRuleList = true
                     }
-                    self.loadIfChanged(self.pendingDocument, into: webView)
+                    self.loadIfChanged(
+                        self.pendingDocument,
+                        generation: self.pendingGeneration,
+                        into: webView
+                    )
                 }
             }
         }
 
         @discardableResult
-        func loadIfChanged(_ document: String, into webView: WKWebView) -> Bool {
-            guard !document.isEmpty, document != loadedDocument else { return false }
+        func loadIfChanged(_ document: String, generation: Int, into webView: WKWebView) -> Bool {
+            guard !document.isEmpty else { return false }
+            guard document != loadedDocument || generation != loadedGeneration else { return false }
             loadedDocument = document
+            loadedGeneration = generation
+            isPageFinishedLoading = false
+            lastDispatchedGeneration = generation
+            lastDispatchedPrimitiveCount = 0
             lastPaused = desiredPaused
             lastSpeed = desiredSpeed
             webView.loadHTMLString(document, baseURL: URL(string: "about:blank"))
@@ -245,10 +291,39 @@ private struct OfflineStageWebView: NSViewRepresentable {
         }
 
         func reloadCurrentDocument(into webView: WKWebView) {
-            guard !loadedDocument.isEmpty else { return }
+            let targetDocument = replayDocument.isEmpty ? loadedDocument : replayDocument
+            guard !targetDocument.isEmpty else { return }
+            isPageFinishedLoading = false
             lastPaused = desiredPaused
             lastSpeed = desiredSpeed
-            webView.loadHTMLString(loadedDocument, baseURL: URL(string: "about:blank"))
+            webView.loadHTMLString(targetDocument, baseURL: URL(string: "about:blank"))
+        }
+
+        func flushPendingLivePrimitives(into webView: WKWebView) {
+            guard isPageFinishedLoading else { return }
+            guard lastDispatchedGeneration == loadedGeneration else { return }
+            guard pendingLivePrimitives.count > lastDispatchedPrimitiveCount else { return }
+
+            let slice = pendingLivePrimitives[lastDispatchedPrimitiveCount...]
+            lastDispatchedPrimitiveCount = pendingLivePrimitives.count
+
+            let statements = slice.map { primitive -> String in
+                let methodLiteral = Self.jsonStringLiteral(primitive.method)
+                return "try { window.__lcLiveStream?.appendPrimitive(\(methodLiteral), \(primitive.configJSON)); } catch (e) {}"
+            }
+            webView.evaluateJavaScript(statements.joined(separator: "\n"), completionHandler: nil)
+        }
+
+        private static func jsonStringLiteral(_ value: String) -> String {
+            if let data = try? JSONSerialization.data(withJSONObject: [value], options: []),
+               let arrayJSON = String(data: data, encoding: .utf8),
+               arrayJSON.count >= 2 {
+                return String(arrayJSON.dropFirst().dropLast())
+            }
+            let escaped = value
+                .replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "\"", with: "\\\"")
+            return "\"\(escaped)\""
         }
 
         func webView(
@@ -273,10 +348,49 @@ private struct OfflineStageWebView: NSViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            isPageFinishedLoading = true
             lastPaused = desiredPaused
             lastSpeed = desiredSpeed
             let js = "window.__lcControl?.setSpeed(\(desiredSpeed));window.__lcControl?.setPaused(\(desiredPaused ? "true" : "false"));"
             webView.evaluateJavaScript(js, completionHandler: nil)
+            flushPendingLivePrimitives(into: webView)
+        }
+    }
+}
+
+private struct Streaming3DBadge: View {
+    let accentBlue: Color
+    @State private var isPulsing = false
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Circle()
+                .fill(accentBlue)
+                .frame(width: 6, height: 6)
+                .opacity(isPulsing ? 1.0 : 0.35)
+                .scaleEffect(isPulsing ? 1.15 : 0.88)
+            Text("Streaming 3D…")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(accentBlue)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3.5)
+        .background(
+            Capsule(style: .continuous)
+                .fill(accentBlue.opacity(0.14))
+                .overlay(
+                    Capsule(style: .continuous)
+                        .stroke(accentBlue.opacity(0.32), lineWidth: 1)
+                )
+        )
+        .onAppear {
+            guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+                isPulsing = true
+                return
+            }
+            withAnimation(.easeInOut(duration: 0.95).repeatForever(autoreverses: true)) {
+                isPulsing = true
+            }
         }
     }
 }
@@ -332,6 +446,10 @@ private struct VisualStageView: View {
                     .lineLimit(1)
 
                 Spacer(minLength: 8)
+
+                if model.isStreamingLive3D {
+                    Streaming3DBadge(accentBlue: accentBlue)
+                }
 
                 HStack(spacing: 5) {
                     Circle()
@@ -390,6 +508,9 @@ private struct VisualStageView: View {
         } else {
             OfflineStageWebView(
                 htmlDocument: model.htmlDocument,
+                replayHTMLDocument: model.replayHTMLDocument,
+                livePrimitives: model.livePrimitives,
+                liveStreamGeneration: model.liveStreamGeneration,
                 isPaused: model.isPaused,
                 speed: model.speed,
                 replayToken: model.replayToken,
@@ -437,7 +558,7 @@ private struct VisualStageView: View {
                 title: "Replay",
                 systemImage: "arrow.counterclockwise",
                 isActive: false,
-                disabled: model.isLoading
+                disabled: model.isLoading || model.isStreamingLive3D
             ) {
                 model.replayToken += 1
             }
@@ -457,7 +578,7 @@ private struct VisualStageView: View {
             Spacer(minLength: 4)
 
             if model.is3D {
-                Text("Drag to rotate · Scroll to zoom")
+                Text("Drag to orbit · Scroll to zoom")
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundColor(Color.white.opacity(0.55))
                     .lineLimit(1)
@@ -538,7 +659,10 @@ final class VisualStageWindowManager {
         model.is3D = is3D
         model.canvasSize = VisualStageLayout.resolvedCanvasSize(is3D: is3D, screen: screen)
         model.isLoading = true
+        model.isStreamingLive3D = false
         model.htmlDocument = ""
+        model.replayHTMLDocument = ""
+        model.livePrimitives = []
         model.isPaused = false
         model.speed = 1.0
         model.replayToken = 0
@@ -546,25 +670,65 @@ final class VisualStageWindowManager {
         presentPanel(screen: screen, repositionIfScreenChanged: true, onClose: onClose)
     }
 
+    func showLiveStreaming3D(
+        title: String,
+        reduceMotion: Bool,
+        screen: NSScreen?,
+        onClose: @escaping @MainActor () -> Void
+    ) {
+        precompileRuleListIfNeeded()
+        model.title = title
+        model.is3D = true
+        model.canvasSize = VisualStageLayout.resolvedCanvasSize(is3D: true, screen: screen)
+        model.isLoading = false
+        model.isStreamingLive3D = true
+        model.isPaused = reduceMotion
+        model.speed = 1.0
+        model.replayToken = 0
+        model.resetCameraToken = 0
+        model.livePrimitives = []
+        model.liveStreamGeneration &+= 1
+        model.htmlDocument = VisualStageSandbox.live3DStreamingHTML(
+            title: title,
+            reduceMotion: reduceMotion
+        )
+        model.replayHTMLDocument = ""
+        presentPanel(screen: screen, repositionIfScreenChanged: true, onClose: onClose)
+    }
+
+    func appendLive3DPrimitives(_ primitives: [Streamed3DPrimitive]) {
+        guard model.isStreamingLive3D, !primitives.isEmpty else { return }
+        model.livePrimitives.append(contentsOf: primitives)
+    }
+
     func render(
         title: String,
         htmlBody: String,
         reduceMotion: Bool,
         is3D: Bool = false,
-        screen: NSScreen?,
+        progressiveBuild3D: Bool = true,
+        screen: NSScreen? = nil,
         onClose: @escaping @MainActor () -> Void
     ) {
         precompileRuleListIfNeeded()
         model.title = title
         model.is3D = is3D
         model.canvasSize = VisualStageLayout.resolvedCanvasSize(is3D: is3D, screen: screen)
+        model.isStreamingLive3D = false
+        model.livePrimitives = []
         model.isPaused = reduceMotion
         model.speed = 1.0
         model.replayToken = 0
         model.resetCameraToken = 0
         model.htmlDocument = VisualStageSandbox.wrapOfflineDocument(
             body: htmlBody,
-            reduceMotion: reduceMotion
+            reduceMotion: reduceMotion,
+            progressiveBuild3D: progressiveBuild3D
+        )
+        model.replayHTMLDocument = VisualStageSandbox.wrapOfflineDocument(
+            body: htmlBody,
+            reduceMotion: reduceMotion,
+            progressiveBuild3D: true
         )
         model.isLoading = false
         presentPanel(screen: screen, repositionIfScreenChanged: false, onClose: onClose)
@@ -581,7 +745,10 @@ final class VisualStageWindowManager {
         model.is3D = false
         model.canvasSize = VisualStageLayout.canvasSize2D
         model.isLoading = true
+        model.isStreamingLive3D = false
         model.htmlDocument = ""
+        model.replayHTMLDocument = ""
+        model.livePrimitives = []
         model.resetCameraToken = 0
     }
 

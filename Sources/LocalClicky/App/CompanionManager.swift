@@ -2990,7 +2990,22 @@ final class CompanionManager: ObservableObject {
         let onClose: @MainActor () -> Void = { [weak self] in
             self?.closeVisualStage()
         }
-        visualStageWindowManager.showLoading(title: stageTitle, is3D: is3D, screen: activeScreen, onClose: onClose)
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if is3D {
+            visualStageWindowManager.showLiveStreaming3D(
+                title: stageTitle,
+                reduceMotion: reduceMotion,
+                screen: activeScreen,
+                onClose: onClose
+            )
+        } else {
+            visualStageWindowManager.showLoading(
+                title: stageTitle,
+                is3D: false,
+                screen: activeScreen,
+                onClose: onClose
+            )
+        }
 
         var turnBackend = roleBackend(for: .chat)
         var turnModelId = selectedIdentifier(for: .chat, backend: turnBackend) ?? turnBackend.shortName
@@ -3037,6 +3052,7 @@ final class CompanionManager: ObservableObject {
             stageMessages.append(.user(transcript))
 
             let earlySpeechFlag = OneShotFlag()
+            let live3DStreamState = Live3DStreamState(minScanInterval: 0.12)
             let (responseText, turnMetrics) = try await streamInferenceTurn(
                 target: target,
                 role: .chat,
@@ -3046,11 +3062,21 @@ final class CompanionManager: ObservableObject {
                 thinkingLevel: .off,
                 resetSession: true,
                 turnHeader: nil,
-                onAccumulated: { accumulated in
+                onAccumulated: { [weak self] accumulated in
                     timer?.mark(.firstToken)
                     if let earlyNarration = VisualStageParser.extractEarlyNarration(from: accumulated),
                        earlySpeechFlag.trip() {
                         speechContinuation.yield(earlyNarration)
+                    }
+                    if is3D {
+                        let newPrimitives = live3DStreamState.extractNewPrimitivesIfDue(from: accumulated)
+                        if !newPrimitives.isEmpty {
+                            Task { @MainActor [weak self] in
+                                guard let self,
+                                      self.activeVisualStageResponseIdentifier == responseIdentifier else { return }
+                                self.visualStageWindowManager.appendLive3DPrimitives(newPrimitives)
+                            }
+                        }
                     }
                 }
             )
@@ -3064,11 +3090,13 @@ final class CompanionManager: ObservableObject {
             }
 
             if let parsed = VisualStageParser.parse(responseText) {
+                let streamedCount = is3D ? live3DStreamState.dispatchedCount : 0
                 visualStageWindowManager.render(
                     title: stageTitle,
                     htmlBody: parsed.htmlBody,
-                    reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+                    reduceMotion: reduceMotion,
                     is3D: is3D,
+                    progressiveBuild3D: streamedCount < 3,
                     screen: activeScreen,
                     onClose: onClose
                 )
@@ -5337,5 +5365,43 @@ private final class OneShotFlag: @unchecked Sendable {
         if tripped { return false }
         tripped = true
         return true
+    }
+}
+
+/// Thread-safe throttle and monotonic cursor for incremental 3D primitive
+/// extraction during a streaming `[STAGE]` response.
+private final class Live3DStreamState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var dispatched = 0
+    private var lastScanUptime: TimeInterval = 0
+    private let minScanInterval: TimeInterval
+
+    init(minScanInterval: TimeInterval = 0.12) {
+        self.minScanInterval = minScanInterval
+    }
+
+    var dispatchedCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return dispatched
+    }
+
+    func extractNewPrimitivesIfDue(from accumulated: String) -> [Streamed3DPrimitive] {
+        let now = ProcessInfo.processInfo.systemUptime
+        lock.lock()
+        if lastScanUptime > 0, (now - lastScanUptime) < minScanInterval {
+            lock.unlock()
+            return []
+        }
+        lastScanUptime = now
+        lock.unlock()
+
+        let extracted = VisualStage3DStreamExtractor.extractPrimitives(from: accumulated)
+        lock.lock()
+        defer { lock.unlock() }
+        guard extracted.count > dispatched else { return [] }
+        let newSlice = Array(extracted[dispatched...])
+        dispatched = extracted.count
+        return newSlice
     }
 }

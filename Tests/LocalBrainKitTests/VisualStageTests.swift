@@ -1,4 +1,5 @@
 import Foundation
+import JavaScriptCore
 import XCTest
 @testable import LocalBrainKit
 
@@ -711,5 +712,297 @@ final class VisualStageTests: XCTestCase {
         XCTAssertFalse(VisualStage3DEngine.bootstrapScript.lowercased().contains("https://"))
         XCTAssertFalse(prompt3D.lowercased().contains("http://"))
         XCTAssertFalse(prompt3D.lowercased().contains("https://"))
+    }
+
+    // MARK: - 7. Progressive 3D Draw-In, Live Streaming Extractor & Predictable 3D/2D Routing
+
+    func testProgressive3DEngineMarkersAndRuntimeBehaviorWithoutMutatingNodes() throws {
+        let html = "<canvas id=\"stage3d\" style=\"width:100%;height:100%;display:block\"></canvas>"
+        let wrappedDefault = VisualStageSandbox.wrapOfflineDocument(body: html, reduceMotion: false)
+        let wrappedDisabled = VisualStageSandbox.wrapOfflineDocument(
+            body: html,
+            reduceMotion: false,
+            progressiveBuild3D: false
+        )
+
+        let requiredMarkers = [
+            "progressiveBuild",
+            "setProgressiveBuild",
+            "getBuildProgress",
+            "_addedAtT",
+            "blueprintGLColor",
+            "blueprint2DColor",
+            "easeOutBackScale",
+            "Assembling 3D",
+            "window.__lc3DProgressiveBuild",
+            "window.__lcReduceMotion",
+            "_registerReplay",
+        ]
+        for marker in requiredMarkers {
+            XCTAssertTrue(wrappedDefault.contains(marker), "Missing progressive 3D marker: \(marker)")
+        }
+        XCTAssertTrue(wrappedDefault.contains("window.__lc3DProgressiveBuild = true;"))
+        XCTAssertTrue(wrappedDisabled.contains("window.__lc3DProgressiveBuild = false;"))
+        XCTAssertFalse(wrappedDefault.lowercased().contains("http://"))
+        XCTAssertFalse(wrappedDefault.lowercased().contains("https://"))
+
+        // Execute the LC3D bootstrap inside JavaScriptCore with a lightweight Canvas2D stub
+        // to prove valid JS syntax, progressive build progress 0 -> 1, and zero node mutation.
+        let jsCtx = try XCTUnwrap(JSContext())
+        var jsException: String?
+        jsCtx.exceptionHandler = { _, exc in
+            jsException = exc?.toString()
+        }
+        jsCtx.evaluateScript("""
+            var window = {
+              devicePixelRatio: 1,
+              __lcReduceMotion: false,
+              __lc3DProgressiveBuild: true,
+              addEventListener: function() {},
+              removeEventListener: function() {}
+            };
+            function makeMockCanvas() {
+              var ctx = {
+                setTransform: function() {},
+                clearRect: function() {},
+                fillRect: function() {},
+                beginPath: function() {},
+                moveTo: function() {},
+                lineTo: function() {},
+                closePath: function() {},
+                fill: function() {},
+                stroke: function() {},
+                quadraticCurveTo: function() {},
+                arcTo: function() {},
+                setLineDash: function() {},
+                fillText: function() {},
+                measureText: function(s) { return { width: (s || '').length * 6 }; }
+              };
+              return {
+                width: 640,
+                height: 360,
+                clientWidth: 640,
+                clientHeight: 360,
+                style: {},
+                getContext: function(kind) { return kind === '2d' ? ctx : null; }
+              };
+            }
+            """)
+        jsCtx.evaluateScript(VisualStage3DEngine.bootstrapScript)
+        XCTAssertNil(jsException, "LC3D bootstrap threw JS error: \(jsException ?? "")")
+
+        let probe = jsCtx.evaluateScript("""
+            (function() {
+              var c = makeMockCanvas();
+              var scene = window.LC3D.createScene(c, { renderer: '2d', buildDuration: 2.0 });
+              var box = scene.addBox({ width: 1, height: 1, depth: 1, scale: [2, 3, 4], opacity: 0.85, pos: [1, 2, 3] });
+              var vec = scene.addVector({ from: [0, 0, 0], to: [1, 1, 0], label: 'F' });
+              var p0 = scene.getBuildProgress(0.0);
+              var f0 = scene.renderFrame(0.0);
+              var pMid = scene.getBuildProgress(1.0);
+              var fMid = scene.renderFrame(0.5);
+              var pEnd = scene.getBuildProgress(2.5);
+              var fEnd = scene.renderFrame(2.5);
+              var unchanged = (
+                box.scale[0] === 2 && box.scale[1] === 3 && box.scale[2] === 4 &&
+                Math.abs(box.opacity - 0.85) < 1e-6 &&
+                box.pos[0] === 1 && box.pos[1] === 2 && box.pos[2] === 3 &&
+                box.wireframe === false
+              );
+              scene.setProgressiveBuild(false);
+              var pDisabled = scene.getBuildProgress(0.0);
+              return {
+                p0: p0,
+                pMid: pMid,
+                pEnd: pEnd,
+                pDisabled: pDisabled,
+                poly0: f0.polygons,
+                polyMid: fMid.polygons,
+                polyEnd: fEnd.polygons,
+                unchanged: unchanged
+              };
+            })();
+            """)
+        XCTAssertNil(jsException, "LC3D progressive probe threw JS error: \(jsException ?? "")")
+        let dict = try XCTUnwrap(probe?.toDictionary() as? [String: Any])
+        XCTAssertEqual((dict["p0"] as? Double) ?? -1, 0.0, accuracy: 1e-6)
+        XCTAssertEqual((dict["pMid"] as? Double) ?? -1, 0.5, accuracy: 1e-6)
+        XCTAssertEqual((dict["pEnd"] as? Double) ?? -1, 1.0, accuracy: 1e-6)
+        XCTAssertEqual((dict["pDisabled"] as? Double) ?? -1, 1.0, accuracy: 1e-6)
+        XCTAssertEqual(dict["poly0"] as? Int, 0, "Startup mesh must not pop in at t=0 before its stagger start")
+        XCTAssertGreaterThan(dict["polyMid"] as? Int ?? 0, 0, "Mesh should be sketching in by t=0.5")
+        XCTAssertGreaterThan(dict["polyEnd"] as? Int ?? 0, 0, "Mesh should be rendered at t=2.5")
+        XCTAssertEqual(dict["unchanged"] as? Bool, true, "Progressive build must never mutate node scale/opacity/pos/wireframe")
+    }
+
+    func testVisualStage3DStreamExtractorIncrementalNormalizationAndEdgeCases() throws {
+        // Before [STAGE] or while still inside <think>, nothing should be extracted.
+        XCTAssertTrue(VisualStage3DStreamExtractor.extractPrimitives(from: "<think>scene.addBox({ width: 1 })</think>[SAY] building a gearbox.").isEmpty)
+        XCTAssertTrue(VisualStage3DStreamExtractor.extractPrimitives(from: "[SAY] scene.addCube({ size: 1 })").isEmpty)
+
+        let partialStream = """
+            <think>Let me sketch a V8 gear assembly using scene.addBox({ width: 99 }).</think>
+            [SAY] watch the gearbox assemble in real time.
+            [STAGE]
+            <canvas id="stage3d" style="width:100%;height:100%;display:block"></canvas>
+            <script>
+              const scene = window.LC3D.createScene('stage3d', { distance: 7.5 });
+              const grp = scene.createGroup({ pos: [0, 0, 0] });
+              // Base housing with single quotes, unquoted keys, PALETTE token, parent drop, trailing comma
+              scene.addBox({
+                width: 2.4,
+                height: 0.6,
+                depth: 1.6,
+                pos: [0, -0.8, 0],
+                color: PALETTE.steel,
+                parent: grp,
+              });
+              // Cylinder with Math.PI rotation & negative arithmetic
+              scene.addCylinder({
+                radius: 0.35,
+                height: 1.4,
+                rot: [0, -Math.PI / 2, Math.PI * 0.5],
+                color: '#5ce0a8',
+                metalness: 0.8,
+              });
+              // Dynamic loop call that uses loop variable `x` -> MUST be skipped cleanly
+              for (let x = -1; x <= 1; x++) {
+                scene.addSphere({ radius: 0.2, pos: [x, 0.5, 0], color: '#ff7e8a' });
+              }
+              scene.addGear({ radius: 0.75, teeth: 14, thickness: 0.25, color: PALETTE.gold, parent: grp });
+              scene.addSphere({ radius: 0.22, pos: [1.1, 0.4, -0.3], color: 'coral' });
+              scene.addLabel3D({ text: 'Main Drive Gear', pos: [0, 1.4, 0], color: PALETTE.amber, parent: grp });
+              // Unclosed trailing call currently streaming in -> MUST be ignored safely
+              scene.addTube({ radius: 0.08, points: [[0, 0, 0], [1, 0.5
+            """
+
+        let extracted = VisualStage3DStreamExtractor.extractPrimitives(from: partialStream)
+        XCTAssertEqual(
+            extracted.map(\.method),
+            ["addBox", "addCylinder", "addGear", "addSphere", "addLabel3D"]
+        )
+
+        // Verify addBox JSON normalization (PALETTE.steel resolved, parent dropped, trailing comma stripped)
+        let boxObj = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(extracted[0].configJSON.utf8)) as? [String: Any]
+        )
+        XCTAssertEqual(boxObj["color"] as? String, "#8b9bb4")
+        XCTAssertEqual(boxObj["width"] as? Double ?? 0, 2.4, accuracy: 1e-6)
+        XCTAssertNil(boxObj["parent"], "Non-JSON parent reference must be dropped cleanly")
+
+        // Verify addCylinder Math.PI evaluation
+        let cylObj = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(extracted[1].configJSON.utf8)) as? [String: Any]
+        )
+        let rot = try XCTUnwrap(cylObj["rot"] as? [Double])
+        XCTAssertEqual(rot.count, 3)
+        XCTAssertEqual(rot[0], 0, accuracy: 1e-6)
+        XCTAssertEqual(rot[1], -Double.pi / 2, accuracy: 1e-6)
+        XCTAssertEqual(rot[2], Double.pi * 0.5, accuracy: 1e-6)
+        XCTAssertEqual(cylObj["color"] as? String, "#5ce0a8")
+
+        // Verify addGear & addLabel3D
+        let gearObj = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(extracted[2].configJSON.utf8)) as? [String: Any]
+        )
+        XCTAssertEqual(gearObj["color"] as? String, "#f0c259")
+        XCTAssertEqual(gearObj["teeth"] as? Double ?? 0, 14, accuracy: 1e-6)
+        XCTAssertNil(gearObj["parent"])
+
+        let labelObj = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(extracted[4].configJSON.utf8)) as? [String: Any]
+        )
+        XCTAssertEqual(labelObj["text"] as? String, "Main Drive Gear")
+        XCTAssertEqual(labelObj["color"] as? String, "#ffc757")
+
+        // Verify monotonicity once the trailing addTube call finishes streaming
+        let completedStream = partialStream + ", 0]], fn: (u) => [u, 0, 0], color: PALETTE.copper });\n</script>"
+        let extractedAfter = VisualStage3DStreamExtractor.extractPrimitives(from: completedStream)
+        XCTAssertEqual(extractedAfter.count, extracted.count + 1)
+        XCTAssertEqual(Array(extractedAfter.prefix(extracted.count)), extracted)
+        XCTAssertEqual(extractedAfter.last?.method, "addTube")
+        let tubeObj = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(extractedAfter.last!.configJSON.utf8)) as? [String: Any]
+        )
+        XCTAssertEqual(tubeObj["color"] as? String, "#e08b5a")
+        XCTAssertNil(tubeObj["fn"], "Non-JSON fn property must be dropped cleanly")
+    }
+
+    func testLive3DStreamingHTMLHasBridgeStrictCSPAndZeroExternalURLs() {
+        let html = VisualStageSandbox.live3DStreamingHTML(title: "V8 Engine <Cutaway>", reduceMotion: false)
+        XCTAssertTrue(html.contains(VisualStageSandbox.cspHeader))
+        XCTAssertTrue(html.contains("default-src 'none'"))
+        XCTAssertTrue(html.contains("window.__lcLiveStream"))
+        XCTAssertTrue(html.contains("appendPrimitive"))
+        XCTAssertTrue(html.contains("setPartCount"))
+        XCTAssertTrue(html.contains("Sketching 3D live"))
+        XCTAssertTrue(html.contains("window.LC3D"))
+        XCTAssertTrue(html.contains("V8 Engine &lt;Cutaway&gt;"))
+        XCTAssertFalse(html.lowercased().contains("http://"))
+        XCTAssertFalse(html.lowercased().contains("https://"))
+    }
+
+    func testPredictableExplicit3DAnd2DRoutingForArbitraryObjects() {
+        let arbitraryExplicit3D = [
+            "show me a 3D house",
+            "sketch a 3D guitar",
+            "draw a car in 3D",
+            "make a 3D tree",
+            "make a 3D car",
+            "build a 3D model of a chair",
+            "render a 3D castle",
+            "3D visualization of a bicycle",
+            "3D model of a bicycle",
+            "build a three-dimensional castle",
+        ]
+        for phrase in arbitraryExplicit3D {
+            XCTAssertTrue(VisualStageIntent.wantsSimulation(phrase), "Expected wantsSimulation == true for explicit 3D: \(phrase)")
+            XCTAssertTrue(VisualStageIntent.wants3D(phrase), "Expected wants3D == true for explicit 3D: \(phrase)")
+            XCTAssertEqual(
+                DrawingRouting.route(transcript: phrase, context: screenContext, hasUsableInk: false, drawingEnabled: true),
+                .visualStage,
+                "Expected .visualStage for: \(phrase)"
+            )
+            XCTAssertEqual(
+                DrawingRouting.route(transcript: phrase, context: noVisionContext, hasUsableInk: false, drawingEnabled: true),
+                .visualStage,
+                "Expected .visualStage without vision for: \(phrase)"
+            )
+        }
+
+        let plain3DQuestions = [
+            "what is 3D printing?",
+            "how does 3D rendering work?",
+            "what is a 3D printer",
+        ]
+        for phrase in plain3DQuestions {
+            XCTAssertFalse(VisualStageIntent.wantsSimulation(phrase), "Plain 3D question must stay false: \(phrase)")
+            XCTAssertFalse(VisualStageIntent.wants3D(phrase), "Plain 3D question must stay wants3D == false: \(phrase)")
+            XCTAssertEqual(
+                DrawingRouting.route(transcript: phrase, context: screenContext, hasUsableInk: false, drawingEnabled: true),
+                .text,
+                "Plain 3D question must stay .text: \(phrase)"
+            )
+        }
+
+        let explicit2DSketches = [
+            "sketch a V8 engine in 2D",
+            "draw a motor in 2D",
+            "draw a heart in 2D",
+            "sketch a flat diagram of a jet engine",
+        ]
+        for phrase in explicit2DSketches {
+            XCTAssertFalse(VisualStageIntent.wants3D(phrase), "Explicit 2D must keep wants3D == false: \(phrase)")
+            XCTAssertFalse(VisualStageIntent.wantsSimulation(phrase), "Explicit 2D sketch must stay off visualStage: \(phrase)")
+            XCTAssertEqual(
+                DrawingRouting.route(transcript: phrase, context: screenContext, hasUsableInk: false, drawingEnabled: true),
+                .screenSketch,
+                "Explicit 2D sketch must route to .screenSketch: \(phrase)"
+            )
+        }
+
+        // Explicit 2D simulation still goes to 2D visualStage (wantsSimulation == true, wants3D == false).
+        XCTAssertTrue(VisualStageIntent.wantsSimulation("simulate a V8 engine in 2D"))
+        XCTAssertFalse(VisualStageIntent.wants3D("simulate a V8 engine in 2D"))
     }
 }
