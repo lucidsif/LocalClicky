@@ -12,8 +12,8 @@
       "sh",
       "mjs"
     ],
-    "analyzedAt": "2026-12-12T23:08:48.595Z",
-    "gitCommitHash": "5560620"
+    "analyzedAt": "2026-12-13T01:32:16.620Z",
+    "gitCommitHash": "ad94d49"
   },
   "nodes": [
     {
@@ -37,9 +37,9 @@
       "name": "AGENTS.md",
       "filePath": "AGENTS.md",
       "layer": "config-docs",
-      "lines": 290,
+      "lines": 297,
       "exports": [],
-      "summary": "AGENTS.md (290 lines)",
+      "summary": "AGENTS.md (297 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -52,9 +52,9 @@
       "name": "README.md",
       "filePath": "README.md",
       "layer": "config-docs",
-      "lines": 517,
+      "lines": 524,
       "exports": [],
-      "summary": "README.md (517 lines)",
+      "summary": "README.md (524 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -67,9 +67,9 @@
       "name": "ARCHITECTURE.md",
       "filePath": "docs/ARCHITECTURE.md",
       "layer": "config-docs",
-      "lines": 704,
+      "lines": 714,
       "exports": [],
-      "summary": "docs/ARCHITECTURE.md (704 lines)",
+      "summary": "docs/ARCHITECTURE.md (714 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -384,6 +384,25 @@
       "complexity": "high"
     },
     {
+      "id": "Sources/LocalBrainKit/BrowserPageContext.swift",
+      "type": "file",
+      "name": "BrowserPageContext.swift",
+      "filePath": "Sources/LocalBrainKit/BrowserPageContext.swift",
+      "layer": "routing-inference",
+      "lines": 752,
+      "exports": [
+        "BrowserPageSnapshot",
+        "BrowserPageIntent",
+        "BrowserPageContext"
+      ],
+      "summary": "BrowserPageContext.swift  LocalBrainKit   Pure browser webpage snapshot model, intent detection, relevance-based  excerpt selection for long off-screen pages, prompt formatting, and  grounded web-search query shaping shared across Studio Br",
+      "tags": [
+        "routing-inference",
+        "swift"
+      ],
+      "complexity": "high"
+    },
+    {
       "id": "Sources/LocalBrainKit/ClickGate.swift",
       "type": "file",
       "name": "ClickGate.swift",
@@ -496,7 +515,7 @@
       "name": "ConversationRouter.swift",
       "filePath": "Sources/LocalBrainKit/ConversationRouter.swift",
       "layer": "routing-inference",
-      "lines": 557,
+      "lines": 566,
       "exports": [
         "ConversationRoute",
         "ConversationRouter",
@@ -1647,7 +1666,7 @@
       "name": "TurnExecutionPlanner.swift",
       "filePath": "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
       "layer": "routing-inference",
-      "lines": 591,
+      "lines": 617,
       "exports": [
         "PlannedRoleTarget",
         "MapleNoVisionDecision",
@@ -2067,7 +2086,7 @@
       "name": "CompanionManager.swift",
       "filePath": "Sources/LocalClicky/App/CompanionManager.swift",
       "layer": "app-shell-voice",
-      "lines": 4264,
+      "lines": 4395,
       "exports": [
         "CompanionVoiceState",
         "RecentTurnSummary",
@@ -2309,7 +2328,7 @@
       "name": "ModelPreferences.swift",
       "filePath": "Sources/LocalClicky/Local/ModelPreferences.swift",
       "layer": "app-shell-voice",
-      "lines": 310,
+      "lines": 319,
       "exports": [
         "ModelPreferences"
       ],
@@ -2538,7 +2557,7 @@
       "name": "CompanionPanelView.swift",
       "filePath": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
       "layer": "vision-overlays-ui",
-      "lines": 2034,
+      "lines": 2065,
       "exports": [
         "PanelLayoutMetrics",
         "CompanionPanelView"
@@ -2736,7 +2755,7 @@
       "name": "AccessibilityActions.swift",
       "filePath": "Sources/LocalClickyActions/AccessibilityActions.swift",
       "layer": "agents-actions-safety",
-      "lines": 917,
+      "lines": 1327,
       "exports": [
         "AXBackend",
         "LockedList"
@@ -2772,7 +2791,7 @@
       "name": "ActionBackend.swift",
       "filePath": "Sources/LocalClickyActions/ActionBackend.swift",
       "layer": "agents-actions-safety",
-      "lines": 206,
+      "lines": 225,
       "exports": [
         "WebElement",
         "ScreenElement",
@@ -2780,6 +2799,7 @@
         "WebAreaStatus",
         "ThreadPage",
         "WebPageState",
+        "WebPageDocument",
         "WebContentSetAttempt",
         "WebContentRestoreReport",
         "WalkTelemetry",
@@ -3038,6 +3058,23 @@
       "complexity": "low"
     },
     {
+      "id": "Tests/LocalBrainKitTests/BrowserPageContextTests.swift",
+      "type": "file",
+      "name": "BrowserPageContextTests.swift",
+      "filePath": "Tests/LocalBrainKitTests/BrowserPageContextTests.swift",
+      "layer": "tests-harness-scripts",
+      "lines": 408,
+      "exports": [
+        "BrowserPageContextTests"
+      ],
+      "summary": "Exports: BrowserPageContextTests",
+      "tags": [
+        "tests-harness-scripts",
+        "swift"
+      ],
+      "complexity": "high"
+    },
+    {
       "id": "Tests/LocalBrainKitTests/ChatTurnHeaderTests.swift",
       "type": "file",
       "name": "ChatTurnHeaderTests.swift",
@@ -3128,7 +3165,7 @@
       "name": "CrossBackendParityTests.swift",
       "filePath": "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 2758,
+      "lines": 2943,
       "exports": [
         "CrossBackendParityTests",
         "StreamTracker",
@@ -4806,6 +4843,12 @@
     },
     {
       "source": "Sources/LocalBrainKit/ConversationRouter.swift",
+      "target": "Sources/LocalBrainKit/BrowserPageContext.swift",
+      "type": "dependency",
+      "description": "references BrowserPageIntent"
+    },
+    {
+      "source": "Sources/LocalBrainKit/ConversationRouter.swift",
       "target": "Sources/LocalBrainKit/ComputerActionPlanner.swift",
       "type": "dependency",
       "description": "references ComputerActionPlanner"
@@ -5478,6 +5521,12 @@
     },
     {
       "source": "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
+      "target": "Sources/LocalBrainKit/BrowserPageContext.swift",
+      "type": "dependency",
+      "description": "references BrowserPageSnapshot, BrowserPageContext"
+    },
+    {
+      "source": "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
       "target": "Sources/LocalBrainKit/InkTurnPolicy.swift",
       "type": "dependency",
       "description": "references InkTurnPlan, InkTurnPolicy"
@@ -5523,12 +5572,6 @@
       "target": "Sources/LocalBrainKit/ShapeTag.swift",
       "type": "dependency",
       "description": "references ShapeTag"
-    },
-    {
-      "source": "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
-      "target": "Sources/LocalBrainKit/Sketch.swift",
-      "type": "dependency",
-      "description": "references SketchIntent"
     },
     {
       "source": "Sources/LocalBrainKit/VisualStage.swift",
@@ -5970,6 +6013,12 @@
     },
     {
       "source": "Sources/LocalClicky/App/CompanionManager.swift",
+      "target": "Sources/LocalBrainKit/BrowserPageContext.swift",
+      "type": "dependency",
+      "description": "references BrowserPageSnapshot, BrowserPageIntent, BrowserPageContext"
+    },
+    {
+      "source": "Sources/LocalClicky/App/CompanionManager.swift",
       "target": "Sources/LocalBrainKit/DriveMode.swift",
       "type": "dependency",
       "description": "references DriveTask, DriveModelGuard, DriveExecutionMode"
@@ -5991,12 +6040,6 @@
       "target": "Sources/LocalBrainKit/VisualStage.swift",
       "type": "dependency",
       "description": "references VisualStageIntent, VisualStagePrompts, VisualStageParser"
-    },
-    {
-      "source": "Sources/LocalClicky/App/CompanionManager.swift",
-      "target": "Sources/LocalBrainKit/DrawingRouting.swift",
-      "type": "dependency",
-      "description": "references DrawingRouting, DrawingIntent"
     },
     {
       "source": "Sources/LocalClicky/App/LocalClickyApp.swift",
@@ -6614,7 +6657,7 @@
       "source": "Sources/LocalClickyActions/AccessibilityActions.swift",
       "target": "Sources/LocalClickyActions/ActionBackend.swift",
       "type": "dependency",
-      "description": "references ActionBackend, WebPageState, WebElement"
+      "description": "references ActionBackend, WebPageState, WebPageDocument"
     },
     {
       "source": "Sources/LocalClickyActions/AccessibilityActions.swift",
@@ -7037,6 +7080,42 @@
       "description": "references BearNoteRequest, BearNotePlanner"
     },
     {
+      "source": "Tests/LocalBrainKitTests/BrowserPageContextTests.swift",
+      "target": "Sources/LocalBrainKit/BrowserPageContext.swift",
+      "type": "dependency",
+      "description": "references BrowserPageContext, BrowserPageIntent, BrowserPageSnapshot"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/BrowserPageContextTests.swift",
+      "target": "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
+      "type": "dependency",
+      "description": "references TurnInkInput, TurnPromptPlanner, TurnPromptInput"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/BrowserPageContextTests.swift",
+      "target": "Sources/LocalBrainKit/ConversationRouter.swift",
+      "type": "dependency",
+      "description": "references ConversationRouter, Context"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/BrowserPageContextTests.swift",
+      "target": "Sources/LocalBrainKit/SelectionContext.swift",
+      "type": "dependency",
+      "description": "references SelectionContext, SelectedTextSnapshot"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/BrowserPageContextTests.swift",
+      "target": "Sources/LocalBrainKit/InkTurnPolicy.swift",
+      "type": "dependency",
+      "description": "references InkTurnPolicy"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/BrowserPageContextTests.swift",
+      "target": "Sources/LocalBrainKit/LocalPrompts.swift",
+      "type": "dependency",
+      "description": "references LocalPrompts"
+    },
+    {
       "source": "Tests/LocalBrainKitTests/ChatTurnHeaderTests.swift",
       "target": "Sources/LocalBrainKit/InferenceProvider.swift",
       "type": "dependency",
@@ -7164,6 +7243,12 @@
     },
     {
       "source": "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
+      "target": "Sources/LocalBrainKit/BrowserPageContext.swift",
+      "type": "dependency",
+      "description": "references BrowserPageSnapshot, BrowserPageContext"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
       "target": "Sources/LocalBrainKit/ComputerUseRefIndex.swift",
       "type": "dependency",
       "description": "references ComputerUseRefFormatter, ComputerUsePrompts"
@@ -7179,12 +7264,6 @@
       "target": "Sources/LocalBrainKit/DriveMode.swift",
       "type": "dependency",
       "description": "references DriveModelGuard, DriveSettings"
-    },
-    {
-      "source": "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
-      "target": "Sources/LocalBrainKit/InkStroke.swift",
-      "type": "dependency",
-      "description": "references InkSample, InkMarkKind"
     },
     {
       "source": "Tests/LocalBrainKitTests/CustomSiteRoutingTests.swift",
@@ -8353,6 +8432,7 @@
       "nodes": [
         "Sources/LocalBrainKit/AppCommandPlanner.swift",
         "Sources/LocalBrainKit/BrowserCommandPlanner.swift",
+        "Sources/LocalBrainKit/BrowserPageContext.swift",
         "Sources/LocalBrainKit/ComputerActionPlanner.swift",
         "Sources/LocalBrainKit/ComputerUseRefIndex.swift",
         "Sources/LocalBrainKit/ComputerUseRouting.swift",
@@ -8505,6 +8585,7 @@
         "Tests/LocalBrainKitTests/AnimatedSketchTests.swift",
         "Tests/LocalBrainKitTests/AttemptGateTests.swift",
         "Tests/LocalBrainKitTests/BearNotePlannerTests.swift",
+        "Tests/LocalBrainKitTests/BrowserPageContextTests.swift",
         "Tests/LocalBrainKitTests/ChatTurnHeaderTests.swift",
         "Tests/LocalBrainKitTests/ClickGateTests.swift",
         "Tests/LocalBrainKitTests/ComposeTargetTests.swift",

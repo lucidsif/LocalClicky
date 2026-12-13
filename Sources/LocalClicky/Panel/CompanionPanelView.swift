@@ -73,6 +73,7 @@ struct CompanionPanelView: View {
     @AppStorage(ModelPreferences.driveSpeakEachStepKey) private var driveSpeakEachStep: Bool = true
     @AppStorage(ModelPreferences.maxScreenshotEdgeKey) private var maxScreenshotEdge: Int = ModelPreferences.defaultMaxScreenshotEdge
     @AppStorage(ModelPreferences.autoFailoverToMapleKey) private var autoFailoverToMaple: Bool = true
+    @AppStorage(ModelPreferences.autoWebSearchOnPageGapKey) private var autoWebSearchOnPageGap: Bool = false
 
     private let screenshotEdgeChoices: [Int] = [1280, 1440, 1600, 0]
 
@@ -117,6 +118,10 @@ struct CompanionPanelView: View {
                             .padding(.top, DS.Spacing.sm)
 
                         drawingSection
+                            .padding(.horizontal, DS.Spacing.lg)
+                            .padding(.top, DS.Spacing.sm)
+
+                        browserWebSection
                             .padding(.horizontal, DS.Spacing.lg)
                             .padding(.top, DS.Spacing.sm)
 
@@ -1041,6 +1046,32 @@ struct CompanionPanelView: View {
                 .tint(DS.Colors.accent)
 
                 Text("Shapes are being tested. They may land in the wrong place.")
+                    .font(.system(size: 10, weight: .regular))
+                    .foregroundColor(DS.Colors.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    // MARK: - Browser & Web Enrichment
+
+    private var browserWebSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("BROWSER & WEB")
+                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                .foregroundColor(DS.Colors.textTertiary)
+                .accessibilityAddTraits(.isHeader)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Toggle(isOn: $autoWebSearchOnPageGap) {
+                    Text("Auto web search on page questions")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(DS.Colors.textSecondary)
+                }
+                .toggleStyle(.switch)
+                .tint(DS.Colors.accent)
+
+                Text("Off by default (100% local). Checks the web only if an open browser page lacks live info.")
                     .font(.system(size: 10, weight: .regular))
                     .foregroundColor(DS.Colors.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)

@@ -20,6 +20,7 @@ import AVFoundation
 import Combine
 import Foundation
 import LocalBrainKit
+import LocalClickyActions
 import ScreenCaptureKit
 import SwiftUI
 
@@ -1592,7 +1593,13 @@ final class CompanionManager: ObservableObject {
                     return
                 }
                 if route == .webReach {
-                    await handleWebReachCommand(transcript: transcript, selectedText: selectedText, inkPackage: inkPackage)
+                    let browserPage = await readFrontBrowserPageIfApplicable(transcript: transcript, route: route)
+                    await handleWebReachCommand(
+                        transcript: transcript,
+                        selectedText: selectedText,
+                        inkPackage: inkPackage,
+                        browserPage: browserPage
+                    )
                     settleAfterAction()
                     return
                 }
@@ -1704,6 +1711,35 @@ final class CompanionManager: ObservableObject {
                 // With ink, the turn's screenshot is the press-time capture with
                 // the stroke composited into it (same size and mapping).
                 let usableInk = (useScreen && !wantsSketch) ? inkPackage : nil
+
+                // When the frontmost app is a supported browser (Safari, Chrome, Arc, etc.)
+                // and this is a screen turn or explicitly references the open page, read the
+                // full DOM text via Accessibility (100% local, bounded budget) so Q&A can
+                // answer from the whole webpage across all 3 backends — even off-screen text.
+                let browserPage: BrowserPageSnapshot?
+                if route == .screen || (route == .text && BrowserPageIntent.explicitlyReferencesWebPage(transcript)) {
+                    browserPage = await readFrontBrowserPageIfApplicable(transcript: transcript, route: route)
+                } else {
+                    browserPage = nil
+                }
+
+                // Opt-in web enrichment (default false): when enabled and the question asks
+                // for live/external facts not guaranteed to be on the open page, combine the
+                // open page with live WebReachTool results (announces "checking the web…").
+                if let browserPage,
+                   ModelPreferences.autoWebSearchOnPageGap,
+                   BrowserPageIntent.mayBenefitFromWebEnrichment(transcript),
+                   inkPackage == nil {
+                    claimedPressCapture?.task.cancel()
+                    await handleWebReachCommand(
+                        transcript: transcript,
+                        selectedText: selectedText,
+                        inkPackage: nil,
+                        browserPage: browserPage
+                    )
+                    settleAfterAction()
+                    return
+                }
                 // A describe turn with ink is naming (the eval's A1FPC request: the
                 // ink system prompt and mark line, no Accessibility block, no
                 // history) or explain (every other question about the marked area).
@@ -1737,7 +1773,7 @@ final class CompanionManager: ObservableObject {
                     // Generalized text-only screen & ink OCR fallback across all 3 backends
                     // (Studio Broker, T3 Pi, and Strict Maple).
                     let fallbackBackend = roleBackend(for: roleForTurn)
-                    if usableInk == nil, !wantsGrounding, !wantsSketch {
+                    if usableInk == nil, browserPage == nil, !wantsGrounding, !wantsSketch {
                         if let cap = await screenCaptureForTurn(
                             claimed: claimedPressCapture,
                             timer: timer,
@@ -1761,7 +1797,8 @@ final class CompanionManager: ObservableObject {
                         hasSelectedText: selectedText != nil,
                         inkOCRText: usableInk?.ocrText,
                         inkAccessibilityBlock: usableInk?.accessibilityBlock,
-                        screenOCRText: fallbackScreenOCR
+                        screenOCRText: fallbackScreenOCR,
+                        hasBrowserPage: browserPage != nil
                     ) {
                     case .answerAsText(let showAppTextNotice):
                         mapleTextOnlyFallbackFromScreen = true
@@ -1856,7 +1893,8 @@ final class CompanionManager: ObservableObject {
                         keptSketchGroups: sketchCanvas.groups.map(\.tags),
                         baseTurnLabel: inferenceTurnLabel,
                         screenOCRText: fallbackScreenOCR,
-                        screenAppName: fallbackScreenAppName
+                        screenAppName: fallbackScreenAppName,
+                        browserPage: browserPage
                     )
                 )
                 let inkCloseUpAttached = plannedPrompt.inkCloseUpAttached
@@ -2900,23 +2938,60 @@ final class CompanionManager: ObservableObject {
         voiceState = .idle
     }
 
+    // MARK: - Browser page context (on-device Accessibility DOM read)
+
+    private func readFrontBrowserPageIfApplicable(
+        transcript: String,
+        route: ConversationRoute
+    ) async -> BrowserPageSnapshot? {
+        guard route == .screen
+                || BrowserPageIntent.explicitlyReferencesWebPage(transcript)
+                || (route == .webReach && BrowserPageIntent.explicitlyReferencesWebPage(transcript)) else {
+            return nil
+        }
+        guard let frontApp = NSWorkspace.shared.frontmostApplication,
+              frontApp.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+              let bundleId = frontApp.bundleIdentifier,
+              BrowserPageContext.isSupportedBrowser(bundleIdentifier: bundleId) else {
+            return nil
+        }
+        guard let doc = await ActionBackends.current().readWebPage(
+            pid: frontApp.processIdentifier,
+            bundleIdentifier: bundleId,
+            budget: 0.45
+        ),
+              doc.text.trimmingCharacters(in: .whitespacesAndNewlines).count >= 40 else {
+            return nil
+        }
+        return BrowserPageSnapshot(
+            appName: frontApp.localizedName ?? "Browser",
+            bundleIdentifier: bundleId,
+            title: doc.title,
+            url: doc.url,
+            fullText: doc.text,
+            wasTruncated: doc.wasTruncated
+        )
+    }
+
     // MARK: - Web reach (the one opt-in internet feature)
 
     /// Answers an internet-needing question: fetches web results via WebReachTool
     /// (Jina Reader — the one documented cloud call), then has the local text
-    /// model synthesize a spoken answer grounded only in what was fetched. Shows
-    /// "checking the web…" in the blue text first, since this is the single
-    /// feature that leaves the no-cloud guarantee.
+    /// model synthesize a spoken answer grounded only in what was fetched (and,
+    /// when present, the open browser webpage). Shows "checking the web…" in the
+    /// blue text first, since this is the single feature that leaves the no-cloud
+    /// guarantee.
     private func handleWebReachCommand(
         transcript: String,
         selectedText: SelectedTextSnapshot? = nil,
-        inkPackage: InkTurnPackage? = nil
+        inkPackage: InkTurnPackage? = nil,
+        browserPage: BrowserPageSnapshot? = nil
     ) async {
         voiceState = .processing
 
         // Weather goes to a dedicated, accurate source (general search results
         // don't carry live conditions).
-        if selectedText == nil, inkPackage == nil, WebReachTool.isWeatherQuery(transcript) {
+        if selectedText == nil, inkPackage == nil, browserPage == nil, WebReachTool.isWeatherQuery(transcript) {
             streamSideText("checking the weather…", autoDismiss: false)
             if let report = await WebReachTool.weatherReport(forQuery: transcript) {
                 guard !Task.isCancelled else { dismissSideText(); return }
@@ -2928,10 +3003,12 @@ final class CompanionManager: ObservableObject {
 
         var searchQuery = transcript
         var extraContext: String? = nil
+        var hasNarrowerQuery = false
 
         if let selectedText {
             searchQuery = SelectionContext.webSearchQuery(transcript: transcript, selectedText: selectedText)
             extraContext = SelectionContext.promptBlock(for: selectedText)
+            hasNarrowerQuery = true
         } else if let inkPackage {
             var extractedFromVision = false
             if let visionTarget = try? await resolveTargetForTurn(role: .vision, requiresVision: true) {
@@ -2969,6 +3046,7 @@ final class CompanionManager: ObservableObject {
                         searchQuery = cleaned
                         extraContext = "Marked screen topic: \(cleaned)"
                         extractedFromVision = true
+                        hasNarrowerQuery = true
                     }
                 }
             }
@@ -2979,13 +3057,19 @@ final class CompanionManager: ObservableObject {
                     // Fallback across all 3 backends: derive web search query from on-device OCR under the circle.
                     searchQuery = SelectionContext.webSearchQuery(transcript: transcript, selectedText: ocrSnapshot)
                     extraContext = SelectionContext.promptBlock(for: ocrSnapshot)
+                    hasNarrowerQuery = true
                 } else if trimmedAX.count >= 24, let axSnapshot = SelectionContext.clipped(trimmedAX) {
                     // Secondary fallback: local AX labels under the circle when OCR text is unavailable.
                     searchQuery = SelectionContext.webSearchQuery(transcript: transcript, selectedText: axSnapshot)
                     extraContext = SelectionContext.promptBlock(for: axSnapshot)
+                    hasNarrowerQuery = true
                 }
             }
             guard !Task.isCancelled else { dismissSideText(); return }
+        }
+
+        if let browserPage, !hasNarrowerQuery {
+            searchQuery = BrowserPageContext.webSearchQuery(transcript: transcript, page: browserPage)
         }
 
         streamSideText("checking the web…", autoDismiss: false)
@@ -2993,7 +3077,18 @@ final class CompanionManager: ObservableObject {
         let results = await WebReachTool.search(searchQuery)
         guard !Task.isCancelled else { dismissSideText(); return }
 
-        guard let results, !results.isEmpty else {
+        let trimmedResults = results?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if trimmedResults.isEmpty {
+            if let browserPage {
+                // Web search failed, but we have the open browser page — answer cleanly from it.
+                await synthesizeAndSpeakWebAnswer(
+                    transcript: transcript,
+                    results: nil,
+                    extraContext: extraContext,
+                    browserPage: browserPage
+                )
+                return
+            }
             dismissSideText()
             previousTurnUsedScreen = false
             let message = "i couldn't reach the web just now — check your connection and try again."
@@ -3003,27 +3098,60 @@ final class CompanionManager: ObservableObject {
             return
         }
 
-        await synthesizeAndSpeakWebAnswer(transcript: transcript, results: results, extraContext: extraContext)
+        await synthesizeAndSpeakWebAnswer(
+            transcript: transcript,
+            results: trimmedResults,
+            extraContext: extraContext,
+            browserPage: browserPage
+        )
     }
 
     /// Has the local text model synthesize a spoken answer grounded only in the
-    /// fetched web/weather results, then speaks it. Shared by the weather and the
-    /// general-search paths.
+    /// fetched web/weather results (and, when present, the open browser webpage),
+    /// then speaks it. Shared by the weather, general-search, and page+web paths.
     private func synthesizeAndSpeakWebAnswer(
         transcript: String,
-        results: String,
-        extraContext: String? = nil
+        results: String?,
+        extraContext: String? = nil,
+        browserPage: BrowserPageSnapshot? = nil
     ) async {
         var answer = ""
         var failureMessage: String?
         let startedAt = Date()
         var turnBackend = roleBackend(for: .chat)
         var turnModelId = selectedIdentifier(for: .chat, backend: turnBackend) ?? turnBackend.shortName
+        let systemPrompt: String
+        let turnLabel: String
         let userMessage: String
-        if let extraContext, !extraContext.isEmpty {
-            userMessage = "question: \(transcript)\n\n\(extraContext)\n\nfetched web content (source of truth):\n\(results)"
+        let hasWebResults = results.map { !$0.isEmpty } ?? false
+        if let browserPage {
+            let pageBlock = BrowserPageContext.promptBlock(
+                for: browserPage,
+                question: transcript,
+                maxCharacters: 7_000
+            )
+            var sections: [String] = ["question: \(transcript)"]
+            if let extraContext, !extraContext.isEmpty {
+                sections.append(extraContext)
+            }
+            sections.append(pageBlock)
+            if let results, !results.isEmpty {
+                systemPrompt = BrowserPageContext.pageAndWebSystemPrompt
+                turnLabel = "Page+Web"
+                sections.append("fetched web content (live supplemental results):\n\(results)")
+            } else {
+                systemPrompt = BrowserPageContext.pageQuestionSystemPrompt
+                turnLabel = "Page"
+            }
+            userMessage = sections.joined(separator: "\n\n")
         } else {
-            userMessage = "question: \(transcript)\n\nfetched web content (source of truth):\n\(results)"
+            systemPrompt = LocalPrompts.webAnswer
+            turnLabel = "Web"
+            if let extraContext, !extraContext.isEmpty {
+                userMessage = "question: \(transcript)\n\n\(extraContext)\n\nfetched web content (source of truth):\n\(results ?? "")"
+            } else {
+                userMessage = "question: \(transcript)\n\nfetched web content (source of truth):\n\(results ?? "")"
+            }
         }
         do {
             let target = try await resolveTargetForTurn(role: .chat, requiresVision: false)
@@ -3032,7 +3160,7 @@ final class CompanionManager: ObservableObject {
             let (text, metrics) = try await streamInferenceTurn(
                 target: target,
                 role: .chat,
-                messages: [.system(LocalPrompts.webAnswer),
+                messages: [.system(systemPrompt),
                            .user(userMessage)],
                 temperature: 0.0,
                 maxTokens: 320,
@@ -3041,17 +3169,17 @@ final class CompanionManager: ObservableObject {
                 turnHeader: nil,
                 onAccumulated: { _ in }
             )
-            recordRecentTurn(label: "Web", metrics: metrics, succeeded: true)
+            recordRecentTurn(label: turnLabel, metrics: metrics, succeeded: true)
             answer = SpokenTextSanitizer.stripThinkingBlocks(text).trimmingCharacters(in: .whitespacesAndNewlines)
         } catch InferenceError.cancelled, is CancellationError {
             dismissSideText(); return
         } catch let error as InferenceError {
-            recordFailedTurn(label: "Web", backend: turnBackend, modelId: turnModelId, startedAt: startedAt)
+            recordFailedTurn(label: turnLabel, backend: turnBackend, modelId: turnModelId, startedAt: startedAt)
             print("⚠️ web-reach synthesis error: \(error.localizedDescription)")
             if error.isProviderOrModelIssue { refreshProviders() }
             failureMessage = speakableInferenceError(error, backend: turnBackend)
         } catch {
-            recordFailedTurn(label: "Web", backend: turnBackend, modelId: turnModelId, startedAt: startedAt)
+            recordFailedTurn(label: turnLabel, backend: turnBackend, modelId: turnModelId, startedAt: startedAt)
             print("⚠️ web-reach synthesis error: \(error)")
             refreshProviders()
         }
@@ -3060,7 +3188,10 @@ final class CompanionManager: ObservableObject {
         previousTurnUsedScreen = false
 
         guard !answer.isEmpty else {
-            let message = failureMessage ?? "i found some pages but couldn't pull an answer out of them."
+            let fallbackEmpty = (browserPage != nil && !hasWebResults)
+                ? "i couldn't pull an answer from that page."
+                : "i found some pages but couldn't pull an answer out of them."
+            let message = failureMessage ?? fallbackEmpty
             voiceState = .responding
             do { try await speechSynthesizer.speakText(message) }
             catch { print("⚠️ TTS error during web-reach: \(error)") }

@@ -2754,4 +2754,189 @@ final class CrossBackendParityTests: XCTestCase {
             "deepseek-r1"
         )
     }
+
+    // MARK: - 22. Full browser webpage Q&A parity across Studio Broker, T3 Pi, and T3 Maple
+
+    func testFullBrowserPageGroundedQAParityAcrossAllBackends() async throws {
+        // Build a long Safari documentation page (> 18,000 chars) whose answer lives off-screen at the bottom.
+        let intro = """
+        Acme Cloud SDK Documentation
+
+        This documentation covers authentication, client setup, streaming responses, and reliability tuning for production services.
+        """
+        let filler = (1...85).map { idx in
+            """
+            Chapter \(idx): Endpoint Reference and Pagination
+
+            Collection routes accept a cursor parameter and return next_cursor for deterministic paging. Keep page limits between twenty and one hundred items to stay within standard payload budgets.
+            """
+        }
+        let offScreenSection = """
+        Retry Backoff Configuration
+
+        To configure retry backoff, set max_retries to 5, initial_backoff_ms to 250, and strategy to exponential_jitter. Retries trigger automatically on HTTP 429 and 503 with a 10 second cap.
+        """
+        let fullPageText = ([intro] + filler + [offScreenSection]).joined(separator: "\n\n")
+        XCTAssertGreaterThan(fullPageText.count, 18_000)
+
+        let safariPage = BrowserPageSnapshot(
+            appName: "Safari",
+            bundleIdentifier: "com.apple.Safari",
+            title: "Acme Cloud SDK Documentation",
+            url: "https://docs.acme.dev/sdk",
+            fullText: fullPageText
+        )
+
+        let pageQuestion = "based on this web page, how do I configure retry backoff?"
+        XCTAssertEqual(ConversationRouter.route(transcript: pageQuestion, context: screenContext), .screen)
+        XCTAssertEqual(
+            ConversationRouter.route(
+                transcript: "based on this webpage, what is the latest API version?",
+                context: screenContext
+            ),
+            .screen
+        )
+        XCTAssertEqual(
+            ConversationRouter.route(
+                transcript: "based on this webpage, check online if retry backoff is still deprecated",
+                context: screenContext
+            ),
+            .webReach
+        )
+
+        // 1) Vision-capable Studio Broker & T3 Pi: screenshot (1 img) + full Safari page excerpt -> "Page (1 img)".
+        let visionCatalog = makeCatalog(mapleHasVision: true)
+        var visionSpoken: [InferenceBackend: String] = [:]
+        for backend in [InferenceBackend.studioBroker, .piT3] {
+            let status = try XCTUnwrap(visionCatalog.status(for: backend))
+            let target = try TurnTargetPlanner.resolveVisionAwareTarget(
+                role: .vision,
+                backend: backend,
+                requiresVision: true,
+                status: status,
+                catalog: visionCatalog,
+                selectedModelId: nil,
+                selectedProfile: nil
+            )
+            let planned = TurnPromptPlanner.build(
+                TurnPromptInput(
+                    transcript: pageQuestion,
+                    screenshotImageData: fullScreenshotJPEG,
+                    screenshotWidthInPixels: 1920,
+                    screenshotHeightInPixels: 1080,
+                    modelId: target.modelId,
+                    environmentContext: envContext,
+                    baseTurnLabel: "Screen",
+                    screenOCRText: "VIEWPORT_ONLY_OCR_SHOULD_BE_OMITTED",
+                    screenAppName: "Safari",
+                    browserPage: safariPage
+                )
+            )
+            XCTAssertEqual(planned.turnLabel, "Page (1 img)")
+            XCTAssertEqual(planned.userImages.count, 1)
+            XCTAssertTrue(planned.messages[0].content.hasPrefix(BrowserPageContext.pageQuestionSystemPrompt))
+            XCTAssertTrue(planned.messages[1].content.contains("Open webpage content (from Safari"))
+            XCTAssertTrue(planned.messages[1].content.contains("initial_backoff_ms to 250"))
+            XCTAssertTrue(planned.messages[1].content.contains("exponential_jitter"))
+            XCTAssertFalse(planned.messages[1].content.contains("VIEWPORT_ONLY_OCR_SHOULD_BE_OMITTED"))
+
+            let dispatched = try await dispatchThroughBackend(
+                backend: backend,
+                target: target,
+                messages: planned.messages,
+                replyChunks: ["set max retries to five, initial backoff to 250 milliseconds, ", "and use exponential jitter."]
+            )
+            visionSpoken[backend] = speakableFromStream(dispatched.finalText)
+        }
+        XCTAssertEqual(
+            visionSpoken[.studioBroker],
+            "set max retries to five, initial backoff to 250 milliseconds, and use exponential jitter."
+        )
+        XCTAssertEqual(visionSpoken[.studioBroker], visionSpoken[.piT3])
+
+        // 2) Text-only parity across T3 Maple (no vision models) AND text-only Studio Broker / T3 Pi:
+        //    0 images + full Safari page excerpt -> decideNoVisionFallback(.answerAsText) + "Page".
+        let noVisionMapleCatalog = makeCatalog(mapleHasVision: false)
+        var textOnlySpoken: [InferenceBackend: String] = [:]
+        for backend in allBackends {
+            XCTAssertEqual(
+                TurnTargetPlanner.decideNoVisionFallback(
+                    backend: backend,
+                    wantsGrounding: false,
+                    wantsSketch: false,
+                    hasUsableInk: false,
+                    hasSelectedText: false,
+                    inkOCRText: nil,
+                    inkAccessibilityBlock: nil,
+                    screenOCRText: nil,
+                    hasBrowserPage: true
+                ),
+                .answerAsText(showAppTextNotice: false)
+            )
+            XCTAssertEqual(
+                TurnTargetPlanner.decideNoVisionFallback(
+                    backend: backend,
+                    wantsGrounding: false,
+                    wantsSketch: false,
+                    hasUsableInk: true,
+                    hasSelectedText: false,
+                    inkOCRText: nil,
+                    inkAccessibilityBlock: nil,
+                    screenOCRText: nil,
+                    hasBrowserPage: true
+                ),
+                .answerAsText(showAppTextNotice: false)
+            )
+
+            let status = try XCTUnwrap(noVisionMapleCatalog.status(for: backend))
+            let chatTarget = try TurnTargetPlanner.resolveVisionAwareTarget(
+                role: .chat,
+                backend: backend,
+                requiresVision: false,
+                status: status,
+                catalog: noVisionMapleCatalog,
+                selectedModelId: nil,
+                selectedProfile: nil
+            )
+            let planned = TurnPromptPlanner.build(
+                TurnPromptInput(
+                    transcript: pageQuestion,
+                    screenshotImageData: fullScreenshotJPEG,
+                    screenshotWidthInPixels: 1920,
+                    screenshotHeightInPixels: 1080,
+                    modelId: chatTarget.modelId,
+                    mapleTextOnlyFallbackFromScreen: true,
+                    environmentContext: envContext,
+                    baseTurnLabel: "Screen",
+                    screenOCRText: "VIEWPORT_ONLY_OCR_SHOULD_BE_OMITTED",
+                    screenAppName: "Safari",
+                    browserPage: safariPage
+                )
+            )
+            XCTAssertEqual(planned.turnLabel, "Page")
+            XCTAssertTrue(planned.userImages.isEmpty)
+            XCTAssertTrue(planned.messages[0].content.hasPrefix(BrowserPageContext.pageQuestionSystemPrompt))
+            XCTAssertTrue(planned.messages[1].content.contains("Open webpage content (from Safari"))
+            XCTAssertTrue(planned.messages[1].content.contains("initial_backoff_ms to 250"))
+            XCTAssertTrue(planned.messages[1].content.contains("exponential_jitter"))
+            XCTAssertFalse(planned.messages[1].content.contains("VIEWPORT_ONLY_OCR_SHOULD_BE_OMITTED"))
+
+            let dispatched = try await dispatchThroughBackend(
+                backend: backend,
+                target: chatTarget,
+                messages: planned.messages,
+                replyChunks: ["set max retries to five, initial backoff to 250 milliseconds, ", "and use exponential jitter."]
+            )
+            if let promptCmd = dispatched.piPromptCommand {
+                XCTAssertNil(promptCmd["images"])
+                let sentMessage = promptCmd["message"] as? String ?? ""
+                XCTAssertTrue(sentMessage.contains("initial_backoff_ms to 250"))
+            }
+            textOnlySpoken[backend] = speakableFromStream(dispatched.finalText)
+        }
+
+        XCTAssertEqual(textOnlySpoken[.studioBroker], textOnlySpoken[.piT3])
+        XCTAssertEqual(textOnlySpoken[.piT3], textOnlySpoken[.piMaple])
+        XCTAssertEqual(textOnlySpoken[.piMaple], visionSpoken[.studioBroker])
+    }
 }

@@ -27,6 +27,7 @@ enum ModelPreferences {
     static let mapleWorkingDirectoryKey = "localClicky.mapleWorkingDirectory"
     static let maxScreenshotEdgeKey = "localClicky.maxScreenshotEdge"
     static let autoFailoverToMapleKey = "localClicky.autoFailoverToMaple"
+    static let autoWebSearchOnPageGapKey = "localClicky.autoWebSearchOnPageGap"
     static let defaultMapleWorkingDirectory = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
         .appendingPathComponent("code/LocalClicky", isDirectory: true).path
     static let defaultMaxScreenshotEdge = 1440
@@ -153,6 +154,14 @@ enum ModelPreferences {
                 ? true : UserDefaults.standard.bool(forKey: autoFailoverToMapleKey)
         }
         set { UserDefaults.standard.set(newValue, forKey: autoFailoverToMapleKey) }
+    }
+
+    /// When true, page-grounded browser questions that ask for live/external facts
+    /// automatically enrich the open webpage with WebReachTool search results.
+    /// Defaults to false (100% local unless the user explicitly asks to check the web).
+    static var autoWebSearchOnPageGap: Bool {
+        get { UserDefaults.standard.bool(forKey: autoWebSearchOnPageGapKey) }
+        set { UserDefaults.standard.set(newValue, forKey: autoWebSearchOnPageGapKey) }
     }
 
     static var driveBackend: InferenceBackend {

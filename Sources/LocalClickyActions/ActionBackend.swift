@@ -71,6 +71,20 @@ public struct WebPageState: Sendable, Equatable {
     public let pageURL: String?
 }
 
+public struct WebPageDocument: Equatable, Sendable {
+    public let title: String?
+    public let url: String?
+    public let text: String
+    public let wasTruncated: Bool
+
+    public init(title: String?, url: String?, text: String, wasTruncated: Bool = false) {
+        self.title = title
+        self.url = url
+        self.text = text
+        self.wasTruncated = wasTruncated
+    }
+}
+
 /// One attempt to tell an app an assistive client is reading (a set of AXManualAccessibility or
 /// AXEnhancedUserInterface), with what the app said about it. For the TEMP agent-ax debug event.
 public struct WebContentSetAttempt: Sendable {
@@ -141,6 +155,10 @@ public protocol ActionBackend: Sendable {
     func walkTelemetry(pid: pid_t, budget: TimeInterval) async -> WalkTelemetry?
     /// The focused window's title and the URL of its web area. Nil when the app has no window or no web area.
     func pageState(pid: pid_t) async -> WebPageState?
+    /// Reads the active web page's title, URL, and full document-order text (including
+    /// sections scrolled below the viewport) from Safari or a Chromium browser's `AXWebArea`,
+    /// strictly skipping secure fields.
+    func readWebPage(pid: pid_t, bundleIdentifier: String?, budget: TimeInterval) async -> WebPageDocument?
     /// Elements of the given roles in the focused window's web area, in tree order, within `budget` seconds.
     func walk(pid: pid_t, roles: Set<String>, budget: TimeInterval) async -> [WebElement]
     /// Presses the element. `.unverifiable` when the press was accepted (the caller verifies on the page), `.noop` when it was refused.
@@ -195,6 +213,7 @@ public protocol ActionBackend: Sendable {
 
 extension ActionBackend {
     public func interactiveElements(pid: pid_t, budget: TimeInterval) async -> [ScreenElement] { [] }
+    public func readWebPage(pid: pid_t, bundleIdentifier: String?, budget: TimeInterval) async -> WebPageDocument? { nil }
 }
 
 /// The one place the backend is chosen. The plan's Cua Driver would replace this line after its probes pass.

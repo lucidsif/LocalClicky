@@ -161,6 +161,8 @@ public enum ConversationRouter {
         //    a2) "give me X in text" / "give text" — answer in the blue side-text.
         if wantsShowText(text) { return .showText }
         let isComputerUse = ComputerUseIntent.wantsComputerUse(text)
+        let referencesWebPage = BrowserPageIntent.explicitlyReferencesWebPage(text)
+        let wantsPageWithWeb = referencesWebPage && BrowserPageIntent.wantsSupplementalWebSearch(text)
         if !isPointingQuestion || isComputerUse {
             //    a3) "search X on my computer" / "google X" — search in the browser.
             //        Checked before web-reach so an explicit "google the weather"
@@ -170,7 +172,13 @@ public enum ConversationRouter {
             //        and answer aloud. After the explicit-browser check above so
             //        "google X" wins, but before app/browser so "search the web and
             //        tell me" gets an answer instead of just opening a tab.
-            if !isPointingQuestion, wantsWebReach(text) { return .webReach }
+            //        When the user explicitly asks about the open webpage ("based on
+            //        this webpage, what is the latest version?"), keep it grounded on
+            //        the open page UNLESS they explicitly also asked to check online.
+            if !isPointingQuestion {
+                if wantsPageWithWeb { return .webReach }
+                if !referencesWebPage, wantsWebReach(text) { return .webReach }
+            }
             //    a5) "set a timer for 4 minutes" — start a countdown.
             if !isPointingQuestion, ComputerActionPlanner.timerRequest(from: text) != nil { return .setTimer }
             //    a6) "play despacito on spotify" / "pause spotify" — control Spotify.
@@ -189,7 +197,7 @@ public enum ConversationRouter {
             //       as a website (e.g. "launch spotify" opens the app, not the site).
             if AppCommandPlanner.isAppLaunch(text) { return .openApp }
             //    c) "open a new tab and go to gmail" — navigate the browser.
-            if isBrowserCommand(text, customSites: context.customSites) { return .browserCommand }
+            if !referencesWebPage, isBrowserCommand(text, customSites: context.customSites) { return .browserCommand }
         }
 
         // 2) No screen this turn (text-only mode, or no permission) → text path.
@@ -285,6 +293,7 @@ public enum ConversationRouter {
     /// what keeps LocalClicky from screenshotting + describing on every turn: the
     /// screen is used only on a positive reference to it.
     static func referencesScreen(_ text: String) -> Bool {
+        if BrowserPageIntent.explicitlyReferencesWebPage(text) { return true }
         if hasScreenDeixis(text) { return true }
         let screenIntents = [
             "what am i looking at", "what's on my", "whats on my", "what is on my",

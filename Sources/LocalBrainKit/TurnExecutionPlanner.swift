@@ -167,7 +167,8 @@ public enum TurnTargetPlanner {
         hasSelectedText: Bool,
         inkOCRText: String? = nil,
         inkAccessibilityBlock: String? = nil,
-        screenOCRText: String? = nil
+        screenOCRText: String? = nil,
+        hasBrowserPage: Bool = false
     ) -> MapleNoVisionDecision {
         let trimmedOCR = inkOCRText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let hasCircledOCR = trimmedOCR.filter { !$0.isWhitespace && !$0.isNewline }.count >= 2
@@ -176,10 +177,10 @@ public enum TurnTargetPlanner {
         let trimmedScreenOCR = screenOCRText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let hasScreenOCR = trimmedScreenOCR.filter { !$0.isWhitespace && !$0.isNewline }.count >= 2
 
-        if !wantsGrounding && !wantsSketch && (!hasUsableInk || hasSelectedText || hasCircledOCR || hasSubstantiveAXText || hasScreenOCR) {
-            // Backend can answer the question directly from extracted/OCR/highlighted text:
+        if !wantsGrounding && !wantsSketch && (!hasUsableInk || hasSelectedText || hasCircledOCR || hasSubstantiveAXText || hasScreenOCR || hasBrowserPage) {
+            // Backend can answer the question directly from extracted/OCR/highlighted/webpage text:
             // never flash a contradictory "text-only" blue popup while speaking the answer.
-            // Diagnostics still record `Ink→OCR` / `Ink→Text` / `Screen→OCR`; the blue popup stays aligned with speech on `.refuse`.
+            // Diagnostics still record `Ink→OCR` / `Ink→Text` / `Screen→OCR` / `Page`; the blue popup stays aligned with speech on `.refuse`.
             return .answerAsText(showAppTextNotice: false)
         }
 
@@ -266,6 +267,7 @@ public struct TurnPromptInput: Equatable, Sendable {
     public let baseTurnLabel: String
     public let screenOCRText: String?
     public let screenAppName: String?
+    public let browserPage: BrowserPageSnapshot?
 
     public init(
         transcript: String,
@@ -290,7 +292,8 @@ public struct TurnPromptInput: Equatable, Sendable {
         keptSketchGroups: [[ShapeTag]] = [],
         baseTurnLabel: String = "Chat",
         screenOCRText: String? = nil,
-        screenAppName: String? = nil
+        screenAppName: String? = nil,
+        browserPage: BrowserPageSnapshot? = nil
     ) {
         self.transcript = transcript
         self.groundingTranscript = groundingTranscript ?? transcript
@@ -315,6 +318,7 @@ public struct TurnPromptInput: Equatable, Sendable {
         self.baseTurnLabel = baseTurnLabel
         self.screenOCRText = screenOCRText
         self.screenAppName = screenAppName
+        self.browserPage = browserPage
     }
 }
 
@@ -372,6 +376,7 @@ public enum TurnPromptPlanner {
 
         let trimmedScreenOCR = input.screenOCRText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let hasScreenOCR = !trimmedScreenOCR.isEmpty
+        let hasPageQA = input.browserPage != nil && !wantsGrounding && !input.wantsSketch && input.usableInk == nil
         let effectiveScreenshotData = (input.mapleTextOnlyFallbackFromScreen || input.wantsSketch) ? nil : input.screenshotImageData
         if input.wantsSketch {
             systemPrompt = input.wantsExtend ? SketchPrompts.extend : SketchPrompts.stepSketch
@@ -441,7 +446,9 @@ public enum TurnPromptPlanner {
                 case .explain:
                     systemPrompt = SelectionContext.inkQuestionSystemPrompt
                 case nil:
-                    if input.selectedText != nil {
+                    if hasPageQA {
+                        systemPrompt = BrowserPageContext.pageQuestionSystemPrompt
+                    } else if input.selectedText != nil {
                         systemPrompt = SelectionContext.selectedTextQuestionSystemPrompt
                     } else {
                         systemPrompt = LocalPrompts.screenDescribe(
@@ -451,6 +458,8 @@ public enum TurnPromptPlanner {
                     }
                 }
             }
+        } else if hasPageQA {
+            systemPrompt = BrowserPageContext.pageQuestionSystemPrompt
         } else if input.usableInk != nil || input.selectedText != nil || (input.mapleTextOnlyFallbackFromScreen && hasScreenOCR) {
             systemPrompt = SelectionContext.selectedTextQuestionSystemPrompt
         } else {
@@ -458,7 +467,9 @@ public enum TurnPromptPlanner {
         }
 
         var turnLabel = input.baseTurnLabel
-        if !userImages.isEmpty {
+        if hasPageQA {
+            turnLabel = userImages.isEmpty ? "Page" : "Page (\(userImages.count) img)"
+        } else if !userImages.isEmpty {
             let baseLabel = (input.usableInk != nil && !wantsGrounding) ? "Ink" : input.baseTurnLabel
             turnLabel = "\(baseLabel) (\(userImages.count) img)"
         } else if input.mapleTextOnlyFallbackFromScreen {
@@ -530,6 +541,13 @@ public enum TurnPromptPlanner {
                     ocrText: usableInk.ocrText,
                     contextOCRText: effectiveContextOCR
                 )
+                if let browserPage = input.browserPage, !wantsGrounding {
+                    userText += "\n\n" + BrowserPageContext.promptBlock(
+                        for: browserPage,
+                        question: input.transcript,
+                        maxCharacters: 4_000
+                    )
+                }
             } else {
                 if let selectedText = input.selectedText, !wantsGrounding, !input.wantsSketch, input.inkPlan?.kind != .naming {
                     userText += "\n\n" + SelectionContext.promptBlock(for: selectedText)
@@ -542,6 +560,14 @@ public enum TurnPromptPlanner {
                     markKind: input.inkPlan != nil ? usableInk.markKind : nil
                 )
             }
+        } else if let browserPage = input.browserPage, !wantsGrounding, !input.wantsSketch {
+            if let selectedText = input.selectedText {
+                userText += "\n\n" + SelectionContext.promptBlock(for: selectedText)
+            }
+            userText += "\n\n" + BrowserPageContext.promptBlock(
+                for: browserPage,
+                question: input.transcript
+            )
         } else if input.mapleTextOnlyFallbackFromScreen, hasScreenOCR, !wantsGrounding, !input.wantsSketch {
             if let selectedText = input.selectedText {
                 userText += "\n\n" + SelectionContext.promptBlock(for: selectedText)

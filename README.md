@@ -59,6 +59,7 @@ See [`docs/UNDERSTAND-FOR-BOTH.md`](docs/UNDERSTAND-FOR-BOTH.md) for the full gu
 | Speech-to-text (push-to-talk) | AssemblyAI (cloud) | **Apple Speech, on-device** |
 | Answering / reasoning | Claude (cloud) | **local model via Studio Broker, T3 Pi, or T3 Maple** |
 | Seeing your screen (vision) | Claude vision (cloud) | **local vision model + 100% on-device Apple Vision OCR fallback across Studio Broker, T3 Pi, and T3 Maple** |
+| Full-page browser Q&A | viewport screenshot only | **reads the full open webpage below the fold locally via Accessibility (Safari, Chrome, Brave, Edge, Arc, Orion, Firefox, Dia) with zero scrolling** |
 | Pointing the blue cursor | Claude `[POINT]` coords | **local grounding VLM `[POINT]` → same overlay** |
 | Animated sketches & visual stage | — | **smooth hand-drawn 120 FPS sketches + 100% offline 2D/3D interactive SVG/WebGL1/Canvas2D stage (`window.LCInk` & `window.LC3D`)** |
 | Text-to-speech | ElevenLabs (cloud) | **neural Piper voice on-device** (Apple voice fallback) |
@@ -165,6 +166,17 @@ scripts/release.sh            # build + DMG + publish the GitHub Release (mainta
   menu, or field.
 - **Ask about your screen:** *"what does this button do?"*, *"where do I click to
   export?"*, *"explain this error."*
+- **Ask about an open webpage (below the fold, no scrolling):** with **Safari**,
+  **Chrome**, **Brave**, **Edge**, **Arc**, **Orion**, **Firefox**, or **Dia** in
+  front, ask *"based on this webpage, how do I configure X?"*, *"summarize this
+  article"*, or *"what does the bottom of this page say about pricing?"*. LocalClicky
+  reads the full document text locally through macOS Accessibility without scrolling
+  (skipping password fields) and answers primarily from the page plus the model's own
+  knowledge across **Studio Broker**, **T3 Pi**, and text-only **T3 Maple**. Add
+  explicit web phrasing (*"check online too"*, *"compare this page with the web"*) —
+  or turn on the opt-in **Auto web search on page questions** toggle in the panel
+  (off by default, 100% local) — to supplement the open page with live web search
+  results (falling back cleanly to the page alone if the web lookup fails).
 - **Ask anything else** (no screenshot needed): *"what's 12 times 8?"*, *"write me
   a haiku about tabs"*, follow-ups like *"now add two to that."*
 - **Mark the screen and ask** (hold the keys and draw a circle, a line or a scribble
@@ -423,7 +435,11 @@ with an explicit internet phrasing (*"…online"*, *"what's the latest…"*, *"s
 the web and tell me…"*), it fetches results through a web reader, has your **local**
 model summarize them, and speaks the answer. While it's fetching, the blue text
 reads *"checking the web…"* so it's always obvious this is the single moment
-LocalClicky reaches outside your Mac. Every other turn stays 100% local. (If you
+LocalClicky reaches outside your Mac. Every other turn stays 100% local. For
+questions about an open browser page, you can also explicitly ask to *"check online
+too"* — or enable the opt-in **Auto web search on page questions** toggle (off by
+default) in the panel's **Browser & Web** section — to combine the open page with
+live web search results (still flagged with *"checking the web…"*). (If you
 have the [`agent-reach`](https://github.com/Panniantong/agent-reach) CLI installed,
 it's detected; the built-in path needs nothing extra. See
 [`docs/agent-reach-spike.md`](docs/agent-reach-spike.md).)

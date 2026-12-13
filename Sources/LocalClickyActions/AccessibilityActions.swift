@@ -65,6 +65,20 @@ public struct AXBackend: ActionBackend {
     private static let textInputRoles: Set<String> = [
         "AXTextField", "AXTextArea", "AXSearchField", "AXComboBox",
     ]
+    private static let webPageAreaSearchMaxNodes = 250
+    private static let webPageAreaSearchMaxDepth = 10
+    private static let webPageWalkMaxNodes = 1800
+    private static let webPageWalkMaxDepth = 24
+    private static let webPageWalkMaxCharacters = 36_000
+    private static let webPageTextFieldMaxCharacters = 1000
+    private static let webPageSkippedRoles: Set<String> = [
+        "AXScrollBar", "AXSplitter", "AXGrowArea", "AXBusyIndicator",
+        "AXProgressIndicator", "AXRuler", "AXRulerMarker", "AXMenuBar", "AXToolbar",
+    ]
+    private static let webPageBlockRoles: Set<String> = [
+        "AXGroup", "AXList", "AXRow", "AXCell", "AXTable", "AXArticle",
+        "AXLandmarkMain", "AXLandmarkRegion", "AXParagraph", "AXBlockquote", "AXCode",
+    ]
 
     static let manualAccessibilityAttribute = "AXManualAccessibility"
     static let enhancedUserInterfaceAttribute = "AXEnhancedUserInterface"
@@ -81,6 +95,39 @@ public struct AXBackend: ActionBackend {
             guard let page = Self.webArea(pid: pid, deadline: deadline) else { return nil }
             return WebPageState(windowTitle: Self.string(page.window, kAXTitleAttribute),
                                 pageURL: Self.string(page.area, kAXURLAttribute))
+        }
+    }
+
+    public func readWebPage(pid: pid_t, bundleIdentifier: String?, budget: TimeInterval) async -> WebPageDocument? {
+        guard AXIsProcessTrusted() else { return nil }
+        let effectiveBudget = max(0.1, budget)
+        let resolvedBundleIdentifier = bundleIdentifier ?? NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+        let needsNudge = WebPageReading.needsAssistiveClientNudge(bundleIdentifier: resolvedBundleIdentifier)
+        var nudgeAttempts: [WebContentSetAttempt] = []
+        if needsNudge {
+            nudgeAttempts = await beginWebContentAccess(
+                pid: pid,
+                bundleIdentifier: resolvedBundleIdentifier,
+                budget: min(Self.beginBudgetSeconds, max(1.0, effectiveBudget))
+            )
+        }
+        defer {
+            if needsNudge {
+                _ = endWebContentAccess(pid: pid)
+            }
+        }
+        let deadline = Date().addingTimeInterval(effectiveBudget)
+        let collector = WebPageCollector(maxCharacters: Self.webPageWalkMaxCharacters)
+        let retryAreaOnce = needsNudge && !nudgeAttempts.isEmpty
+        return await Self.withinBudget(effectiveBudget, onTimeout: {
+            collector.snapshot(timedOut: true)
+        }) {
+            Self.collectWebPage(
+                pid: pid,
+                deadline: deadline,
+                retryAreaOnce: retryAreaOnce,
+                collector: collector
+            )
         }
     }
 
@@ -367,12 +414,16 @@ public struct AXBackend: ActionBackend {
     }
 
     public func beginWebContentAccess(pid: pid_t) async -> [WebContentSetAttempt] {
+        await beginWebContentAccess(pid: pid, bundleIdentifier: nil, budget: Self.beginBudgetSeconds)
+    }
+
+    private func beginWebContentAccess(pid: pid_t, bundleIdentifier: String?, budget: TimeInterval) async -> [WebContentSetAttempt] {
         guard AXIsProcessTrusted() else { return [] }
-        let bundleIdentifier = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
-        guard WebPageReading.needsAssistiveClientNudge(bundleIdentifier: bundleIdentifier) else { return [] }
+        let resolvedBundleIdentifier = bundleIdentifier ?? NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+        guard WebPageReading.needsAssistiveClientNudge(bundleIdentifier: resolvedBundleIdentifier) else { return [] }
         let attempts = LockedList<WebContentSetAttempt>()
         let cancelled = Self.webContent.acquire(pid: pid)
-        return await Self.withinBudget(Self.beginBudgetSeconds, onTimeout: {
+        return await Self.withinBudget(budget, onTimeout: {
             cancelled.set()
             return attempts.snapshot()
         }) {
@@ -695,6 +746,365 @@ public struct AXBackend: ActionBackend {
             })
         guard let area = webAddressedArea ?? firstArea else { return nil }
         return (area, string(area, kAXURLAttribute))
+    }
+
+    // MARK: - Full web page reading
+
+    private enum WebPageWalkStep {
+        case visit(AXUIElement, depth: Int)
+        case closeBlock(startLength: Int)
+    }
+
+    private static func collectWebPage(pid: pid_t,
+                                       deadline: Date,
+                                       retryAreaOnce: Bool,
+                                       collector: WebPageCollector) -> WebPageDocument? {
+        let application = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(application, perElementTimeoutSeconds)
+        guard let window = element(application, kAXFocusedWindowAttribute)
+                ?? element(application, kAXMainWindowAttribute)
+                ?? elements(application, kAXWindowsAttribute).first else {
+            return nil
+        }
+        AXUIElementSetMessagingTimeout(window, perElementTimeoutSeconds)
+        var area = findWebArea(
+            in: window,
+            maxNodes: webPageAreaSearchMaxNodes,
+            maxDepth: webPageAreaSearchMaxDepth,
+            deadline: deadline
+        )
+        if area == nil, retryAreaOnce, Date().addingTimeInterval(0.08) < deadline {
+            Thread.sleep(forTimeInterval: 0.06)
+            area = findWebArea(
+                in: window,
+                maxNodes: webPageAreaSearchMaxNodes,
+                maxDepth: webPageAreaSearchMaxDepth,
+                deadline: deadline
+            )
+        }
+        guard let area else { return nil }
+        AXUIElementSetMessagingTimeout(area, perElementTimeoutSeconds)
+        if retryAreaOnce, elements(area, kAXChildrenAttribute).isEmpty, Date().addingTimeInterval(0.08) < deadline {
+            Thread.sleep(forTimeInterval: 0.06)
+        }
+
+        let rawURL = nonEmptyTrimmed(string(area, kAXURLAttribute))
+        let url = rawURL.flatMap { WebPageReading.isWebURL($0) ? $0 : nil }
+        let title = nonEmptyTrimmed(string(area, kAXTitleAttribute))
+            ?? nonEmptyTrimmed(string(area, kAXDescriptionAttribute))
+            ?? nonEmptyTrimmed(string(window, kAXTitleAttribute))
+        collector.setMetadata(title: title, url: url)
+
+        var stack: [WebPageWalkStep] = [.visit(area, depth: 0)]
+        var visited = 0
+
+        while let step = stack.popLast() {
+            switch step {
+            case .closeBlock(let startLength):
+                collector.appendBlockBreak(ifGrewFrom: startLength)
+
+            case .visit(let node, let depth):
+                if visited >= webPageWalkMaxNodes || Date() >= deadline || collector.isFull {
+                    collector.markTruncated()
+                    stack.removeAll()
+                    break
+                }
+                visited += 1
+                AXUIElementSetMessagingTimeout(node, perElementTimeoutSeconds)
+                let role = string(node, kAXRoleAttribute) ?? ""
+                // Never inspect or descend into secure fields.
+                if isSecure(node, role: role) { continue }
+                if webPageSkippedRoles.contains(role) { continue }
+
+                switch role {
+                case "AXHeading":
+                    if let heading = headingText(of: node, deadline: deadline) {
+                        _ = collector.appendFragment(heading, isHeading: true)
+                    }
+
+                case "AXStaticText":
+                    if let text = nonEmptyTrimmed(string(node, kAXValueAttribute))
+                        ?? nonEmptyTrimmed(string(node, kAXTitleAttribute)) {
+                        _ = collector.appendFragment(text)
+                    }
+
+                case "AXTextArea", "AXTextField":
+                    if let raw = rawText(node, kAXValueAttribute),
+                       let trimmed = nonEmptyTrimmed(raw) {
+                        let clipped = String(trimmed.prefix(webPageTextFieldMaxCharacters))
+                        _ = collector.appendFragment(clipped)
+                    }
+
+                case "AXLink", "AXButton":
+                    let children = depth < webPageWalkMaxDepth ? elements(node, kAXChildrenAttribute) : []
+                    if children.isEmpty {
+                        if let label = nonEmptyTrimmed(string(node, kAXTitleAttribute))
+                            ?? nonEmptyTrimmed(string(node, kAXDescriptionAttribute)) {
+                            _ = collector.appendFragment(label)
+                        }
+                    } else {
+                        for child in children.reversed() {
+                            stack.append(.visit(child, depth: depth + 1))
+                        }
+                    }
+
+                default:
+                    guard depth < webPageWalkMaxDepth else { continue }
+                    let children = elements(node, kAXChildrenAttribute)
+                    guard !children.isEmpty else { continue }
+                    if webPageBlockRoles.contains(role) {
+                        stack.append(.closeBlock(startLength: collector.characterCount))
+                    }
+                    for child in children.reversed() {
+                        stack.append(.visit(child, depth: depth + 1))
+                    }
+                }
+            }
+        }
+
+        return collector.snapshot(timedOut: false)
+    }
+
+    private static func findWebArea(in window: AXUIElement,
+                                    maxNodes: Int,
+                                    maxDepth: Int,
+                                    deadline: Date) -> AXUIElement? {
+        var firstArea: AXUIElement?
+        var webAddressedArea: AXUIElement?
+        var secureNode: AXUIElement?
+        _ = AccessibilityTreeWalk.breadthFirst(
+            roots: [window],
+            maxNodes: maxNodes,
+            maxDepth: maxDepth,
+            children: { node in
+                if let secureNode, CFEqual(secureNode, node) { return [] }
+                return elements(node, kAXChildrenAttribute)
+            },
+            shouldStop: { Date() >= deadline },
+            visit: { node, _ in
+                secureNode = nil
+                AXUIElementSetMessagingTimeout(node, perElementTimeoutSeconds)
+                let role = string(node, kAXRoleAttribute) ?? ""
+                if isSecure(node, role: role) {
+                    secureNode = node
+                    return false
+                }
+                guard role == "AXWebArea" else { return false }
+                if firstArea == nil { firstArea = node }
+                if WebPageReading.isWebURL(string(node, kAXURLAttribute)) {
+                    webAddressedArea = node
+                    return true
+                }
+                return false
+            }
+        )
+        return webAddressedArea ?? firstArea
+    }
+
+    /// Extracts heading text from `AXTitle`, string `AXValue` (ignoring numeric heading levels),
+    /// or child `AXStaticText`s in document order, strictly skipping secure fields.
+    private static func headingText(of heading: AXUIElement, deadline: Date) -> String? {
+        if let title = nonEmptyTrimmed(rawText(heading, kAXTitleAttribute)) {
+            return title
+        }
+        if let value = nonEmptyTrimmed(rawText(heading, kAXValueAttribute)) {
+            return value
+        }
+        var parts: [String] = []
+        var stack: [(node: AXUIElement, depth: Int)] = elements(heading, kAXChildrenAttribute)
+            .reversed()
+            .map { ($0, 1) }
+        var visited = 0
+        while let (node, depth) = stack.popLast(), visited < 32, Date() < deadline {
+            visited += 1
+            AXUIElementSetMessagingTimeout(node, perElementTimeoutSeconds)
+            let role = string(node, kAXRoleAttribute) ?? ""
+            if isSecure(node, role: role) || webPageSkippedRoles.contains(role) { continue }
+            if role == "AXStaticText" {
+                if let text = nonEmptyTrimmed(string(node, kAXValueAttribute))
+                    ?? nonEmptyTrimmed(string(node, kAXTitleAttribute)),
+                   parts.last != text {
+                    parts.append(text)
+                }
+                continue
+            }
+            if role == "AXLink" || role == "AXButton" {
+                let children = depth < 4 ? elements(node, kAXChildrenAttribute) : []
+                if children.isEmpty {
+                    if let label = nonEmptyTrimmed(string(node, kAXTitleAttribute))
+                        ?? nonEmptyTrimmed(string(node, kAXDescriptionAttribute)),
+                       parts.last != label {
+                        parts.append(label)
+                    }
+                } else {
+                    for child in children.reversed() {
+                        stack.append((child, depth + 1))
+                    }
+                }
+                continue
+            }
+            guard depth < 4 else { continue }
+            for child in elements(node, kAXChildrenAttribute).reversed() {
+                stack.append((child, depth + 1))
+            }
+        }
+        return nonEmptyTrimmed(parts.joined(separator: " "))
+    }
+
+    private static func nonEmptyTrimmed(_ text: String?) -> String? {
+        guard let text else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private static func collapseInlineSpaces(_ text: String, allowNewlines: Bool) -> String {
+        var out = ""
+        out.reserveCapacity(text.count)
+        var pendingSpace = false
+        var consecutiveNewlines = 2
+        for ch in text {
+            if ch.isNewline {
+                if allowNewlines {
+                    if consecutiveNewlines < 2 {
+                        out.append("\n")
+                        consecutiveNewlines += 1
+                    }
+                    pendingSpace = false
+                } else if !out.isEmpty {
+                    pendingSpace = true
+                }
+            } else if ch.isWhitespace {
+                if !out.isEmpty && consecutiveNewlines == 0 {
+                    pendingSpace = true
+                }
+            } else {
+                if pendingSpace {
+                    out.append(" ")
+                    pendingSpace = false
+                }
+                out.append(ch)
+                consecutiveNewlines = 0
+            }
+        }
+        return out.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func needsLeadingSpace(before fragment: String) -> Bool {
+        guard let first = fragment.first else { return false }
+        if first == "," || first == ";" || first == ":" || first == "!" || first == "?" || first == ")" || first == "]" {
+            return false
+        }
+        if fragment == "." { return false }
+        return true
+    }
+
+    private final class WebPageCollector: @unchecked Sendable {
+        private let lock = NSLock()
+        private let maxCharacters: Int
+        private var title: String?
+        private var url: String?
+        private var buffer = ""
+        private var characterCountValue = 0
+        private var lastFragmentNormalized: String?
+        private var truncated = false
+
+        init(maxCharacters: Int) {
+            self.maxCharacters = maxCharacters
+        }
+
+        var characterCount: Int {
+            lock.lock(); defer { lock.unlock() }
+            return characterCountValue
+        }
+
+        var isFull: Bool {
+            lock.lock(); defer { lock.unlock() }
+            return characterCountValue >= maxCharacters
+        }
+
+        func setMetadata(title: String?, url: String?) {
+            lock.lock(); defer { lock.unlock() }
+            self.title = title
+            self.url = url
+        }
+
+        func markTruncated() {
+            lock.lock(); defer { lock.unlock() }
+            truncated = true
+        }
+
+        @discardableResult
+        func appendFragment(_ text: String, isHeading: Bool = false) -> Bool {
+            let cleaned = AXBackend.collapseInlineSpaces(text, allowNewlines: !isHeading)
+            guard !cleaned.isEmpty else { return isFull }
+
+            lock.lock(); defer { lock.unlock() }
+            if characterCountValue >= maxCharacters {
+                truncated = true
+                return true
+            }
+            if lastFragmentNormalized == cleaned {
+                return false
+            }
+            lastFragmentNormalized = cleaned
+
+            let piece: String
+            if isHeading {
+                piece = "\n## \(cleaned)\n"
+            } else if buffer.isEmpty
+                || buffer.hasSuffix("\n")
+                || buffer.hasSuffix(" ")
+                || buffer.hasSuffix("(")
+                || buffer.hasSuffix("[")
+                || !AXBackend.needsLeadingSpace(before: cleaned) {
+                piece = cleaned
+            } else {
+                piece = " " + cleaned
+            }
+
+            let pieceCount = piece.count
+            let remaining = maxCharacters - characterCountValue
+            if pieceCount <= remaining {
+                buffer.append(piece)
+                characterCountValue += pieceCount
+                return characterCountValue >= maxCharacters
+            } else {
+                let clipped = String(piece.prefix(remaining))
+                buffer.append(clipped)
+                characterCountValue += clipped.count
+                truncated = true
+                return true
+            }
+        }
+
+        func appendBlockBreak(ifGrewFrom previousLength: Int) {
+            lock.lock(); defer { lock.unlock() }
+            guard characterCountValue > previousLength,
+                  characterCountValue < maxCharacters,
+                  !buffer.hasSuffix("\n") else { return }
+            buffer.append("\n")
+            characterCountValue += 1
+        }
+
+        func snapshot(timedOut: Bool) -> WebPageDocument? {
+            lock.lock()
+            let currentTitle = title
+            let currentURL = url
+            let rawText = buffer
+            let wasTruncated = truncated || timedOut
+            lock.unlock()
+
+            let normalized = AXBackend.collapseInlineSpaces(rawText, allowNewlines: true)
+            if normalized.isEmpty, currentTitle == nil, currentURL == nil {
+                return nil
+            }
+            return WebPageDocument(
+                title: currentTitle,
+                url: currentURL,
+                text: normalized,
+                wasTruncated: wasTruncated
+            )
+        }
     }
 
     // MARK: - Reading one element

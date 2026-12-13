@@ -91,6 +91,31 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   (`Ink→OCR`, even short terms like `"headless node"`) and general screen questions
   (`Screen→OCR`, full-screen on-device OCR + front app name) so all three backends see
   the screen and circled items cleanly.
+- **Browser page reader & page-grounded Q&A**: when the frontmost app is a supported
+  browser (Safari / Safari Technology Preview, Chrome / Chromium, Brave, Edge, Arc,
+  Orion, Firefox, or Dia; `BrowserPageContext.isSupportedBrowser`), LocalClicky reads
+  the active webpage's full `AXWebArea` text in document order — including sections
+  scrolled below the viewport — locally via Accessibility without scrolling, focusing,
+  or posting input events (`AXBackend.readWebPage(pid:bundleIdentifier:budget:)` →
+  `WebPageDocument`, `0.45 s` budget, up to `1,800` nodes / depth `24` / `36,000` raw
+  chars, strictly skipping `AXSecureTextField` subtrees). Safari needs zero nudge;
+  Chromium browsers use a balanced `beginWebContentAccess` / `endWebContentAccess` pair
+  so `AXEnhancedUserInterface` is always restored. `BrowserPageContext.selectExcerpts`
+  fits long pages into `12,000` prompt characters (`7,000` in combined Page+Web mode,
+  `4,000` alongside ink-explain) by retaining the ~20% opening intro plus query-ranked
+  sections (with heading/neighbor context) reassembled in original document order,
+  wrapped in injection-safe untrusted-data framing (`BrowserPageContext.promptBlock`,
+  `pageQuestionSystemPrompt`). Page-first routing (`BrowserPageIntent` in
+  `ConversationRouter`) keeps explicit webpage questions grounded on the open page
+  rather than hijacking to browser navigation or standalone web search, and
+  `TurnTargetPlanner.decideNoVisionFallback` + `TurnPromptPlanner` give full parity
+  across Studio Broker, T3 Pi, and text-only T3 Maple (`0` images). Explicit
+  supplemental web phrasing (`BrowserPageIntent.wantsSupplementalWebSearch`) or the
+  opt-in `ModelPreferences.autoWebSearchOnPageGap` toggle (default `false`, 100% local,
+  triggered on `BrowserPageIntent.mayBenefitFromWebEnrichment`) combines the open page
+  with `WebReachTool` (`BrowserPageContext.webSearchQuery`, `pageAndWebSystemPrompt`,
+  `"checking the web…"`) and gracefully falls back to a page-only answer if web search
+  fails or returns empty.
 - **Sketches**: with drawing on, `DrawingRouting` sends "draw tic tac toe on the screen"
   to `.screenSketch` (and "clear that" to `.clearMarks`) before the mark patterns.
   `SketchIntent.parse` reads the figure, placement (nine regions), size and tic tac toe
@@ -226,7 +251,8 @@ See `docs/ARCHITECTURE.md` for the full pipeline.
 | `Sources/LocalClicky/App/OverlaySceneCoordinator.swift` | Manages multi-monitor cursor overlay windows, transient fade-out, assistant marks, and kept-sketch windows for `CompanionManager`. |
 | `Sources/LocalBrainKit/PointingTag.swift` | Parses `[POINT:…]` / bounding boxes → a single center point. |
 | `Sources/LocalBrainKit/LocalPrompts.swift` | System prompts (with LocalClicky identity) for screen / text / onboarding. |
-| `Sources/LocalBrainKit/ConversationRouter.swift` | Per‑turn routing: clipboard / app‑launch / browser command vs screen vs text. |
+| `Sources/LocalBrainKit/ConversationRouter.swift` | Per‑turn routing: clipboard / app‑launch / browser command vs screen vs text (with page-first routing for open browser pages). |
+| `Sources/LocalBrainKit/BrowserPageContext.swift` | Pure full-page browser Q&A core: `BrowserPageSnapshot`, `BrowserPageIntent` (explicit page reference, supplemental web search, live-gap enrichment cues), `BrowserPageContext` (supported browser detection, 12,000-char relevance excerpter, injection-safe untrusted-data `promptBlock`, page/page+web system prompts, and grounded `webSearchQuery`). |
 | `Sources/LocalBrainKit/Ink*.swift`, `ScreenMapping.swift`, `GestureSummary.swift`, `AccessibilitySummary.swift` | Ink in, all pure and unit‑tested: `InkPalette` (presets and the resolved three‑pass style, timings, cursor outline), `InkStroke` (jiggle, dwells reported at 0.35 s, marks split at 0.6 s), `AccessibilityTreeWalk` (bounded window walk + link address lookup), `InkTurn` (analyse + composite + close‑up), `InkRouting` (ink forces a screen turn), `InkAccessibilityGrid` (AX probe points), `ScreenMapping` (pixel / display / global / CG spaces). Ink out: `SpeechMarkScheduler` times each mark to the clip that speaks its sentence (`SpeechSynthesizing.onClipStart`). |
 | `Sources/LocalBrainKit/PointingFollowUp.swift`, `PointSnap.swift` | Pure and unit-tested: the follow-up object of a pointing turn, and the snap decisions (title bar of a window, label match of a control) in Core Graphics points. The window and Accessibility reads are `Sources/LocalClicky/Capture/PointSnapper.swift`. |
 | `Sources/LocalBrainKit/InkTurnPolicy.swift`, `PointingTarget.swift`, `Sketch.swift` | Pure and unit‑tested: naming vs explain for an ink turn (`InkQuestion`), whether a pointing request names a window, and the sketch turn (`SketchIntent`, `ClearMarksIntent`, `SketchTemplate`, `SketchLimits`, `SketchTiming`), the step sketch and its record (`SketchPrompts.swift`, `SketchSteps.swift`, `SketchLabel.swift`, `SketchCanvas.swift`; a new file because `LocalPrompts.swift` is pinned). The prompts `inkExplain`, `windowTargetLine` and `screenSketchResponse` are pinned by sha256 in the tests; clicky-eval pins the same strings. |
@@ -238,7 +264,7 @@ See `docs/ARCHITECTURE.md` for the full pipeline.
 | `Sources/LocalBrainKit/PointThenDraw.swift` | Circle and arrow requests are drawn by the app from the grounding model's `[POINT]` (point route prompt), not from a model-written SHAPE tag: ring radius from the Accessibility frame under the point (at most 300 x 120 pt) else a named default, arrow tail toward the side with more room. Line, curve, polygon and highlight keep the shape-tag route, and `defaults write … drawCircleArrowWithModelShapeTags -bool YES` sends circle and arrow back to it for the eval. Placeholder radius and arrow length are set from DEV. The model's copy of the ink has a 3 px core floor (`InkTurn.minimumCoreWidthInImagePixels`) and its close-up is cut from the clean capture. |
 | `Sources/LocalBrainKit/AgentTaskPlanner.swift`, `AgentRun.swift`, `MediaRun{Machine,Driver}.swift`, `MediaResultPicker.swift`, `MediaPlaybackCheck.swift`, `AgentNarration.swift`, `ConsentAnswer.swift`, `InputInterlock.swift`, `WebPageReading.swift`, `AttemptGate.swift`, `WebContentAccess.swift`, `YouTubeSearchResults.swift`, `EmailDraftPlanner.swift`, `ComposeTarget.swift`, `SpelledAddress.swift`, `StrictURLEncoder.swift`, `DraftWriter.swift`, `DraftPrompts.swift`, `DraftRun.swift`, `LabelMap.swift`, `BearNotePlanner.swift`, `SendGuard.swift` | Computer use (and email drafts, Bear notes, the send guard), pure and unit‑tested: trigger, caps and step record, the state machine and its driver (`MediaRunWorld` is the seam), result picker, playback checks, fixed narration, spoken yes/no, takeover rules, page-reading decisions. |
 | `Sources/LocalBrainKit/AgentAction.swift`, `ActionAdapter.swift`, `RiskGate.swift`, `AgentLoop.swift`, `DriveMode.swift`, `DriveCards.swift`, `ComputerUseRefIndex.swift`, `ComputerUseRouting.swift` | Unified Computer Use & Drive mode core, pure and unit‑tested: action enum (including `.clickRef(ref:label:)` and `.typeRef(ref:text:into:)`), JSON/Qwen reply parser, risk gate, step loop (`AgentWorld`), `DriveExecutionMode` (`.visionAndAX` vs `.accessibilityOnly`) via `DriveModelGuard.executionMode`/`allowsComputerUse`, `[e1]..[eN]` reading-order AX index & diff (`ComputerUseRefFormatter`, skipping `AXSecureTextField`), multi-step voice intent (`ComputerUseIntent` → `.computerUse`), and card/VoiceOver/app-voice wording. |
-| `Sources/LocalClickyActions/{ActionBackend,AccessibilityActions}.swift` | `ActionBackend` protocol, `ActionBackends.current()`, and `AXBackend` (read a Chrome page's links and buttons, `AXPress` in the background, and `interactiveElements(pid:budget:)` reading-ordered interactive AX harvest skipping `AXSecureTextField` subtrees). |
+| `Sources/LocalClickyActions/{ActionBackend,AccessibilityActions}.swift` | `ActionBackend` protocol (`WebPageDocument`, `readWebPage`), `ActionBackends.current()`, and `AXBackend` (zero-scroll full-page `AXWebArea` reading with `AXSecureTextField` exclusion, Chrome links/buttons + background `AXPress`, and `interactiveElements(pid:budget:)` reading-ordered interactive AX harvest). |
 | `Sources/LocalClicky/Agent/*` | `MediaAgentRun` (the app's `MediaRunWorld`: Chrome, consent, interlocks), `DraftAgentRun` and `DraftRunPanel` (the app's `DraftRunWorld` and its card), `DriveAgentRun` and `DriveRunPanel` (the app's `AgentWorld` and step/consent card for drive mode), `YouTubeDirectSearch` (the search-page fetch), `AgentRunPanel` (step card, consent question), `GhostPointerWindow` (faint click‑through arrow). |
 | `Sources/LocalClicky/Actions/ClickActionExecutor.swift`, `DriveInputExecutor.swift` | Posts tagged foreground clicks (`ClickActionExecutor`) and tagged foreground typing, key combos, and scroll (`DriveInputExecutor`). |
 | `Sources/LocalBrainKit/SpokenTextSegmenter.swift` | Splits a streaming answer into speakable sentences (skips the `[POINT]` tag). |
