@@ -112,30 +112,58 @@ The Mac Studio oMLX server behind Studio Broker (`127.0.0.1:8895`) runs with `ma
 
 ---
 
-## 3. Silent Real-Time Conversational Advocate Mode
+## 3. Silent Real-Time Conversational Advocate & Answer Cue
 
-Conversational Advocate listens passively to live conversations (calls, medical visits, vendor negotiations, technical reviews) in **both English and Bengali (`বাংলা`)** (as well as bilingual `Auto`) and gives you **glanceable, silent visual coaching callouts** without ever speaking out loud or appearing on screen shares. It runs on the same fixed `sherpa-onnx` Whisper STT pipeline (`WhisperTokenUTF8Bridge` + trailing-silence padding + in-place language switching / `bn` auto-retry), pairs it with the deterministic EN/BN `AdvocateNoiseGate`, and lets you choose callout output via the `Auto` / `EN` / `বাংলা` callout language selector.
+The silent overlay listens passively to live conversations (calls, interviews, medical visits, vendor negotiations, technical reviews) in **both English and Bengali (`বাংলা`)** (as well as bilingual `Auto`) and surfaces **glanceable, 100% silent visual coaching or live answer cue cards** without ever speaking out loud (`tts_enabled = false`), taking screenshots (`0` images), or appearing on screen shares (`sharingType = .none`). It runs on the same fixed `sherpa-onnx` Whisper STT pipeline (`WhisperTokenUTF8Bridge` + trailing-silence padding + in-place language switching / `bn` auto-retry), pairs it with the deterministic EN/BN `AdvocateNoiseGate`, and lets you choose output language via the `Auto` / `EN` / `বাংলা` callout language selector.
+
+### 3 Silent Overlay Modes (`AdvocateMode`)
+
+All three modes share the same audio-only pipeline (`AdvocateAudioListener` + Whisper STT), toggle shortcut (`Option + Shift + Space`, configurable), zero audio output, zero screenshots, screen-share invisibility, EN + বাংলা support, and full 3-backend parity. Switch modes with **1 click** either in `CompanionPanelView` or directly inside the floating `AdvocateOverlayWindow` status pill:
+
+| Mode (`AdvocateMode`) | Pill Label | Purpose |
+|---|---|---|
+| **Coach** (`.coach`) | `Coach` | Classic Advocate: batches rapid speech (`3.5 s` coalescing) and watches for questionable claims, pressure tactics, and contradictions against the 24-item Claims Ledger. |
+| **Answer Cue** (`.answerCue`) | `Answer` | Snappy live meeting/conversation prompter: detects incoming EN/BN questions via `AdvocateNoiseGate.looksLikeQuestion`, skips the `3.5 s` Coach coalesce wait (`0.6 s` guard), and streams crisp 2–4 bullet talking points live token-by-token (`AnswerCueStreamParser` / `StreamingAnswerCue`) directly into the HUD card (emitting `NOOP` on small talk). |
+| **Both** (`.hybrid`) | `Both` | Hybrid mode: fast-tracks incoming questions through streaming **Answer Cue** while running **Coach** claim/contradiction checks on statements. |
 
 ### Universal Toggle Shortcut & Decoupled Shortcuts
 
 | Mode | Default Shortcut | Preference Key | Behavior |
 |---|---|---|---|
-| **Push-to-Talk** | `Control + Option` (hold) | Push-to-talk monitor | Normal voice Q&A, screen describe, pointing, sketching |
-| **Drive / Computer Use** | `Shift + Control + Space` | `localClicky.driveShortcut` | Multi-step Accessibility / Vision UI automation |
-| **Conversational Advocate** | `Option + Shift + Space` (toggle) | `localClicky.advocateShortcut` | Press once to start silent live listening; press again (or click Stop on the pill) to stop |
+| **Push-to-Talk** | `Control + Option` (hold or tap-toggle) | Push-to-talk monitor | Normal voice Q&A, screen describe, pointing, sketching, and voice-triggered Computer Use |
+| **Continuous Live Companion** | `Shift + Control + Space` (toggle) | `localClicky.liveCompanionShortcut` | Hands-free two-way conversation + optional on-demand screen/page watching |
+| **Silent Overlay (Coach / Answer Cue / Both)** | `Option + Shift + Space` (toggle) | `localClicky.advocateShortcut` | Press once to start silent live listening; press again (or click **Stop** on the pill) to stop |
 
-Advocate uses its own independent `AVAudioEngine` (`AdvocateAudioListener`), completely separate from push-to-talk dictation (`BuddyDictationManager`).
+The silent overlay uses its own independent `AVAudioEngine` (`AdvocateAudioListener`), completely separate from push-to-talk dictation (`BuddyDictationManager`).
 
-### Pre-Brief Setup & Presets
+### Pre-Brief Setup, Presets & Local Personal Facts
 
-Before (or while) toggling Advocate on, configure an `AdvocateBrief` in the menu-bar panel:
+Before (or while) toggling the overlay on, configure an `AdvocateBrief` in the menu-bar panel:
 
+- **Mode (`AdvocateMode`):** `Coach`, `Answer Cue`, or `Both` (also switchable live in 1 click on the floating HUD pill).
 - **Presets (`AdvocatePreset`):**
   - `Medical / Practitioner` — flags unusual/unsupported recommendations made without diagnosis or context; suggests calm clarifying questions.
   - `Negotiation / Sales` — spots pressure tactics, hidden fees, vague promises, and contradictions against earlier numbers.
   - `Technical / Review` — catches unstated assumptions, architectural trade-offs, security risks, and contradictions.
   - `Custom` — blank brief tailored to any meeting.
-- **Fields:** Counterparty (*who you're speaking with*), Goal (*what you want protected or verified*), Background Notes (*context, budget, constraints, history*), and Callout Language (`Auto (EN + বাংলা)`, `English`, or `বাংলা`).
+- **Brief fields:** Counterparty (*who you're speaking with*), Goal (*what you want protected or verified*), Background Notes (*context, budget, constraints, history*), and Callout Language (`Auto (EN + বাংলা)`, `English`, or `বাংলা`).
+- **Local Personal Facts (`ModelPreferences.personalQuickFacts`):** Optional on-device cheat sheet (e.g., work history years, health notes, medications, bio, key dates) stored strictly in local `UserDefaults` (`localClicky.personalQuickFacts`)—never sent to any cloud and structured cleanly to swap or augment with a local Second Brain later.
+  - **Strict grounding rule:** General and technical questions are answered from model knowledge; personal questions are answered **strictly from Personal Facts, Background Notes, and Recent Turns** and never fabricate missing dates, work history, or medical details (reporting `"Not in your notes"` when absent).
+
+### Live Answer Cue Streaming & Tactical Conversational Moves (`AnswerCueMove`)
+
+Not every question in a high-stakes meeting deserves an immediate direct answer. On an incoming question (`AdvocateNoiseGate.looksLikeQuestion`, EN + বাংলা), **Answer Cue** (and **Both**) bypasses the `3.5 s` Coach coalesce wait (using a `0.6 s` guard) and streams a structured cue card token-by-token (`AnswerCueStreamParser` → `StreamingAnswerCue`) directly into `AdvocateOverlayWindow`. Small talk emits `NOOP` so the HUD stays quiet.
+
+Every live Answer Cue picks the smartest tactical conversational move first and immediately color-codes the HUD card badge:
+
+| Move (`AnswerCueMove`) | HUD Badge | Color | Guidance & Card Behavior |
+|---|---|---|---|
+| `ANSWER` (`.answer`) | `ANSWER CUE` | Violet | Direct, crisp 2–4 bullet talking points + optional `Say:` opening line |
+| `STAY_SILENT` (`.staySilent`) | `STAY SILENT` | Coral | Hold silence / do not respond (explicitly omits the `Say:` line) |
+| `PAUSE` (`.pause`) | `PAUSE · TAKE A BEAT` | Amber | Take 2–3 seconds before replying so you don't rush or over-commit |
+| `SLOW_DOWN` (`.slowDown`) | `SLOW DOWN` | Amber | Use a slow, measured pace on rapid-fire or pressure questions |
+| `ASK_BACK` (`.askBack`) | `ASK BACK` | Sky | Flip a clarifying question back before answering |
+| `REFRAME` (`.reframe`) | `REFRAME / DEFER` | Sky | Reframe a trap premise or defer cleanly without getting boxed in |
 
 ### 4-Stage Real-Time Pipeline
 
@@ -146,18 +174,22 @@ Live Mic (16 kHz mono)
      RMS hysteresis (start 0.018 / continue 0.010), 250 ms pre-roll,
      450 ms min speech, 750 ms silence hang, 11 s max forced flush
   │
-  ▼  Stage 2: Deterministic EN/BN Noise Gate (AdvocateNoiseGate)
+  ▼  Stage 2: Deterministic EN/BN Noise Gate & Question Detector (AdvocateNoiseGate)
      Zero-LLM filter: strips Whisper tags ([BLANK_AUDIO], etc.), drops
-     EN/BN backchannels/fillers & >=90% near-duplicates; requires >=4
-     content words (or >=3 with clinical/commercial/numeric/currency cues)
+     EN/BN backchannels/fillers & >=90% near-duplicates; detects EN/BN
+     questions via looksLikeQuestion for Answer Cue / Both fast-track
   │
   ▼  Stage 3: Bounded Session State & Claims Ledger (AdvocateSessionState)
      12-turn rolling window + 24-item deduplicated Claims Ledger
      (records concrete facts even on noop or cooldown suppression)
   │
-  ▼  Stage 4: Locked JSON Evaluator (AdvocatePromptBuilder / AdvocateResponseParser)
-     0-image text prompt (~75% noop silence bias) → calibrated JSON callout
-     → 5 s visual cooldown (bypassed for high/contradiction), max 3 cards
+  ▼  Stage 4: Dual-Path Evaluator (0 images, EN + বাংলা, 3-backend parity)
+     ├─ Answer Cue / Both (question): skips 3.5 s wait (0.6 s guard),
+     │  streams AnswerCueMove + 2–4 bullets token-by-token
+     │  (AnswerCueStreamParser / StreamingAnswerCue) or NOOP on small talk
+     └─ Coach / Both (statement): 3.5 s coalescing → locked JSON evaluator
+        (AdvocatePromptBuilder / AdvocateResponseParser, ~75% noop silence
+        bias, 5 s cooldown bypassed for high/contradiction, max 3 cards)
 ```
 
 #### Locked JSON Evaluation Contract
@@ -190,11 +222,11 @@ Every substantive utterance is evaluated with a compact single-object JSON contr
 - **100% silent (`tts_enabled = false`):** Advocate never invokes TTS or plays audio—coaching is purely visual.
 - **Non-activating:** Floating panel never steals keyboard focus from Zoom, Google Meet, browsers, or notes.
 - **Invisible on screen shares:** Sets `window.sharingType = .none`, keeping the status pill and coaching cards hidden from screen sharing and screen capture tools.
-- **Hand-drawn visual grammar:** Renders a compact dark-glass status pill (listening indicator, live audio level, claims count, Stop/Clear controls) and up to 3 callout cards featuring Rough/Excalidraw-style double-pass animated ink glyphs (`checkmark`, `warning_box`, `underline`, `question_callout`) and wavy ask-prompt underlines (`Respects Reduce Motion`).
+- **Hand-drawn visual grammar & live pill:** Renders a compact dark-glass status pill (listening indicator, live audio level, 1-click `Coach` / `Answer` / `Both` mode switcher, claims count, Stop/Clear controls) and up to 3 callout or streaming Answer Cue cards featuring Rough/Excalidraw-style double-pass animated ink glyphs (`checkmark`, `warning_box`, `underline`, `question_callout`, `answer_card`), tactical `AnswerCueMove` color badges, and wavy ask-prompt underlines (`Respects Reduce Motion`).
 
 ### Full 3-Backend Parity
 
-Because `AdvocatePromptBuilder` sends **0 images** (pure text brief + Claims Ledger + rolling turns + latest utterance), Conversational Advocate runs with identical quality and behavior across:
+Because both Coach and Answer Cue prompts send **0 images** (pure text brief + local Personal Facts + Claims Ledger + rolling turns + latest utterance), all three silent modes (`Coach`, `Answer Cue`, `Both`) run with identical quality and behavior across:
 
 - **Studio Broker** (`127.0.0.1:8895/v1`)
 - **T3 Pi** (`pi-t3`)

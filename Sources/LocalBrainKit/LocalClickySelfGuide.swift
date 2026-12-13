@@ -147,7 +147,7 @@ public enum SelfIntrospectionIntent {
     ]
 
     private static let localClickyFeatureTargets: [String] = [
-        "conversational advocate", "advocate mode", "advocate",
+        "conversational advocate", "advocate mode", "advocate", "answer cue",
         "live companion", "live mode", "continuous companion", "continuous live",
         "drive mode", "computer use",
         "dictation", "dictation mode",
@@ -168,7 +168,7 @@ public enum SelfIntrospectionIntent {
     private static let howToModeTargets: [String] = [
         "dictation", "tap to talk", "hold to talk", "press to start", "push to talk",
         "live companion", "live mode", "continuous companion",
-        "conversational advocate", "advocate mode", "advocate",
+        "conversational advocate", "advocate mode", "advocate", "answer cue",
         "drive mode", "computer use",
         "maple mode", "pi maple", "t3 maple", "studio broker", "t3 pi", "pi t3",
         "localclicky", "local clicky",
@@ -517,17 +517,17 @@ public enum LocalClickySelfGuide {
         - Bengali: STT installed \(bnSTT), TTS available \(bnTTS)\(bengaliHint)
 
         Capabilities & Triggers:
-        - Screen & circled-ink: all 3 engines (vision on Studio/Pi; Apple Vision OCR on text-only Maple).
-        - Browser pages: full Safari/Chrome/Arc/Brave/Edge/Firefox/Orion/Dia text below the fold via local AX, no scrolling; opt-in web enrichment.
+        - Screen & circled-ink: all 3 engines (vision on Studio/Pi; OCR on text-only Maple).
+        - Browser pages: full Safari/Chrome/Arc/Brave/Edge/Firefox/Orion/Dia AX text (no scroll); opt-in web.
         - 2D sketch: "sketch ..." / "draw ..." (force 2D: "in 2D" / "flat diagram").
-        - 3D WebGL stage: streaming offline 3D ("in 3D" / "3D ..." / "3D model of ..."; auto for mechanical/anatomical/geometric models).
-        - Drive / Computer Use: multi-step actions (Vision + AX on Studio/Pi; AX-only on Maple); SendGuard blocks Send/Delete.
-        - Silent Advocate: zero audio, screen-share-invisible HUD, pre-brief + Claims Ledger.
+        - 3D WebGL stage: offline streaming 3D ("in 3D" / "3D model of ..."; auto for mechanical/anatomical/geometric).
+        - Drive / Computer Use: multi-step (Vision+AX on Studio/Pi; AX-only on Maple); SendGuard blocks Send/Delete.
+        - Silent Advocate: audio-only, 0 audio, screen-share-invisible HUD (sharingType=.none); modes: Coach (brief + Claims Ledger), Answer Cue (live streaming talking points + local Personal Facts), Both.
         - Live Companion: hands-free voice + screen watching with echo gating.
         - Docs: docs/SHORTCUTS-AND-CAPABILITIES.md, docs/VOICE-AND-ADVOCATE.md.
 
         Honest Limitations:
-        - Pixel pointing ([POINT:x,y]) & screen-marking ([SHAPE]) need a vision grounding model (Studio Broker or T3 Pi); text-only T3 Maple cannot emit pixel coords, but CAN read screens via OCR, read browser pages via AX, sketch in 2D/3D, and drive via AX-only refs.
+        - Pixel pointing ([POINT:x,y]) & screen-marking ([SHAPE]) need Studio/Pi vision; text-only Maple uses OCR, Browser AX, 2D/3D sketch, and AX-only Drive.
         - Bengali STT needs on-device Whisper (./scripts/fetch-bengali-voice.sh) or local Speech Server (127.0.0.1:8301); Apple Speech has no Bengali locale.
         - Never sends emails or clicks Send/Delete (SendGuard).
         """

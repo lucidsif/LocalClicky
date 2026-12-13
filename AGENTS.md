@@ -117,22 +117,40 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   on-demand screen/Safari watching (`0` idle LLM calls — screen/page context is captured only
   after the user speaks) with a floating `LiveCompanionOverlayWindow`. See
   `docs/SHORTCUTS-AND-CAPABILITIES.md`.
-- **Silent Real-Time Conversational Advocate**: works in **both English and Bengali (`বাংলা`)**
-  (plus bilingual `Auto`) via the same fixed Whisper STT pipeline, EN/BN `AdvocateNoiseGate`, and
-  the `Auto` / `EN` / `বাংলা` callout language selector; decoupled start/stop toggle shortcut
-  (default `option + shift + space`, configurable via `ModelPreferences.advocateShortcut`),
-  pre‑briefed context/goal + presets (`Medical / Practitioner`, `Negotiation / Sales`,
-  `Technical / Review`, `Custom`; `AdvocateBrief`), continuous VAD audio tap
-  (`AdvocateAudioListener`, `750 ms` silence hang, `11 s` max flush), zero‑LLM EN/BN backchannel
-  noise gate (`AdvocateNoiseGate`), **3.5 s turn coalescing** (batching rapid utterances into a
-  single evaluation), 12‑turn rolling window + 24‑item Claims Ledger (`AdvocateSessionState`),
-  locked JSON evaluation contract (`AdvocatePromptBuilder` / `AdvocateResponseParser`, `5 s`
-  cooldown bypassed for `high` / `contradiction`, max 3 active callouts), **stealth failover
-  notices** (routing Maple failover status strictly to `advocateOverlayModel.statusMessage` inside
-  the hidden HUD with zero audio or cursor flashes), and a 100% silent (`tts_enabled = false`)
-  hand‑drawn visual coaching overlay (`AdvocateOverlayWindow`, non‑activating, `sharingType =
-  .none` so it stays invisible on screen shares) with full 3‑backend parity (Studio Broker, T3 Pi,
-  T3 Maple, plus explicit `ModelPreferences.advocateBackendOverride`).
+- **Silent Real-Time Conversational Advocate & Answer Cue**: 3 silent audio-only overlay modes
+  (`AdvocateMode`: `Coach` | `Answer Cue` | `Both`, 1-click switchable in both `CompanionPanelView`
+  and the floating `AdvocateOverlayWindow` status pill) sharing one pipeline (`AdvocateAudioListener`
+  + fixed Whisper STT), one decoupled start/stop toggle shortcut (default `option + shift + space`,
+  configurable via `ModelPreferences.advocateShortcut`), zero audio output (`tts_enabled = false`),
+  zero screenshots (`0` images), screen-share invisibility (`sharingType = .none`), full bilingual
+  **English + Bengali (`বাংলা`)** / `Auto` support, and full 3‑backend parity (Studio Broker, T3 Pi,
+  T3 Maple, plus explicit `ModelPreferences.advocateBackendOverride`):
+  - **`Coach` (Advocate):** pre‑briefed context/goal + presets (`Medical / Practitioner`,
+    `Negotiation / Sales`, `Technical / Review`, `Custom`; `AdvocateBrief`), continuous VAD audio
+    tap (`750 ms` silence hang, `11 s` max flush), zero‑LLM EN/BN backchannel noise gate
+    (`AdvocateNoiseGate`), **3.5 s turn coalescing**, 12‑turn rolling window + 24‑item Claims
+    Ledger (`AdvocateSessionState`), locked JSON evaluation contract (`AdvocatePromptBuilder` /
+    `AdvocateResponseParser`, `5 s` cooldown bypassed for `high` / `contradiction`, max 3 cards),
+    and **stealth failover notices** (routing Maple failover status strictly to
+    `advocateOverlayModel.statusMessage` inside the hidden HUD with zero audio or cursor flashes).
+  - **`Answer Cue` (Live Prompter) & Tactical Moves (`AnswerCueMove`):** detects incoming EN/BN
+    questions via `AdvocateNoiseGate.looksLikeQuestion`, skips the `3.5 s` Coach coalesce wait
+    (`0.6 s` guard), and streams crisp 2–4 bullet talking points live token-by-token
+    (`AnswerCueStreamParser` / `StreamingAnswerCue`) directly into the HUD card (emitting `NOOP`
+    on small talk). Each cue chooses the smartest tactical move first and immediately color-codes
+    the HUD card: `ANSWER` (`ANSWER CUE`, violet — talking points + optional `Say:` line),
+    `STAY_SILENT` (`STAY SILENT`, coral — hold silence, omits `Say:`), `PAUSE`
+    (`PAUSE · TAKE A BEAT`, amber — take 2–3 s), `SLOW_DOWN` (`SLOW DOWN`, amber — slow, measured
+    pace on rapid-fire/pressure questions), `ASK_BACK` (`ASK BACK`, sky — flip a clarifying
+    question back first), and `REFRAME` (`REFRAME / DEFER`, sky — reframe a trap premise or defer).
+  - **`Both` (Hybrid):** fast-tracks incoming questions through streaming Answer Cue while running
+    Coach claim/contradiction checks on statements.
+  - **Local Personal Facts (`ModelPreferences.personalQuickFacts`):** optional on-device cheat
+    sheet (work history years, health notes, meds, bio) stored strictly in `UserDefaults`
+    (`localClicky.personalQuickFacts`, structured to swap/augment with a Second Brain later).
+    General/technical questions answer from model knowledge; personal questions answer **strictly
+    from Personal Facts / Background Notes / Recent Turns** and never fabricate missing dates or
+    medical details (`"Not in your notes"`). See `docs/VOICE-AND-ADVOCATE.md`.
 - **Self-Introspection**: `SelfIntrospectionIntent` detects questions about LocalClicky itself
   (shortcuts, modes, active engine/voice stack, capabilities, or why T3 Maple behaves differently
   on vision vs pointing) and `LocalClickySelfGuide` injects a live runtime snapshot of configured
@@ -368,7 +386,7 @@ See `docs/ARCHITECTURE.md` for the full pipeline.
 | `Sources/LocalClicky/Actions/ClickActionExecutor.swift`, `DriveInputExecutor.swift` | Posts tagged foreground clicks (`ClickActionExecutor`) and tagged foreground typing, key combos, and scroll (`DriveInputExecutor`). |
 | `Sources/LocalBrainKit/SpokenLanguage.swift` | Bilingual EN + Bengali (বাংলা) mode (`SpokenLanguageMode`), explicit STT/TTS engine preferences (`VoiceSTTPreference`, `VoiceTTSPreference`) with Maple‑mode `.onDeviceCPU` `Auto` resolution, script/Banglish/switch detection (`SpokenLanguageDetector`, 3-turn sticky context, one-off translation separation), and dual-boundary Bengali Unicode prompt enforcement (`responseLanguageInstruction` + `appendingUserTurnLanguageReminder`). |
 | `Sources/LocalBrainKit/LocalSpeechServerClient.swift` | Loopback‑only HTTP client (`127.0.0.1:8301` default, blocking T3 ports `3773`/`3774`) for the shared Mac Studio speech sidecar (`GET /health`, `POST /v1/audio/transcriptions`, `POST /v1/audio/speech`). |
-| `Sources/LocalBrainKit/ConversationalAdvocate.swift` | Pure 4‑stage Silent Real‑Time Conversational Advocate core: `AdvocatePreset`/`AdvocateBrief`, EN/BN backchannel `AdvocateNoiseGate`, bounded 12‑turn / 24‑claim `AdvocateSessionState` with 5 s cooldown & pinning, 0‑image `AdvocatePromptBuilder`, and lenient JSON `AdvocateResponseParser`. |
+| `Sources/LocalBrainKit/ConversationalAdvocate.swift` | Pure 4‑stage Silent Real‑Time Conversational Advocate & Answer Cue core: `AdvocateMode` (`Coach` \| `Answer Cue` \| `Both`), `AdvocatePreset`/`AdvocateBrief`, `AnswerCueMove` (6 tactical moves), EN/BN `AdvocateNoiseGate` (backchannels + `looksLikeQuestion`), bounded 12‑turn / 24‑claim `AdvocateSessionState` with 5 s cooldown & pinning, 0‑image `AdvocatePromptBuilder` (with local Personal Facts grounding), lenient JSON `AdvocateResponseParser`, and token-by-token `AnswerCueStreamParser` / `StreamingAnswerCue`. |
 | `Sources/LocalBrainKit/LiveCompanion.swift` | Pure Tap-to-Toggle dictation (`DictationTriggerMode`) and Continuous Live Companion core: `LiveCompanionEchoGate` (`0.55 s` post-speech guard) and `LiveCompanionPolicy` (EN/BN stop-command detection, filler gating, and on-demand screen-watching hint). |
 | `Sources/LocalBrainKit/LocalClickySelfGuide.swift` | Pure self-introspection detector (`SelfIntrospectionIntent`) and live runtime capability/shortcut/limitation prompt builder (`LocalClickySelfGuide`, `LocalClickyRuntimeCapabilities`) across all 3 engines. |
 | `Sources/LocalBrainKit/SpokenTextSegmenter.swift` | Splits a streaming answer into speakable sentences on `.`/`!`/`?` and Bengali dari (`।`), skipping `[POINT]` tags (`SpokenTextSanitizer` preserves `U+0980..U+09FF` and conjunct joiners, and `prepareForBengaliVITS` normalizes Bengali `৭`/`৯`, ASCII `0–9`, and unsupported ASCII punctuation for `vits-coqui-bn-custom_female`). |

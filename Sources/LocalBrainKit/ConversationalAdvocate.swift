@@ -62,6 +62,46 @@ public enum AdvocatePreset: String, CaseIterable, Codable, Equatable, Sendable {
     }
 }
 
+/// Operating mode for the silent audio-only Conversational Advocate.
+public enum AdvocateMode: String, CaseIterable, Codable, Equatable, Sendable {
+    case coach
+    case answerCue
+    case hybrid
+
+    public var displayName: String {
+        switch self {
+        case .coach:
+            return "Coach"
+        case .answerCue:
+            return "Answer Cue"
+        case .hybrid:
+            return "Both"
+        }
+    }
+
+    public var shortLabel: String {
+        switch self {
+        case .coach:
+            return "Coach"
+        case .answerCue:
+            return "Answer"
+        case .hybrid:
+            return "Both"
+        }
+    }
+
+    public var subtitle: String {
+        switch self {
+        case .coach:
+            return "Flags unusual claims, contradictions & clarifying questions"
+        case .answerCue:
+            return "Snappy silent talking points for questions asked to you"
+        case .hybrid:
+            return "Answers incoming questions & flags risky claims"
+        }
+    }
+}
+
 /// User-configured context brief guiding the silent Conversational Advocate.
 public struct AdvocateBrief: Equatable, Codable, Sendable {
     public var counterparty: String
@@ -69,19 +109,41 @@ public struct AdvocateBrief: Equatable, Codable, Sendable {
     public var backgroundNotes: String
     public var calloutLanguage: SpokenLanguageMode
     public var preset: AdvocatePreset
+    public var mode: AdvocateMode
 
     public init(
         counterparty: String = "",
         goal: String = "",
         backgroundNotes: String = "",
         calloutLanguage: SpokenLanguageMode = .auto,
-        preset: AdvocatePreset = .custom
+        preset: AdvocatePreset = .custom,
+        mode: AdvocateMode = .coach
     ) {
         self.counterparty = counterparty
         self.goal = goal
         self.backgroundNotes = backgroundNotes
         self.calloutLanguage = calloutLanguage
         self.preset = preset
+        self.mode = mode
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case counterparty
+        case goal
+        case backgroundNotes
+        case calloutLanguage
+        case preset
+        case mode
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.counterparty = try container.decodeIfPresent(String.self, forKey: .counterparty) ?? ""
+        self.goal = try container.decodeIfPresent(String.self, forKey: .goal) ?? ""
+        self.backgroundNotes = try container.decodeIfPresent(String.self, forKey: .backgroundNotes) ?? ""
+        self.calloutLanguage = try container.decodeIfPresent(SpokenLanguageMode.self, forKey: .calloutLanguage) ?? .auto
+        self.preset = try container.decodeIfPresent(AdvocatePreset.self, forKey: .preset) ?? .custom
+        self.mode = try container.decodeIfPresent(AdvocateMode.self, forKey: .mode) ?? .coach
     }
 
     public var isConfigured: Bool {
@@ -97,6 +159,7 @@ public enum AdvocateAction: String, Codable, Equatable, Sendable {
     case verify
     case caution
     case contradiction
+    case answer
 }
 
 /// Urgency / risk severity of an advocate evaluation.
@@ -113,6 +176,7 @@ public enum AdvocateVisualMark: String, Codable, Equatable, Sendable {
     case underline
     case warningBox = "warning_box"
     case questionCallout = "question_callout"
+    case answerCard = "answer_card"
 
     /// Sensible default visual cue when a model omits `visual_mark`.
     public static func defaultMark(for action: AdvocateAction) -> AdvocateVisualMark {
@@ -125,6 +189,85 @@ public enum AdvocateVisualMark: String, Codable, Equatable, Sendable {
             return .questionCallout
         case .caution, .contradiction:
             return .warningBox
+        case .answer:
+            return .answerCard
+        }
+    }
+}
+
+/// Tactical conversational move recommended by the silent Answer Cue prompter.
+public enum AnswerCueMove: String, CaseIterable, Codable, Equatable, Sendable {
+    case answer = "answer"
+    case staySilent = "stay_silent"
+    case pause = "pause"
+    case slowDown = "slow_down"
+    case askBack = "ask_back"
+    case reframe = "reframe"
+
+    public var badgeLabel: String {
+        switch self {
+        case .answer:
+            return "ANSWER CUE"
+        case .staySilent:
+            return "STAY SILENT"
+        case .pause:
+            return "PAUSE · TAKE A BEAT"
+        case .slowDown:
+            return "SLOW DOWN"
+        case .askBack:
+            return "ASK BACK"
+        case .reframe:
+            return "REFRAME / DEFER"
+        }
+    }
+
+    /// Parses canonical values and natural model aliases (case-insensitive,
+    /// spaces/hyphens normalized to `_`).
+    public static func parse(_ raw: String) -> AnswerCueMove? {
+        let cleaned = raw
+            .replacingOccurrences(of: "\u{2018}", with: "'")
+            .replacingOccurrences(of: "\u{2019}", with: "'")
+            .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".,!?:;\"'`*")))
+            .lowercased()
+        guard !cleaned.isEmpty else { return nil }
+
+        let underscored = cleaned
+            .replacingOccurrences(of: "-", with: "_")
+            .replacingOccurrences(of: " ", with: "_")
+            .replacingOccurrences(of: "/", with: "_")
+        var token = ""
+        token.reserveCapacity(underscored.count)
+        var lastWasUnderscore = false
+        for char in underscored {
+            if char == "_" {
+                if !lastWasUnderscore && !token.isEmpty {
+                    token.append("_")
+                    lastWasUnderscore = true
+                }
+            } else {
+                token.append(char)
+                lastWasUnderscore = false
+            }
+        }
+        if token.last == "_" {
+            token.removeLast()
+        }
+
+        switch token {
+        case "answer", "direct", "direct_answer", "answer_cue":
+            return .answer
+        case "stay_silent", "silent", "silence", "no_response", "dont_respond", "don't_respond", "hold", "hold_silence":
+            return .staySilent
+        case "pause", "take_a_beat", "wait":
+            return .pause
+        case "slow_down", "slow", "slow_response", "measured":
+            return .slowDown
+        case "ask_back", "question_back", "clarify", "flip", "ask":
+            return .askBack
+        case "reframe", "defer", "pivot", "deflect", "different_response", "reframe_defer":
+            return .reframe
+        default:
+            return nil
         }
     }
 }
@@ -138,6 +281,8 @@ public struct AdvocateEvaluation: Equatable, Codable, Sendable {
     public let askPrompt: String?
     public let visualMark: AdvocateVisualMark
     public let claimToRecord: String?
+    public let answerBullets: [String]
+    public let cueMove: AnswerCueMove?
 
     public init(
         action: AdvocateAction,
@@ -146,7 +291,9 @@ public struct AdvocateEvaluation: Equatable, Codable, Sendable {
         verdictBadge: String,
         askPrompt: String? = nil,
         visualMark: AdvocateVisualMark? = nil,
-        claimToRecord: String? = nil
+        claimToRecord: String? = nil,
+        answerBullets: [String] = [],
+        cueMove: AnswerCueMove? = nil
     ) {
         self.action = action
         self.severity = severity
@@ -155,6 +302,8 @@ public struct AdvocateEvaluation: Equatable, Codable, Sendable {
         self.askPrompt = askPrompt
         self.visualMark = visualMark ?? AdvocateVisualMark.defaultMark(for: action)
         self.claimToRecord = claimToRecord
+        self.answerBullets = answerBullets
+        self.cueMove = cueMove
     }
 
     enum CodingKeys: String, CodingKey {
@@ -165,6 +314,23 @@ public struct AdvocateEvaluation: Equatable, Codable, Sendable {
         case askPrompt = "ask_prompt"
         case visualMark = "visual_mark"
         case claimToRecord = "claim_to_record"
+        case answerBullets = "answer_bullets"
+        case cueMove = "cue_move"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let action = try container.decode(AdvocateAction.self, forKey: .action)
+        self.action = action
+        self.severity = try container.decode(AdvocateSeverity.self, forKey: .severity)
+        self.claimSummary = try container.decode(String.self, forKey: .claimSummary)
+        self.verdictBadge = try container.decode(String.self, forKey: .verdictBadge)
+        self.askPrompt = try container.decodeIfPresent(String.self, forKey: .askPrompt)
+        self.visualMark = try container.decodeIfPresent(AdvocateVisualMark.self, forKey: .visualMark)
+            ?? AdvocateVisualMark.defaultMark(for: action)
+        self.claimToRecord = try container.decodeIfPresent(String.self, forKey: .claimToRecord)
+        self.answerBullets = try container.decodeIfPresent([String].self, forKey: .answerBullets) ?? []
+        self.cueMove = try container.decodeIfPresent(AnswerCueMove.self, forKey: .cueMove)
     }
 }
 
@@ -228,7 +394,7 @@ public enum AdvocateNoiseGate {
         "i see", "see", "thanks", "thank you", "hello", "hi", "hey", "bye",
         "goodbye", "great", "cool", "nice", "fine", "wow", "really",
         "exactly", "totally", "agreed", "makes sense", "sounds good",
-        "no problem", "of course",
+        "no problem", "of course", "how are you",
         // Bengali backchannels & greetings
         "হুঁ", "হু", "হ্যাঁ", "হ্যা", "না", "আচ্ছা", "ঠিক আছে", "ঠিক",
         "ওকে", "ধন্যবাদ", "হ্যালো", "হাই", "নমস্কার", "সালাম", "বাহ", "বেশ",
@@ -264,11 +430,62 @@ public enum AdvocateNoiseGate {
         "রক্ত", "জোঁক", "টাকা", "দাম", "চুক্তি", "সই", "স্বাক্ষর", "জমা"
     ].map(\.precomposedStringWithCanonicalMapping))
 
+    private static let englishQuestionCues: [String] = [
+        "how does", "how do", "how did", "how is", "how are", "how would", "how can",
+        "what is", "what's", "whats", "what are", "what was", "what were",
+        "what years", "what year", "when did", "when was", "where did", "where is",
+        "why does", "why did", "why is", "who is", "who was",
+        "can you explain", "could you explain", "walk me through", "tell me about",
+        "do you know", "do you remember", "difference between",
+        "explain how", "explain what", "what does", "how long"
+    ]
+
+    private static let bengaliQuestionCues: [String] = [
+        "কিভাবে", "কীভাবে", "কী", "কবে", "কোথায়", "কেন", "কোন", "কত",
+        "বলো তো", "জানো কি", "জানেন কি", "কী করে"
+    ].map(\.precomposedStringWithCanonicalMapping)
+
+    /// Returns `true` when `transcript` looks like an EN or BN question or
+    /// prompt asking the user to explain or recall something.
+    public static func looksLikeQuestion(_ transcript: String) -> Bool {
+        let stripped = SpokenLanguageDetector.stripWhisperArtifacts(transcript)
+        guard !stripped.isEmpty else { return false }
+
+        if stripped.contains("?") || stripped.contains("？") {
+            return true
+        }
+
+        let normalized = normalizeForComparison(stripped)
+        guard !normalized.isEmpty else { return false }
+        let padded = " \(normalized) "
+
+        if normalized.hasPrefix("which ") || padded.contains(" which ") {
+            if !normalized.hasSuffix("which") {
+                return true
+            }
+        }
+
+        for cue in englishQuestionCues {
+            if padded.contains(" \(cue) ") {
+                return true
+            }
+        }
+
+        for cue in bengaliQuestionCues {
+            if padded.contains(" \(cue) ") {
+                return true
+            }
+        }
+
+        return false
+    }
+
     /// Returns `true` only when `transcript` contains enough substantive new
     /// signal to justify an advocate LLM evaluation.
     public static func shouldEvaluate(
         _ transcript: String,
-        previousEvaluatedText: String? = nil
+        previousEvaluatedText: String? = nil,
+        mode: AdvocateMode = .coach
     ) -> Bool {
         let strippedArtifacts = SpokenLanguageDetector.stripWhisperArtifacts(transcript)
         guard !strippedArtifacts.isEmpty else { return false }
@@ -297,19 +514,33 @@ public enum AdvocateNoiseGate {
         guard !contentWords.isEmpty else { return false }
 
         let hasStrongCue = containsStrongCue(raw: strippedArtifacts, words: words)
-        if contentWords.count >= 4 {
-            return true
+        let passesCoach = (contentWords.count >= 4) || (hasStrongCue && contentWords.count >= 3)
+
+        switch mode {
+        case .coach:
+            return passesCoach
+        case .answerCue:
+            if looksLikeQuestion(strippedArtifacts) {
+                return contentWords.count >= 2 || (words.count >= 3 && contentWords.count >= 1)
+            }
+            return contentWords.count >= 4
+        case .hybrid:
+            if passesCoach { return true }
+            if looksLikeQuestion(strippedArtifacts) {
+                return contentWords.count >= 2 || (words.count >= 3 && contentWords.count >= 1)
+            }
+            return contentWords.count >= 4
         }
-        if hasStrongCue && contentWords.count >= 3 {
-            return true
-        }
-        return false
     }
 
     // MARK: - Private helpers
 
     private static func normalizeForComparison(_ text: String) -> String {
-        let precomposed = text.precomposedStringWithCanonicalMapping.lowercased()
+        let precomposed = text
+            .replacingOccurrences(of: "\u{2018}", with: "'")
+            .replacingOccurrences(of: "\u{2019}", with: "'")
+            .precomposedStringWithCanonicalMapping
+            .lowercased()
         var out = String()
         out.reserveCapacity(precomposed.count)
         var lastWasSpace = true
@@ -454,7 +685,9 @@ public struct AdvocateSessionState: Equatable, Sendable {
             return nil
         }
 
-        let bypassesCooldown = (evaluation.severity == .high || evaluation.action == .contradiction)
+        let bypassesCooldown = (evaluation.severity == .high
+            || evaluation.action == .contradiction
+            || evaluation.action == .answer)
         if let lastTimestamp = lastCalloutTimestamp,
            now.timeIntervalSince(lastTimestamp) < Self.visualCooldownSeconds,
            !bypassesCooldown {
@@ -463,7 +696,8 @@ public struct AdvocateSessionState: Equatable, Sendable {
 
         let isPinned = (evaluation.severity == .high
             || evaluation.action == .caution
-            || evaluation.action == .contradiction)
+            || evaluation.action == .contradiction
+            || evaluation.action == .answer)
         let expiresAt: Date? = isPinned
             ? nil
             : now.addingTimeInterval(Self.ephemeralCalloutLifetimeSeconds)
@@ -574,11 +808,36 @@ public enum AdvocatePromptBuilder {
     /// Builds `[system, user]` chat messages with zero images.
     public static func buildMessages(
         state: AdvocateSessionState,
-        latestUtterance: String
+        latestUtterance: String,
+        personalFacts: String = ""
     ) -> [InferenceChatMessage] {
         let language = effectiveCalloutLanguage(brief: state.brief, latestUtterance: latestUtterance)
         let systemPrompt = buildSystemPrompt(language: language)
-        let userPrompt = buildUserPrompt(state: state, latestUtterance: latestUtterance)
+        let userPrompt = buildUserPrompt(
+            state: state,
+            latestUtterance: latestUtterance,
+            personalFacts: personalFacts
+        )
+        return [
+            .system(systemPrompt),
+            .user(userPrompt),
+        ]
+    }
+
+    /// Builds `[system, user]` chat messages with zero images for the ultra-snappy
+    /// streaming Answer Cue live meeting prompter.
+    public static func buildAnswerCueMessages(
+        state: AdvocateSessionState,
+        latestUtterance: String,
+        personalFacts: String = ""
+    ) -> [InferenceChatMessage] {
+        let language = effectiveCalloutLanguage(brief: state.brief, latestUtterance: latestUtterance)
+        let systemPrompt = buildAnswerCueSystemPrompt(language: language)
+        let userPrompt = buildAnswerCueUserPrompt(
+            state: state,
+            latestUtterance: latestUtterance,
+            personalFacts: personalFacts
+        )
         return [
             .system(systemPrompt),
             .user(userPrompt),
@@ -586,6 +845,108 @@ public enum AdvocatePromptBuilder {
     }
 
     // MARK: - Private prompt builders
+
+    private static func buildAnswerCueSystemPrompt(language: SpokenLanguage) -> String {
+        let languageDirective: String
+        let missingFactExample: String
+        switch language {
+        case .bengali:
+            languageDirective = """
+            LANGUAGE: Keep the exact ASCII structural prefixes `MOVE:`, `TITLE:`, `- `, `SAY:`, `NOOP`, and the `MOVE:` token (`ANSWER|STAY_SILENT|PAUSE|SLOW_DOWN|ASK_BACK|REFRAME`) in ASCII so streaming parsing stays deterministic. Write all text AFTER `TITLE:`, `- `, and `SAY:` in concise, natural Bengali (বাংলা) Unicode script so the user can glance at it mid-conversation.
+            """
+            missingFactExample = """
+            MOVE: REFRAME
+            TITLE: নোটে এই তথ্য নেই
+            - লাইভ উত্তরের জন্য Personal Facts-এ এটি যোগ করুন।
+            """
+        case .english:
+            languageDirective = """
+            LANGUAGE: Write the title, bullets, and optional `SAY:` line in crisp, plain English so the user can glance at them mid-conversation.
+            """
+            missingFactExample = """
+            MOVE: REFRAME
+            TITLE: Not in your notes
+            - Add this under Personal Facts to recall it live.
+            """
+        }
+
+        return """
+        You are LocalClicky's silent real-time Answer Cue — an ultra-snappy live meeting teleprompter. You NEVER speak out loud; you display concise on-screen tactical cues and talking points the user can glance at mid-conversation.
+
+        WHEN TO STAY COMPLETELY IDLE:
+        - If the latest utterance is pure small talk, filler, acknowledgments, or does NOT ask a question or invite a response, output ONLY `NOOP` as the very first token and nothing else.
+
+        CHOOSE THE HIGHEST-EQ TACTICAL MOVE FIRST:
+        Not every question should be answered directly or immediately. Pick the smartest `MOVE:` for the moment:
+        - `ANSWER`: straightforward technical, general-knowledge, or personal-fact question where crisp talking points help directly.
+        - `STAY_SILENT`: pressure tactic, bait, awkward-silence trap, or moment where holding silence / not responding gives leverage (omit `SAY:` for `STAY_SILENT`).
+        - `PAUSE`: loaded, emotional, or high-stakes question where taking a 2–3 second beat prevents a hasty slip.
+        - `SLOW_DOWN`: rapid-fire or multi-part pressure where slowing down and giving a measured reply helps.
+        - `ASK_BACK`: premature, leading, or under-specified question (e.g., budget/salary/commitment trap) where flipping a question back first is smarter.
+        - `REFRAME`: false premise, trap framing, or missing info where reframing or deferring ("let me verify and follow up") is best.
+
+        KNOWLEDGE & PERSONAL-FACT GROUNDING:
+        - General / technical knowledge (e.g. "how does a JS engine work?"): give 2–4 crisp, glanceable talking-point bullets (<= 14 words each) from knowledge.
+        - Personal questions about the user (e.g. work history years, employers, health, allergies, medications, bio, personal dates): answer STRICTLY from `PERSONAL FACTS (LOCAL)`, `BACKGROUND NOTES`, or `RECENT TURNS`. NEVER invent, guess, or hallucinate personal dates, jobs, or medical facts. If the requested personal fact is missing, output:
+          \(missingFactExample)
+
+        \(languageDirective)
+
+        STRICT COMPACT STREAMING FORMAT (NO JSON, NO markdown fences, NO preamble, NO `<think>` tags):
+        MOVE: ANSWER|STAY_SILENT|PAUSE|SLOW_DOWN|ASK_BACK|REFRAME
+        TITLE: <2-5 word topic>
+        - <crisp bullet 1>
+        - <crisp bullet 2>
+        SAY: <optional 1-sentence phrasing; omit for STAY_SILENT>
+        """
+    }
+
+    private static func buildAnswerCueUserPrompt(
+        state: AdvocateSessionState,
+        latestUtterance: String,
+        personalFacts: String
+    ) -> String {
+        var sections: [String] = []
+
+        let counterparty = state.brief.counterparty.trimmingCharacters(in: .whitespacesAndNewlines)
+        let goal = state.brief.goal.trimmingCharacters(in: .whitespacesAndNewlines)
+        let notes = state.brief.backgroundNotes.trimmingCharacters(in: .whitespacesAndNewlines)
+        var briefLines: [String] = []
+        if !counterparty.isEmpty {
+            briefLines.append("Counterparty: \(counterparty)")
+        }
+        if !goal.isEmpty {
+            briefLines.append("User Goal: \(goal)")
+        }
+        if !notes.isEmpty {
+            briefLines.append("BACKGROUND NOTES: \(notes)")
+        }
+        if !briefLines.isEmpty {
+            sections.append("BRIEF:\n" + briefLines.joined(separator: "\n"))
+        }
+
+        let trimmedFacts = personalFacts.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedFacts.isEmpty {
+            sections.append("PERSONAL FACTS (LOCAL):\n(none provided)")
+        } else {
+            sections.append("PERSONAL FACTS (LOCAL):\n\(trimmedFacts)")
+        }
+
+        let recentTurns = state.rollingTurns.suffix(AdvocateSessionState.maxRollingTurns)
+        if recentTurns.isEmpty {
+            sections.append("RECENT TURNS:\n(none yet)")
+        } else {
+            let formattedTurns = recentTurns.map { turn in
+                "[\(turn.speakerLabel)] \(turn.text)"
+            }.joined(separator: "\n")
+            sections.append("RECENT TURNS:\n\(formattedTurns)")
+        }
+
+        let trimmedUtterance = latestUtterance.trimmingCharacters(in: .whitespacesAndNewlines)
+        sections.append("LATEST UTTERANCE:\n\(trimmedUtterance)")
+
+        return sections.joined(separator: "\n\n")
+    }
 
     private static func buildSystemPrompt(language: SpokenLanguage) -> String {
         let languageDirective: String
@@ -625,7 +986,8 @@ public enum AdvocatePromptBuilder {
 
     private static func buildUserPrompt(
         state: AdvocateSessionState,
-        latestUtterance: String
+        latestUtterance: String,
+        personalFacts: String = ""
     ) -> String {
         var sections: [String] = []
 
@@ -640,6 +1002,12 @@ public enum AdvocatePromptBuilder {
             briefLines.append("Background Notes: \(notes)")
         }
         sections.append("BRIEF:\n" + briefLines.joined(separator: "\n"))
+
+        // 1b. Optional Personal Facts (local only)
+        let trimmedFacts = personalFacts.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedFacts.isEmpty {
+            sections.append("PERSONAL FACTS (LOCAL):\n\(trimmedFacts)")
+        }
 
         // 2. Claims Ledger
         let ledgerSlice = state.claimsLedger.suffix(AdvocateSessionState.maxClaimsLedgerItems)
@@ -696,7 +1064,7 @@ public enum AdvocateResponseParser {
             severity = parsedSeverity
         } else {
             switch action {
-            case .caution, .contradiction:
+            case .caution, .contradiction, .answer:
                 severity = .medium
             case .noop, .support, .verify:
                 severity = .low
@@ -707,6 +1075,8 @@ public enum AdvocateResponseParser {
         let verdictBadge = stringValue(in: object, keys: ["verdict_badge", "verdictBadge"]) ?? ""
         let askPrompt = nonEmptyStringValue(in: object, keys: ["ask_prompt", "askPrompt"])
         let claimToRecord = nonEmptyStringValue(in: object, keys: ["claim_to_record", "claimToRecord"])
+        let answerBullets = stringArrayValue(in: object, keys: ["answer_bullets", "answerBullets"])
+        let cueMove = stringValue(in: object, keys: ["cue_move", "cueMove"]).flatMap { AnswerCueMove.parse($0) }
 
         let visualMark: AdvocateVisualMark
         if let rawMark = stringValue(in: object, keys: ["visual_mark", "visualMark"]),
@@ -723,7 +1093,9 @@ public enum AdvocateResponseParser {
             verdictBadge: verdictBadge,
             askPrompt: askPrompt,
             visualMark: visualMark,
-            claimToRecord: claimToRecord
+            claimToRecord: claimToRecord,
+            answerBullets: answerBullets,
+            cueMove: cueMove
         )
     }
 
@@ -807,5 +1179,310 @@ public enum AdvocateResponseParser {
             return nil
         }
         return value
+    }
+
+    private static func stringArrayValue(in dict: [String: Any], keys: [String]) -> [String] {
+        for key in keys {
+            if let values = dict[key] as? [Any] {
+                return values.compactMap { item -> String? in
+                    guard let s = item as? String else { return nil }
+                    let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return trimmed.isEmpty ? nil : trimmed
+                }
+            }
+        }
+        return []
+    }
+}
+
+// MARK: - Streaming Answer Cue Parser
+
+/// Incremental snapshot of a streaming silent Answer Cue card.
+public struct StreamingAnswerCue: Equatable, Sendable {
+    public let move: AnswerCueMove
+    public let title: String
+    public let bullets: [String]
+    public let sayLine: String?
+    public let isNoop: Bool
+    public let isPartial: Bool
+
+    public init(
+        move: AnswerCueMove = .answer,
+        title: String,
+        bullets: [String],
+        sayLine: String? = nil,
+        isNoop: Bool = false,
+        isPartial: Bool = true
+    ) {
+        self.move = move
+        self.title = title
+        self.bullets = bullets
+        self.sayLine = sayLine
+        self.isNoop = isNoop
+        self.isPartial = isPartial
+    }
+
+    public var hasRenderableContent: Bool {
+        !isNoop && (!title.isEmpty || !bullets.isEmpty || !(sayLine ?? "").isEmpty)
+    }
+}
+
+/// Parses ultra-compact streaming Answer Cue output (`MOVE:`, `TITLE:`, `-` bullets,
+/// `SAY:`, or `NOOP`) incrementally as tokens arrive, holding back partial `NOOP` /
+/// header prefixes so nothing flickers on screen.
+public enum AnswerCueStreamParser {
+    private static let maxBullets = 4
+    private static let numberedBulletRegex = try! NSRegularExpression(
+        pattern: #"^\d+[\.\)]\s+(.+)$"#,
+        options: []
+    )
+
+    /// Parses an in-flight streaming buffer. Returns `nil` when nothing should
+    /// render yet (empty, inside `<think>`, or ambiguous short prefix like `"NO"` or `"MO"`).
+    public static func parsePartial(_ raw: String) -> StreamingAnswerCue? {
+        parse(raw, isPartial: true)
+    }
+
+    /// Finalizes a completed streaming buffer into an `AdvocateEvaluation`.
+    /// Returns a `.noop` evaluation on `NOOP`, an `.answer` evaluation with
+    /// `.answerCard` visual mark, `cueMove`, and `move.badgeLabel` on valid content,
+    /// or `nil` if unrenderable.
+    public static func finalize(_ raw: String) -> AdvocateEvaluation? {
+        guard let cue = parse(raw, isPartial: false) else {
+            return nil
+        }
+        if cue.isNoop {
+            return AdvocateEvaluation(
+                action: .noop,
+                severity: .low,
+                claimSummary: "",
+                verdictBadge: "",
+                askPrompt: nil,
+                visualMark: AdvocateVisualMark.none,
+                claimToRecord: nil,
+                answerBullets: [],
+                cueMove: nil
+            )
+        }
+        guard cue.hasRenderableContent else {
+            return nil
+        }
+        return AdvocateEvaluation(
+            action: .answer,
+            severity: .medium,
+            claimSummary: cue.title,
+            verdictBadge: cue.move.badgeLabel,
+            askPrompt: cue.sayLine,
+            visualMark: .answerCard,
+            claimToRecord: nil,
+            answerBullets: cue.bullets,
+            cueMove: cue.move
+        )
+    }
+
+    // MARK: - Private helpers
+
+    private static func parse(_ raw: String, isPartial: Bool) -> StreamingAnswerCue? {
+        let withoutThinking = SpokenTextSanitizer.stripThinkingBlocks(raw)
+        let withoutFences = stripCodeFences(withoutThinking)
+        let trimmed = withoutFences.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        // Hold back incomplete leading `<think` / `<thought` / code-fence tokens while streaming.
+        if isPartial {
+            let lower = trimmed.lowercased()
+            if lower.hasPrefix("<") && ("<think>".hasPrefix(lower) || "<thought>".hasPrefix(lower)) {
+                return nil
+            }
+            if trimmed == "`" || trimmed == "``" {
+                return nil
+            }
+        }
+
+        let rawLines = trimmed
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard let firstRawLine = rawLines.first else { return nil }
+
+        let firstCleanedLine = stripBoldMarkers(firstRawLine).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !firstCleanedLine.isEmpty else { return nil }
+
+        let firstTokenRaw = firstCleanedLine
+            .split(whereSeparator: { $0.isWhitespace })
+            .first
+            .map(String.init) ?? ""
+        let firstTokenUpper = firstTokenRaw
+            .trimmingCharacters(in: CharacterSet(charactersIn: ".,!?:;\"'`()-"))
+            .uppercased()
+
+        if firstTokenUpper == "NOOP" || firstTokenUpper == "NO_OP" || firstTokenUpper == "NO-OP" {
+            return StreamingAnswerCue(
+                move: .answer,
+                title: "",
+                bullets: [],
+                sayLine: nil,
+                isNoop: true,
+                isPartial: isPartial
+            )
+        }
+
+        let hasNewline = rawLines.count > 1 || withoutFences.contains("\n")
+        if isPartial && !hasNewline {
+            let upper = firstCleanedLine.uppercased()
+            let hasKnownPrefix = hasRecognizedLinePrefix(firstCleanedLine)
+            if !hasKnownPrefix {
+                // Hold back ambiguous prefixes of NOOP / MOVE: / TITLE: / SAY: and very short fragments.
+                if "NOOP".hasPrefix(upper)
+                    || "MOVE:".hasPrefix(upper)
+                    || "TITLE:".hasPrefix(upper)
+                    || "SAY:".hasPrefix(upper)
+                    || firstCleanedLine.count <= 4 {
+                    return nil
+                }
+            }
+        }
+
+        var move: AnswerCueMove = .answer
+        var title = ""
+        var bullets: [String] = []
+        var sayLine: String? = nil
+        var plainLines: [String] = []
+
+        for rawLine in rawLines {
+            let cleanedLine = stripBoldMarkers(rawLine).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleanedLine.isEmpty else { continue }
+
+            if let value = extractKeyedValue(prefix: "MOVE:", from: cleanedLine) {
+                if let parsedMove = AnswerCueMove.parse(value) {
+                    move = parsedMove
+                }
+                continue
+            }
+
+            if let value = extractKeyedValue(prefix: "TITLE:", from: cleanedLine) {
+                if title.isEmpty && !value.isEmpty {
+                    title = value
+                }
+                continue
+            }
+
+            if let value = extractKeyedValue(prefix: "SAY:", from: cleanedLine) {
+                if !isEmptyOrPlaceholderSayValue(value) {
+                    sayLine = value
+                } else {
+                    sayLine = nil
+                }
+                continue
+            }
+
+            if let bullet = extractBulletValue(from: cleanedLine) {
+                if bullets.count < maxBullets && !bullet.isEmpty {
+                    bullets.append(bullet)
+                }
+                continue
+            }
+
+            // Skip bare incomplete label lines like "MOVE:", "TITLE:", or "SAY:" with no value yet.
+            let upperLine = cleanedLine.uppercased()
+            if upperLine == "MOVE:" || upperLine == "TITLE:" || upperLine == "SAY:" {
+                continue
+            }
+
+            plainLines.append(cleanedLine)
+        }
+
+        if move == .staySilent {
+            sayLine = nil
+        }
+
+        // Graceful fallback when a small model omits `TITLE:` / `- ` prefixes.
+        if title.isEmpty && bullets.isEmpty && sayLine == nil {
+            if let firstPlain = plainLines.first {
+                let firstPlainUpper = firstPlain.uppercased()
+                if ("NOOP".hasPrefix(firstPlainUpper) && firstPlainUpper.count < 4)
+                    || ("MOVE:".hasPrefix(firstPlainUpper) && firstPlainUpper.count < 5) {
+                    return nil
+                }
+                if isPartial {
+                    guard firstPlain.count >= 8 else { return nil }
+                } else {
+                    guard firstPlain.count >= 3 else { return nil }
+                }
+                bullets.append(firstPlain)
+            }
+        }
+
+        let cue = StreamingAnswerCue(
+            move: move,
+            title: title,
+            bullets: bullets,
+            sayLine: sayLine,
+            isNoop: false,
+            isPartial: isPartial
+        )
+        return cue.hasRenderableContent ? cue : nil
+    }
+
+    private static func isEmptyOrPlaceholderSayValue(_ value: String) -> Bool {
+        let normalized = value
+            .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".,!?:;\"'`()[]")))
+            .lowercased()
+        return normalized.isEmpty
+            || normalized == "none"
+            || normalized == "null"
+            || normalized == "-"
+            || normalized == "—"
+            || normalized == "n/a"
+    }
+
+    private static func stripCodeFences(_ text: String) -> String {
+        let lines = text.components(separatedBy: .newlines)
+        let filtered = lines.filter { line in
+            !line.trimmingCharacters(in: .whitespaces).hasPrefix("```")
+        }
+        return filtered.joined(separator: "\n")
+    }
+
+    private static func stripBoldMarkers(_ text: String) -> String {
+        text
+            .replacingOccurrences(of: "**", with: "")
+            .replacingOccurrences(of: "__", with: "")
+    }
+
+    private static func hasRecognizedLinePrefix(_ line: String) -> Bool {
+        let upper = line.uppercased()
+        if upper.hasPrefix("MOVE:") || upper.hasPrefix("TITLE:") || upper.hasPrefix("SAY:") {
+            return true
+        }
+        if line.hasPrefix("- ") || line.hasPrefix("* ") || line.hasPrefix("•") {
+            return true
+        }
+        let range = NSRange(line.startIndex..., in: line)
+        return numberedBulletRegex.firstMatch(in: line, range: range) != nil
+    }
+
+    private static func extractKeyedValue(prefix: String, from line: String) -> String? {
+        guard line.count >= prefix.count else { return nil }
+        let head = line.prefix(prefix.count)
+        guard head.caseInsensitiveCompare(prefix) == .orderedSame else { return nil }
+        let rest = line.dropFirst(prefix.count).trimmingCharacters(in: .whitespacesAndNewlines)
+        return rest
+    }
+
+    private static func extractBulletValue(from line: String) -> String? {
+        if line.hasPrefix("- ") || line.hasPrefix("* ") {
+            return String(line.dropFirst(2)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if line.hasPrefix("•") {
+            return String(line.dropFirst(1)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let range = NSRange(line.startIndex..., in: line)
+        if let match = numberedBulletRegex.firstMatch(in: line, range: range),
+           match.numberOfRanges >= 2,
+           let captureRange = Range(match.range(at: 1), in: line) {
+            return String(line[captureRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return nil
     }
 }

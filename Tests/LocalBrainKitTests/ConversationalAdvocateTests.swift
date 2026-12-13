@@ -636,4 +636,674 @@ final class ConversationalAdvocateTests: XCTestCase {
         XCTAssertEqual(wireObject["visual_mark"] as? String, "warning_box")
         XCTAssertEqual(wireObject["claim_to_record"] as? String, eval.claimToRecord)
     }
+
+    // MARK: - TASK-54: Silent Answer Cue Core
+
+    func testAdvocateModeMetadataAndBackwardCompatibleBriefDecoding() throws {
+        XCTAssertEqual(AdvocateMode.allCases, [.coach, .answerCue, .hybrid])
+
+        XCTAssertEqual(AdvocateMode.coach.displayName, "Coach")
+        XCTAssertEqual(AdvocateMode.coach.shortLabel, "Coach")
+        XCTAssertEqual(AdvocateMode.coach.subtitle, "Flags unusual claims, contradictions & clarifying questions")
+
+        XCTAssertEqual(AdvocateMode.answerCue.displayName, "Answer Cue")
+        XCTAssertEqual(AdvocateMode.answerCue.shortLabel, "Answer")
+        XCTAssertEqual(AdvocateMode.answerCue.subtitle, "Snappy silent talking points for questions asked to you")
+
+        XCTAssertEqual(AdvocateMode.hybrid.displayName, "Both")
+        XCTAssertEqual(AdvocateMode.hybrid.shortLabel, "Both")
+        XCTAssertEqual(AdvocateMode.hybrid.subtitle, "Answers incoming questions & flags risky claims")
+
+        // Default mode is .coach
+        XCTAssertEqual(AdvocateBrief().mode, .coach)
+
+        // Legacy JSON without "mode" decodes cleanly with mode = .coach
+        let legacyBriefJSON = """
+        {
+          "counterparty": "Clinic specialist",
+          "goal": "Safe care",
+          "backgroundNotes": "No prior labs",
+          "calloutLanguage": "auto",
+          "preset": "medical"
+        }
+        """.data(using: .utf8)!
+        let decodedLegacy = try JSONDecoder().decode(AdvocateBrief.self, from: legacyBriefJSON)
+        XCTAssertEqual(decodedLegacy.mode, .coach)
+        XCTAssertEqual(decodedLegacy.counterparty, "Clinic specialist")
+        XCTAssertEqual(decodedLegacy.preset, .medical)
+
+        // Round-trip with explicit answerCue / hybrid modes
+        for mode in AdvocateMode.allCases {
+            let brief = AdvocateBrief(
+                counterparty: "Interviewer",
+                goal: "Answer clearly",
+                backgroundNotes: "Systems role",
+                calloutLanguage: .auto,
+                preset: .technical,
+                mode: mode
+            )
+            let data = try JSONEncoder().encode(brief)
+            let roundTripped = try JSONDecoder().decode(AdvocateBrief.self, from: data)
+            XCTAssertEqual(roundTripped, brief)
+            XCTAssertEqual(roundTripped.mode, mode)
+        }
+    }
+
+    func testAdvocateEvaluationBackwardCompatibleDecodingAndAnswerDefaults() throws {
+        XCTAssertEqual(AdvocateVisualMark.defaultMark(for: .answer), .answerCard)
+        XCTAssertEqual(AdvocateVisualMark.answerCard.rawValue, "answer_card")
+
+        // Legacy JSON without "answer_bullets" decodes cleanly with answerBullets = []
+        let legacyEvalJSON = """
+        {
+          "action": "caution",
+          "severity": "high",
+          "claim_summary": "Unusual therapy before diagnosis",
+          "verdict_badge": "High caution",
+          "ask_prompt": "Pause & ask: Why before labs?",
+          "visual_mark": "warning_box",
+          "claim_to_record": "Suggested therapy before labs"
+        }
+        """.data(using: .utf8)!
+        let decodedLegacy = try JSONDecoder().decode(AdvocateEvaluation.self, from: legacyEvalJSON)
+        XCTAssertEqual(decodedLegacy.action, .caution)
+        XCTAssertEqual(decodedLegacy.answerBullets, [])
+
+        // Answer evaluation round-trip & wire format
+        let answerEval = AdvocateEvaluation(
+            action: .answer,
+            severity: .medium,
+            claimSummary: "How V8 Runs JS",
+            verdictBadge: "ANSWER CUE",
+            askPrompt: "V8 parses JS to bytecode and JIT-compiles hot functions.",
+            answerBullets: [
+                "Parses JS into an AST",
+                "Ignition runs bytecode immediately",
+                "TurboFan JIT-compiles hot paths"
+            ]
+        )
+        XCTAssertEqual(answerEval.visualMark, .answerCard)
+        let encoded = try JSONEncoder().encode(answerEval)
+        let decoded = try JSONDecoder().decode(AdvocateEvaluation.self, from: encoded)
+        XCTAssertEqual(decoded, answerEval)
+
+        let wire = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        XCTAssertEqual(wire["action"] as? String, "answer")
+        XCTAssertEqual(wire["visual_mark"] as? String, "answer_card")
+        XCTAssertEqual(wire["answer_bullets"] as? [String], answerEval.answerBullets)
+
+        // AdvocateResponseParser supports "answer" action and snake/camel answerBullets
+        let rawJSON = """
+        {
+          "action": "answer",
+          "claim_summary": "Acme Tenure",
+          "verdict_badge": "ANSWER CUE",
+          "ask_prompt": "I worked at Acme from 2021 to 2024.",
+          "answer_bullets": ["Acme Corp: 2021–2024", "Led platform migration"]
+        }
+        """
+        let parsed = try XCTUnwrap(AdvocateResponseParser.parse(rawJSON))
+        XCTAssertEqual(parsed.action, .answer)
+        XCTAssertEqual(parsed.severity, .medium)
+        XCTAssertEqual(parsed.visualMark, .answerCard)
+        XCTAssertEqual(parsed.answerBullets, ["Acme Corp: 2021–2024", "Led platform migration"])
+
+        let camelJSON = #"{"action":"answer","claimSummary":"Event Loop","answerBullets":["Call stack","Microtasks"]}"#
+        let parsedCamel = try XCTUnwrap(AdvocateResponseParser.parse(camelJSON))
+        XCTAssertEqual(parsedCamel.action, .answer)
+        XCTAssertEqual(parsedCamel.answerBullets, ["Call stack", "Microtasks"])
+    }
+
+    func testNoiseGateLooksLikeQuestionAndModeFiltering() {
+        let questionPositives = [
+            "How does a JS engine work?",
+            "how does a js engine work",
+            "What years were you at Acme",
+            "What’s the difference between TCP and UDP",
+            "Can you explain the event loop",
+            "Walk me through your deployment pipeline",
+            "Tell me about your work at Acme",
+            "Do you remember what year you graduated",
+            "Which database scales better here",
+            "Who is on call tonight",
+            "How long did the migration take",
+            "JS engine কিভাবে কাজ করে?",
+            "JS engine কীভাবে কাজ করে",
+            "তুমি কবে Acme-এ কাজ করেছিলে",
+            "এটা কোথায় রাখা আছে",
+            "বলো তো ইভেন্ট লুপ কী করে",
+            "জানেন কি এটা কেন হলো",
+            "Full-width question mark？"
+        ]
+        for sample in questionPositives {
+            XCTAssertTrue(
+                AdvocateNoiseGate.looksLikeQuestion(sample),
+                "Expected looksLikeQuestion = true for: \(sample)"
+            )
+        }
+
+        let questionNegatives = [
+            "",
+            "[BLANK_AUDIO]",
+            "yeah okay sure",
+            "Nice weather today",
+            "We shipped version two yesterday",
+            "I like sandwiches for lunch",
+            // Ensure Bengali word "কোনো" does not falsely match whole-word "কোন"
+            "আমরা আজকে রক্ত জোঁক থেরাপি শুরু করতে পারি কোনো পরীক্ষা ছাড়াই।"
+        ]
+        for sample in questionNegatives {
+            XCTAssertFalse(
+                AdvocateNoiseGate.looksLikeQuestion(sample),
+                "Expected looksLikeQuestion = false for: \(sample)"
+            )
+        }
+
+        // Short questions pass in .answerCue and .hybrid even when .coach rejects them
+        let shortQuestions = [
+            "How does JS work?",
+            "What is JS?",
+            "What years at Acme?",
+            "JS engine কিভাবে কাজ করে?"
+        ]
+        for sample in shortQuestions {
+            XCTAssertTrue(
+                AdvocateNoiseGate.shouldEvaluate(sample, mode: .answerCue),
+                "Expected .answerCue to pass: \(sample)"
+            )
+            XCTAssertTrue(
+                AdvocateNoiseGate.shouldEvaluate(sample, mode: .hybrid),
+                "Expected .hybrid to pass: \(sample)"
+            )
+        }
+        XCTAssertFalse(AdvocateNoiseGate.shouldEvaluate("What is JS?", mode: .coach))
+
+        // Implicit 4+ content-word prompts pass in .answerCue
+        XCTAssertTrue(AdvocateNoiseGate.shouldEvaluate("explain event loop in JavaScript", mode: .answerCue))
+        XCTAssertTrue(AdvocateNoiseGate.shouldEvaluate("tell me about your work at Acme", mode: .answerCue))
+
+        // Pure backchannels, greetings, and 1-word questions stay blocked in all modes
+        let alwaysDropped = [
+            "[BLANK_AUDIO]",
+            "yeah",
+            "huh?",
+            "what?",
+            "really?",
+            "how are you?",
+            "হ্যাঁ",
+            "ঠিক আছে",
+            "Nice weather today"
+        ]
+        for mode in AdvocateMode.allCases {
+            for sample in alwaysDropped {
+                XCTAssertFalse(
+                    AdvocateNoiseGate.shouldEvaluate(sample, mode: mode),
+                    "Expected \(mode) to drop: \(sample)"
+                )
+            }
+        }
+
+        // 3-word clinical claim passes .coach & .hybrid, skipped by .answerCue (not a question, <4 words)
+        XCTAssertTrue(AdvocateNoiseGate.shouldEvaluate("Try leech therapy", mode: .coach))
+        XCTAssertFalse(AdvocateNoiseGate.shouldEvaluate("Try leech therapy", mode: .answerCue))
+        XCTAssertTrue(AdvocateNoiseGate.shouldEvaluate("Try leech therapy", mode: .hybrid))
+
+        // Near-duplicates are still dropped in .answerCue and .hybrid
+        XCTAssertFalse(
+            AdvocateNoiseGate.shouldEvaluate(
+                "How does a JavaScript engine work?",
+                previousEvaluatedText: "how does a javascript engine work",
+                mode: .answerCue
+            )
+        )
+        XCTAssertFalse(
+            AdvocateNoiseGate.shouldEvaluate(
+                "How does a JavaScript engine work?",
+                previousEvaluatedText: "how does a javascript engine work",
+                mode: .hybrid
+            )
+        )
+    }
+
+    func testSessionStateAnswerActionBypassesCooldownPinsAndCapsAtThree() throws {
+        var state = AdvocateSessionState()
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+
+        let first = AdvocateEvaluation(
+            action: .verify,
+            severity: .medium,
+            claimSummary: "Quoted 99.9% uptime",
+            verdictBadge: "Verify SLA"
+        )
+        XCTAssertNotNil(state.apply(first, now: t0))
+
+        // 1 second later (inside 5s cooldown): .answer bypasses cooldown and is pinned
+        let ans1 = AdvocateEvaluation(
+            action: .answer,
+            severity: .medium,
+            claimSummary: "JS Engine Overview",
+            verdictBadge: "ANSWER CUE",
+            askPrompt: "JS engines parse to bytecode then JIT-compile hot loops.",
+            answerBullets: ["Parse to AST", "Bytecode interpreter", "Optimizing JIT"]
+        )
+        let card1 = try XCTUnwrap(state.apply(ans1, now: t0.addingTimeInterval(1.0)))
+        XCTAssertTrue(card1.pinned)
+        XCTAssertNil(card1.expiresAt)
+        XCTAssertEqual(card1.evaluation.visualMark, .answerCard)
+
+        // Rapid follow-up questions 1s apart all bypass cooldown and stay pinned
+        let ans2 = AdvocateEvaluation(
+            action: .answer,
+            severity: .medium,
+            claimSummary: "Event Loop",
+            verdictBadge: "ANSWER CUE",
+            answerBullets: ["Call stack runs sync", "Microtasks drain before macrotasks"]
+        )
+        let card2 = try XCTUnwrap(state.apply(ans2, now: t0.addingTimeInterval(2.0)))
+        XCTAssertTrue(card2.pinned)
+        XCTAssertEqual(state.activeCallouts.count, 3)
+
+        // 4th card evicts unpinned `first` first, keeping both pinned answer cards
+        let ans3 = AdvocateEvaluation(
+            action: .answer,
+            severity: .medium,
+            claimSummary: "Acme Years",
+            verdictBadge: "ANSWER CUE",
+            answerBullets: ["Acme Corp: 2021–2024"]
+        )
+        let card3 = try XCTUnwrap(state.apply(ans3, now: t0.addingTimeInterval(3.0)))
+        XCTAssertEqual(state.activeCallouts.count, AdvocateSessionState.maxActiveCallouts)
+        XCTAssertEqual(state.activeCallouts.map(\.id), [card3.id, card2.id, card1.id])
+
+        // 5th answer card evicts oldest medium answer card (`card1`), keeping max 3
+        let ans4 = AdvocateEvaluation(
+            action: .answer,
+            severity: .medium,
+            claimSummary: "Closure Memory",
+            verdictBadge: "ANSWER CUE",
+            answerBullets: ["Lexical scope captured on heap"]
+        )
+        let card4 = try XCTUnwrap(state.apply(ans4, now: t0.addingTimeInterval(4.0)))
+        XCTAssertEqual(state.activeCallouts.count, AdvocateSessionState.maxActiveCallouts)
+        XCTAssertEqual(state.activeCallouts.map(\.id), [card4.id, card3.id, card2.id])
+
+        // Answer cards do not expire over time
+        state.pruneExpiredCallouts(now: t0.addingTimeInterval(120.0))
+        XCTAssertEqual(state.activeCallouts.count, 3)
+    }
+
+    func testAnswerCuePromptBuilderEnglishBengaliAndPersonalFacts() {
+        let brief = AdvocateBrief(
+            counterparty: "Hiring manager",
+            goal: "Clear, concise answers",
+            backgroundNotes: "Staff systems interview",
+            calloutLanguage: .auto,
+            preset: .technical,
+            mode: .answerCue
+        )
+        var state = AdvocateSessionState(brief: brief)
+        state.appendTurn(AdvocateTranscriptTurn(speakerLabel: "other", text: "Let's dive into your background."))
+
+        let facts = "Acme Corp: Senior Engineer, 2021–2024\nAllergies: Penicillin"
+        let enMessages = AdvocatePromptBuilder.buildAnswerCueMessages(
+            state: state,
+            latestUtterance: "What years were you at Acme?",
+            personalFacts: facts
+        )
+        XCTAssertEqual(enMessages.count, 2)
+        XCTAssertEqual(enMessages[0].role, "system")
+        XCTAssertEqual(enMessages[1].role, "user")
+        XCTAssertTrue(enMessages.allSatisfy { $0.images.isEmpty })
+        XCTAssertTrue(enMessages[0].content.contains("NOOP"))
+        XCTAssertTrue(enMessages[0].content.contains("TITLE:"))
+        XCTAssertTrue(enMessages[0].content.contains("SAY:"))
+        XCTAssertTrue(enMessages[0].content.contains("NEVER invent, guess, or hallucinate"))
+        XCTAssertTrue(enMessages[0].content.contains("Not in your notes"))
+        XCTAssertTrue(enMessages[1].content.contains("PERSONAL FACTS (LOCAL):"))
+        XCTAssertTrue(enMessages[1].content.contains("Acme Corp: Senior Engineer, 2021–2024"))
+        XCTAssertTrue(enMessages[1].content.contains("Staff systems interview"))
+        XCTAssertTrue(enMessages[1].content.contains("What years were you at Acme?"))
+
+        // Bengali auto-detection keeps ASCII prefixes while instructing Bengali script values
+        let bnMessages = AdvocatePromptBuilder.buildAnswerCueMessages(
+            state: state,
+            latestUtterance: "জাভাস্ক্রিপ্ট ইঞ্জিন কিভাবে কাজ করে?",
+            personalFacts: ""
+        )
+        XCTAssertTrue(bnMessages.allSatisfy { $0.images.isEmpty })
+        XCTAssertTrue(bnMessages[0].content.contains("Bengali (বাংলা)"))
+        XCTAssertTrue(bnMessages[0].content.contains("TITLE:"))
+        XCTAssertTrue(bnMessages[0].content.contains("NOOP"))
+        XCTAssertTrue(bnMessages[1].content.contains("PERSONAL FACTS (LOCAL):\n(none provided)"))
+
+        // Coach buildMessages also injects PERSONAL FACTS only when non-empty
+        let coachWithoutFacts = AdvocatePromptBuilder.buildMessages(
+            state: state,
+            latestUtterance: "We should sign the contract today."
+        )
+        XCTAssertFalse(coachWithoutFacts[1].content.contains("PERSONAL FACTS (LOCAL):"))
+
+        let coachWithFacts = AdvocatePromptBuilder.buildMessages(
+            state: state,
+            latestUtterance: "We should start penicillin today.",
+            personalFacts: facts
+        )
+        XCTAssertTrue(coachWithFacts[1].content.contains("PERSONAL FACTS (LOCAL):\n\(facts)"))
+    }
+
+    func testAnswerCueStreamParserNoopHoldbackStreamingAndFinalize() throws {
+        // Empty, thinking, and ambiguous short prefixes hold back (return nil)
+        XCTAssertNil(AnswerCueStreamParser.parsePartial(""))
+        XCTAssertNil(AnswerCueStreamParser.parsePartial("   \n "))
+        XCTAssertNil(AnswerCueStreamParser.parsePartial("<th"))
+        XCTAssertNil(AnswerCueStreamParser.parsePartial("<think>deciding if this is a question"))
+        XCTAssertNil(AnswerCueStreamParser.parsePartial("N"))
+        XCTAssertNil(AnswerCueStreamParser.parsePartial("NO"))
+        XCTAssertNil(AnswerCueStreamParser.parsePartial("NOO"))
+        XCTAssertNil(AnswerCueStreamParser.parsePartial("TITL"))
+        XCTAssertNil(AnswerCueStreamParser.parsePartial("TITLE: "))
+
+        // Complete NOOP variants
+        for rawNoop in ["NOOP", "noop", "NOOP.", "  NOOP\n", "<think>small talk</think>\nNOOP", "```text\nNOOP\n```"] {
+            let partial = try XCTUnwrap(AnswerCueStreamParser.parsePartial(rawNoop), "Expected NOOP cue for \(rawNoop)")
+            XCTAssertTrue(partial.isNoop)
+            XCTAssertFalse(partial.hasRenderableContent)
+
+            let finalized = try XCTUnwrap(AnswerCueStreamParser.finalize(rawNoop), "Expected finalized .noop for \(rawNoop)")
+            XCTAssertEqual(finalized.action, .noop)
+            XCTAssertEqual(finalized.visualMark, .none)
+            XCTAssertEqual(finalized.answerBullets, [])
+        }
+
+        // Incremental streaming of TITLE -> bullets -> SAY + markdown bold stripping
+        let step1 = try XCTUnwrap(AnswerCueStreamParser.parsePartial("TITLE: **JS Engine**"))
+        XCTAssertFalse(step1.isNoop)
+        XCTAssertTrue(step1.isPartial)
+        XCTAssertTrue(step1.hasRenderableContent)
+        XCTAssertEqual(step1.title, "JS Engine")
+        XCTAssertEqual(step1.bullets, [])
+        XCTAssertNil(step1.sayLine)
+
+        let step2Raw = """
+        <think>quick technical points</think>
+        TITLE: **JS Engine**
+        - **Parses** source into an AST
+        • Compiles AST to bytecode in interpreter
+        * Optimizes hot paths with JIT compiler
+        4. Uses hidden classes for fast property access
+        5. Extra fifth bullet should be capped
+        SAY: **Modern JS engines** parse code into bytecode and JIT-compile hot loops.
+        """
+        let step2 = try XCTUnwrap(AnswerCueStreamParser.parsePartial(step2Raw))
+        XCTAssertEqual(step2.title, "JS Engine")
+        XCTAssertEqual(step2.bullets, [
+            "Parses source into an AST",
+            "Compiles AST to bytecode in interpreter",
+            "Optimizes hot paths with JIT compiler",
+            "Uses hidden classes for fast property access"
+        ])
+        XCTAssertEqual(step2.sayLine, "Modern JS engines parse code into bytecode and JIT-compile hot loops.")
+
+        let finalized = try XCTUnwrap(AnswerCueStreamParser.finalize(step2Raw))
+        XCTAssertEqual(finalized.action, .answer)
+        XCTAssertEqual(finalized.severity, .medium)
+        XCTAssertEqual(finalized.claimSummary, "JS Engine")
+        XCTAssertEqual(finalized.verdictBadge, "ANSWER CUE")
+        XCTAssertEqual(finalized.askPrompt, "Modern JS engines parse code into bytecode and JIT-compile hot loops.")
+        XCTAssertEqual(finalized.visualMark, .answerCard)
+        XCTAssertEqual(finalized.answerBullets.count, 4)
+
+        // Bengali content after ASCII prefixes
+        let bnRaw = """
+        TITLE: জাভাস্ক্রিপ্ট ইঞ্জিন
+        - কোড পার্স করে বাইটকোড তৈরি করে
+        - হট ফাংশনগুলো JIT কম্পাইল করে
+        SAY: জাভাস্ক্রিপ্ট ইঞ্জিন প্রথমে বাইটকোড চালায়, তারপর দ্রুত চালানোর জন্য JIT কম্পাইল করে।
+        """
+        let bnFinal = try XCTUnwrap(AnswerCueStreamParser.finalize(bnRaw))
+        XCTAssertEqual(bnFinal.action, .answer)
+        XCTAssertEqual(bnFinal.claimSummary, "জাভাস্ক্রিপ্ট ইঞ্জিন")
+        XCTAssertEqual(bnFinal.answerBullets, [
+            "কোড পার্স করে বাইটকোড তৈরি করে",
+            "হট ফাংশনগুলো JIT কম্পাইল করে"
+        ])
+        XCTAssertEqual(bnFinal.askPrompt, "জাভাস্ক্রিপ্ট ইঞ্জিন প্রথমে বাইটকোড চালায়, তারপর দ্রুত চালানোর জন্য JIT কম্পাইল করে।")
+
+        // Graceful fallback on unformatted plain-text model output
+        XCTAssertNil(AnswerCueStreamParser.parsePartial("Short"))
+        let plainPartial = try XCTUnwrap(
+            AnswerCueStreamParser.parsePartial("V8 parses JavaScript into bytecode and JIT-compiles hot functions.")
+        )
+        XCTAssertEqual(plainPartial.title, "")
+        XCTAssertEqual(plainPartial.bullets, ["V8 parses JavaScript into bytecode and JIT-compiles hot functions."])
+
+        let plainFinal = try XCTUnwrap(
+            AnswerCueStreamParser.finalize("V8 parses JavaScript into bytecode and JIT-compiles hot functions.")
+        )
+        XCTAssertEqual(plainFinal.action, .answer)
+        XCTAssertEqual(plainFinal.verdictBadge, "ANSWER CUE")
+        XCTAssertEqual(plainFinal.visualMark, .answerCard)
+        XCTAssertEqual(plainFinal.answerBullets, ["V8 parses JavaScript into bytecode and JIT-compiles hot functions."])
+
+        // Title-only output finalizes cleanly
+        let titleOnly = try XCTUnwrap(AnswerCueStreamParser.finalize("TITLE: Not in your notes"))
+        XCTAssertEqual(titleOnly.action, .answer)
+        XCTAssertEqual(titleOnly.claimSummary, "Not in your notes")
+        XCTAssertEqual(titleOnly.answerBullets, [])
+        XCTAssertNil(titleOnly.askPrompt)
+        XCTAssertEqual(titleOnly.cueMove, .answer)
+        XCTAssertEqual(titleOnly.verdictBadge, "ANSWER CUE")
+    }
+
+    func testAnswerCueMoveBadgesAliasesAndEvaluationCodable() throws {
+        XCTAssertEqual(
+            AnswerCueMove.allCases,
+            [.answer, .staySilent, .pause, .slowDown, .askBack, .reframe]
+        )
+
+        XCTAssertEqual(AnswerCueMove.answer.badgeLabel, "ANSWER CUE")
+        XCTAssertEqual(AnswerCueMove.staySilent.badgeLabel, "STAY SILENT")
+        XCTAssertEqual(AnswerCueMove.pause.badgeLabel, "PAUSE · TAKE A BEAT")
+        XCTAssertEqual(AnswerCueMove.slowDown.badgeLabel, "SLOW DOWN")
+        XCTAssertEqual(AnswerCueMove.askBack.badgeLabel, "ASK BACK")
+        XCTAssertEqual(AnswerCueMove.reframe.badgeLabel, "REFRAME / DEFER")
+
+        let expectedAliases: [(String, AnswerCueMove)] = [
+            ("ANSWER", .answer),
+            ("direct", .answer),
+            ("direct-answer", .answer),
+            ("answer cue", .answer),
+            ("STAY_SILENT", .staySilent),
+            ("stay silent", .staySilent),
+            ("silent", .staySilent),
+            ("silence", .staySilent),
+            ("no_response", .staySilent),
+            ("dont-respond", .staySilent),
+            ("don’t respond", .staySilent),
+            ("hold", .staySilent),
+            ("hold silence", .staySilent),
+            ("PAUSE", .pause),
+            ("take a beat", .pause),
+            ("wait", .pause),
+            ("SLOW_DOWN", .slowDown),
+            ("slow", .slowDown),
+            ("slow-response", .slowDown),
+            ("measured", .slowDown),
+            ("ASK_BACK", .askBack),
+            ("question back", .askBack),
+            ("clarify", .askBack),
+            ("flip", .askBack),
+            ("ask", .askBack),
+            ("REFRAME", .reframe),
+            ("defer", .reframe),
+            ("pivot", .reframe),
+            ("deflect", .reframe),
+            ("different response", .reframe)
+        ]
+        for (raw, expected) in expectedAliases {
+            XCTAssertEqual(AnswerCueMove.parse(raw), expected, "Alias '\(raw)' should parse as \(expected)")
+        }
+        XCTAssertNil(AnswerCueMove.parse(""))
+        XCTAssertNil(AnswerCueMove.parse("   "))
+        XCTAssertNil(AnswerCueMove.parse("unknown_move"))
+
+        // Backward-compatible decoding without "cue_move" yields nil
+        let legacyJSON = """
+        {
+          "action": "answer",
+          "severity": "medium",
+          "claim_summary": "Event Loop",
+          "verdict_badge": "ANSWER CUE",
+          "visual_mark": "answer_card",
+          "answer_bullets": ["Call stack", "Microtasks"]
+        }
+        """.data(using: .utf8)!
+        let decodedLegacy = try JSONDecoder().decode(AdvocateEvaluation.self, from: legacyJSON)
+        XCTAssertNil(decodedLegacy.cueMove)
+
+        // Codable round-trip with cue_move wire key
+        let evalWithMove = AdvocateEvaluation(
+            action: .answer,
+            severity: .medium,
+            claimSummary: "Salary Trap",
+            verdictBadge: AnswerCueMove.askBack.badgeLabel,
+            askPrompt: "What range is budgeted for this level?",
+            answerBullets: ["Don't anchor first", "Ask for their band"],
+            cueMove: .askBack
+        )
+        let encoded = try JSONEncoder().encode(evalWithMove)
+        let decoded = try JSONDecoder().decode(AdvocateEvaluation.self, from: encoded)
+        XCTAssertEqual(decoded, evalWithMove)
+        let wire = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        XCTAssertEqual(wire["cue_move"] as? String, "ask_back")
+
+        // AdvocateResponseParser parses snake_case & camelCase cueMove
+        let snakeParsed = try XCTUnwrap(
+            AdvocateResponseParser.parse(#"{"action":"answer","claim_summary":"Hold Silence","cue_move":"stay_silent"}"#)
+        )
+        XCTAssertEqual(snakeParsed.cueMove, .staySilent)
+
+        let camelParsed = try XCTUnwrap(
+            AdvocateResponseParser.parse(#"{"action":"answer","claimSummary":"Take a Beat","cueMove":"take a beat"}"#)
+        )
+        XCTAssertEqual(camelParsed.cueMove, .pause)
+    }
+
+    func testAnswerCueStreamParserTacticalMovesHoldbackAndPromptGuidance() throws {
+        // Hold back partial MOVE header prefixes and MOVE-only line before content arrives
+        for prefix in ["M", "MO", "MOV", "MOVE", "MOVE:", "MOVE: STAY_SILENT", "MOVE: PAUSE\n"] {
+            XCTAssertNil(
+                AnswerCueStreamParser.parsePartial(prefix),
+                "Expected partial holdback for '\(prefix)'"
+            )
+        }
+
+        // STAY_SILENT omits SAY even if a model emitted one
+        let staySilentRaw = """
+        MOVE: STAY_SILENT
+        TITLE: Pressure Trap — Hold Silence
+        - They are using awkward silence to force a concession
+        - Let them fill the silence first
+        SAY: I guess we could drop the price.
+        """
+        let stayPartial = try XCTUnwrap(AnswerCueStreamParser.parsePartial(staySilentRaw))
+        XCTAssertEqual(stayPartial.move, .staySilent)
+        XCTAssertEqual(stayPartial.title, "Pressure Trap — Hold Silence")
+        XCTAssertNil(stayPartial.sayLine)
+
+        let stayFinal = try XCTUnwrap(AnswerCueStreamParser.finalize(staySilentRaw))
+        XCTAssertEqual(stayFinal.action, .answer)
+        XCTAssertEqual(stayFinal.cueMove, .staySilent)
+        XCTAssertEqual(stayFinal.verdictBadge, "STAY SILENT")
+        XCTAssertNil(stayFinal.askPrompt)
+        XCTAssertEqual(stayFinal.answerBullets.count, 2)
+
+        // PAUSE, SLOW_DOWN, ASK_BACK, REFRAME streaming & finalization
+        let cases: [(raw: String, move: AnswerCueMove, say: String?)] = [
+            (
+                """
+                MOVE: PAUSE
+                TITLE: Loaded Question — Take a Beat
+                - Pause 2–3 seconds before replying
+                - Keep tone calm and factual
+                SAY: none
+                """,
+                .pause,
+                nil
+            ),
+            (
+                """
+                MOVE: SLOW_DOWN
+                TITLE: Multi-Part Question
+                - Split into timeline vs scope
+                - Confirm scope before committing
+                SAY: Let's separate timeline from scope so I give you an accurate answer.
+                """,
+                .slowDown,
+                "Let's separate timeline from scope so I give you an accurate answer."
+            ),
+            (
+                """
+                MOVE: ASK_BACK
+                TITLE: Premature Budget Anchor
+                - Flip back to clarify requirements first
+                SAY: What outcomes are you targeting before we size the budget?
+                """,
+                .askBack,
+                "What outcomes are you targeting before we size the budget?"
+            ),
+            (
+                """
+                MOVE: REFRAME
+                TITLE: False Premise — Defer Cleanly
+                - Don't accept the binary framing
+                - Offer to verify exact numbers offline
+                SAY: -
+                """,
+                .reframe,
+                nil
+            ),
+            (
+                """
+                MOVE: REFRAME
+                TITLE: Verify First
+                - Check contract clause before confirming
+                SAY: null
+                """,
+                .reframe,
+                nil
+            )
+        ]
+
+        for item in cases {
+            let partial = try XCTUnwrap(AnswerCueStreamParser.parsePartial(item.raw))
+            XCTAssertEqual(partial.move, item.move)
+            XCTAssertEqual(partial.sayLine, item.say)
+
+            let final = try XCTUnwrap(AnswerCueStreamParser.finalize(item.raw))
+            XCTAssertEqual(final.action, .answer)
+            XCTAssertEqual(final.cueMove, item.move)
+            XCTAssertEqual(final.verdictBadge, item.move.badgeLabel)
+            XCTAssertEqual(final.askPrompt, item.say)
+            XCTAssertEqual(final.visualMark, .answerCard)
+        }
+
+        // Prompt guidance teaches all 6 tactical moves in both EN and BN
+        let state = AdvocateSessionState(brief: AdvocateBrief(calloutLanguage: .auto, mode: .answerCue))
+        let enPrompt = AdvocatePromptBuilder.buildAnswerCueMessages(
+            state: state,
+            latestUtterance: "Can you commit to that discount right now?"
+        )[0].content
+        for moveToken in ["MOVE:", "ANSWER", "STAY_SILENT", "PAUSE", "SLOW_DOWN", "ASK_BACK", "REFRAME", "NOOP"] {
+            XCTAssertTrue(enPrompt.contains(moveToken), "EN prompt missing \(moveToken)")
+        }
+
+        let bnPrompt = AdvocatePromptBuilder.buildAnswerCueMessages(
+            state: state,
+            latestUtterance: "আপনি কি এখনই দাম কমাবেন?"
+        )[0].content
+        for moveToken in ["MOVE:", "ANSWER", "STAY_SILENT", "PAUSE", "SLOW_DOWN", "ASK_BACK", "REFRAME", "NOOP", "Bengali (বাংলা)"] {
+            XCTAssertTrue(bnPrompt.contains(moveToken), "BN prompt missing \(moveToken)")
+        }
+    }
 }

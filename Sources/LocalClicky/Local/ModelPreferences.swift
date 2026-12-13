@@ -34,6 +34,7 @@ enum ModelPreferences {
     static let advocateShortcutKey = "localClicky.advocateShortcut"
     static let advocateBackendKey = "localClicky.advocateBackend"
     static let advocateBriefKey = "localClicky.advocateBrief"
+    static let personalQuickFactsKey = "localClicky.personalQuickFacts"
     static let dictationTriggerModeKey = "localClicky.dictationTriggerMode"
     static let liveCompanionShortcutKey = "localClicky.liveCompanionShortcut"
     static let liveCompanionWatchScreenKey = "localClicky.liveCompanionWatchScreen"
@@ -261,6 +262,13 @@ enum ModelPreferences {
                 UserDefaults.standard.set(encoded, forKey: advocateBriefKey)
             }
         }
+    }
+
+    /// Optional local personal facts (work history, allergies, medications, etc.)
+    /// used silently for personal Q&A in Advocate / Answer Cue mode. Never leaves this Mac.
+    static var personalQuickFacts: String {
+        get { UserDefaults.standard.string(forKey: personalQuickFactsKey) ?? "" }
+        set { UserDefaults.standard.set(newValue, forKey: personalQuickFactsKey) }
     }
 
     /// How push-to-talk dictation activates: hold-to-talk (default) or tap-to-toggle.

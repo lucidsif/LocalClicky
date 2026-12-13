@@ -24,39 +24,48 @@ final class AdvocateOverlayModel: ObservableObject {
     @Published var isEvaluating: Bool = false
     @Published var audioLevel: CGFloat = 0
     @Published var briefTitle: String = ""
+    @Published var mode: AdvocateMode = .coach
     @Published var statusMessage: String? = nil
     @Published var claimsTrackedCount: Int = 0
     @Published var callsUsed: Int = 0
+    @Published var streamingAnswerCue: StreamingAnswerCue? = nil
     @Published var callouts: [AdvocateCallout] = []
 
     var onStopRequested: (@MainActor () -> Void)?
     var onDismissCallout: (@MainActor (UUID) -> Void)?
     var onClearAll: (@MainActor () -> Void)?
+    var onSelectMode: (@MainActor (AdvocateMode) -> Void)?
 
     init(
         isListening: Bool = false,
         isEvaluating: Bool = false,
         audioLevel: CGFloat = 0,
         briefTitle: String = "",
+        mode: AdvocateMode = .coach,
         statusMessage: String? = nil,
         claimsTrackedCount: Int = 0,
         callsUsed: Int = 0,
+        streamingAnswerCue: StreamingAnswerCue? = nil,
         callouts: [AdvocateCallout] = [],
         onStopRequested: (@MainActor () -> Void)? = nil,
         onDismissCallout: (@MainActor (UUID) -> Void)? = nil,
-        onClearAll: (@MainActor () -> Void)? = nil
+        onClearAll: (@MainActor () -> Void)? = nil,
+        onSelectMode: (@MainActor (AdvocateMode) -> Void)? = nil
     ) {
         self.isListening = isListening
         self.isEvaluating = isEvaluating
         self.audioLevel = audioLevel
         self.briefTitle = briefTitle
+        self.mode = mode
         self.statusMessage = statusMessage
         self.claimsTrackedCount = claimsTrackedCount
         self.callsUsed = callsUsed
+        self.streamingAnswerCue = streamingAnswerCue
         self.callouts = callouts
         self.onStopRequested = onStopRequested
         self.onDismissCallout = onDismissCallout
         self.onClearAll = onClearAll
+        self.onSelectMode = onSelectMode
     }
 }
 
@@ -68,6 +77,7 @@ private enum AdvocatePalette {
     static let crimson = Color(hex: "#FF5A36")
     static let amber = Color(hex: "#FBBF24")
     static let sky = Color(hex: "#38BDF8")
+    static let violet = Color(hex: "#A78BFA")
     static let glassFill = Color(red: 13.0 / 255.0, green: 18.0 / 255.0, blue: 28.0 / 255.0)
     static let cardFill = Color(red: 16.0 / 255.0, green: 21.0 / 255.0, blue: 32.0 / 255.0)
 
@@ -81,6 +91,8 @@ private enum AdvocatePalette {
             return coral
         case .contradiction:
             return crimson
+        case .answer:
+            return violet
         case .noop:
             return DS.Colors.textSecondary
         }
@@ -96,12 +108,21 @@ private enum AdvocatePalette {
             return crimson
         case .support:
             return emerald
+        case .answer:
+            return violet
         case .noop:
             return DS.Colors.textSecondary
         }
     }
 
-    static func glyphColor(for mark: AdvocateVisualMark, action: AdvocateAction) -> Color {
+    static func glyphColor(
+        for mark: AdvocateVisualMark,
+        action: AdvocateAction,
+        cueMove: AnswerCueMove? = nil
+    ) -> Color {
+        if action == .answer {
+            return moveAccent(for: cueMove ?? .answer)
+        }
         switch mark {
         case .checkmark:
             return emerald
@@ -109,6 +130,8 @@ private enum AdvocatePalette {
             return action == .contradiction ? crimson : coral
         case .underline:
             return amber
+        case .answerCard:
+            return moveAccent(for: cueMove ?? .answer)
         case .questionCallout:
             switch action {
             case .contradiction:
@@ -119,6 +142,8 @@ private enum AdvocatePalette {
                 return sky
             case .support:
                 return emerald
+            case .answer:
+                return moveAccent(for: cueMove ?? .answer)
             case .noop:
                 return sky
             }
@@ -127,7 +152,7 @@ private enum AdvocatePalette {
         }
     }
 
-    static func fallbackBadge(for action: AdvocateAction) -> String {
+    static func fallbackBadge(for action: AdvocateAction, cueMove: AnswerCueMove? = nil) -> String {
         switch action {
         case .support:
             return "LOOKS SOLID"
@@ -137,9 +162,45 @@ private enum AdvocatePalette {
             return "CAUTION"
         case .contradiction:
             return "CONTRADICTION"
+        case .answer:
+            return (cueMove ?? .answer).badgeLabel
         case .noop:
             return "NOTE"
         }
+    }
+
+    static func moveAccent(for move: AnswerCueMove) -> Color {
+        switch move {
+        case .answer:
+            return violet
+        case .staySilent:
+            return coral
+        case .pause, .slowDown:
+            return amber
+        case .askBack, .reframe:
+            return sky
+        }
+    }
+
+    static func modeAccent(for mode: AdvocateMode) -> Color {
+        switch mode {
+        case .coach:
+            return emerald
+        case .answerCue:
+            return violet
+        case .hybrid:
+            return sky
+        }
+    }
+
+    static func formattedSayLine(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        if trimmed.lowercased().hasPrefix("say:") {
+            let rest = trimmed.dropFirst(4).trimmingCharacters(in: .whitespacesAndNewlines)
+            return rest.isEmpty ? trimmed : "Say: \(rest)"
+        }
+        return "Say: \(trimmed)"
     }
 }
 
@@ -148,13 +209,14 @@ private enum AdvocatePalette {
 struct AdvocateHandDrawnGlyph: View {
     let mark: AdvocateVisualMark
     let action: AdvocateAction
+    var cueMove: AnswerCueMove? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var primaryProgress: CGFloat = 0
     @State private var secondaryProgress: CGFloat = 0
 
     private var strokeColor: Color {
-        AdvocatePalette.glyphColor(for: mark, action: action)
+        AdvocatePalette.glyphColor(for: mark, action: action, cueMove: cueMove)
     }
 
     var body: some View {
@@ -369,6 +431,28 @@ private struct AdvocateGlyphPathShape: Shape {
                 path.addQuadCurve(to: pt(0.87, 0.48), control: pt(0.86, 0.60))
             }
 
+        case .answerCard:
+            if pass == .primary {
+                // Hand-drawn 4-point insight spark with slight organic asymmetry
+                path.move(to: pt(0.50, 0.08))
+                path.addQuadCurve(to: pt(0.91, 0.49), control: pt(0.55, 0.43))
+                path.addQuadCurve(to: pt(0.49, 0.92), control: pt(0.56, 0.56))
+                path.addQuadCurve(to: pt(0.09, 0.50), control: pt(0.44, 0.56))
+                path.addQuadCurve(to: pt(0.52, 0.10), control: pt(0.45, 0.43))
+                // Two subtle diagonal lightbulb/spark ray ticks
+                path.move(to: pt(0.75, 0.16))
+                path.addQuadCurve(to: pt(0.84, 0.24), control: pt(0.80, 0.19))
+                path.move(to: pt(0.17, 0.76))
+                path.addQuadCurve(to: pt(0.25, 0.84), control: pt(0.20, 0.81))
+            } else {
+                // Looser offset 4-point spark echo
+                path.move(to: pt(0.48, 0.13))
+                path.addQuadCurve(to: pt(0.86, 0.48), control: pt(0.54, 0.45))
+                path.addQuadCurve(to: pt(0.52, 0.87), control: pt(0.54, 0.55))
+                path.addQuadCurve(to: pt(0.14, 0.52), control: pt(0.46, 0.55))
+                path.addQuadCurve(to: pt(0.49, 0.15), control: pt(0.46, 0.45))
+            }
+
         case .none:
             if pass == .primary {
                 path.move(to: pt(0.63, 0.50))
@@ -524,6 +608,19 @@ struct AdvocateOverlayView: View {
                     .transition(.opacity)
             }
 
+            if let streaming = model.streamingAnswerCue, streaming.hasRenderableContent {
+                AdvocateStreamingAnswerCardView(
+                    cue: streaming,
+                    highContrast: contrast == .increased
+                )
+                .transition(
+                    .asymmetric(
+                        insertion: .move(edge: .trailing).combined(with: .opacity),
+                        removal: .opacity
+                    )
+                )
+            }
+
             if !visibleCallouts.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(visibleCallouts) { callout in
@@ -555,11 +652,27 @@ struct AdvocateOverlayView: View {
 
     // MARK: Top Status Pill
 
+    private var defaultModeTitle: String {
+        switch model.mode {
+        case .answerCue:
+            return "Answer Cue · Silent"
+        case .hybrid:
+            return "Advocate + Cue · Silent"
+        case .coach:
+            return "Advocate · Silent"
+        }
+    }
+
     private var statusPill: some View {
         let clampedAudio = min(1.0, max(0.0, model.audioLevel))
         let indicatorColor: Color = {
+            if let streaming = model.streamingAnswerCue {
+                return AdvocatePalette.moveAccent(for: streaming.move)
+            }
             if model.isEvaluating {
-                return AdvocatePalette.sky
+                return model.mode == .answerCue
+                    ? AdvocatePalette.violet
+                    : AdvocatePalette.sky
             }
             if model.isListening {
                 return AdvocatePalette.emerald
@@ -567,13 +680,13 @@ struct AdvocateOverlayView: View {
             return DS.Colors.textTertiary
         }()
 
-        let titleText = trimmedBriefTitle.isEmpty ? "Advocate · Silent" : trimmedBriefTitle
+        let titleText = trimmedBriefTitle.isEmpty ? defaultModeTitle : trimmedBriefTitle
         let showSilentBadge = !trimmedBriefTitle.isEmpty && !trimmedBriefTitle.localizedCaseInsensitiveContains("silent")
 
         let stateText: String = {
             var parts: [String] = [
                 model.isEvaluating
-                    ? "Evaluating…"
+                    ? (model.mode == .answerCue || model.streamingAnswerCue != nil ? "Answering…" : "Evaluating…")
                     : (model.isListening ? "Listening" : "Paused")
             ]
             if model.claimsTrackedCount > 0 {
@@ -587,110 +700,115 @@ struct AdvocateOverlayView: View {
             return parts.joined(separator: " · ")
         }()
 
-        return HStack(spacing: 10) {
-            // Pulsing audio-reactive mic dot
-            ZStack {
-                if model.isListening || model.isEvaluating {
-                    Circle()
-                        .fill(indicatorColor.opacity(0.24))
-                        .frame(width: 14, height: 14)
-                        .scaleEffect(reduceMotion ? 1.0 : (1.0 + clampedAudio * 0.7))
-                        .animation(
-                            reduceMotion ? nil : .easeOut(duration: 0.12),
-                            value: clampedAudio
-                        )
-                }
-
-                Circle()
-                    .fill(indicatorColor)
-                    .frame(width: 7.5, height: 7.5)
-                    .shadow(color: indicatorColor.opacity(0.65), radius: 3, x: 0, y: 0)
-            }
-            .frame(width: 18, height: 18)
-            .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 1.5) {
-                HStack(spacing: 5) {
-                    Text(titleText)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundColor(DS.Colors.textPrimary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-
-                    if showSilentBadge {
-                        Text("SILENT")
-                            .font(.system(size: 8.5, weight: .bold))
-                            .tracking(0.5)
-                            .foregroundColor(AdvocatePalette.emerald)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1.5)
-                            .background(
-                                Capsule(style: .continuous)
-                                    .fill(AdvocatePalette.emerald.opacity(0.14))
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                // Pulsing audio-reactive mic dot
+                ZStack {
+                    if model.isListening || model.isEvaluating {
+                        Circle()
+                            .fill(indicatorColor.opacity(0.24))
+                            .frame(width: 14, height: 14)
+                            .scaleEffect(reduceMotion ? 1.0 : (1.0 + clampedAudio * 0.7))
+                            .animation(
+                                reduceMotion ? nil : .easeOut(duration: 0.12),
+                                value: clampedAudio
                             )
                     }
-                }
 
-                HStack(spacing: 5) {
-                    if model.isEvaluating {
-                        ProgressView()
-                            .controlSize(.mini)
-                            .scaleEffect(0.65)
-                            .frame(width: 10, height: 10)
+                    Circle()
+                        .fill(indicatorColor)
+                        .frame(width: 7.5, height: 7.5)
+                        .shadow(color: indicatorColor.opacity(0.65), radius: 3, x: 0, y: 0)
+                }
+                .frame(width: 18, height: 18)
+                .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 1.5) {
+                    HStack(spacing: 5) {
+                        Text(titleText)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundColor(DS.Colors.textPrimary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+
+                        if showSilentBadge {
+                            Text("SILENT")
+                                .font(.system(size: 8.5, weight: .bold))
+                                .tracking(0.5)
+                                .foregroundColor(AdvocatePalette.emerald)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1.5)
+                                .background(
+                                    Capsule(style: .continuous)
+                                        .fill(AdvocatePalette.emerald.opacity(0.14))
+                                )
+                        }
                     }
-                    Text(stateText)
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundColor(
-                            model.isEvaluating ? AdvocatePalette.sky : DS.Colors.textSecondary
-                        )
-                        .lineLimit(1)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
 
-            if !visibleCallouts.isEmpty, let onClearAll = model.onClearAll {
-                Button(action: onClearAll) {
-                    Text("Clear")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundColor(DS.Colors.textSecondary)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 4)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(Color.white.opacity(0.08))
-                        )
-                        .contentShape(Capsule(style: .continuous))
+                    HStack(spacing: 5) {
+                        if model.isEvaluating {
+                            ProgressView()
+                                .controlSize(.mini)
+                                .scaleEffect(0.65)
+                                .frame(width: 10, height: 10)
+                        }
+                        Text(stateText)
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundColor(
+                                model.isEvaluating ? indicatorColor : DS.Colors.textSecondary
+                            )
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if !visibleCallouts.isEmpty, let onClearAll = model.onClearAll {
+                    Button(action: onClearAll) {
+                        Text("Clear")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundColor(DS.Colors.textSecondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 4)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(Color.white.opacity(0.08))
+                            )
+                            .contentShape(Capsule(style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Clear all cards")
+                    .accessibilityLabel("Clear all cards")
+                }
+
+                Button {
+                    model.onStopRequested?()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "stop.fill")
+                            .font(.system(size: 9, weight: .bold))
+                        Text("Stop")
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                    .foregroundColor(Color.white.opacity(0.92))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(AdvocatePalette.coral.opacity(0.20))
+                            .overlay(
+                                Capsule(style: .continuous)
+                                    .stroke(AdvocatePalette.coral.opacity(0.45), lineWidth: 0.9)
+                            )
+                    )
+                    .contentShape(Capsule(style: .continuous))
                 }
                 .buttonStyle(.plain)
-                .help("Clear all coaching cards")
-                .accessibilityLabel("Clear all coaching cards")
+                .help("Stop Conversational Advocate")
+                .accessibilityLabel("Stop Conversational Advocate")
             }
 
-            Button {
-                model.onStopRequested?()
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "stop.fill")
-                        .font(.system(size: 9, weight: .bold))
-                    Text("Stop")
-                        .font(.system(size: 11, weight: .semibold))
-                }
-                .foregroundColor(Color.white.opacity(0.92))
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(AdvocatePalette.coral.opacity(0.20))
-                        .overlay(
-                            Capsule(style: .continuous)
-                                .stroke(AdvocatePalette.coral.opacity(0.45), lineWidth: 0.9)
-                        )
-                )
-                .contentShape(Capsule(style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .help("Stop Conversational Advocate")
-            .accessibilityLabel("Stop Conversational Advocate")
+            // Compact 1-click inline mode switcher strip (Coach | Answer | Both)
+            modeSwitcherStrip
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -708,6 +826,49 @@ struct AdvocateOverlayView: View {
                 )
         )
         .shadow(color: Color.black.opacity(0.36), radius: 12, x: 0, y: 4)
+    }
+
+    private var modeSwitcherStrip: some View {
+        HStack(spacing: 4) {
+            ForEach(AdvocateMode.allCases, id: \.self) { option in
+                let isSelected = model.mode == option
+                let accent = AdvocatePalette.modeAccent(for: option)
+                Button {
+                    model.onSelectMode?(option)
+                } label: {
+                    Text(option.shortLabel)
+                        .font(.system(size: 10, weight: isSelected ? .bold : .medium))
+                        .foregroundColor(isSelected ? .white : DS.Colors.textSecondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 3.5)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(isSelected ? accent.opacity(0.24) : Color.clear)
+                                .overlay(
+                                    Capsule(style: .continuous)
+                                        .stroke(
+                                            isSelected ? accent.opacity(0.55) : Color.clear,
+                                            lineWidth: 0.8
+                                        )
+                                )
+                        )
+                        .contentShape(Capsule(style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .help(option.subtitle)
+                .accessibilityLabel("Switch to \(option.displayName) mode")
+                .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+            }
+        }
+        .padding(2.5)
+        .background(
+            Capsule(style: .continuous)
+                .fill(Color.white.opacity(0.05))
+                .overlay(
+                    Capsule(style: .continuous)
+                        .stroke(Color.white.opacity(0.08), lineWidth: 0.7)
+                )
+        )
     }
 
     // MARK: Subtle Latest-Heard Line
@@ -740,6 +901,161 @@ struct AdvocateOverlayView: View {
     }
 }
 
+// MARK: - Live Streaming Answer Cue Card
+
+private struct AdvocateStreamingAnswerCardView: View {
+    let cue: StreamingAnswerCue
+    let highContrast: Bool
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pulseLiveDot: Bool = false
+
+    private var accentColor: Color {
+        AdvocatePalette.moveAccent(for: cue.move)
+    }
+
+    private var liveBadgeText: String {
+        cue.move == .answer ? "LIVE CUE" : cue.move.badgeLabel
+    }
+
+    private var trimmedTitle: String? {
+        let raw = cue.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return raw.isEmpty ? nil : raw
+    }
+
+    private var cleanBullets: [String] {
+        cue.bullets
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    private var formattedSayLine: String? {
+        guard let raw = cue.sayLine else { return nil }
+        let formatted = AdvocatePalette.formattedSayLine(raw)
+        return formatted.isEmpty ? nil : formatted
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            AdvocateHandDrawnGlyph(
+                mark: .answerCard,
+                action: .answer,
+                cueMove: cue.move
+            )
+            .padding(.top, 1)
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(accentColor)
+                            .frame(width: 6, height: 6)
+                            .scaleEffect(reduceMotion ? 1.0 : (pulseLiveDot ? 1.3 : 0.85))
+                            .opacity(reduceMotion ? 1.0 : (pulseLiveDot ? 1.0 : 0.55))
+
+                        Text(liveBadgeText)
+                            .font(.system(size: 9.5, weight: .heavy))
+                            .tracking(0.5)
+                            .foregroundColor(accentColor)
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(accentColor.opacity(0.18))
+                            .overlay(
+                                Capsule(style: .continuous)
+                                    .stroke(accentColor.opacity(0.42), lineWidth: 0.8)
+                            )
+                    )
+
+                    Spacer(minLength: 4)
+                }
+
+                if let title = trimmedTitle {
+                    Text(title)
+                        .font(.system(size: 12.5, weight: .bold))
+                        .foregroundColor(.white)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if !cleanBullets.isEmpty {
+                    VStack(alignment: .leading, spacing: 4.5) {
+                        ForEach(Array(cleanBullets.enumerated()), id: \.offset) { _, bullet in
+                            HStack(alignment: .top, spacing: 6) {
+                                Circle()
+                                    .fill(accentColor)
+                                    .frame(width: 5, height: 5)
+                                    .padding(.top, 5.5)
+
+                                Text(bullet)
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(.white)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                    }
+                }
+
+                if let sayLine = formattedSayLine {
+                    Text(sayLine)
+                        .font(.system(size: 11, weight: .regular))
+                        .italic()
+                        .foregroundColor(Color.white.opacity(0.84))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(accentColor.opacity(0.12))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .stroke(accentColor.opacity(0.28), lineWidth: 0.7)
+                                )
+                        )
+                        .padding(.top, 1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            accentColor.opacity(0.14),
+                            AdvocatePalette.cardFill.opacity(0.95),
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(AdvocatePalette.cardFill.opacity(0.94))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(
+                            accentColor.opacity(highContrast ? 0.95 : 0.65),
+                            lineWidth: highContrast ? 2.0 : 1.25
+                        )
+                )
+        )
+        .shadow(color: accentColor.opacity(0.26), radius: 13, x: 0, y: 4)
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 0.75).repeatForever(autoreverses: true)) {
+                pulseLiveDot = true
+            }
+        }
+    }
+}
+
 // MARK: - Coaching Callout Card
 
 private struct AdvocateCalloutCardView: View {
@@ -749,14 +1065,18 @@ private struct AdvocateCalloutCardView: View {
 
     private var evaluation: AdvocateEvaluation { callout.evaluation }
     private var action: AdvocateAction { evaluation.action }
+    private var resolvedCueMove: AnswerCueMove { evaluation.cueMove ?? .answer }
 
     private var accentColor: Color {
-        AdvocatePalette.accent(for: action)
+        if action == .answer {
+            return AdvocatePalette.moveAccent(for: resolvedCueMove)
+        }
+        return AdvocatePalette.accent(for: action)
     }
 
     private var trimmedBadge: String {
         let raw = evaluation.verdictBadge.trimmingCharacters(in: .whitespacesAndNewlines)
-        return raw.isEmpty ? AdvocatePalette.fallbackBadge(for: action) : raw
+        return raw.isEmpty ? AdvocatePalette.fallbackBadge(for: action, cueMove: evaluation.cueMove) : raw
     }
 
     private var needsSeparateContradictionTag: Bool {
@@ -766,6 +1086,12 @@ private struct AdvocateCalloutCardView: View {
     private var trimmedClaimSummary: String? {
         let raw = evaluation.claimSummary.trimmingCharacters(in: .whitespacesAndNewlines)
         return raw.isEmpty ? nil : raw
+    }
+
+    private var trimmedAnswerBullets: [String] {
+        evaluation.answerBullets
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
     }
 
     private var trimmedAskPrompt: String? {
@@ -780,7 +1106,7 @@ private struct AdvocateCalloutCardView: View {
         switch action {
         case .caution, .contradiction, .verify:
             return true
-        case .support, .noop:
+        case .answer, .support, .noop:
             return false
         }
     }
@@ -792,6 +1118,8 @@ private struct AdvocateCalloutCardView: View {
             return 1.55
         case .caution:
             return 1.35
+        case .answer:
+            return resolvedCueMove == .staySilent ? 1.4 : 1.25
         case .verify, .support, .noop:
             return 1.0
         }
@@ -803,6 +1131,8 @@ private struct AdvocateCalloutCardView: View {
             return AdvocatePalette.crimson.opacity(highContrast ? 0.95 : 0.72)
         case .caution:
             return AdvocatePalette.coral.opacity(highContrast ? 0.90 : 0.56)
+        case .answer:
+            return accentColor.opacity(highContrast ? 0.92 : (resolvedCueMove == .staySilent ? 0.68 : 0.56))
         case .verify:
             return AdvocatePalette.amber.opacity(highContrast ? 0.85 : 0.44)
         case .support:
@@ -818,6 +1148,8 @@ private struct AdvocateCalloutCardView: View {
             return AdvocatePalette.crimson.opacity(0.28)
         case .caution:
             return AdvocatePalette.coral.opacity(0.20)
+        case .answer:
+            return accentColor.opacity(resolvedCueMove == .staySilent ? 0.26 : 0.22)
         case .verify, .support, .noop:
             return Color.black.opacity(0.36)
         }
@@ -827,36 +1159,84 @@ private struct AdvocateCalloutCardView: View {
         HStack(alignment: .top, spacing: 10) {
             AdvocateHandDrawnGlyph(
                 mark: evaluation.visualMark,
-                action: action
+                action: action,
+                cueMove: evaluation.cueMove
             )
             .padding(.top, 1)
 
             VStack(alignment: .leading, spacing: 5) {
                 headerRow
 
-                if let claimSummary = trimmedClaimSummary {
-                    Text(claimSummary)
-                        .font(.system(size: 11, weight: .regular))
-                        .foregroundColor(DS.Colors.textSecondary)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                if let askPrompt = trimmedAskPrompt {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(askPrompt)
+                if action == .answer, !trimmedAnswerBullets.isEmpty {
+                    if let claimSummary = trimmedClaimSummary {
+                        Text(claimSummary)
                             .font(.system(size: 12.5, weight: .bold))
                             .foregroundColor(.white)
                             .fixedSize(horizontal: false, vertical: true)
+                    }
 
-                        if showsHandDrawnUnderline {
-                            AdvocateHandDrawnUnderline(
-                                color: AdvocatePalette.underlineAccent(for: action),
-                                emphasize: action == .contradiction || action == .caution
-                            )
+                    VStack(alignment: .leading, spacing: 4.5) {
+                        ForEach(Array(trimmedAnswerBullets.enumerated()), id: \.offset) { _, bullet in
+                            HStack(alignment: .top, spacing: 6) {
+                                Circle()
+                                    .fill(accentColor)
+                                    .frame(width: 5, height: 5)
+                                    .padding(.top, 5.5)
+
+                                Text(bullet)
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundColor(.white)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
                         }
                     }
                     .padding(.top, 1)
+
+                    if let askPrompt = trimmedAskPrompt {
+                        Text(AdvocatePalette.formattedSayLine(askPrompt))
+                            .font(.system(size: 11, weight: .regular))
+                            .italic()
+                            .foregroundColor(Color.white.opacity(0.84))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(accentColor.opacity(0.11))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .stroke(accentColor.opacity(0.26), lineWidth: 0.7)
+                                    )
+                            )
+                            .padding(.top, 2)
+                    }
+                } else {
+                    if let claimSummary = trimmedClaimSummary {
+                        Text(claimSummary)
+                            .font(.system(size: 11, weight: .regular))
+                            .foregroundColor(DS.Colors.textSecondary)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    if let askPrompt = trimmedAskPrompt {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(askPrompt)
+                                .font(.system(size: 12.5, weight: .bold))
+                                .foregroundColor(.white)
+                                .fixedSize(horizontal: false, vertical: true)
+
+                            if showsHandDrawnUnderline {
+                                AdvocateHandDrawnUnderline(
+                                    color: AdvocatePalette.underlineAccent(for: action),
+                                    emphasize: action == .contradiction || action == .caution
+                                )
+                            }
+                        }
+                        .padding(.top, 1)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -868,7 +1248,7 @@ private struct AdvocateCalloutCardView: View {
                 .fill(
                     LinearGradient(
                         colors: [
-                            accentColor.opacity(action == .contradiction ? 0.14 : 0.08),
+                            accentColor.opacity(action == .contradiction ? 0.14 : (action == .answer ? 0.11 : 0.08)),
                             AdvocatePalette.cardFill.opacity(0.95),
                         ],
                         startPoint: .topLeading,
@@ -886,7 +1266,7 @@ private struct AdvocateCalloutCardView: View {
         )
         .shadow(
             color: cardGlowColor,
-            radius: (action == .caution || action == .contradiction) ? 14 : 10,
+            radius: (action == .caution || action == .contradiction || action == .answer) ? 13 : 10,
             x: 0,
             y: 4
         )

@@ -1644,11 +1644,19 @@ struct CompanionPanelView: View {
         let shortcutConflictsTalk = currentShortcut.conflicts(with: BuddyPushToTalkShortcut.currentShortcutOption)
         let shortcutConflictsLive = currentShortcut.conflicts(with: companionManager.liveCompanionShortcut)
         let emerald = Color(hex: "#34D399")
+        let violet = Color(hex: "#A78BFA")
         let coral = Color(hex: "#F87171")
+        let idleAccent = brief.mode == .answerCue ? violet : emerald
+        let buttonTitle = brief.mode == .answerCue
+            ? (isActive ? "Stop Silent Answer Cue" : "Start Silent Answer Cue")
+            : (isActive ? "Stop Silent Advocate" : "Start Silent Advocate")
+        let buttonIcon = isActive
+            ? "stop.fill"
+            : (brief.mode == .answerCue ? "sparkles" : "ear.badge.waveform")
 
         return VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 6) {
-                Text("CONVERSATIONAL ADVOCATE · SILENT")
+                Text("SILENT ADVOCATE & ANSWER CUE")
                     .font(.system(size: 10, weight: .semibold, design: .rounded))
                     .foregroundColor(DS.Colors.textTertiary)
                     .accessibilityAddTraits(.isHeader)
@@ -1674,35 +1682,58 @@ struct CompanionPanelView: View {
             Button(action: { companionManager.toggleAdvocateMode() }) {
                 HStack(spacing: 7) {
                     Circle()
-                        .fill(isActive ? coral : emerald)
+                        .fill(isActive ? coral : idleAccent)
                         .frame(width: 7, height: 7)
-                        .shadow(color: (isActive ? coral : emerald).opacity(0.6), radius: 3)
+                        .shadow(color: (isActive ? coral : idleAccent).opacity(0.6), radius: 3)
 
-                    Text(isActive ? "Stop Silent Advocate" : "Start Silent Advocate")
+                    Text(buttonTitle)
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundColor(DS.Colors.textPrimary)
 
                     Spacer()
 
-                    Image(systemName: isActive ? "stop.fill" : "ear.badge.waveform")
+                    Image(systemName: buttonIcon)
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(isActive ? coral : emerald)
+                        .foregroundColor(isActive ? coral : idleAccent)
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
                 .frame(maxWidth: .infinity)
                 .background(
                     RoundedRectangle(cornerRadius: DS.CornerRadius.medium, style: .continuous)
-                        .fill((isActive ? coral : emerald).opacity(0.14))
+                        .fill((isActive ? coral : idleAccent).opacity(0.14))
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: DS.CornerRadius.medium, style: .continuous)
-                        .stroke((isActive ? coral : emerald).opacity(0.40), lineWidth: 0.8)
+                        .stroke((isActive ? coral : idleAccent).opacity(0.40), lineWidth: 0.8)
                 )
             }
             .buttonStyle(.plain)
             .pointerCursor()
-            .accessibilityLabel(isActive ? "Stop Silent Advocate" : "Start Silent Advocate")
+            .accessibilityLabel(buttonTitle)
+
+            // Mode segmented picker (Coach | Answer | Both)
+            VStack(alignment: .leading, spacing: 3) {
+                Picker(
+                    "Advocate mode",
+                    selection: Binding(
+                        get: { companionManager.advocateBrief.mode },
+                        set: { companionManager.setAdvocateMode($0) }
+                    )
+                ) {
+                    ForEach(AdvocateMode.allCases, id: \.self) { option in
+                        Text(option.shortLabel).tag(option)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .accessibilityLabel("Advocate mode")
+
+                Text(brief.mode.subtitle)
+                    .font(.system(size: 9.5, weight: .regular))
+                    .foregroundColor(DS.Colors.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             // Toggle shortcut picker
             HStack {
@@ -1882,6 +1913,39 @@ struct CompanionPanelView: View {
                         .stroke(DS.Colors.borderSubtle, lineWidth: 0.5)
                 )
                 .accessibilityLabel("Goal or context")
+
+                Text("Personal facts (local, optional)")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundColor(DS.Colors.textTertiary)
+                    .padding(.top, 2)
+                TextField(
+                    "e.g., Worked at Acme 2021–2024; Penicillin allergy; BP meds…",
+                    text: Binding(
+                        get: { companionManager.personalQuickFacts },
+                        set: { companionManager.setPersonalQuickFacts($0) }
+                    ),
+                    axis: .vertical
+                )
+                .lineLimit(2...4)
+                .textFieldStyle(.plain)
+                .font(.system(size: 11))
+                .foregroundColor(DS.Colors.textPrimary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(
+                    RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
+                        .fill(DS.Colors.surface2)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
+                        .stroke(DS.Colors.borderSubtle, lineWidth: 0.5)
+                )
+                .accessibilityLabel("Personal facts, local and optional")
+
+                Text("Stays 100% local on this Mac. Used silently for personal Q&A (never fabricated if missing).")
+                    .font(.system(size: 9.5, weight: .regular))
+                    .foregroundColor(DS.Colors.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 HStack {
                     Text("Callout language")
@@ -2839,7 +2903,10 @@ struct CompanionPanelView: View {
             if companionManager.isLiveCompanionActive {
                 return "Live"
             }
-            return companionManager.isAdvocateActive ? "Advocate" : "Active"
+            if companionManager.isAdvocateActive {
+                return companionManager.advocateBrief.mode == .answerCue ? "Answer Cue" : "Advocate"
+            }
+            return "Active"
         case .listening:
             return "Listening"
         case .processing:

@@ -54,7 +54,7 @@ See [`docs/UNDERSTAND-FOR-BOTH.md`](docs/UNDERSTAND-FOR-BOTH.md) for the full gu
 
 Key feature references:
 - [`docs/SHORTCUTS-AND-CAPABILITIES.md`](docs/SHORTCUTS-AND-CAPABILITIES.md) — all keyboard shortcuts, conflict rules, per-engine capability & limitation matrix, voice triggers, and built-in self-introspection.
-- [`docs/VOICE-AND-ADVOCATE.md`](docs/VOICE-AND-ADVOCATE.md) — bilingual English + Bengali (বাংলা) voice, configurable local STT/TTS stack, Maple-mode `0%` Studio default, and Silent Conversational Advocate.
+- [`docs/VOICE-AND-ADVOCATE.md`](docs/VOICE-AND-ADVOCATE.md) — bilingual English + Bengali (বাংলা) voice, configurable local STT/TTS stack, Maple-mode `0%` Studio default, and Silent Conversational Advocate & Answer Cue.
 
 ---
 
@@ -68,7 +68,7 @@ Key feature references:
 | Pointing the blue cursor | Claude `[POINT]` coords | **local grounding VLM `[POINT]` → same overlay** |
 | Animated sketches & visual stage | — | **smooth hand-drawn 120 FPS sketches + 100% offline 2D/3D interactive SVG/WebGL1/Canvas2D stage (`window.LCInk` & `window.LC3D`)** |
 | Text-to-speech | ElevenLabs (cloud) | **configurable local TTS: Studio Speech Server (`svara-tts`), on-device CPU neural (`Kokoro-82M` / Piper / `vits-coqui-bn-custom_female`), or Apple Voice (`Auto` defaults to on-device CPU in Maple mode)** |
-| Silent Conversational Advocate | — | **toggleable (`Option + Shift + Space`) live conversation coach: pre-brief + presets, continuous VAD, Claims Ledger, 100% silent hand-drawn visual cues invisible on screen shares across all 3 backends** |
+| Silent Advocate & Answer Cue | — | **toggleable (`Option + Shift + Space`) 3-mode silent overlay (`Coach` \| `Answer Cue` \| `Both`): Claims Ledger coaching, live-streaming talking points with 6 tactical moves (`ANSWER`, `STAY SILENT`, `PAUSE`, `SLOW DOWN`, `ASK BACK`, `REFRAME`), local Personal Facts, 100% silent & screen-share-invisible across all 3 backends** |
 | Per-role routing & profiles | — | **mix engines per role (`chat`, `vision`, `grounding`, `drive`) + custom `ModelProfile`s** |
 | Open apps / browser / clipboard | — | **deterministic, on-device actions** |
 | Computer use & Drive mode | none | **unified `Vision + AX` (Studio Broker / T3 Pi) & text-only `AX-only` (`pi-maple`, 0 screenshots) built directly into Talk & Live Companion on natural voice triggers** |
@@ -195,18 +195,29 @@ scripts/release.sh            # build + DMG + publish the GitHub Release (mainta
   When **T3 Maple** is your active backend, **Auto** automatically resolves STT and TTS to
   **On-Device CPU** (0% Studio load) while keeping every engine explicitly selectable. See
   [`docs/VOICE-AND-ADVOCATE.md`](docs/VOICE-AND-ADVOCATE.md).
-- **Silent Conversational Advocate mode (`Option + Shift + Space`):** toggle live,
-  100% silent bilingual (**English**, **বাংলা**, or **Auto**) visual coaching during calls or
-  meetings without touching push-to-talk.
-  Set a quick pre-brief (who you're talking to, your goal, and optional background notes)
-  from presets (**Medical / Practitioner**, **Negotiation / Sales**, **Technical / Review**,
-  or **Custom**) in the panel, then press **Option + Shift + Space** (configurable) to start
-  or stop continuous VAD listening. A zero-LLM EN/BN backchannel gate drops small talk, a
-  24-item Claims Ledger tracks earlier numbers/promises to spot contradictions, and
-  hand-drawn coaching cards (*Pause & ask…*, verification checks, caution/contradiction
-  alerts) appear in a non-activating overlay invisible to screen shares (`sharingType = .none`)
-  with zero audio output — working identically across **Studio Broker**, **T3 Pi**, and
-  **T3 Maple** (with an optional per-feature backend override).
+- **Silent Conversational Advocate & Answer Cue (`Option + Shift + Space`):** toggle live,
+  100% silent (`tts_enabled = false`), audio-only (`0` screenshots) bilingual (**English**,
+  **বাংলা**, or **Auto**) visual coaching and meeting prompting without touching push-to-talk —
+  in a non-activating overlay invisible to screen shares (`sharingType = .none`) with full
+  3-backend parity (**Studio Broker**, **T3 Pi**, **T3 Maple**, plus an optional per-feature
+  backend override). Switch among **3 silent modes** in 1 click in either the panel or the
+  floating HUD status pill:
+  - **Coach** — pre-brief + presets (**Medical / Practitioner**, **Negotiation / Sales**,
+    **Technical / Review**, **Custom**), EN/BN noise gate, and a 24-item Claims Ledger that
+    flags questionable claims, pressure tactics, and contradictions.
+  - **Answer Cue** — snappy live meeting prompter: detects incoming EN/BN questions, skips the
+    `3.5 s` Coach wait (`0.6 s` guard), and streams 2–4 crisp talking-point bullets live
+    token-by-token directly into the HUD card (staying silent on small talk). Chooses the
+    smartest **tactical conversational move** first and color-codes the card immediately:
+    `ANSWER CUE` (violet, with optional `Say:` line), `STAY SILENT` (coral, omits `Say:`),
+    `PAUSE · TAKE A BEAT` / `SLOW DOWN` (amber), or `ASK BACK` / `REFRAME / DEFER` (sky).
+  - **Both** — fast-tracks incoming questions through streaming **Answer Cue** while running
+    **Coach** claim/contradiction checks on statements.
+  - **Local Personal Facts** — optional on-device cheat sheet (work history years, health notes,
+    meds, bio) stored strictly in local `UserDefaults` (Second Brain–ready). General/technical
+    questions answer from model knowledge; personal questions answer **strictly from Personal
+    Facts / Background Notes / Recent Turns** and report *"Not in your notes"* instead of
+    fabricating missing details. See [`docs/VOICE-AND-ADVOCATE.md`](docs/VOICE-AND-ADVOCATE.md).
 - **Ask about your screen:** *"what does this button do?"*, *"where do I click to
   export?"*, *"explain this error."*
 - **Ask about an open webpage (below the fold, no scrolling):** with **Safari**,

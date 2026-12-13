@@ -188,6 +188,7 @@ final class CompanionManager: ObservableObject {
     // MARK: - Silent Real-Time Conversational Advocate
 
     @Published var advocateBrief: AdvocateBrief = ModelPreferences.advocateBrief
+    @Published var personalQuickFacts: String = ModelPreferences.personalQuickFacts
     @Published var advocateBackendOverride: InferenceBackend? = ModelPreferences.advocateBackendOverride
     @Published var advocateShortcut: BuddyPushToTalkShortcut.ShortcutOption = ModelPreferences.advocateShortcut
     @Published private(set) var isAdvocateActive: Bool = false
@@ -203,7 +204,9 @@ final class CompanionManager: ObservableObject {
     private var advocateLastEvaluationAt: Date?
     private var advocatePendingCoalescedText: String?
     private var advocateCoalesceFlushTask: Task<Void, Never>?
+    private var advocateAnswerCueStreamGeneration: Int = 0
     private static let advocateMinEvaluationIntervalSeconds: TimeInterval = 3.5
+    private static let advocateFastCueIntervalSeconds: TimeInterval = 0.6
 
     var isBengaliSTTInstalled: Bool { SherpaWhisperTranscriptionProvider.isModelInstalled }
     var isBengaliTTSAvailable: Bool { speechSynthesizer.hasBengaliVoice }
@@ -3934,6 +3937,9 @@ final class CompanionManager: ObservableObject {
         advocateOverlayModel.onClearAll = { [weak self] in
             self?.clearAdvocateSession()
         }
+        advocateOverlayModel.onSelectMode = { [weak self] mode in
+            self?.setAdvocateMode(mode)
+        }
     }
 
     private func formattedAdvocateBriefTitle(for brief: AdvocateBrief) -> String {
@@ -3941,7 +3947,33 @@ final class CompanionManager: ObservableObject {
         if !counterparty.isEmpty {
             return counterparty
         }
-        return "Advocate · \(brief.preset.displayName)"
+        switch brief.mode {
+        case .answerCue:
+            return "Answer Cue · \(brief.preset.displayName)"
+        case .hybrid:
+            return "Advocate + Cue · \(brief.preset.displayName)"
+        case .coach:
+            return "Advocate · \(brief.preset.displayName)"
+        }
+    }
+
+    func setPersonalQuickFacts(_ text: String) {
+        guard text != personalQuickFacts else { return }
+        personalQuickFacts = text
+        ModelPreferences.personalQuickFacts = text
+    }
+
+    func setAdvocateMode(_ mode: AdvocateMode) {
+        guard advocateBrief.mode != mode else { return }
+        var updated = advocateBrief
+        updated.mode = mode
+        setAdvocateBrief(updated)
+        advocateOverlayModel.mode = mode
+        advocateOverlayModel.briefTitle = formattedAdvocateBriefTitle(for: updated)
+        if mode == .coach {
+            advocateAnswerCueStreamGeneration &+= 1
+            advocateOverlayModel.streamingAnswerCue = nil
+        }
     }
 
     func setAdvocateBrief(_ brief: AdvocateBrief) {
@@ -3950,6 +3982,7 @@ final class CompanionManager: ObservableObject {
         ModelPreferences.advocateBrief = brief
         if isAdvocateActive {
             advocateState.brief = brief
+            advocateOverlayModel.mode = brief.mode
             advocateOverlayModel.briefTitle = formattedAdvocateBriefTitle(for: brief)
         }
     }
@@ -4021,14 +4054,20 @@ final class CompanionManager: ObservableObject {
         advocateState = AdvocateSessionState(brief: advocateBrief)
         advocateClaimsLedger = []
 
+        advocateAnswerCueStreamGeneration &+= 1
         advocateOverlayModel.isListening = true
         advocateOverlayModel.isEvaluating = false
         advocateOverlayModel.audioLevel = 0
+        advocateOverlayModel.mode = advocateBrief.mode
         advocateOverlayModel.briefTitle = formattedAdvocateBriefTitle(for: advocateBrief)
+        advocateOverlayModel.streamingAnswerCue = nil
         advocateOverlayModel.callouts = []
         advocateOverlayModel.claimsTrackedCount = 0
         advocateOverlayModel.callsUsed = 0
         advocateOverlayModel.statusMessage = nil
+        advocateOverlayModel.onSelectMode = { [weak self] mode in
+            self?.setAdvocateMode(mode)
+        }
 
         advocateOverlayController.show(model: advocateOverlayModel)
 
@@ -4102,10 +4141,12 @@ final class CompanionManager: ObservableObject {
         advocateExpiryTimer = nil
         advocateLevelCancellable?.cancel()
         advocateLevelCancellable = nil
+        advocateAnswerCueStreamGeneration &+= 1
         advocateOverlayController.hide()
         advocateOverlayModel.isListening = false
         advocateOverlayModel.isEvaluating = false
         advocateOverlayModel.audioLevel = 0
+        advocateOverlayModel.streamingAnswerCue = nil
         isAdvocateActive = false
     }
 
@@ -4113,8 +4154,10 @@ final class CompanionManager: ObservableObject {
         advocateCoalesceFlushTask?.cancel()
         advocateCoalesceFlushTask = nil
         advocatePendingCoalescedText = nil
+        advocateAnswerCueStreamGeneration &+= 1
         advocateState = AdvocateSessionState(brief: advocateBrief)
         advocateClaimsLedger = []
+        advocateOverlayModel.streamingAnswerCue = nil
         advocateOverlayModel.callouts = []
         advocateOverlayModel.claimsTrackedCount = 0
         advocateOverlayModel.callsUsed = 0
@@ -4151,6 +4194,17 @@ final class CompanionManager: ObservableObject {
         }
     }
 
+    private func isAnswerCueTurn(for transcript: String, forceAnswerCue: Bool = false) -> Bool {
+        switch advocateBrief.mode {
+        case .answerCue:
+            return true
+        case .hybrid:
+            return forceAnswerCue || AdvocateNoiseGate.looksLikeQuestion(transcript)
+        case .coach:
+            return false
+        }
+    }
+
     private func drainAdvocateSegmentQueue() async {
         defer { advocateEvaluationTask = nil }
         while isAdvocateActive && !Task.isCancelled {
@@ -4158,9 +4212,12 @@ final class CompanionManager: ObservableObject {
                 let nextSegment = advocatePendingSegments.removeFirst()
                 await processAdvocateAudioSegment(nextSegment)
             } else if let pending = advocatePendingCoalescedText, !pending.isEmpty {
+                let minInterval = isAnswerCueTurn(for: pending)
+                    ? Self.advocateFastCueIntervalSeconds
+                    : Self.advocateMinEvaluationIntervalSeconds
                 let elapsed = advocateLastEvaluationAt.map { Date().timeIntervalSince($0) } ?? .infinity
-                if elapsed < Self.advocateMinEvaluationIntervalSeconds {
-                    scheduleAdvocateCoalesceFlush(delay: Self.advocateMinEvaluationIntervalSeconds - elapsed)
+                if elapsed < minInterval {
+                    scheduleAdvocateCoalesceFlush(delay: minInterval - elapsed)
                     break
                 }
                 advocateCoalesceFlushTask?.cancel()
@@ -4198,13 +4255,19 @@ final class CompanionManager: ObservableObject {
         // Deterministic noise gate: 0 LLM calls on backchannels, filler, or repeats.
         guard AdvocateNoiseGate.shouldEvaluate(
             transcript,
-            previousEvaluatedText: advocateState.lastEvaluatedTranscript
+            previousEvaluatedText: advocateState.lastEvaluatedTranscript,
+            mode: advocateBrief.mode
         ) else {
             return
         }
 
-        // Quota-saving turn coalescing: enforce a minimum 3.5 s gap between
-        // Advocate LLM evaluations so rapid speaking batches into one call.
+        let answerCueTurn = isAnswerCueTurn(for: transcript)
+        let minInterval = answerCueTurn
+            ? Self.advocateFastCueIntervalSeconds
+            : Self.advocateMinEvaluationIntervalSeconds
+
+        // Quota-saving turn coalescing: enforce a 0.6 s fast floor for Answer Cue
+        // questions and a 3.5 s coalesce window for Coach claims.
         let combined: String
         if let existing = advocatePendingCoalescedText, !existing.isEmpty {
             combined = "\(existing) \(transcript)"
@@ -4214,9 +4277,9 @@ final class CompanionManager: ObservableObject {
 
         if let lastEval = advocateLastEvaluationAt {
             let elapsed = Date().timeIntervalSince(lastEval)
-            if elapsed < Self.advocateMinEvaluationIntervalSeconds {
+            if elapsed < minInterval {
                 advocatePendingCoalescedText = combined
-                scheduleAdvocateCoalesceFlush(delay: Self.advocateMinEvaluationIntervalSeconds - elapsed)
+                scheduleAdvocateCoalesceFlush(delay: minInterval - elapsed)
                 return
             }
         }
@@ -4224,14 +4287,22 @@ final class CompanionManager: ObservableObject {
         advocateCoalesceFlushTask?.cancel()
         advocateCoalesceFlushTask = nil
         advocatePendingCoalescedText = nil
-        await evaluateAdvocateTranscript(combined, advocateBackend: advocateBackend)
+        await evaluateAdvocateTranscript(
+            combined,
+            advocateBackend: advocateBackend,
+            forceAnswerCue: answerCueTurn
+        )
     }
 
     private func evaluateAdvocateTranscript(
         _ transcript: String,
-        advocateBackend primaryBackend: InferenceBackend
+        advocateBackend primaryBackend: InferenceBackend,
+        forceAnswerCue: Bool = false
     ) async {
         guard isAdvocateActive, !Task.isCancelled else { return }
+
+        let answerCueTurn = isAnswerCueTurn(for: transcript, forceAnswerCue: forceAnswerCue)
+        let turnLabel = answerCueTurn ? "Answer Cue" : "Advocate"
 
         advocateState.appendTurn(AdvocateTranscriptTurn(text: transcript))
         advocateState.lastEvaluatedTranscript = transcript
@@ -4255,30 +4326,98 @@ final class CompanionManager: ObservableObject {
                 resolvedTarget = mapleTarget
             } else {
                 recordFailedTurn(
-                    label: "Advocate",
+                    label: turnLabel,
                     backend: primaryBackend,
                     modelId: fallbackModelId,
                     startedAt: startedAt
                 )
-                advocateOverlayModel.statusMessage = "Advocate engine unavailable"
+                advocateOverlayModel.statusMessage = "\(turnLabel) engine unavailable"
                 return
             }
         } catch {
             recordFailedTurn(
-                label: "Advocate",
+                label: turnLabel,
                 backend: primaryBackend,
                 modelId: fallbackModelId,
                 startedAt: startedAt
             )
-            advocateOverlayModel.statusMessage = "Advocate engine unavailable"
+            advocateOverlayModel.statusMessage = "\(turnLabel) engine unavailable"
             return
         }
 
         guard isAdvocateActive, !Task.isCancelled else { return }
 
+        if answerCueTurn {
+            let messages = AdvocatePromptBuilder.buildAnswerCueMessages(
+                state: advocateState,
+                latestUtterance: transcript,
+                personalFacts: personalQuickFacts
+            )
+
+            advocateOverlayModel.callsUsed += 1
+            advocateAnswerCueStreamGeneration &+= 1
+            let streamGen = advocateAnswerCueStreamGeneration
+            advocateOverlayModel.streamingAnswerCue = nil
+            defer {
+                advocateAnswerCueStreamGeneration &+= 1
+                advocateOverlayModel.streamingAnswerCue = nil
+            }
+
+            do {
+                let (rawReply, metrics) = try await streamInferenceTurn(
+                    target: resolvedTarget,
+                    role: .chat,
+                    messages: messages,
+                    temperature: 0.2,
+                    maxTokens: 210,
+                    thinkingLevel: .off,
+                    resetSession: true,
+                    turnHeader: "answer-cue",
+                    onFailoverNotice: { [weak self] notice in
+                        self?.advocateOverlayModel.statusMessage = notice
+                    },
+                    onAccumulated: { [weak self] accumulated in
+                        let parsed = AnswerCueStreamParser.parsePartial(accumulated)
+                        Task { @MainActor [weak self] in
+                            guard let self,
+                                  self.isAdvocateActive,
+                                  self.advocateAnswerCueStreamGeneration == streamGen else { return }
+                            if let parsed {
+                                self.advocateOverlayModel.streamingAnswerCue = parsed.isNoop ? nil : parsed
+                            }
+                        }
+                    }
+                )
+                guard isAdvocateActive, !Task.isCancelled else { return }
+                advocateAnswerCueStreamGeneration &+= 1
+                advocateOverlayModel.streamingAnswerCue = nil
+                recordRecentTurn(label: "Answer Cue", metrics: metrics, succeeded: true)
+
+                if let evaluation = AnswerCueStreamParser.finalize(rawReply) {
+                    advocateState.apply(evaluation)
+                    advocateClaimsLedger = advocateState.claimsLedger
+                    advocateOverlayModel.claimsTrackedCount = advocateState.claimsLedger.count
+                    advocateOverlayModel.callouts = advocateState.activeCallouts
+                }
+            } catch InferenceError.cancelled, is CancellationError {
+                return
+            } catch {
+                guard isAdvocateActive else { return }
+                recordFailedTurn(
+                    label: "Answer Cue",
+                    backend: resolvedTarget.backend,
+                    modelId: resolvedTarget.modelId,
+                    startedAt: startedAt
+                )
+                advocateOverlayModel.statusMessage = "Answer cue failed"
+            }
+            return
+        }
+
         let messages = AdvocatePromptBuilder.buildMessages(
             state: advocateState,
-            latestUtterance: transcript
+            latestUtterance: transcript,
+            personalFacts: personalQuickFacts
         )
 
         advocateOverlayModel.callsUsed += 1

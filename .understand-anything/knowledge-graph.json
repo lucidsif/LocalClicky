@@ -12,8 +12,8 @@
       "sh",
       "mjs"
     ],
-    "analyzedAt": "2026-12-13T04:32:43.291Z",
-    "gitCommitHash": "8883ff3"
+    "analyzedAt": "2026-12-13T04:44:35.196Z",
+    "gitCommitHash": "9242286"
   },
   "nodes": [
     {
@@ -37,9 +37,9 @@
       "name": "AGENTS.md",
       "filePath": "AGENTS.md",
       "layer": "config-docs",
-      "lines": 430,
+      "lines": 448,
       "exports": [],
-      "summary": "AGENTS.md (430 lines)",
+      "summary": "AGENTS.md (448 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -52,9 +52,9 @@
       "name": "README.md",
       "filePath": "README.md",
       "layer": "config-docs",
-      "lines": 561,
+      "lines": 572,
       "exports": [],
-      "summary": "README.md (561 lines)",
+      "summary": "README.md (572 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -534,20 +534,24 @@
       "name": "ConversationalAdvocate.swift",
       "filePath": "Sources/LocalBrainKit/ConversationalAdvocate.swift",
       "layer": "routing-inference",
-      "lines": 812,
+      "lines": 1489,
       "exports": [
         "AdvocatePreset",
+        "AdvocateMode",
         "AdvocateBrief",
         "AdvocateAction",
         "AdvocateSeverity",
         "AdvocateVisualMark",
+        "AnswerCueMove",
         "AdvocateEvaluation",
         "AdvocateTranscriptTurn",
         "AdvocateCallout",
         "AdvocateNoiseGate",
         "AdvocateSessionState",
         "AdvocatePromptBuilder",
-        "AdvocateResponseParser"
+        "AdvocateResponseParser",
+        "StreamingAnswerCue",
+        "AnswerCueStreamParser"
       ],
       "summary": "ConversationalAdvocate.swift  LocalBrainKit   Pure, deterministic 4-stage core for LocalClicky's silent real-time  Conversational Advocate:    1. Brief & typed evaluation contract    2. Deterministic noise gate (backchannel/filler/duplicate",
       "tags": [
@@ -2197,7 +2201,7 @@
       "name": "CompanionManager.swift",
       "filePath": "Sources/LocalClicky/App/CompanionManager.swift",
       "layer": "app-shell-voice",
-      "lines": 5820,
+      "lines": 5959,
       "exports": [
         "CompanionVoiceState",
         "RecentTurnSummary",
@@ -2440,7 +2444,7 @@
       "name": "ModelPreferences.swift",
       "filePath": "Sources/LocalClicky/Local/ModelPreferences.swift",
       "layer": "app-shell-voice",
-      "lines": 450,
+      "lines": 458,
       "exports": [
         "ModelPreferences"
       ],
@@ -2547,7 +2551,7 @@
       "name": "AdvocateOverlayWindow.swift",
       "filePath": "Sources/LocalClicky/Overlay/AdvocateOverlayWindow.swift",
       "layer": "vision-overlays-ui",
-      "lines": 1127,
+      "lines": 1507,
       "exports": [
         "AdvocateOverlayModel",
         "AdvocateHandDrawnGlyph",
@@ -2744,7 +2748,7 @@
       "name": "CompanionPanelView.swift",
       "filePath": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
       "layer": "vision-overlays-ui",
-      "lines": 2945,
+      "lines": 3012,
       "exports": [
         "PanelLayoutMetrics",
         "CompanionPanelView"
@@ -3411,7 +3415,7 @@
       "name": "ConversationalAdvocateTests.swift",
       "filePath": "Tests/LocalBrainKitTests/ConversationalAdvocateTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 640,
+      "lines": 1310,
       "exports": [
         "ConversationalAdvocateTests"
       ],
@@ -6373,7 +6377,7 @@
       "source": "Sources/LocalClicky/App/CompanionManager.swift",
       "target": "Sources/LocalBrainKit/ConversationalAdvocate.swift",
       "type": "dependency",
-      "description": "references AdvocateBrief, AdvocateSessionState, AdvocatePreset"
+      "description": "references AdvocateBrief, AdvocateSessionState, AdvocateMode"
     },
     {
       "source": "Sources/LocalClicky/App/CompanionManager.swift",
@@ -6805,7 +6809,7 @@
       "source": "Sources/LocalClicky/Overlay/AdvocateOverlayWindow.swift",
       "target": "Sources/LocalBrainKit/ConversationalAdvocate.swift",
       "type": "dependency",
-      "description": "references AdvocateCallout, AdvocateAction, AdvocateVisualMark"
+      "description": "references AdvocateMode, StreamingAnswerCue, AdvocateCallout"
     },
     {
       "source": "Sources/LocalClicky/Overlay/AdvocateOverlayWindow.swift",
@@ -7037,6 +7041,12 @@
     },
     {
       "source": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
+      "target": "Sources/LocalBrainKit/ConversationalAdvocate.swift",
+      "type": "dependency",
+      "description": "references AdvocateMode, AdvocatePreset"
+    },
+    {
+      "source": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
       "target": "Sources/LocalClicky/Voice/BuddyDictationManager.swift",
       "type": "dependency",
       "description": "references BuddyPushToTalkShortcut, ShortcutOption"
@@ -7046,12 +7056,6 @@
       "target": "Sources/LocalBrainKit/BearNotePlanner.swift",
       "type": "dependency",
       "description": "references Mode"
-    },
-    {
-      "source": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
-      "target": "Sources/LocalBrainKit/ConversationalAdvocate.swift",
-      "type": "dependency",
-      "description": "references AdvocatePreset"
     },
     {
       "source": "Sources/LocalClicky/Panel/CompanionPanelView.swift",

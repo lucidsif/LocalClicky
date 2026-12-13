@@ -12,7 +12,7 @@ LocalClicky listens through a listen-only global `CGEvent` tap (requires macOS *
 |---|---|---|---|
 | `Control + Option` | **Talk / Dictation** — voice Q&A, screen & webpage reading, pointing, 2D/3D visuals, quick actions, and **Computer Use / Drive** (triggered automatically on natural voice requests) | **Hold to talk** *(default)* or **Press to start / stop** (tap-toggle) | Menu-bar panel → **Voice & Language** → Dictation trigger mode |
 | `Shift + Control + Space` | **Continuous Live Companion** — hands-free two-way conversation + optional live screen watching, automatic echo gating, and **Computer Use / Drive** (triggered automatically on natural voice requests) | **Toggle** (press once to start, press again or speak a stop command to stop) | Menu-bar panel → **Live Companion** shortcut picker (`localClicky.liveCompanionShortcut`) |
-| `Option + Shift + Space` | **Silent Conversational Advocate** — passive real-time meeting/call coach with 100% silent, screen-share-invisible hand-drawn HUD | **Toggle** (press once to start, press again or click **Stop** on the pill to stop) | Menu-bar panel → **Conversational Advocate** shortcut picker (`localClicky.advocateShortcut`) |
+| `Option + Shift + Space` | **Silent Conversational Advocate & Answer Cue** — 3 silent audio-only modes (**Coach** \| **Answer Cue** \| **Both**) in one screen-share-invisible (`sharingType = .none`), zero-audio (`tts_enabled = false`) HUD with 1-click mode switching in the panel or floating pill | **Toggle** (press once to start, press again or click **Stop** on the pill to stop) | Menu-bar panel → **Conversational Advocate** shortcut & mode picker (`localClicky.advocateShortcut`) |
 | `Escape` *(plain, no modifiers)* | **Universal Cancel / Dismiss** — cancels active dictation or in-flight response, stops speech immediately, clears transient on-screen marks/sketches, closes the Visual Stage, and answers **No** on active consent cards | **Tap** (ignored when LocalClicky is completely idle and silent) | Built-in (non-remappable; ignores synthetic agent key events) |
 
 ### Configuring Talk / Dictation Mode (`Control + Option`)
@@ -74,7 +74,7 @@ The **only** capability that genuinely requires a multimodal image-input model i
 | **Real-Time Streaming 3D WebGL Stage** | Full support (`0` images, offline `window.LC3D` WebGL1 PBR renderer, live primitive streaming & progressive draw-in) | Full support (`0` images, full parity) | Full support (`0` images, full parity) |
 | **Computer Use / Drive** | Full support — **`Vision + AX`** (screenshot + `[e1]..[eN]` AX refs) or **`AX-only`** for text models | Full support — **`Vision + AX`** or **`AX-only`** depending on selected model | Full support — **`AX-only`** (`[e1]..[eN]` refs up to `3,600` chars + `open_app` / `open_url` / `key` / `scroll`, `0` images) |
 | **Bengali (বাংলা) Voice** | Full support (`Auto` prefers Studio Speech Server `127.0.0.1:8301` → on-device CPU Whisper + Bengali VITS) | Full support (`Auto` prefers Studio Speech Server `127.0.0.1:8301` → on-device CPU Whisper + Bengali VITS) | Full support (`Auto` uses on-device CPU Whisper + Bengali VITS directly; side-text fallback if voice weights are not installed) |
-| **Silent Conversational Advocate** | Full support (`0` images, `tts_enabled = false`, `sharingType = .none` HUD, Claims Ledger) | Full support (`0` images, full parity) | Full support (`0` images, full parity; ideal for `0%` Studio GPU live meeting coaching) |
+| **Silent Advocate & Answer Cue (`Coach` \| `Answer Cue` \| `Both`)** | Full support (`0` images, `tts_enabled = false`, `sharingType = .none` HUD, EN + বাংলা, Claims Ledger, streaming tactical `AnswerCueMove` cue cards, local Personal Facts) | Full support (`0` images, full parity across all 3 modes) | Full support (`0` images, full parity across all 3 modes; ideal for `0%` Studio GPU live meeting coaching & prompting) |
 | **Continuous Live Companion** | Full support (hands-free VAD, echo gating, optional live screen/page watching) | Full support (hands-free VAD, echo gating, optional live screen/page watching) | Full support (hands-free VAD, echo gating, live `Screen→OCR` + `Page AX` watching) |
 | **Maple-Mode `0%` Studio GPU CPU Voice Default** | `Auto` STT/TTS checks Studio Speech Server (`127.0.0.1:8301`) first, then falls back to on-device CPU | `Auto` STT/TTS checks Studio Speech Server (`127.0.0.1:8301`) first, then falls back to on-device CPU | **`Auto` resolves strictly to On-Device CPU (`0%` Studio GPU / zero calls to `127.0.0.1:8301`)**; Studio Speech Server and Apple Built-In remain explicitly pickable if desired |
 
@@ -135,6 +135,25 @@ While **Continuous Live Companion** (`Shift + Control + Space`) is active, autom
 
 - **English:** *"stop live mode"*, *"stop live companion"*, *"stop listening"*, *"pause listening"*, *"exit live mode"*, *"turn off live mode"*, *"disable live mode"*, *"end live mode"*, *"leave live mode"*, *"pause live mode"*, *"quit live mode"*
 - **Bengali:** *"লাইভ মোড বন্ধ করো"*, *"লাইভ মোড বন্ধ করুন"*, *"লাইভ মোড থামাও"*, *"শোনা বন্ধ করো"*, *"শোনা বন্ধ করুন"*, *"লাইভ কম্প্যানিয়ন বন্ধ করো"*
+
+### Silent Overlay Modes (`Option + Shift + Space`)
+
+Toggle with `Option + Shift + Space` (configurable) and switch among **3 silent audio-only modes** (`AdvocateMode`) in 1 click inside either `CompanionPanelView` or the floating `AdvocateOverlayWindow` status pill — always `tts_enabled = false`, `0` screenshots, `sharingType = .none` (screen-share-invisible), EN + বাংলা, and full 3-backend parity:
+
+- **`Coach` (Advocate):** Watches for questionable claims, pressure tactics, and contradictions against the 24-item Claims Ledger (`3.5 s` utterance coalescing).
+- **`Answer Cue` (Live Prompter):** Detects incoming EN/BN questions (`AdvocateNoiseGate.looksLikeQuestion`), skips the `3.5 s` Coach coalesce wait (`0.6 s` guard), and streams 2–4 crisp talking-point bullets live token-by-token (`AnswerCueStreamParser` / `StreamingAnswerCue`) directly into the HUD card (`NOOP` on small talk).
+- **`Both` (Hybrid):** Fast-tracks incoming questions through streaming **Answer Cue** while running **Coach** claim/contradiction checks on statements.
+
+**Tactical Conversational Moves (`AnswerCueMove`):** Each live Answer Cue selects the smartest move first and color-codes the HUD card immediately:
+
+- `ANSWER` (`ANSWER CUE`, **violet**) — direct talking points + optional `Say:` line
+- `STAY_SILENT` (`STAY SILENT`, **coral**) — hold silence / do not respond (omits `Say:`)
+- `PAUSE` (`PAUSE · TAKE A BEAT`, **amber**) — take 2–3 seconds before replying
+- `SLOW_DOWN` (`SLOW DOWN`, **amber**) — slow, measured pace on rapid-fire/pressure questions
+- `ASK_BACK` (`ASK BACK`, **sky**) — flip a clarifying question back first
+- `REFRAME` (`REFRAME / DEFER`, **sky**) — reframe a trap premise or defer cleanly
+
+**Local Personal Facts (`ModelPreferences.personalQuickFacts`):** Optional on-device cheat sheet (work history years, health notes, meds, bio) stored strictly in local `UserDefaults` (ready to swap/augment with a Second Brain later). General/technical questions answer from model knowledge; personal questions answer **strictly from Personal Facts / Background Notes / Recent Turns** and never fabricate missing dates or medical details (`"Not in your notes"`). See [`docs/VOICE-AND-ADVOCATE.md`](VOICE-AND-ADVOCATE.md).
 
 ### Productivity, Media, Computer Use & Utility Commands
 
