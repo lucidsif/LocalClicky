@@ -66,10 +66,9 @@ struct CompanionPanelView: View {
     @State private var mapleWorkingDirInput: String = ModelPreferences.mapleWorkingDirectory
     @State private var speechServerURLInput: String = ModelPreferences.speechServerURL
 
-    // Drive mode settings, bound directly to UserDefaults via ModelPreferences keys
+    // Computer Use (Drive) settings, bound directly to UserDefaults via ModelPreferences keys
     // so pickers and toggles reflect changes immediately.
     @AppStorage(ModelPreferences.driveBackendKey) private var driveBackendRaw: String = InferenceBackend.defaultBackend.rawValue
-    @AppStorage(ModelPreferences.driveShortcutKey) private var driveShortcutRaw: String = BuddyPushToTalkShortcut.ShortcutOption.shiftControlSpace.rawValue
     @AppStorage(ModelPreferences.driveCardTimeoutKey) private var driveCardTimeout: Int = DriveSettings.defaultTimeoutChoice
     @AppStorage(ModelPreferences.driveSpeakEachStepKey) private var driveSpeakEachStep: Bool = true
     @AppStorage(ModelPreferences.maxScreenshotEdgeKey) private var maxScreenshotEdge: Int = ModelPreferences.defaultMaxScreenshotEdge
@@ -1484,7 +1483,6 @@ struct CompanionPanelView: View {
         let isActive = companionManager.isLiveCompanionActive
         let currentShortcut = companionManager.liveCompanionShortcut
         let shortcutConflictsTalk = currentShortcut.conflicts(with: BuddyPushToTalkShortcut.currentShortcutOption)
-        let shortcutConflictsDrive = currentShortcut.conflicts(with: driveShortcut)
         let shortcutConflictsAdvocate = currentShortcut.conflicts(with: companionManager.advocateShortcut)
         let sky = Color(hex: "#38BDF8")
         let coral = Color(hex: "#F87171")
@@ -1571,9 +1569,8 @@ struct CompanionPanelView: View {
                 Menu {
                     ForEach(BuddyPushToTalkShortcut.ShortcutOption.allCases, id: \.self) { option in
                         let conflictsTalk = option.conflicts(with: BuddyPushToTalkShortcut.currentShortcutOption)
-                        let conflictsDrive = option.conflicts(with: driveShortcut)
                         let conflictsAdvocate = option.conflicts(with: companionManager.advocateShortcut)
-                        let conflicts = conflictsTalk || conflictsDrive || conflictsAdvocate
+                        let conflicts = conflictsTalk || conflictsAdvocate
                         Button(action: {
                             companionManager.setLiveCompanionShortcut(option)
                         }) {
@@ -1581,8 +1578,6 @@ struct CompanionPanelView: View {
                                 Label(option.displayText, systemImage: "checkmark")
                             } else if conflictsTalk {
                                 Text("\(option.displayText)  ·  used by Talk")
-                            } else if conflictsDrive {
-                                Text("\(option.displayText)  ·  used by Drive")
                             } else if conflictsAdvocate {
                                 Text("\(option.displayText)  ·  used by Advocate")
                             } else {
@@ -1603,8 +1598,8 @@ struct CompanionPanelView: View {
             }
             .padding(.vertical, 1)
 
-            if shortcutConflictsTalk || shortcutConflictsDrive || shortcutConflictsAdvocate {
-                let conflictTarget = shortcutConflictsTalk ? "Talk" : (shortcutConflictsDrive ? "Drive" : "Advocate")
+            if shortcutConflictsTalk || shortcutConflictsAdvocate {
+                let conflictTarget = shortcutConflictsTalk ? "Talk" : "Advocate"
                 Text("Conflicts with \(conflictTarget) — choose another shortcut.")
                     .font(.system(size: 9.5, weight: .regular))
                     .foregroundColor(DS.Colors.warningText)
@@ -1647,7 +1642,6 @@ struct CompanionPanelView: View {
         let brief = companionManager.advocateBrief
         let currentShortcut = companionManager.advocateShortcut
         let shortcutConflictsTalk = currentShortcut.conflicts(with: BuddyPushToTalkShortcut.currentShortcutOption)
-        let shortcutConflictsDrive = currentShortcut.conflicts(with: driveShortcut)
         let shortcutConflictsLive = currentShortcut.conflicts(with: companionManager.liveCompanionShortcut)
         let emerald = Color(hex: "#34D399")
         let coral = Color(hex: "#F87171")
@@ -1721,9 +1715,8 @@ struct CompanionPanelView: View {
                 Menu {
                     ForEach(BuddyPushToTalkShortcut.ShortcutOption.allCases, id: \.self) { option in
                         let conflictsTalk = option.conflicts(with: BuddyPushToTalkShortcut.currentShortcutOption)
-                        let conflictsDrive = option.conflicts(with: driveShortcut)
                         let conflictsLive = option.conflicts(with: companionManager.liveCompanionShortcut)
-                        let conflicts = conflictsTalk || conflictsDrive || conflictsLive
+                        let conflicts = conflictsTalk || conflictsLive
                         Button(action: {
                             companionManager.setAdvocateShortcut(option)
                         }) {
@@ -1731,8 +1724,6 @@ struct CompanionPanelView: View {
                                 Label(option.displayText, systemImage: "checkmark")
                             } else if conflictsTalk {
                                 Text("\(option.displayText)  ·  used by Talk")
-                            } else if conflictsDrive {
-                                Text("\(option.displayText)  ·  used by Drive")
                             } else if conflictsLive {
                                 Text("\(option.displayText)  ·  used by Live")
                             } else {
@@ -1753,8 +1744,8 @@ struct CompanionPanelView: View {
             }
             .padding(.vertical, 1)
 
-            if shortcutConflictsTalk || shortcutConflictsDrive || shortcutConflictsLive {
-                let conflictTarget = shortcutConflictsTalk ? "Talk" : (shortcutConflictsDrive ? "Drive" : "Live Companion")
+            if shortcutConflictsTalk || shortcutConflictsLive {
+                let conflictTarget = shortcutConflictsTalk ? "Talk" : "Live Companion"
                 Text("Conflicts with \(conflictTarget) — choose another shortcut.")
                     .font(.system(size: 9.5, weight: .regular))
                     .foregroundColor(DS.Colors.warningText)
@@ -2009,10 +2000,6 @@ struct CompanionPanelView: View {
         return InferenceBackend(rawValue: driveBackendRaw) ?? companionManager.activeBackend
     }
 
-    private var driveShortcut: BuddyPushToTalkShortcut.ShortcutOption {
-        BuddyPushToTalkShortcut.ShortcutOption(rawValue: driveShortcutRaw) ?? .shiftControlSpace
-    }
-
     private var selectedDriveProfile: ModelProfile? {
         _ = driveSelectionRevision
         guard let profileID = ModelPreferences.selectedDriveProfileID(backend: driveBackend) else { return nil }
@@ -2129,13 +2116,34 @@ struct CompanionPanelView: View {
     }
 
     private var driveModeSection: some View {
-        let currentShortcut = driveShortcut
-        let shortcutConflicts = currentShortcut.conflicts(with: BuddyPushToTalkShortcut.currentShortcutOption)
-        return VStack(alignment: .leading, spacing: 6) {
-            Text("DRIVE MODE")
-                .font(.system(size: 10, weight: .semibold, design: .rounded))
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text("COMPUTER USE (DRIVE)")
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .foregroundColor(DS.Colors.textTertiary)
+                    .accessibilityAddTraits(.isHeader)
+
+                Spacer()
+
+                Text("Built into Talk & Live Companion")
+                    .font(.system(size: 9, weight: .medium, design: .rounded))
+                    .foregroundColor(DS.Colors.textSecondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(
+                        Capsule()
+                            .fill(DS.Colors.surface2)
+                    )
+                    .overlay(
+                        Capsule()
+                            .stroke(DS.Colors.borderSubtle, lineWidth: 0.5)
+                    )
+            }
+
+            Text("Say \"do this for me\", \"go ahead and …\", or \"open Safari and …\"")
+                .font(.system(size: 9.5, weight: .regular))
                 .foregroundColor(DS.Colors.textTertiary)
-                .accessibilityAddTraits(.isHeader)
+                .fixedSize(horizontal: false, vertical: true)
 
             // Drive backend picker
             HStack {
@@ -2252,52 +2260,6 @@ struct CompanionPanelView: View {
                 .overlay(
                     Capsule().stroke(DS.Colors.borderSubtle, lineWidth: 0.5)
                 )
-            }
-
-            HStack {
-                Text("Drive shortcut")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(DS.Colors.textSecondary)
-
-                Spacer()
-
-                Menu {
-                    ForEach(BuddyPushToTalkShortcut.ShortcutOption.allCases, id: \.self) { option in
-                        let conflicts = option.conflicts(with: BuddyPushToTalkShortcut.currentShortcutOption)
-                        Button(action: {
-                            driveShortcutRaw = option.rawValue
-                            companionManager.reloadDriveShortcut()
-                        }) {
-                            if option == currentShortcut {
-                                Label(option.displayText, systemImage: "checkmark")
-                            } else if conflicts {
-                                Text("\(option.displayText)  ·  used by Talk")
-                            } else {
-                                Text(option.displayText)
-                            }
-                        }
-                        .disabled(conflicts)
-                    }
-                } label: {
-                    MenuChip(text: currentShortcut.displayText)
-                }
-                .accessibilityLabel("Drive shortcut")
-                .accessibilityValue(currentShortcut.displayText)
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .frame(maxWidth: 185, alignment: .trailing)
-                .pointerCursor()
-            }
-            .padding(.vertical, 2)
-            .onChange(of: driveShortcutRaw) { _, _ in
-                companionManager.reloadDriveShortcut()
-            }
-
-            if shortcutConflicts {
-                Text("Same keys as Talk (\(BuddyPushToTalkShortcut.pushToTalkDisplayText)) — choose another shortcut.")
-                    .font(.system(size: 10, weight: .regular))
-                    .foregroundColor(DS.Colors.warningText)
-                    .fixedSize(horizontal: false, vertical: true)
             }
 
             HStack {

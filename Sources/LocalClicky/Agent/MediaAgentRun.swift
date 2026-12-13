@@ -18,8 +18,8 @@
 //  task, and that must not end a run: only the interlocks below do, and each of
 //  them only queues an event that the driver reads between steps.
 //
-//  Page text (link labels, button labels) goes to the consent card and, while the
-//  TEMP debug logger is on, to its local file. It is never spoken or announced.
+//  Page text (link labels, button labels) goes to the consent card. It is never
+//  spoken or announced.
 //
 //  Chrome is told an assistive client is reading once per run, before the page is opened (or, for a cold
 //  launch, at the first read after it started): AXBackend.beginWebContentAccess. If Chrome needed
@@ -39,8 +39,6 @@ final class MediaAgentRun: MediaRunWorld {
     private static let buttonWalkBudgetSeconds = 1.0
     private static let finalCardSeconds = 4.0
     private static let consentLabelMaxCharacters = 120
-    private static let loggedLinkCount = 40
-    private static let walkTelemetryBudgetSeconds = 1.0
 
     private struct LinkKey: Hashable {
         let url: String
@@ -66,19 +64,8 @@ final class MediaAgentRun: MediaRunWorld {
     /// The first live element for each link of the last walk, so a press reaches the same element.
     private var linkElements: [LinkKey: WebElement] = [:]
     private var buttonElements: [WebElement] = []
-    private var loggedLinks = false
-    private var loggedButtons = false
-    /// For the TEMP agent-open event: Chrome's state at the open and the last page URL read.
-    private var chromeWasRunningAtOpen = false
-    private var lastPageURL: String?
-    /// The Chrome process this run has made readable (beginWebContentAccess), when, and what the TEMP
-    /// agent-walk events may still log. firstWebAreaMs is for agent-end: begin to the first page read.
+    /// The Chrome process this run has made readable (`beginWebContentAccess`).
     private var accessBegunPid: pid_t?
-    private var accessBegunAt: Double?
-    private var walkBudget: WalkTelemetryBudget?
-    private var firstWebAreaMs: Int?
-    /// For the TEMP agent-direct event: the fetch of the search page.
-    private var directFetch: YouTubeDirectSearch.Outcome?
 
     private var consentContinuation: CheckedContinuation<MediaRunEvent, Never>?
     /// An answer that came while the question was still being spoken.
@@ -107,7 +94,7 @@ final class MediaAgentRun: MediaRunWorld {
             isActive = false
             stopInterlocks()
             ghost.hide()
-            endWebContentAccess(finalState: nil)
+            endWebContentAccess()
             onFinish(finalState)
             guard !isDismissed, !Task.isCancelled else { return }
             try? await Task.sleep(nanoseconds: UInt64(Self.finalCardSeconds * 1_000_000_000))
@@ -134,7 +121,7 @@ final class MediaAgentRun: MediaRunWorld {
         ghost.hide()
         task?.cancel()
         task = nil
-        endWebContentAccess(finalState: nil)
+        endWebContentAccess()
         panel.hide()
     }
 
@@ -185,28 +172,14 @@ final class MediaAgentRun: MediaRunWorld {
     // MARK: - MediaRunWorld
 
     func browserIsRunning() -> Bool {
-        chromeWasRunningAtOpen = chromeProcessIdentifier() != nil
-        return chromeWasRunningAtOpen
+        chromeProcessIdentifier() != nil
     }
 
     func directResults(query: String) async -> [DirectResult] {
-        let outcome = await YouTubeDirectSearch.fetch(searchURL: request.searchURL)
-        directFetch = outcome
-        return outcome.results
+        await YouTubeDirectSearch.fetch(searchURL: request.searchURL).results
     }
 
-    func directSearchFinished(chosen: DirectResult?, stoppedDuringLookup: Bool) {
-        // TEMP debug logger (remove at project end)
-        TempAppDebugLog.append("agent-direct", [
-            "fetchMillis": directFetch?.millis ?? 0,
-            "resultCount": directFetch?.results.count ?? 0,
-            "chosenVideoId": Self.orNull(chosen?.videoID),
-            "chosenTitle": Self.orNull(chosen.map { String($0.title.prefix(120)) }),
-            "fellBack": chosen == nil && !stoppedDuringLookup,
-            "stoppedDuringLookup": stoppedDuringLookup,
-            "error": Self.orNull(directFetch?.error),
-        ])
-    }
+    func directSearchFinished(chosen: DirectResult?, stoppedDuringLookup: Bool) {}
 
     func openSearchPage(_ url: String) async -> Bool { await openInChrome(url) }
 
@@ -228,53 +201,18 @@ final class MediaAgentRun: MediaRunWorld {
     func pageURL() async -> String? {
         await ensureWebContentAccess()
         guard let pid = chromeProcessIdentifier() else { return nil }
-        let url = await backend.pageState(pid: pid)?.pageURL
-        lastPageURL = url
-        if url != nil, firstWebAreaMs == nil, let begun = accessBegunAt {
-            firstWebAreaMs = Int((now() - begun) * 1000)
-        }
-        await logWalkTelemetry(pid: pid)
-        return url
+        return await backend.pageState(pid: pid)?.pageURL
     }
 
-    /// Tells Chrome an assistive client is reading, once per Chrome process in this run, and writes the
-    /// TEMP agent-ax events (one per attribute set). Does nothing when Chrome is not running yet.
+    /// Tells Chrome an assistive client is reading, once per Chrome process in this run.
+    /// Does nothing when Chrome is not running yet.
     private func ensureWebContentAccess() async {
         guard let pid = chromeProcessIdentifier(), accessBegunPid != pid else { return }
         accessBegunPid = pid
-        accessBegunAt = now()
-        walkBudget = WalkTelemetryBudget(startedAt: now())
-        let attempts = await backend.beginWebContentAccess(pid: pid)
-        for attempt in attempts {
-            // TEMP debug logger (remove at project end)
-            TempAppDebugLog.append("agent-ax", attempt.logFields)
-        }
+        _ = await backend.beginWebContentAccess(pid: pid)
     }
 
-    /// The TEMP agent-walk event: a look at Chrome's front window while the page is being made readable.
-    /// Only while the debug flag is on, for 10 seconds after the access began, at most 20 times a run.
-    private func logWalkTelemetry(pid: pid_t) async {
-        guard TempAppDebugLog.isOn, walkBudget?.shouldLog(now: now()) == true else { return }
-        guard let telemetry = await backend.walkTelemetry(pid: pid, budget: Self.walkTelemetryBudgetSeconds) else { return }
-        // TEMP debug logger (remove at project end)
-        TempAppDebugLog.append("agent-walk", telemetry.logFields)
-    }
-
-    func openFailed(waitedSeconds: Double) {
-        let pid = chromeProcessIdentifier()
-        // TEMP debug logger (remove at project end)
-        TempAppDebugLog.append("agent-open", [
-            "axTrusted": AXIsProcessTrusted(),
-            "chromeWasRunning": chromeWasRunningAtOpen,
-            "chromeRunningNow": pid != nil,
-            "chromePid": Self.orNull(pid.map { Int($0) }),
-            "lastPageURL": Self.orNull(lastPageURL),
-            "manualAXResult": Self.orNull(pid.flatMap { backend.lastManualAccessibilityResult(pid: $0) }.map { Int($0) }),
-            "axMode": Self.orNull(pid.map { backend.webContentMode(pid: $0).rawValue }),
-            "waitedSeconds": (waitedSeconds * 10).rounded() / 10,
-            "foreground": request.foreground,
-        ])
-    }
+    func openFailed(waitedSeconds: Double) {}
 
     func links() async -> [LinkCandidate] {
         await ensureWebContentAccess()
@@ -285,13 +223,6 @@ final class MediaAgentRun: MediaRunWorld {
             let key = LinkKey(url: element.url ?? "", label: element.label)
             if linkElements[key] == nil { linkElements[key] = element }
         }
-        if !loggedLinks {
-            loggedLinks = true
-            // TEMP debug logger (remove at project end)
-            TempAppDebugLog.append("agent-links", [
-                "links": found.prefix(Self.loggedLinkCount).map { [String($0.label.prefix(120)), $0.url ?? ""] },
-            ])
-        }
         return found.map(\.linkCandidate)
     }
 
@@ -299,13 +230,7 @@ final class MediaAgentRun: MediaRunWorld {
         await ensureWebContentAccess()
         guard let pid = chromeProcessIdentifier() else { return [] }
         buttonElements = await backend.walk(pid: pid, roles: ["AXButton"], budget: Self.buttonWalkBudgetSeconds)
-        let labels = buttonElements.map(\.label)
-        if !loggedButtons {
-            loggedButtons = true
-            // TEMP debug logger (remove at project end)
-            TempAppDebugLog.append("agent-buttons", ["buttons": labels])
-        }
-        return labels
+        return buttonElements.map(\.label)
     }
 
     func press(_ link: LinkCandidate) async -> ActionEffect? {
@@ -369,7 +294,7 @@ final class MediaAgentRun: MediaRunWorld {
             isAsking = false
             stopInterlocks()
             ghost.hide()
-            endWebContentAccess(finalState: state)
+            endWebContentAccess()
         }
         guard !isDismissed else { return }
         if NSWorkspace.shared.isVoiceOverEnabled {
@@ -390,12 +315,7 @@ final class MediaAgentRun: MediaRunWorld {
 
     func now() -> Double { ProcessInfo.processInfo.systemUptime }
 
-    func record(_ record: StepRecord) {
-        guard let data = try? JSONEncoder().encode(record),
-              let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
-        // TEMP debug logger (remove at project end)
-        TempAppDebugLog.append("agent", fields)
-    }
+    func record(_ record: StepRecord) {}
 
     // MARK: - Helpers
 
@@ -410,24 +330,12 @@ final class MediaAgentRun: MediaRunWorld {
         }
     }
 
-    private static func orNull(_ value: Any?) -> Any { value ?? NSNull() }
-
-    /// Gives Chrome its AXEnhancedUserInterface back (a no-op unless this run changed it). With a
-    /// `finalState` it also writes the TEMP agent-end event: which attribute worked and whether
-    /// something was restored. Guarded by `accessBegunPid` so each run restores at most once.
-    private func endWebContentAccess(finalState: MediaRunState?) {
+    /// Gives Chrome its AXEnhancedUserInterface back (a no-op unless this run changed it).
+    /// Guarded by `accessBegunPid` so each run restores at most once.
+    private func endWebContentAccess() {
         guard let pid = accessBegunPid else { return }
         accessBegunPid = nil
-        let mode = backend.webContentMode(pid: pid)
-        let restore = backend.endWebContentAccess(pid: pid)
-        guard let finalState else { return }
-        // TEMP debug logger (remove at project end)
-        TempAppDebugLog.append("agent-end", [
-            "state": String(describing: finalState), "axMode": mode.rawValue, "restored": restore.restored,
-            "lastPageURL": Self.orNull(lastPageURL), "firstWebAreaMs": Self.orNull(firstWebAreaMs),
-            "restoreAXError": Self.orNull(restore.axError.map { Int($0) }),
-            "readBackAfterRestore": Self.orNull(restore.readBackAfterRestore),
-        ])
+        _ = backend.endWebContentAccess(pid: pid)
     }
 
     private func chromeProcessIdentifier() -> pid_t? {

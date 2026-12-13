@@ -23,6 +23,16 @@ public enum ComputerUseIntent {
         "please ",
     ]
 
+    /// Natural action phrases that work either bare ("do this for me") or followed
+    /// by punctuation/space + task ("do this for me: fill out the form").
+    private static let bareOrPrefixedActionPhrases = [
+        "do this for me",
+        "do that for me",
+        "do it for me",
+        "handle this for me",
+        "handle that for me",
+    ]
+
     private static let explicitPrefixes = [
         "use my computer to ",
         "use the computer to ",
@@ -37,6 +47,27 @@ public enum ComputerUseIntent {
         "drive: ",
         "drive, ",
         "drive ",
+        "do this:",
+        "do this,",
+        "do that:",
+        "do that,",
+        "go do ",
+        "take care of ",
+        "fill out ",
+        "fill in ",
+        "sign in to ",
+        "log in to ",
+        "login to ",
+    ]
+
+    /// Verb + required preposition pairs for natural single-clause Computer Use
+    /// actions (e.g. "type hello into the search box", "download the invoice from
+    /// stripe", "upload the resume to linkedin") without catching unrelated idioms
+    /// like "type it out" (.showText).
+    private static let pairedPrepositionTriggers: [(verbPrefix: String, prepositions: [String])] = [
+        ("type ", [" into ", " in the "]),
+        ("download ", [" from "]),
+        ("upload ", [" to "]),
     ]
 
     private static let questionOrVisualPrefixes = [
@@ -94,12 +125,64 @@ public enum ComputerUseIntent {
 
         let stripped = stripLeadIns(from: text)
 
-        // 1) Explicit Computer Use / Drive trigger prefixes.
+        // 1) Explicit Computer Use / Drive trigger phrases & prefixes
+        //    (checked before questionOrVisualPrefixes so "do this for me" /
+        //    "do this: ..." match cleanly while "do you know ..." falls through).
+        let trimmedStripped = stripped.trimmingCharacters(in: CharacterSet(charactersIn: " .,!?"))
+        for phrase in bareOrPrefixedActionPhrases {
+            if trimmedStripped == phrase
+                || stripped.hasPrefix("\(phrase) ")
+                || stripped.hasPrefix("\(phrase):")
+                || stripped.hasPrefix("\(phrase),") {
+                return true
+            }
+        }
+
         for prefix in explicitPrefixes where stripped.hasPrefix(prefix) {
             let remainder = String(stripped.dropFirst(prefix.count))
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".,!?")))
             if !remainder.isEmpty {
                 return true
+            }
+        }
+
+        // "go ahead and ..." triggers Computer Use except for bare single-shot
+        // clicks handled by wantsClick ("go ahead and click the save button")
+        // or question/visual requests ("go ahead and sketch a 3D car").
+        if stripped.hasPrefix("go ahead and ") {
+            let remainder = String(stripped.dropFirst("go ahead and ".count))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleanedRemainder = remainder.trimmingCharacters(in: CharacterSet(charactersIn: " .,!?"))
+            if !cleanedRemainder.isEmpty {
+                let isSingleShotClick = (
+                    cleanedRemainder == "click"
+                        || cleanedRemainder.hasPrefix("click ")
+                        || cleanedRemainder.hasPrefix("double click")
+                        || cleanedRemainder.hasPrefix("double-click")
+                        || ConversationRouter.wantsClick(text)
+                ) && splitFirstCompound(remainder) == nil
+                let isQuestionOrVisual = questionOrVisualPrefixes.contains { prefix in
+                    prefix != "do " && cleanedRemainder.hasPrefix(prefix)
+                }
+                if !isSingleShotClick && !isQuestionOrVisual {
+                    return true
+                }
+            }
+        }
+
+        // Paired verb + preposition triggers ("type X into Y", "download X from Y", "upload X to Y").
+        for trigger in pairedPrepositionTriggers where stripped.hasPrefix(trigger.verbPrefix) {
+            let afterVerb = String(stripped.dropFirst(trigger.verbPrefix.count))
+            for prep in trigger.prepositions {
+                if let range = afterVerb.range(of: prep) {
+                    let lhs = String(afterVerb[..<range.lowerBound])
+                        .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".,!?")))
+                    let rhs = String(afterVerb[range.upperBound...])
+                        .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".,!?")))
+                    if !lhs.isEmpty && !rhs.isEmpty {
+                        return true
+                    }
+                }
             }
         }
 

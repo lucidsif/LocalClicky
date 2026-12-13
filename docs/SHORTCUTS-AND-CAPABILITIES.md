@@ -6,14 +6,13 @@ A quick, complete reference for every keyboard shortcut, voice trigger, operatin
 
 ## 1. Keyboard Shortcuts & Configuration
 
-LocalClicky listens through a listen-only global `CGEvent` tap (requires macOS **Accessibility** permission), so every shortcut works from any app without stealing focus.
+LocalClicky listens through a listen-only global `CGEvent` tap (requires macOS **Accessibility** permission), so every shortcut works from any app without stealing focus. There are **3 unified shortcuts (+ `Escape`)** — **Computer Use / Drive** is built directly into Talk and Continuous Live Companion with no separate Drive shortcut required.
 
 | Shortcut (Default) | Mode / Action | Trigger Style | Where to Configure |
 |---|---|---|---|
-| `Control + Option` | **Talk / Dictation** — voice Q&A, screen & webpage reading, pointing, 2D/3D visuals, quick actions | **Hold to talk** *(default)* or **Press to start / stop** (tap-toggle) | Menu-bar panel → **Voice & Language** → Dictation trigger mode |
-| `Option + Command + Space` | **Continuous Live Companion** — hands-free two-way conversation + optional live screen watching, automatic echo gating | **Toggle** (press once to start, press again or speak a stop command to stop) | Menu-bar panel → **Live Companion** shortcut picker (`localClicky.liveCompanionShortcut`) |
+| `Control + Option` | **Talk / Dictation** — voice Q&A, screen & webpage reading, pointing, 2D/3D visuals, quick actions, and **Computer Use / Drive** (triggered automatically on natural voice requests) | **Hold to talk** *(default)* or **Press to start / stop** (tap-toggle) | Menu-bar panel → **Voice & Language** → Dictation trigger mode |
+| `Option + Command + Space` | **Continuous Live Companion** — hands-free two-way conversation + optional live screen watching, automatic echo gating, and **Computer Use / Drive** (triggered automatically on natural voice requests) | **Toggle** (press once to start, press again or speak a stop command to stop) | Menu-bar panel → **Live Companion** shortcut picker (`localClicky.liveCompanionShortcut`) |
 | `Option + Shift + Space` | **Silent Conversational Advocate** — passive real-time meeting/call coach with 100% silent, screen-share-invisible hand-drawn HUD | **Toggle** (press once to start, press again or click **Stop** on the pill to stop) | Menu-bar panel → **Conversational Advocate** shortcut picker (`localClicky.advocateShortcut`) |
-| `Shift + Control + Space` | **Drive / Computer Use** — multi-step desktop & browser automation with `[e1]..[eN]` Accessibility refs and consent cards | **Push-to-talk** (hold while stating the task, release to run) | Menu-bar panel → **Drive** shortcut picker (`localClicky.driveShortcut`) |
 | `Escape` *(plain, no modifiers)* | **Universal Cancel / Dismiss** — cancels active dictation or in-flight response, stops speech immediately, clears transient on-screen marks/sketches, closes the Visual Stage, and answers **No** on active consent cards | **Tap** (ignored when LocalClicky is completely idle and silent) | Built-in (non-remappable; ignores synthetic agent key events) |
 
 ### Configuring Talk / Dictation Mode (`Control + Option`)
@@ -25,7 +24,7 @@ Open the LocalClicky menu-bar panel → **Voice & Language** and choose between:
 
 ### Configurable Shortcut Presets & Conflict Rules
 
-The three remappable shortcuts (**Drive**, **Conversational Advocate**, and **Continuous Live Companion**) can each be assigned any of LocalClicky's built-in shortcut options:
+The two remappable toggle shortcuts (**Continuous Live Companion** and **Conversational Advocate**) can each be assigned any of LocalClicky's built-in shortcut options — and `Shift + Control + Space` is now free and available as an option for either:
 
 - **Modifier-only:** `Control + Option`, `Shift + Function`, `Shift + Control`
 - **Modifier + Space:** `Control + Option + Space`, `Shift + Control + Space`, `Option + Shift + Space`, `Option + Command + Space`
@@ -37,13 +36,12 @@ Two shortcuts conflict (`BuddyPushToTalkShortcut.ShortcutOption.conflicts(with:)
 1. **They are identical**, **or**
 2. **A modifier + Space shortcut's modifiers are a superset of a modifier-only shortcut.** For example, `Control + Option + Space` conflicts with modifier-only `Control + Option` because pressing `Control + Option` triggers Talk immediately before `Space` is pressed.
 
-The four default shortcuts are strictly conflict-free by construction:
+The three default shortcuts are strictly conflict-free by construction:
 
-- **Talk (`Control + Option`)** is modifier-only on `{Control, Option}`.
-- **Live Companion (`Option + Command + Space`)** uses `{Option, Command} + Space` — does not contain `Control`, so it never trips Talk.
+- **Talk (`Control + Option`)** is modifier-only on `{Control, Option}` (and triggers Computer Use / Drive automatically on natural voice requests).
+- **Live Companion (`Option + Command + Space`)** uses `{Option, Command} + Space` — does not contain `Control`, so it never trips Talk (and also triggers Computer Use / Drive automatically).
 - **Advocate (`Option + Shift + Space`)** uses `{Option, Shift} + Space` — does not contain `Control`, so it never trips Talk.
-- **Drive (`Shift + Control + Space`)** uses `{Shift, Control} + Space` — does not contain `Option`, so it never trips Talk.
-- The three `+ Space` shortcuts each have distinct modifier pairs, so none can trigger another.
+- The two `+ Space` toggle shortcuts have distinct modifier pairs so neither can trigger the other, and `Shift + Control + Space` (`{Shift, Control} + Space`, no `Option`) is free as an extra conflict-free preset for either Live Companion or Advocate.
 
 If you reassign a shortcut to one that collides with another active shortcut, LocalClicky disables the colliding trigger rather than double-firing two modes at once.
 
@@ -151,7 +149,7 @@ While **Continuous Live Companion** (`Option + Command + Space`) is active, auto
 | **Side-Text Display** | *"give me that in text"*, *"give me the regex in text"*, *"show me the text"* | Renders concise copyable text beside the blue cursor. |
 | **Apps & Browser** | *"open Notes"*, *"launch Calendar"*, *"open a new tab and go to GitHub"*, *"google Swift concurrency"* | Deterministic app launch (`LocalAppLauncher`) or URL navigation (`NSWorkspace.open`, never clicks/submits). |
 | **Pointing & Clicking** | *"where is the Settings button?"*, *"point at the search bar"*, *"point out to me again"* | Flies the blue cursor to the target element (requires a vision-capable Grounding model on Studio Broker or T3 Pi). |
-| **Multi-Step Drive** | Hold `Shift + Control + Space`, or say *"drive: open Safari, go to ..., and click ..."* | Runs the shared `AgentLoop` (`Vision + AX` or `AX-only`) with `RiskGate` consent cards (`Return` = Yes, `Escape` = No). |
+| **Computer Use / Drive** | Speak via Talk (`Control + Option`) or Live Companion (`Option + Command + Space`): *"do this for me"*, *"do that for me"*, *"go ahead and …"*, *"fill out …"*, *"type … into …"*, *"sign in to …"*, *"download … from …"*, *"upload … to …"*, *"drive …"*, or multi-step chains like *"open Safari and search …"* | No separate shortcut required — runs the shared `AgentLoop` (`Vision + AX` or `AX-only`) with `RiskGate` + `SendGuard` consent cards (`Return` = Yes, `Escape` = No). |
 
 ---
 

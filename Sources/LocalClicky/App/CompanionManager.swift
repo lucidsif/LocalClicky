@@ -1122,6 +1122,7 @@ final class CompanionManager: ObservableObject {
         voiceSessionController.stopAll()
         overlaySceneCoordinator.stopAll()
         pendingKeepFromPill = false
+        pendingDriveFollowUp = nil
         currentResponseTask?.cancel()
         currentResponseTask = nil
         currentResponseIdentifier = nil
@@ -1373,12 +1374,6 @@ final class CompanionManager: ObservableObject {
             onTalkReleased: { [weak self] in
                 self?.handleTalkShortcutReleased()
             },
-            onDrivePressed: { [weak self] in
-                self?.handleDriveShortcutPressed()
-            },
-            onDriveReleased: { [weak self] in
-                self?.handleDriveShortcutReleased()
-            },
             onEscapePressed: { [weak self] in
                 self?.handleEscapePressed()
             },
@@ -1404,6 +1399,7 @@ final class CompanionManager: ObservableObject {
         guard isActive else { return }
 
         pendingKeepFromPill = false
+        pendingDriveFollowUp = nil
         currentResponseTask?.cancel()
         currentResponseTask = nil
         currentResponseIdentifier = nil
@@ -1442,7 +1438,7 @@ final class CompanionManager: ObservableObject {
         }
     }
 
-    private func prepareForShortcutPress(recordMarksAtPress: Bool) {
+    private func prepareForShortcutPress() {
         // A press during a run is the user taking over, except while it asks: then the press
         // starts the spoken answer (the run ignores the interrupt in that state).
         mediaAgentRun?.interrupt(.pushToTalk)
@@ -1466,9 +1462,7 @@ final class CompanionManager: ObservableObject {
         currentResponseTask = nil
         currentResponseIdentifier = nil
         speechSynthesizer.stopPlayback()
-        if recordMarksAtPress {
-            marksShownAtPress = assistantMarks.isShowing || markScheduler?.hasPending == true
-        }
+        marksShownAtPress = assistantMarks.isShowing || markScheduler?.hasPending == true
         cancelPendingMarks()
         overlaySceneCoordinator.cancelScheduledMarksClear()
         sketchExpiryTask?.cancel()
@@ -1481,7 +1475,7 @@ final class CompanionManager: ObservableObject {
     }
 
     private func handleTalkShortcutPressed() {
-        prepareForShortcutPress(recordMarksAtPress: true)
+        prepareForShortcutPress()
         if spokenLanguageMode == .bengali && !isBengaliSTTInstalled && !isSpeechServerHealthy {
             streamSideText(
                 "Bengali mic needs Whisper — run ./scripts/fetch-bengali-voice.sh",
@@ -1508,23 +1502,6 @@ final class CompanionManager: ObservableObject {
         // and fade start at the release.
         let inkSamples = inkTrail.endStroke(finalPoint: NSEvent.mouseLocation)
         startInkPreparation(samples: inkSamples)
-        voiceSessionController.endDictation()
-    }
-
-    private func handleDriveShortcutPressed() {
-        prepareForShortcutPress(recordMarksAtPress: false)
-        voiceSessionController.beginDictation { [weak self] finalTranscript in
-            guard let self else { return }
-            self.lastTranscript = finalTranscript
-            print("🚗 LocalClicky received drive transcript: \(finalTranscript)")
-            self.currentResponseTask?.cancel()
-            self.currentResponseTask = Task { [weak self] in
-                await self?.handleDriveTranscript(finalTranscript)
-            }
-        }
-    }
-
-    private func handleDriveShortcutReleased() {
         voiceSessionController.endDictation()
     }
 
@@ -1832,9 +1809,25 @@ final class CompanionManager: ObservableObject {
                 marksShownAtPress = false
                 // An unkept sketch a key press took off the screen is forgotten by any turn that is not about it.
                 if !Self.sketchRoutes.contains(route) { discardUnkeptSketch() }
-                let sketchTurnStart = Date()
 
                 timer?.setRoute(String(describing: route))
+
+                // A follow-up answer to a drive run's question continues (or cancels) that run.
+                if pendingDriveFollowUp != nil {
+                    claimedPressCapture?.task.cancel()
+                    if ConsentAnswer.parse(transcript) == .no {
+                        pendingDriveFollowUp = nil
+                        await speakReply("okay, i stopped.", for: transcript)
+                        if fromLiveCompanion {
+                            liveCompanionEchoGate.recordSpeechEnded()
+                        }
+                        settleAfterAction()
+                        return
+                    }
+                    await handleDriveTranscript(transcript, fromLiveCompanion: fromLiveCompanion)
+                    settleAfterAction()
+                    return
+                }
 
                 // Deterministic action requests (browser nav, launching an app,
                 // copying the last answer) are handled before any screenshot —
@@ -1915,7 +1908,7 @@ final class CompanionManager: ObservableObject {
                     return
                 }
                 if route == .clearMarks || (visualStageWindowManager.isShowing && VisualStageIntent.wantsClose(transcript)) {
-                    await handleClearMarks(transcript: transcript, drawnAtPress: drawnAtPress)
+                    await handleClearMarks(drawnAtPress: drawnAtPress)
                     settleAfterAction()
                     return
                 }
@@ -1933,12 +1926,12 @@ final class CompanionManager: ObservableObject {
                 }
                 if route == .computerUse {
                     claimedPressCapture?.task.cancel()
-                    await handleDriveTranscript(transcript)
+                    await handleDriveTranscript(transcript, fromLiveCompanion: fromLiveCompanion)
                     settleAfterAction()
                     return
                 }
                 if route == .keepSketch || route == .undoSketch || route == .describeSketch {
-                    await handleSketchCanvasCommand(route, startedAt: sketchTurnStart)
+                    await handleSketchCanvasCommand(route)
                     settleAfterAction()
                     return
                 }
@@ -2153,8 +2146,7 @@ final class CompanionManager: ObservableObject {
                 if wantsSketch, let mapping = activeSketchMapping {
                     // A figure with a template is drawn and spoken by the app, with no model call.
                     if !wantsExtend, let plan = sketchPlan(for: transcript, in: mapping) {
-                        await showSketch(plan, transcript: transcript, route: route, mapping: mapping, timer: timer,
-                                         startedAt: sketchTurnStart)
+                        await showSketch(plan, transcript: transcript, mapping: mapping, timer: timer)
                         settleAfterAction()
                         return
                     }
@@ -2542,9 +2534,6 @@ final class CompanionManager: ObservableObject {
                             redrawKeptLayer()
                         }
                     }
-                    logSketchEvent(route: route, figure: sketchRequest.map { String(describing: $0.figure) },
-                                   steps: sketchReply.steps.count, tags: sketchReply.tagCount, labels: sketchReply.labelCount,
-                                   dropped: sketchReply.droppedTags, extend: wantsExtend, startedAt: sketchTurnStart)
                     // Tags but not one sentence: the marks are all closed and unbound, so one sentence says it drew.
                     if SketchStepParser.needsDrawnSentence(sketchReply) {
                         sentenceContinuation.yield((clipID: scheduler.sentenceQueued(), text: SketchLimits.drawnSentence))
@@ -2742,8 +2731,8 @@ final class CompanionManager: ObservableObject {
     /// Draws a template sketch and speaks its one sentence. Every mark closes before the
     /// sentence is queued, so all of them show when that clip starts (SpeechMarkScheduler);
     /// the figure then holds SketchTiming.holdSeconds after the speech, or stays when the words kept it.
-    private func showSketch(_ plan: SketchPlan, transcript: String, route: ConversationRoute,
-                            mapping: ScreenMapping, timer: TurnTimer?, startedAt: Date) async {
+    private func showSketch(_ plan: SketchPlan, transcript: String,
+                            mapping: ScreenMapping, timer: TurnTimer?) async {
         let scheduler = SpeechMarkSchedulerBox<ScheduledSketchItem>(firstClipID: nextClipIDBase)
         nextClipIDBase += 100_000
         let request = SketchIntent.parse(transcript)
@@ -2774,12 +2763,6 @@ final class CompanionManager: ObservableObject {
         recordConversationExchange(user: transcript, assistant: note)
         lastSpokenAnswer = plan.spokenSentence
         previousTurnUsedScreen = false
-
-        // TEMP debug logger (remove at project end)
-        logSketchEvent(route: route, figure: request.map { String(describing: $0.figure) },
-                       steps: 1, tags: plan.drawings.count, labels: 0, dropped: 0, extend: false, startedAt: startedAt,
-                       extra: ["anchor": request?.anchor.name ?? "none", "size": request.map { String(describing: $0.size) } ?? "none",
-                               "board": request?.board ?? ""])
 
         voiceState = .responding
         do { try await speechSynthesizer.speakText(plan.spokenSentence, clipID: clipID) }
@@ -2909,7 +2892,7 @@ final class CompanionManager: ObservableObject {
     }
 
     /// "keep it", "undo that", "describe the sketch": answered from the record with no model call.
-    private func handleSketchCanvasCommand(_ route: ConversationRoute, startedAt: Date) async {
+    private func handleSketchCanvasCommand(_ route: ConversationRoute) async {
         let sentence: String
         switch route {
         case .keepSketch:
@@ -2942,23 +2925,7 @@ final class CompanionManager: ObservableObject {
         default:
             sentence = sketchCanvas.describe() ?? SketchLimits.nothingDrawnSentence
         }
-        // TEMP debug logger (remove at project end)
-        logSketchEvent(route: route, figure: nil, steps: sketchCanvas.groups.flatMap(\.steps).count,
-                       tags: sketchCanvas.allTags.count, labels: sketchCanvas.allTags.filter { $0.label != nil }.count,
-                       dropped: 0, extend: false, startedAt: startedAt)
         await speakOnly(sentence)
-    }
-
-    /// TEMP debug logger (remove at project end): one `sketch` line per sketch turn. The figure phrase is the
-    /// only words from the request; no sentence or label text is logged.
-    private func logSketchEvent(route: ConversationRoute, figure: String?, steps: Int, tags: Int, labels: Int,
-                                dropped: Int, extend: Bool, startedAt: Date, extra: [String: Any] = [:]) {
-        var fields: [String: Any] = ["route": String(describing: route), "figure": figure ?? "none", "steps": steps,
-                                     "tags": tags, "labels": labels, "kept": sketchCanvas.kept,
-                                     "groups": sketchCanvas.groups.count, "extend": extend, "dropped": dropped,
-                                     "ms": Int(Date().timeIntervalSince(startedAt) * 1000)]
-        for (key, value) in extra { fields[key] = value }
-        TempAppDebugLog.append("sketch", fields)
     }
 
     /// "clear that": takes down what the assistant drew and says so. A key press already
@@ -2966,7 +2933,7 @@ final class CompanionManager: ObservableObject {
     /// there were marks when the key went down. With nothing drawn (the sketch's 20 s hold
     /// already ended) it says so, and the turn does not fall through to chat. A kept sketch
     /// goes too: this is how it is removed.
-    private func handleClearMarks(transcript: String, drawnAtPress: Bool) async {
+    private func handleClearMarks(drawnAtPress: Bool) async {
         let cleared = drawnAtPress || assistantMarks.isShowing || markScheduler?.hasPending == true
             || keptMarks.isShowing || !sketchCanvas.isEmpty || visualStageWindowManager.isShowing
         overlaySceneCoordinator.cancelScheduledMarksClear()
@@ -2974,8 +2941,6 @@ final class CompanionManager: ObservableObject {
         overlaySceneCoordinator.clearAssistantMarksNow()
         clearSketchCanvas()
         visualStageWindowManager.hide()
-        // TEMP debug logger (remove at project end)
-        TempAppDebugLog.append("clear", ["transcript": transcript, "cleared": cleared])
         voiceState = .responding
         do { try await speechSynthesizer.speakText(cleared ? "cleared." : SketchLimits.nothingDrawnSentence) }
         catch { print("⚠️ TTS error during clear: \(error)") }
@@ -4541,7 +4506,7 @@ final class CompanionManager: ObservableObject {
             hasGroundingModel: hasGroundingModel,
             talkShortcut: BuddyPushToTalkShortcut.pushToTalkDisplayText,
             dictationTriggerModeName: dictationTriggerMode.displayName,
-            driveShortcut: ModelPreferences.driveShortcut.displayText,
+            driveShortcut: nil,
             advocateShortcut: advocateShortcut.displayText,
             liveCompanionShortcut: liveCompanionShortcut.displayText,
             isAdvocateActive: isAdvocateActive,
@@ -4687,17 +4652,13 @@ final class CompanionManager: ObservableObject {
 
     // MARK: - Drive mode
 
-    func reloadDriveShortcut() {
-        voiceSessionController.reloadDriveShortcut()
-    }
-
     func stopDriveRun() {
         pendingDriveFollowUp = nil
         driveAgentRun?.stop()
         isDriving = false
     }
 
-    private func handleDriveTranscript(_ transcript: String) async {
+    private func handleDriveTranscript(_ transcript: String, fromLiveCompanion: Bool = false) async {
         let trimmed = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             settleAfterAction()
@@ -4735,6 +4696,9 @@ final class CompanionManager: ObservableObject {
             let msg = "\(driveBackend.displayName) isn't ready: \(status.reason ?? "unavailable")"
             streamSideText(msg, holdSeconds: 6, autoDismiss: true)
             await speakReply(msg, for: trimmed)
+            if fromLiveCompanion {
+                liveCompanionEchoGate.recordSpeechEnded()
+            }
             settleAfterAction()
             return
         }
@@ -4767,6 +4731,9 @@ final class CompanionManager: ObservableObject {
             )
             streamSideText(reason, holdSeconds: 6, autoDismiss: true)
             await speakReply(reason, for: trimmed)
+            if fromLiveCompanion {
+                liveCompanionEchoGate.recordSpeechEnded()
+            }
             settleAfterAction()
             return
         }
@@ -4779,7 +4746,8 @@ final class CompanionManager: ObservableObject {
             model: resolvedDriveModel,
             isVisionCapable: isVisionCapable,
             executionMode: executionMode,
-            accessibilityAvailable: accessibilityAvailable
+            accessibilityAvailable: accessibilityAvailable,
+            fromLiveCompanion: fromLiveCompanion
         )
     }
 
@@ -4791,7 +4759,8 @@ final class CompanionManager: ObservableObject {
         model: String,
         isVisionCapable: Bool,
         executionMode: DriveExecutionMode,
-        accessibilityAvailable: Bool
+        accessibilityAvailable: Bool,
+        fromLiveCompanion: Bool = false
     ) {
         previousTurnUsedScreen = false
         mediaAgentRun?.interrupt(.pushToTalk)
@@ -4829,6 +4798,9 @@ final class CompanionManager: ObservableObject {
             speak: { [weak self] line in
                 do { try await self?.speechSynthesizer.speakText(line) }
                 catch { print("⚠️ TTS error during drive run: \(error)") }
+                if fromLiveCompanion || self?.isLiveCompanionActive == true {
+                    self?.liveCompanionEchoGate.recordSpeechEnded()
+                }
             },
             onAXWalkMeasured: { [weak self] ms in
                 self?.lastAXWalkMs = ms
@@ -4858,10 +4830,15 @@ final class CompanionManager: ObservableObject {
             } else {
                 self.pendingDriveFollowUp = nil
             }
-            let endBody = DriveNarration.endCard(end, driveKey: ModelPreferences.driveShortcut.displayText).body
+            let endBody = DriveNarration.endCard(end, driveKey: BuddyPushToTalkShortcut.currentShortcutOption.displayText).body
             self.recordConversationExchange(user: originalTranscript, assistant: endBody)
             self.lastSpokenAnswer = endBody
             self.refreshWorkerStates()
+            if fromLiveCompanion || self.isLiveCompanionActive {
+                self.liveCompanionEchoGate.recordSpeechEnded()
+                self.liveCompanionOverlayModel.isThinking = false
+                self.liveCompanionOverlayModel.isSpeaking = false
+            }
             self.settleAfterAction()
         }
     }
@@ -4876,8 +4853,6 @@ final class CompanionManager: ObservableObject {
         let opened = await BrowserActionExecutor.openInApp(
             url: BearNotePlanner.url(for: request), bundleIdentifier: BearNotePlanner.bundleIdentifier, activates: false)
         let message = opened ? BearNotePlanner.addedLine : BearNotePlanner.failedLine
-        TempAppDebugLog.append("bear", ["mode": String(describing: request.mode), "titled": request.title != nil,
-                                        "textChars": request.text.count, "opened": opened])
         await speakReply(message, for: transcript)
     }
 
@@ -5182,15 +5157,6 @@ final class CompanionManager: ObservableObject {
             lastAXWalkMs = (ProcessInfo.processInfo.systemUptime - snapStart) * 1000
         }
         print("📍 Snap: \(outcome.result.kind.rawValue) (\(Int(point.x)), \(Int(point.y))) px → (\(Int(outcome.imagePoint.x)), \(Int(outcome.imagePoint.y))) px")
-        // TEMP debug logger (remove at project end)
-        TempAppDebugLog.append("point", ["transcript": info.transcript,
-                                         "substitutedObject": info.substitutedObject ?? NSNull(),
-                                         "windowLine": info.namesWindow,
-                                         "modelPointPx": TempAppDebugLog.point(point),
-                                         "label": label ?? NSNull(),
-                                         "snap": outcome.result.kind.rawValue,
-                                         "snappedScreenPoint": outcome.snappedScreenPoint.map { TempAppDebugLog.point($0) } ?? NSNull(),
-                                         "matchedLabel": outcome.result.matchedLabel ?? NSNull()])
         return SnappedPointOutcome(
             imagePoint: outcome.imagePoint,
             snapKind: outcome.result.kind.rawValue,

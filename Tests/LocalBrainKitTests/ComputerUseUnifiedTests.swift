@@ -581,4 +581,106 @@ final class ComputerUseUnifiedTests: XCTestCase {
             .visualStage
         )
     }
+
+    func testNaturalVoiceComputerUseTriggersAndNegativeGuards() {
+        let visionCtx = ConversationRouter.Context(
+            visionModeSelected: true,
+            screenAvailable: true,
+            previousTurnUsedScreen: false,
+            hasConversationHistory: false
+        )
+        let textCtx = ConversationRouter.Context(
+            visionModeSelected: false,
+            screenAvailable: false,
+            previousTurnUsedScreen: false,
+            hasConversationHistory: false
+        )
+
+        let naturalPositives = [
+            "do this for me",
+            "can you do that for me",
+            "please do it for me",
+            "do this for me: fill out the form",
+            "do this, submit the application",
+            "do that: update my billing address",
+            "go ahead and fill out the form",
+            "go ahead and book the flight",
+            "go ahead and submit the application",
+            "go ahead and open settings and turn on dark mode",
+            "go ahead and do that",
+            "go ahead and click login and enter my email",
+            "go do the checkout",
+            "take care of this checkout",
+            "handle this for me",
+            "can you handle that for me?",
+            "fill out this application",
+            "fill out this form with my name",
+            "fill in the shipping address",
+            "type my email into the box",
+            "type hello world in the search box",
+            "sign in to github",
+            "log in to stripe",
+            "login to notion",
+            "download the report from notion",
+            "download the invoice from stripe",
+            "upload the resume to linkedin",
+        ]
+
+        for phrase in naturalPositives {
+            XCTAssertTrue(ComputerUseIntent.wantsComputerUse(phrase), "Expected wantsComputerUse=true for: \(phrase)")
+            XCTAssertEqual(ConversationRouter.route(transcript: phrase, context: visionCtx), .computerUse, "vision: \(phrase)")
+            XCTAssertEqual(ConversationRouter.route(transcript: phrase, context: textCtx), .computerUse, "text: \(phrase)")
+            XCTAssertEqual(
+                DrawingRouting.route(transcript: phrase, context: visionCtx, hasUsableInk: false, drawingEnabled: true),
+                .computerUse,
+                "drawing: \(phrase)"
+            )
+        }
+
+        // Critical negative guards: questions, single-shot clicks, showText, drafts, apps, timers, music, sketches.
+        let strictNegatives = [
+            "do you know what time it is?",
+            "what do you do?",
+            "do i need to fill out this form?",
+            "does this work?",
+            "how do i fill out this form?",
+            "where do i click?",
+            "what does this do",
+            "explain how to do this",
+            "go ahead and click the save button",
+            "go ahead and click the button",
+            "type it out",
+            "open spotify",
+            "go to gmail",
+            "open a new tab and go to gmail",
+            "draft an email to bob saying hi",
+            "write a note in bear: buy milk",
+            "set a timer for 5 minutes",
+            "play despacito on spotify",
+            "sketch a 3D car",
+            "go ahead and sketch a 3D car",
+        ]
+
+        for phrase in strictNegatives {
+            XCTAssertFalse(ComputerUseIntent.wantsComputerUse(phrase), "Expected wantsComputerUse=false for: \(phrase)")
+        }
+
+        // Verify exact dedicated routes stay completely intact.
+        XCTAssertEqual(ConversationRouter.route(transcript: "go ahead and click the save button", context: visionCtx), .screenClick)
+        XCTAssertEqual(ConversationRouter.route(transcript: "go ahead and click the button", context: visionCtx), .screenClick)
+        XCTAssertEqual(ConversationRouter.route(transcript: "type it out", context: visionCtx), .showText)
+        XCTAssertEqual(ConversationRouter.route(transcript: "open spotify", context: visionCtx), .openApp)
+        XCTAssertEqual(ConversationRouter.route(transcript: "go to gmail", context: visionCtx), .browserCommand)
+        XCTAssertEqual(ConversationRouter.route(transcript: "open a new tab and go to gmail", context: visionCtx), .browserCommand)
+        XCTAssertEqual(ConversationRouter.route(transcript: "draft an email to bob saying hi", context: visionCtx), .draftEmail)
+        XCTAssertEqual(ConversationRouter.route(transcript: "write a note in bear: buy milk", context: visionCtx), .bearNote)
+        XCTAssertEqual(ConversationRouter.route(transcript: "set a timer for 5 minutes", context: visionCtx), .setTimer)
+        XCTAssertEqual(ConversationRouter.route(transcript: "play despacito on spotify", context: visionCtx), .spotify)
+        XCTAssertEqual(ConversationRouter.route(transcript: "do you know what time it is?", context: visionCtx), .text)
+        XCTAssertEqual(ConversationRouter.route(transcript: "what do you do?", context: visionCtx), .text)
+        XCTAssertEqual(
+            DrawingRouting.route(transcript: "sketch a 3D car", context: visionCtx, hasUsableInk: false, drawingEnabled: true),
+            .visualStage
+        )
+    }
 }

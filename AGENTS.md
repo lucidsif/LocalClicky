@@ -286,11 +286,14 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   or a 12 pt mouse move stop it (agent keys carry `InputInterlock.agentEventTag`). Page text goes to the card, never the
   voice (`AgentNarration`). Caps in `AgentCaps` (a cold Chrome launch gets `pageLoadColdSeconds`). Details and plan deviations:
   `docs/ARCHITECTURE.md`, "Computer use: play a video".
-- **Unified Computer Use & Drive mode**: reachable from both the Drive shortcut (default
-  `shift + control + space`, configured in `ModelPreferences` and `CompanionPanelView`) and
-  multi-step voice commands on push-to-talk (`ConversationRoute.computerUse` via
-  `ComputerUseIntent`, never stealing single-shot deterministic routes), both feeding the exact
-  same `handleDriveTranscript` → `AgentLoop` → `DriveAgentRun` → `RiskGate` + `SendGuard` runner
+- **Unified Computer Use & Drive mode**: built directly into Talk (`Ctrl + Option`, Hold or
+  Tap toggle) and Continuous Live Companion (`Option + Command + Space`) with no separate Drive
+  shortcut required. Natural voice triggers classified by `ComputerUseIntent`
+  (`ConversationRoute.computerUse` — e.g. `"do this for me"`, `"do that for me"`,
+  `"go ahead and …"`, `"fill out …"`, `"type … into …"`, `"sign in to …"`, `"download … from …"`,
+  `"upload … to …"`, `"drive …"`, and multi-step chains like `"open Safari and search …"`,
+  never stealing single-shot deterministic routes) feed directly into
+  `handleDriveTranscript` → `AgentLoop` → `DriveAgentRun` → `RiskGate` + `SendGuard`
   (`docs/plans/computer-use-unified-plan.md`). `DriveModelGuard.executionMode(...)` /
   `allowsComputerUse(...)` selects `DriveExecutionMode`: `.visionAndAX` on vision-capable
   backends (Studio Broker / T3 Pi: screenshot + `[e1]..[eN]` AX refs, `DriveSettings.maxSummaryCharacters` = 1500)
@@ -305,13 +308,6 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   `DriveSettings.timeoutChoices`), and executes in the background via `AXBackend` or, after
   foreground consent / `"in the foreground"`, via `ClickActionExecutor` and `DriveInputExecutor`
   (tagged with `InputInterlock.agentEventTag`, stopped by user keys or 12 pt mouse travel).
-- **TEMP debug log**: `TempAppDebugLog` (flag `~/.clicky-gateway/debug.on`, file
-  `debug-app-turns.jsonl`) logs sketch, clear and pointing turns, plus the agent events
-  `agent`, `agent-links`, `agent-buttons` (the last two are page text), `agent-open` (on a page-load timeout), `agent-direct` (the search-page lookup) and `agent-end` (final state, `axMode`, `restored`, `lastPageURL`, `firstWebAreaMs`, `restoreAXError`, `readBackAfterRestore`); also `agent-ax` (one per attribute set) and `agent-walk` (tree look,
-  10 s, 20 a run); remove at project end (README, "Temporary app debug log").
-- **TEMP page probe**: while `debug.on` exists, write `chrome`, `fastmail`, `mailto` or `compose` into
-  `~/.clicky-gateway/probe.request`; within 2 s `PageProbeRunner` runs it and writes `probe-result.json` (and
-  `probe-compose-tree.jsonl` for `compose`). It never presses, focuses or posts events. Details: `docs/ARCHITECTURE.md`.
 
 See `docs/ARCHITECTURE.md` for the full pipeline.
 
@@ -325,7 +321,7 @@ See `docs/ARCHITECTURE.md` for the full pipeline.
 | `Sources/LocalClicky/Local/PiProcessTransport.swift` | App-layer lifecycle manager (`PiHarnessRuntime`) for warm `pi-t3` / `pi-maple` workers and quit-time shutdown. |
 | `Sources/LocalClicky/Panel/ModelCreatorSheet.swift` | UI sheet for creating and managing local `ModelProfile` entries across Studio Broker, T3 Pi, and T3 Maple. |
 | `Sources/LocalClicky/Agent/AgentSessionSupport.swift` | Shared UI positioning (`AgentCardMargins`), VoiceOver, and foreground-interlock helpers across agent runs. |
-| `Sources/LocalClicky/App/VoiceSessionController.swift` | Coordinates push-to-talk and drive shortcut transitions, audio power updates, and dictation lifecycle for `CompanionManager`. |
+| `Sources/LocalClicky/App/VoiceSessionController.swift` | Coordinates Talk (`Hold` / `Tap toggle`) shortcut transitions, audio power updates, and dictation lifecycle for `CompanionManager`. |
 | `Sources/LocalClicky/App/OverlaySceneCoordinator.swift` | Manages multi-monitor cursor overlay windows, transient fade-out, assistant marks, and kept-sketch windows for `CompanionManager`. |
 | `Sources/LocalBrainKit/PointingTag.swift` | Parses `[POINT:…]` / bounding boxes → a single center point. |
 | `Sources/LocalBrainKit/LocalPrompts.swift` | System prompts (with LocalClicky identity) for screen / text / onboarding. |

@@ -2,7 +2,7 @@
 //  VoiceSessionController.swift
 //  LocalClicky
 //
-//  Coordinates push-to-talk and drive shortcut transitions, audio power updates,
+//  Coordinates push-to-talk shortcut transitions, audio power updates,
 //  and dictation start/stop lifecycle for CompanionManager.
 //
 
@@ -16,14 +16,12 @@ final class VoiceSessionController {
     let shortcutMonitor: GlobalPushToTalkShortcutMonitor
 
     private var shortcutTransitionCancellable: AnyCancellable?
-    private var driveShortcutTransitionCancellable: AnyCancellable?
     private var advocateToggleCancellable: AnyCancellable?
     private var liveCompanionToggleCancellable: AnyCancellable?
     private var escapePressedCancellable: AnyCancellable?
     private var voiceStateCancellable: AnyCancellable?
     private var audioPowerCancellable: AnyCancellable?
     private var pendingKeyboardShortcutStartTask: Task<Void, Never>?
-    private(set) var activeShortcutIsDrive = false
     /// When `true`, tapping the talk shortcut once starts hands-free recording and
     /// tapping it again stops & submits (lifting fingers on `.released` is ignored).
     var isTapToToggleDictationEnabled: Bool = false {
@@ -63,8 +61,6 @@ final class VoiceSessionController {
         onListeningStarted: @escaping @MainActor () -> Void,
         onTalkPressed: @escaping @MainActor () -> Void,
         onTalkReleased: @escaping @MainActor () -> Void,
-        onDrivePressed: @escaping @MainActor () -> Void,
-        onDriveReleased: @escaping @MainActor () -> Void,
         onEscapePressed: @escaping @MainActor () -> Void = {},
         onAdvocateToggle: @escaping @MainActor () -> Void = {},
         onLiveCompanionToggle: @escaping @MainActor () -> Void = {}
@@ -106,13 +102,11 @@ final class VoiceSessionController {
                 if self.isTapToToggleDictationEnabled {
                     switch transition {
                     case .pressed:
-                        guard !self.activeShortcutIsDrive else { return }
                         if self.isTapToggleRecordingActive || self.dictationManager.isRecordingFromKeyboardShortcut {
                             self.isTapToggleRecordingActive = false
                             onTalkReleased()
                         } else if !self.dictationManager.isDictationInProgress {
                             self.isTapToggleRecordingActive = true
-                            self.activeShortcutIsDrive = false
                             onTalkPressed()
                         }
                     case .released, .none:
@@ -122,33 +116,12 @@ final class VoiceSessionController {
                     switch transition {
                     case .pressed:
                         guard !self.dictationManager.isDictationInProgress else { return }
-                        self.activeShortcutIsDrive = false
                         onTalkPressed()
                     case .released:
-                        guard !self.activeShortcutIsDrive else { return }
                         onTalkReleased()
                     case .none:
                         break
                     }
-                }
-            }
-
-        driveShortcutTransitionCancellable = shortcutMonitor
-            .driveShortcutTransitionPublisher
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] transition in
-                guard let self else { return }
-                switch transition {
-                case .pressed:
-                    guard !self.dictationManager.isDictationInProgress else { return }
-                    self.activeShortcutIsDrive = true
-                    onDrivePressed()
-                case .released:
-                    guard self.activeShortcutIsDrive else { return }
-                    self.activeShortcutIsDrive = false
-                    onDriveReleased()
-                case .none:
-                    break
                 }
             }
 
@@ -181,10 +154,6 @@ final class VoiceSessionController {
         } else {
             shortcutMonitor.stop()
         }
-    }
-
-    func reloadDriveShortcut() {
-        shortcutMonitor.reloadDriveShortcut()
     }
 
     func reloadAdvocateShortcut() {
@@ -222,7 +191,6 @@ final class VoiceSessionController {
 
     func stopAll() {
         isTapToggleRecordingActive = false
-        activeShortcutIsDrive = false
         wasRecordingFromKeyboardShortcut = false
         wasPreparingToRecord = false
         shortcutMonitor.stop()
@@ -231,8 +199,6 @@ final class VoiceSessionController {
         dictationManager.cancelCurrentDictation()
         shortcutTransitionCancellable?.cancel()
         shortcutTransitionCancellable = nil
-        driveShortcutTransitionCancellable?.cancel()
-        driveShortcutTransitionCancellable = nil
         advocateToggleCancellable?.cancel()
         advocateToggleCancellable = nil
         liveCompanionToggleCancellable?.cancel()

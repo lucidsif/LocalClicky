@@ -71,7 +71,7 @@ Key feature references:
 | Silent Conversational Advocate | — | **toggleable (`Option + Shift + Space`) live conversation coach: pre-brief + presets, continuous VAD, Claims Ledger, 100% silent hand-drawn visual cues invisible on screen shares across all 3 backends** |
 | Per-role routing & profiles | — | **mix engines per role (`chat`, `vision`, `grounding`, `drive`) + custom `ModelProfile`s** |
 | Open apps / browser / clipboard | — | **deterministic, on-device actions** |
-| Computer use & Drive mode | none | **unified `Vision + AX` (Studio Broker / T3 Pi) & text-only `AX-only` (`pi-maple`, 0 screenshots) via Drive shortcut or multi-step voice** |
+| Computer use & Drive mode | none | **unified `Vision + AX` (Studio Broker / T3 Pi) & text-only `AX-only` (`pi-maple`, 0 screenshots) built directly into Talk & Live Companion on natural voice triggers** |
 | Play a video on YouTube | none | **looks the video up, asks with its title, opens it after your yes, no model involved** |
 | Internet (opt-in) | — | **on request only** — *"what's the latest… online"* (the one cloud exception) |
 | Analytics / telemetry | PostHog (full transcript!) | **none** |
@@ -352,49 +352,6 @@ On the **very first launch**, LocalClicky introduces itself in the blue text
 beside your cursor (how to activate it), then cracks one quick, screen-aware joke
 about whatever you're doing — and that's the whole "onboarding." No video, no music.
 
-## Temporary app debug log
-
-TEMP, removed at project end. While the flag file `~/.clicky-gateway/debug.on` exists
-(the same flag the gateway's logger uses, so `clicky-gateway debug off` turns both
-off), the app appends one JSON line per event to `~/.clicky-gateway/debug-app-turns.jsonl`
-(mode 0600): sketch turns (`sketch`: route, the figure phrase, steps, tags, labels, kept, groups,
-extend yes or no, dropped tags, ms; template figures add anchor, size and board; no sentence or
-label text and no transcript), clear turns (transcript, cleared yes or no) and pointing turns
-(transcript, the object substituted for a follow-up, window line yes or no, the model's
-point in screenshot pixels, its label, snap kind window, ax or none, the snapped point
-in screen points, the matched element title or description, or window title; never a text field's value). It never logs an image
-or screen content beyond that label. The exception is computer use, which adds more events:
-`agent` (one line per step of a run: step, effect, your consent answer and its timing, outcome;
-no page text), `agent-links` (the first 40 links of the YouTube results page, each label cut to
-120 characters, with its address, once per run) and `agent-buttons` (the button labels of the
-page being checked, once per run). The last two are page text. A page-load timeout adds `agent-open`
-(Accessibility trusted, Chrome running before and after, pid, last page address, last
-AXManualAccessibility result, which attribute made the page readable (`axMode`: manual, enhanced or none),
-seconds waited, foreground; no page text). `draft` (one per email draft run: service, kind, recipient kind, whether an address parsed, gist and body lengths, writer model or fallback and its milliseconds, the fallback reason, whether the link opened, final state, `pageReadable`, `gateMs`, `replyContextChars` (the length of the message replied to, never its text), `bodiesFound`, `bodyMode`, `replyWriter` (model, fallback or skipped); no address, no message text and no page text), `draft-end` (how the app's accessibility switch was put back) and `bear` (mode, titled or not, text length, opened). `agent-direct` (the YouTube search-page lookup: milliseconds, result count, chosen video id and
-title, whether it fell back, the error; the title is page text), `agent-end` (once, at the final state: the state, `axMode`, and `restored`,
-whether AXEnhancedUserInterface was put back, plus `lastPageURL`, `firstWebAreaMs`, `restoreAXError` and `readBackAfterRestore`).
-`agent-ax` (one line per attribute set made to make a page readable: attribute, AXError, uptime, timeout, value read back,
-VoiceOver, app bundle id and version, whether the app lists the attribute, whether it is settable) and `agent-walk` (a look at the
-front window's tree, at most twice a second for 10 s, 20 a run: nodes visited, depth, why the walk stopped, the web area's
-address and child count, whether the window is on screen, the address bar's value; page text). Stdout is line-buffered, so the
-app's 🧭 lines reach `~/.clicky-gateway/app-stdout.log` as they happen.
-
-**Page probe (TEMP).** While the flag file exists you can run a probe without voice: write one word into
-`~/.clicky-gateway/probe.request` (`echo chrome > ~/.clicky-gateway/probe.request`). Within 2 seconds the app reads the
-word, deletes the file, runs the probe and writes `~/.clicky-gateway/probe-result.json`
-(`word`, `ts`, `axMode`, `codes`, `webAreaFound`, `webAreaChildCount`, `firstWebAreaMs`, `omnibox`, `notes`):
-`chrome` makes Chrome readable and walks its front window for 10 s (no page is opened, the switch is put back);
-`fastmail` does the same for Fastmail.app; `mailto` opens a safe mailto in Fastmail.app without activating it and logs
-the frontmost app and Fastmail's window titles before and 2 s after (`probe-mailto`); `compose` finds Gmail's
-"Message Body" in Chrome's front window and, if it is settable and empty, writes a marker, reads it back and looks 3 s
-later for Gmail's "Saved" text (`probe-compose`), and writes the compose region's roles, descriptions and titles
-(never values) to `~/.clicky-gateway/probe-compose-tree.jsonl`. A probe never presses a button, focuses or raises a
-window, posts a key or mouse event, or sends mail. To remove it: delete the calls marked
-`// TEMP debug logger (remove at project end)` in
-`Sources/LocalClicky/App/CompanionManager.swift`, `Sources/LocalClicky/Agent/MediaAgentRun.swift` and
-`Sources/LocalClicky/App/LocalClickyApp.swift`, then delete
-`Sources/LocalClicky/System/TempAppDebugLog.swift`, `Sources/LocalClicky/Agent/PageProbeRunner.swift` and this section.
-
 ## Actions (what it can *do*)
 
 Beyond answering, LocalClicky can take a few **deterministic, on-device** actions.
@@ -464,11 +421,13 @@ How it works: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), "Computer use: pla
 For multi-step workflows across macOS apps and browser pages, LocalClicky runs one unified
 Computer Use pipeline across **Studio Broker**, **T3 Pi**, and text-only **T3 Maple**:
 
-- **Two ways to start:** press the Drive shortcut (**Shift + Control + Space**, configurable
-  in the panel) or speak a multi-step command on push-to-talk (*"use my computer to..."*,
-  *"open Notes and type..."*, *"go to github.com and click..."*). Single-shot deterministic
-  actions (*"open spotify"*, *"open gmail"*, *"draft an email..."*, *"play X on youtube"*)
-  are never hijacked.
+- **Built directly into Talk & Live Companion (no separate shortcut):** just speak naturally
+  on Talk (**Control + Option**) or Continuous Live Companion (**Option + Command + Space**)
+  — e.g., *"do this for me"*, *"do that for me"*, *"go ahead and …"*, *"fill out …"*,
+  *"type … into …"*, *"sign in to …"*, *"download … from …"*, *"upload … to …"*,
+  *"drive …"*, or multi-step chains like *"open Safari and search …"* / *"open Notes and
+  type …"*. Single-shot deterministic actions (*"open spotify"*, *"open gmail"*,
+  *"draft an email..."*, *"play X on youtube"*) are never hijacked.
 - **Hybrid `Vision + AX` and text-only `AX-only`:** on every step, LocalClicky harvests an
   indexed Accessibility table (`[e1]..[eN]` in reading order, skipping password fields) so
   the model can target real controls directly (`click_ref` / `type_ref`). Vision models on

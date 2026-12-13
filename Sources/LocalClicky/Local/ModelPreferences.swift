@@ -20,7 +20,6 @@ enum ModelPreferences {
     static let driveBackendKey = "localClicky.driveBackend"
     static let driveCardTimeoutKey = "localClicky.driveCardTimeoutSeconds"
     static let driveSpeakEachStepKey = "localClicky.driveSpeakEachStep"
-    static let driveShortcutKey = "localClicky.driveShortcut"
     // Multi-backend & capture settings. The panel's pickers use the same keys through @AppStorage.
     static let activeBackendKey = "localClicky.activeBackend"
     static let studioBrokerURLKey = "localClicky.studioBrokerURL"
@@ -88,16 +87,6 @@ enum ModelPreferences {
     static var driveSpeakEachStep: Bool {
         get { UserDefaults.standard.object(forKey: driveSpeakEachStepKey) == nil ? true : UserDefaults.standard.bool(forKey: driveSpeakEachStepKey) }
         set { UserDefaults.standard.set(newValue, forKey: driveSpeakEachStepKey) }
-    }
-
-    /// The talk key that starts a drive turn. Default shift + control + space: it needs the space bar, and
-    /// the normal ctrl + option key does not contain it, so neither starts the other.
-    static var driveShortcut: BuddyPushToTalkShortcut.ShortcutOption {
-        get {
-            UserDefaults.standard.string(forKey: driveShortcutKey).flatMap(BuddyPushToTalkShortcut.ShortcutOption.init(rawValue:))
-                ?? .shiftControlSpace
-        }
-        set { UserDefaults.standard.set(newValue.rawValue, forKey: driveShortcutKey) }
     }
 
     static var activeBackend: InferenceBackend {

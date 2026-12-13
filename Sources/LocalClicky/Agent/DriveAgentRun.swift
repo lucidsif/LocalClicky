@@ -140,7 +140,7 @@ final class DriveAgentRun: AgentWorld {
         if foreground { startForegroundInterlocks() }
 
         let talkKey = BuddyPushToTalkShortcut.currentShortcutOption.displayText
-        let driveKey = ModelPreferences.driveShortcut.displayText
+        let driveKey = BuddyPushToTalkShortcut.currentShortcutOption.displayText
         panel.showProgress(
             task: task,
             steps: steps,
@@ -688,7 +688,7 @@ final class DriveAgentRun: AgentWorld {
         }
 
         let talkKey = BuddyPushToTalkShortcut.currentShortcutOption.displayText
-        let driveKey = ModelPreferences.driveShortcut.displayText
+        let driveKey = BuddyPushToTalkShortcut.currentShortcutOption.displayText
 
         guard !isDismissed else { return }
         if case .end(let end) = kind {
@@ -736,12 +736,7 @@ final class DriveAgentRun: AgentWorld {
         ProcessInfo.processInfo.systemUptime
     }
 
-    func record(_ record: StepRecord) {
-        guard let data = try? JSONEncoder().encode(record),
-              let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
-        // TEMP debug logger (remove at project end)
-        TempAppDebugLog.append("agent", fields)
-    }
+    func record(_ record: StepRecord) {}
 
     // MARK: - Helpers
 
@@ -787,23 +782,12 @@ final class DriveAgentRun: AgentWorld {
     private func ensureWebContentAccess(pid: pid_t) async {
         guard !accessBegunPids.contains(pid) else { return }
         accessBegunPids.insert(pid)
-        for attempt in await backend.beginWebContentAccess(pid: pid) {
-            // TEMP debug logger (remove at project end)
-            TempAppDebugLog.append("agent-ax", attempt.logFields)
-        }
+        _ = await backend.beginWebContentAccess(pid: pid)
     }
 
     private func endAllWebContentAccess() {
         for pid in accessBegunPids {
-            let mode = backend.webContentMode(pid: pid)
-            let restore = backend.endWebContentAccess(pid: pid)
-            // TEMP debug logger (remove at project end)
-            TempAppDebugLog.append("drive-end", [
-                "axMode": mode.rawValue,
-                "restored": restore.restored,
-                "restoreAXError": restore.axError.map { Int($0) } ?? NSNull(),
-                "readBackAfterRestore": restore.readBackAfterRestore ?? NSNull(),
-            ])
+            _ = backend.endWebContentAccess(pid: pid)
         }
         accessBegunPids.removeAll()
     }

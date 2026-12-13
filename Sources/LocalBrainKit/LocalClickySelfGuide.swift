@@ -22,7 +22,7 @@ public struct LocalClickyRuntimeCapabilities: Equatable, Sendable {
     public let hasGroundingModel: Bool
     public let talkShortcut: String
     public let dictationTriggerModeName: String
-    public let driveShortcut: String
+    public let driveShortcut: String?
     public let advocateShortcut: String
     public let liveCompanionShortcut: String
     public let isAdvocateActive: Bool
@@ -47,7 +47,7 @@ public struct LocalClickyRuntimeCapabilities: Equatable, Sendable {
         hasGroundingModel: Bool = true,
         talkShortcut: String = "ctrl + option",
         dictationTriggerModeName: String = "Hold to talk",
-        driveShortcut: String = "shift + control + space",
+        driveShortcut: String? = nil,
         advocateShortcut: String = "option + shift + space",
         liveCompanionShortcut: String = "option + cmd + space",
         isAdvocateActive: Bool = false,
@@ -487,6 +487,17 @@ public enum LocalClickySelfGuide {
         let drawingStatus = state.drawingEnabled ? "on" : "off"
         let autoWebStatus = state.autoWebSearchOnPageGap ? "on" : "off"
 
+        let driveShortcutLine: String
+        if let driveKey = state.driveShortcut?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !driveKey.isEmpty {
+            driveShortcutLine = "- Drive: \(driveKey) | Cancel / Clear: Escape"
+        } else {
+            driveShortcutLine = """
+            - Computer Use / Drive: built directly into Talk (\(state.talkShortcut)) and Continuous Live Companion (\(state.liveCompanionShortcut)) — no separate shortcut needed; just say 'do this for me', 'go ahead and …', or 'open Safari and …'.
+            - Cancel / Clear: Escape
+            """
+        }
+
         return """
         LOCALCLICKY SELF-GUIDE (LIVE STATE — ANSWER FACTUALLY):
         Identity: 100% local macOS menu-bar companion (no cloud except opt-in web lookup "checking the web..." and one-shot YouTube play search).
@@ -495,7 +506,7 @@ public enum LocalClickySelfGuide {
         - Talk / Dictation: \(state.talkShortcut) (\(state.dictationTriggerModeName); Hold to talk or Press to start / stop in Voice & Language)
         - Live Companion: \(state.liveCompanionShortcut) (\(liveStatus), screen watch \(liveScreen))
         - Silent Advocate: \(state.advocateShortcut) (\(advocateStatus))
-        - Drive: \(state.driveShortcut) | Cancel / Clear: Escape
+        \(driveShortcutLine)
 
         Active Engines & Voice Right Now:
         - Default: \(state.activeBackend.displayName) | Chat: \(state.chatBackend.shortName) | Advocate: \(state.advocateBackend.shortName)

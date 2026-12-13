@@ -12,8 +12,8 @@
       "sh",
       "mjs"
     ],
-    "analyzedAt": "2026-12-13T03:48:40.235Z",
-    "gitCommitHash": "b423896"
+    "analyzedAt": "2026-12-13T04:01:20.392Z",
+    "gitCommitHash": "8563e5a"
   },
   "nodes": [
     {
@@ -37,9 +37,9 @@
       "name": "AGENTS.md",
       "filePath": "AGENTS.md",
       "layer": "config-docs",
-      "lines": 384,
+      "lines": 410,
       "exports": [],
-      "summary": "AGENTS.md (384 lines)",
+      "summary": "AGENTS.md (410 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -52,9 +52,9 @@
       "name": "README.md",
       "filePath": "README.md",
       "layer": "config-docs",
-      "lines": 581,
+      "lines": 598,
       "exports": [],
-      "summary": "README.md (581 lines)",
+      "summary": "README.md (598 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -67,9 +67,9 @@
       "name": "ARCHITECTURE.md",
       "filePath": "docs/ARCHITECTURE.md",
       "layer": "config-docs",
-      "lines": 900,
+      "lines": 960,
       "exports": [],
-      "summary": "docs/ARCHITECTURE.md (900 lines)",
+      "summary": "docs/ARCHITECTURE.md (960 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -481,7 +481,7 @@
       "name": "ComputerUseRouting.swift",
       "filePath": "Sources/LocalBrainKit/ComputerUseRouting.swift",
       "layer": "routing-inference",
-      "lines": 227,
+      "lines": 310,
       "exports": [
         "ComputerUseIntent"
       ],
@@ -490,7 +490,7 @@
         "routing-inference",
         "swift"
       ],
-      "complexity": "medium"
+      "complexity": "high"
     },
     {
       "id": "Sources/LocalBrainKit/ConsentAnswer.swift",
@@ -1009,7 +1009,7 @@
       "name": "LocalClickySelfGuide.swift",
       "filePath": "Sources/LocalBrainKit/LocalClickySelfGuide.swift",
       "layer": "routing-inference",
-      "lines": 547,
+      "lines": 558,
       "exports": [
         "LocalClickyRuntimeCapabilities",
         "SelfIntrospectionIntent",
@@ -2071,7 +2071,7 @@
       "name": "DraftAgentRun.swift",
       "filePath": "Sources/LocalClicky/Agent/DraftAgentRun.swift",
       "layer": "agents-actions-safety",
-      "lines": 310,
+      "lines": 297,
       "exports": [
         "DraftAgentRun"
       ],
@@ -2107,7 +2107,7 @@
       "name": "DriveAgentRun.swift",
       "filePath": "Sources/LocalClicky/Agent/DriveAgentRun.swift",
       "layer": "agents-actions-safety",
-      "lines": 874,
+      "lines": 858,
       "exports": [
         "DriveAgentRun"
       ],
@@ -2161,28 +2161,11 @@
       "name": "MediaAgentRun.swift",
       "filePath": "Sources/LocalClicky/Agent/MediaAgentRun.swift",
       "layer": "agents-actions-safety",
-      "lines": 437,
+      "lines": 345,
       "exports": [
         "MediaAgentRun"
       ],
       "summary": "MediaAgentRun.swift  LocalClicky   One \"go to youtube and play X\" run in the app: the MediaRunWorld that  MediaRunDriver drives. It opens the search page in Chrome, reads and presses  the page through the Accessibility backend, shows the st",
-      "tags": [
-        "agents-actions-safety",
-        "swift"
-      ],
-      "complexity": "high"
-    },
-    {
-      "id": "Sources/LocalClicky/Agent/PageProbeRunner.swift",
-      "type": "file",
-      "name": "PageProbeRunner.swift",
-      "filePath": "Sources/LocalClicky/Agent/PageProbeRunner.swift",
-      "layer": "agents-actions-safety",
-      "lines": 259,
-      "exports": [
-        "PageProbeRunner"
-      ],
-      "summary": "PageProbeRunner.swift  LocalClicky   TEMP page probe (remove at project end). Answers, in one run and without voice, whether the web  page of Chrome or Fastmail can be read through Accessibility, and a few things the draft features  need to",
       "tags": [
         "agents-actions-safety",
         "swift"
@@ -2213,7 +2196,7 @@
       "name": "CompanionManager.swift",
       "filePath": "Sources/LocalClicky/App/CompanionManager.swift",
       "layer": "app-shell-voice",
-      "lines": 5787,
+      "lines": 5753,
       "exports": [
         "CompanionVoiceState",
         "RecentTurnSummary",
@@ -2234,7 +2217,7 @@
       "name": "LocalClickyApp.swift",
       "filePath": "Sources/LocalClicky/App/LocalClickyApp.swift",
       "layer": "app-shell-voice",
-      "lines": 113,
+      "lines": 107,
       "exports": [
         "LocalClickyApp",
         "CompanionAppDelegate"
@@ -2269,11 +2252,11 @@
       "name": "VoiceSessionController.swift",
       "filePath": "Sources/LocalClicky/App/VoiceSessionController.swift",
       "layer": "app-shell-voice",
-      "lines": 248,
+      "lines": 214,
       "exports": [
         "VoiceSessionController"
       ],
-      "summary": "VoiceSessionController.swift  LocalClicky   Coordinates push-to-talk and drive shortcut transitions, audio power updates,  and dictation start/stop lifecycle for CompanionManager.",
+      "summary": "VoiceSessionController.swift  LocalClicky   Coordinates push-to-talk shortcut transitions, audio power updates,  and dictation start/stop lifecycle for CompanionManager.",
       "tags": [
         "app-shell-voice",
         "swift"
@@ -2456,7 +2439,7 @@
       "name": "ModelPreferences.swift",
       "filePath": "Sources/LocalClicky/Local/ModelPreferences.swift",
       "layer": "app-shell-voice",
-      "lines": 461,
+      "lines": 450,
       "exports": [
         "ModelPreferences"
       ],
@@ -2760,7 +2743,7 @@
       "name": "CompanionPanelView.swift",
       "filePath": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
       "layer": "vision-overlays-ui",
-      "lines": 2983,
+      "lines": 2945,
       "exports": [
         "PanelLayoutMetrics",
         "CompanionPanelView"
@@ -2817,23 +2800,6 @@
         "AppBundleConfiguration"
       ],
       "summary": "AppBundleConfiguration.swift  leanring-buddy   Shared helper for reading runtime configuration from the built app bundle.",
-      "tags": [
-        "app-shell-voice",
-        "swift"
-      ],
-      "complexity": "low"
-    },
-    {
-      "id": "Sources/LocalClicky/System/TempAppDebugLog.swift",
-      "type": "file",
-      "name": "TempAppDebugLog.swift",
-      "filePath": "Sources/LocalClicky/System/TempAppDebugLog.swift",
-      "layer": "app-shell-voice",
-      "lines": 58,
-      "exports": [
-        "TempAppDebugLog"
-      ],
-      "summary": "TempAppDebugLog.swift  LocalClicky   TEMP debug logger (remove at project end).   The app-side half of the gateway's debug log, so a test of sketch, clear and pointing turns can be read  afterwards. It is on only while the flag file ~/.clic",
       "tags": [
         "app-shell-voice",
         "swift"
@@ -2962,7 +2928,7 @@
       "name": "GlobalPushToTalkShortcutMonitor.swift",
       "filePath": "Sources/LocalClicky/Voice/GlobalPushToTalkShortcutMonitor.swift",
       "layer": "app-shell-voice",
-      "lines": 366,
+      "lines": 323,
       "exports": [
         "GlobalPushToTalkShortcutMonitor"
       ],
@@ -3410,7 +3376,7 @@
       "name": "ComputerUseUnifiedTests.swift",
       "filePath": "Tests/LocalBrainKitTests/ComputerUseUnifiedTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 585,
+      "lines": 687,
       "exports": [
         "ComputerUseUnifiedTests"
       ],
@@ -3910,7 +3876,7 @@
       "name": "LocalClickySelfGuideTests.swift",
       "filePath": "Tests/LocalBrainKitTests/LocalClickySelfGuideTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 255,
+      "lines": 285,
       "exports": [
         "LocalClickySelfGuideTests"
       ],
@@ -6392,39 +6358,9 @@
     },
     {
       "source": "Sources/LocalClicky/Agent/MediaAgentRun.swift",
-      "target": "Sources/LocalBrainKit/PageProbe.swift",
+      "target": "Sources/LocalBrainKit/YouTubeSearchResults.swift",
       "type": "dependency",
-      "description": "references WalkTelemetryBudget"
-    },
-    {
-      "source": "Sources/LocalClicky/Agent/PageProbeRunner.swift",
-      "target": "Sources/LocalBrainKit/PageProbe.swift",
-      "type": "dependency",
-      "description": "references ProbeWord, ProbeResult, WalkTelemetryBudget"
-    },
-    {
-      "source": "Sources/LocalClicky/Agent/PageProbeRunner.swift",
-      "target": "Sources/LocalClickyActions/ActionBackend.swift",
-      "type": "dependency",
-      "description": "references ActionBackends, WalkTelemetry"
-    },
-    {
-      "source": "Sources/LocalClicky/Agent/PageProbeRunner.swift",
-      "target": "Sources/LocalBrainKit/WebPageReading.swift",
-      "type": "dependency",
-      "description": "references WebPageReading"
-    },
-    {
-      "source": "Sources/LocalClicky/Agent/PageProbeRunner.swift",
-      "target": "Sources/LocalClicky/System/TempAppDebugLog.swift",
-      "type": "dependency",
-      "description": "references TempAppDebugLog"
-    },
-    {
-      "source": "Sources/LocalClicky/Agent/PageProbeRunner.swift",
-      "target": "Sources/LocalClickyActions/AccessibilityProbe.swift",
-      "type": "dependency",
-      "description": "references AXPageProbe"
+      "description": "references DirectResult"
     },
     {
       "source": "Sources/LocalClicky/Agent/YouTubeDirectSearch.swift",
@@ -6479,12 +6415,6 @@
       "target": "Sources/LocalBrainKit/DriveMode.swift",
       "type": "dependency",
       "description": "references DriveTask, DriveModelGuard, DriveExecutionMode"
-    },
-    {
-      "source": "Sources/LocalClicky/App/LocalClickyApp.swift",
-      "target": "Sources/LocalClicky/Agent/PageProbeRunner.swift",
-      "type": "dependency",
-      "description": "references PageProbeRunner"
     },
     {
       "source": "Sources/LocalClicky/App/LocalClickyApp.swift",
@@ -9152,7 +9082,6 @@
         "Sources/LocalClicky/Local/SherpaModelLocator.swift",
         "Sources/LocalClicky/Local/SpeechSynthesizing.swift",
         "Sources/LocalClicky/System/AppBundleConfiguration.swift",
-        "Sources/LocalClicky/System/TempAppDebugLog.swift",
         "Sources/LocalClicky/System/WindowPositionManager.swift",
         "Sources/LocalClicky/Voice/AdvocateAudioListener.swift",
         "Sources/LocalClicky/Voice/AppleSpeechTranscriptionProvider.swift",
@@ -9306,7 +9235,6 @@
         "Sources/LocalClicky/Agent/DriveRunPanel.swift",
         "Sources/LocalClicky/Agent/GhostPointerWindow.swift",
         "Sources/LocalClicky/Agent/MediaAgentRun.swift",
-        "Sources/LocalClicky/Agent/PageProbeRunner.swift",
         "Sources/LocalClicky/Agent/YouTubeDirectSearch.swift",
         "Sources/LocalClicky/Browser/BrowserActionExecutor.swift",
         "Sources/LocalClickyActions/AccessibilityActions.swift",

@@ -250,5 +250,35 @@ final class LocalClickySelfGuideTests: XCTestCase {
         XCTAssertTrue(block.contains("Pointing: Studio"))
         XCTAssertTrue(block.contains("Drive: T3 Maple (AX-only)"))
         XCTAssertTrue(block.contains("STT installed yes, TTS available no (install via ./scripts/fetch-bengali-voice.sh)"))
+        XCTAssertTrue(block.contains("built directly into Talk"))
+        XCTAssertTrue(block.contains("no separate shortcut needed"))
+    }
+
+    func testPromptBlockBuiltInComputerUseWhenDriveShortcutIsNil() {
+        let state = LocalClickyRuntimeCapabilities(
+            activeBackend: .studioBroker,
+            talkShortcut: "ctrl + option",
+            driveShortcut: nil,
+            liveCompanionShortcut: "option + cmd + space"
+        )
+
+        XCTAssertNil(state.driveShortcut)
+        let block = LocalClickySelfGuide.promptBlock(for: state)
+
+        XCTAssertTrue(
+            block.contains(
+                "Computer Use / Drive: built directly into Talk (ctrl + option) and Continuous Live Companion (option + cmd + space) — no separate shortcut needed; just say 'do this for me', 'go ahead and …', or 'open Safari and …'."
+            ),
+            block
+        )
+        XCTAssertTrue(block.contains("built directly into Talk"))
+        XCTAssertTrue(block.contains("no separate shortcut needed"))
+        XCTAssertTrue(block.contains("Cancel / Clear: Escape"))
+
+        // Empty / whitespace driveShortcut also falls back to built-in description.
+        let emptyShortcutState = LocalClickyRuntimeCapabilities(driveShortcut: "   ")
+        let emptyBlock = LocalClickySelfGuide.promptBlock(for: emptyShortcutState)
+        XCTAssertTrue(emptyBlock.contains("built directly into Talk"))
+        XCTAssertTrue(emptyBlock.contains("no separate shortcut needed"))
     }
 }

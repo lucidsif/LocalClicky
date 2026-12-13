@@ -3,10 +3,10 @@ id: TASK-29
 title: >-
   Verify full suite, commit, merge t3-harnesses into main, and push main via
   publish-broker
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-11T06:41:08Z'
-updated_date: '2026-12-11T06:52:31Z'
+updated_date: '2026-12-13T03:52:10Z'
 labels:
   - release
   - git
@@ -24,11 +24,13 @@ Run full swift test, localbrain-harness selftest and live visual-probe, release 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [x] #1 All unit tests, selftest, live visual probes, and release build pass
-- [ ] #2 t3-harnesses is cleanly merged into main and pushed to lucidsif/main via publish-broker
+- [x] #2 t3-harnesses is cleanly merged into main and pushed to lucidsif/main via publish-broker
 <!-- AC:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
 All unit tests, localbrain-harness --selftest, live --visual-probe (Qwen4-35B), and release build passed. Proceeding to commit, fast-forward merge into main, and push via publish-broker.
+
+Confirmed t3-harnesses merged into main (b74cf57) and pushed to lucidsif/main.
 <!-- SECTION:NOTES:END -->

@@ -10,8 +10,6 @@
 //  setting a compose body's value and pressing a message row or the Reply button through the backend
 //  (SendGuard applies). It never presses a link, moves no pointer, sets no focus and posts no key
 //  events. The page is made readable once per run (beginWebContentAccess) and put back at the end.
-//  The message, the address and page text stay out of the debug log; the TEMP `draft` event carries
-//  counts and names only.
 //
 
 import AppKit
@@ -199,10 +197,7 @@ final class DraftAgentRun: DraftRunWorld {
     private func ensureAccess(_ service: EmailService) async {
         guard accessPid == nil, let pid = pid(service) else { return }
         accessPid = pid
-        for attempt in await backend.beginWebContentAccess(pid: pid) {
-            // TEMP debug logger (remove at project end)
-            TempAppDebugLog.append("agent-ax", attempt.logFields)
-        }
+        _ = await backend.beginWebContentAccess(pid: pid)
     }
 
     func beginPageAccess(service: EmailService) async { await ensureAccess(service) }
@@ -225,12 +220,7 @@ final class DraftAgentRun: DraftRunWorld {
     func endPageAccess(service: EmailService) {
         guard let pid = accessPid else { return }
         accessPid = nil
-        let mode = backend.webContentMode(pid: pid)
-        let restore = backend.endWebContentAccess(pid: pid)
-        // TEMP debug logger (remove at project end)
-        TempAppDebugLog.append("draft-end", ["axMode": mode.rawValue, "restored": restore.restored,
-                                             "restoreAXError": restore.axError.map { Int($0) } ?? NSNull(),
-                                             "readBackAfterRestore": restore.readBackAfterRestore ?? NSNull()])
+        _ = backend.endWebContentAccess(pid: pid)
     }
 
     func composeBodies(service: EmailService, seconds: Double) async -> [ComposeBodyRef] {
@@ -302,8 +292,5 @@ final class DraftAgentRun: DraftRunWorld {
         return result
     }
 
-    func finished(_ summary: DraftRunSummary) {
-        // TEMP debug logger (remove at project end)
-        TempAppDebugLog.append("draft", summary.logFields)
-    }
+    func finished(_ summary: DraftRunSummary) {}
 }

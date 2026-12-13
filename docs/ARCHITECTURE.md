@@ -543,7 +543,6 @@ interlock is off.
   opens it without activating the app. Nothing sends: opening a link only makes a draft, and every closing line ends
   "it is not sent. press send yourself." A spoken "click send" routes to `.refuseSend` before any grounding. No
   service named: the run asks and `pendingDraftRequest` takes the next turn's service name.
-  The `draft` TEMP event holds counts and names only.
 - **Page features of drafts** (Chrome, Gmail; gated at run time, no flag). The writer always runs first, before any page step,
   from the gist alone (Studio off: the gist is the body, as before). "Use the open draft" and replies then call
   `beginWebContentAccess` and look for the service's web area with children for up to 4 seconds (`PageGate`, domain from
@@ -563,8 +562,7 @@ interlock is off.
   again." and opens nothing. Presses go through `pressControl`: rows and buttons only, never a link, and `press` applies
   SendGuard (so a row whose text starts with "send", "delete" or "archive" is refused and ends as that handoff). Nothing sets
   focus, raises a window or posts an event (a test scans for it). `endWebContentAccess` runs on every path before the
-  closing line. Every role and label the page steps look for is a guess held in `LabelMap` until the compose probe
-  confirms it; changing one is a change to that file and `LabelMapTests`.
+  closing line. Every role and label the page steps look for is held in `LabelMap`; changing one is a change to that file and `LabelMapTests`.
 - **Picker** (`MediaResultPicker`): only a plain video link counts, meaning a `/watch`
   link with a `v` parameter, no `list` parameter, and a label that is not empty, not just
   a duration, and not "now playing" or similar. Of those, the first that shares a word of
@@ -610,31 +608,6 @@ interlock is off.
   the answer. A talk-key press stops a running run, but while asking the press starts a
   spoken answer, and `CompanionManager` routes the words to `ConsentAnswer` instead of
   a new turn. The Stop button stops a run, and while asking it means no.
-- **TEMP debug lines**: the run writes `agent` (one line per step record, no page
-  text), `agent-links` (the first 40 links of the results page) and `agent-buttons` (the
-  button labels of the page being verified) to `TempAppDebugLog`. The last two are page
-  text. `agent-direct` (once per run: fetch milliseconds, result count, chosen video id and title, whether it fell back, `stoppedDuringLookup` when a stop ended it instead, the error; the title is page text) and `agent-end` (once, at
-  the final state: the state, `axMode`, whether AXEnhancedUserInterface was `restored`, `lastPageURL`, `firstWebAreaMs`, `restoreAXError` and `readBackAfterRestore`) are also written. A page-load timeout also writes `agent-open` (`axMode` too; Accessibility trusted, Chrome running
-  before and after, its pid, the last page address read, the last AXManualAccessibility
-  result, seconds waited, foreground; no page text). `agent-ax` is one line per attribute set
-  (attribute, `axError`, `uptimeMs`, `timeoutSeconds`, `readBack`, `voiceOverOn`, `appBundleId`, `appVersion`,
-  `attributeListed`, `settable`). `agent-walk` is a look at the front window's tree at most every 0.5 s for 10 s after the
-  access began, 20 a run (`windowIndex`, `windowTitle`, `nodesVisited`, `maxDepth`, `stopReason`: found, maxNodes, maxDepth,
-  deadline or exhausted, `elapsedMs`, `webAreaFound`, `webAreaURL`, `webAreaChildCount`, `windowOnScreen`, `windowBounds`, `omnibox`,
-  the address bar's value; the title and addresses are page text). README, "Temporary app debug log", says how to remove them.
-- **TEMP page probe** (`PageProbeRunner`, `AXPageProbe`, `AXBackend.walkTelemetry`; pure parts in
-  `PageProbe.swift`): decides without voice whether a Chromium or Electron page can be read. While
-  `~/.clicky-gateway/debug.on` exists, a 2 s timer looks for `~/.clicky-gateway/probe.request`; its first word
-  is read, the file deleted and the probe run. `chrome` and `fastmail` begin access, walk the front window for
-  10 s (no page is opened) and restore. `mailto` opens a safe mailto in Fastmail.app with
-  `activates = false` and logs the frontmost app and Fastmail's window titles before and 2 s after (`probe-mailto`).
-  `compose` finds Gmail's "Message Body" in Chrome's front window, and if it is settable and empty writes a
-  marker, reads it back and looks 3 s later for the "Saved" text (`probe-compose`); it also writes roles,
-  descriptions and titles (never values) of up to 300 nodes of the compose region to `probe-compose-tree.jsonl`.
-  The result is `probe-result.json` (`word`, `ts`, `axMode`, `codes`, `webAreaFound`, `webAreaChildCount`,
-  `firstWebAreaMs`, `omnibox`, `notes`). Nothing is pressed, focused or raised, no key or mouse event is posted, and no mail is sent.
-  The address-bar label ("Address and search bar" and near variants), "Message Body", and
-  Fastmail's bundle id `com.fastmail.mac.Fastmail` are guesses until a probe run shows the real ones.
 
 ### Deviations from the approved plan
 
@@ -670,12 +643,16 @@ and text-only **T3 Maple** (`AgentAction`, `ActionAdapter`, `RiskGate`, `SendGua
 `AXBackend.interactiveElements`, `DriveAgentRun`, `CompanionManager`, `CompanionPanelView`). See
 `docs/plans/computer-use-unified-plan.md` for the design record.
 
-- **Two entry points, one runner:** both the Drive shortcut (`Shift+Control+Space`) and
-  voice-triggered multi-step requests on push-to-talk (`ConversationRoute.computerUse` classified
-  by `ComputerUseIntent`) route into the exact same `CompanionManager.handleDriveTranscript` →
-  `DriveAgentRun` → `AgentLoop` → `RiskGate` + `SendGuard` runner. `ComputerUseIntent` is
-  deliberately conservative so it never steals single-shot deterministic routes (`openApp`,
-  `browserCommand`, `draftEmail`, `bearNote`, `playMedia`, pointing, sketches, or Visual Stage).
+- **Built directly into Talk & Live Companion (no separate shortcut):** natural voice
+  requests spoken via Talk (`Control + Option`, Hold or Tap toggle) or Continuous Live
+  Companion (`Option + Command + Space`) — classified as `ConversationRoute.computerUse` by
+  `ComputerUseIntent` (including *"do this for me"*, *"do that for me"*, *"go ahead and …"*,
+  *"fill out …"*, *"type … into …"*, *"sign in to …"*, *"download … from …"*, *"upload … to …"*,
+  *"drive …"*, and multi-step chains like *"open Safari and search …"*) — route directly into
+  `CompanionManager.handleDriveTranscript` → `DriveAgentRun` → `AgentLoop` → `RiskGate` +
+  `SendGuard`. `ComputerUseIntent` is deliberately conservative so it never steals single-shot
+  deterministic routes (`openApp`, `browserCommand`, `draftEmail`, `bearNote`, `playMedia`,
+  pointing, sketches, or Visual Stage).
 - **Execution modes (`DriveExecutionMode`):** `DriveModelGuard.executionMode(...)` and
   `allowsComputerUse(...)` resolve the selected Drive model/profile on any backend to:
   - **`.visionAndAX`** (vision-capable Studio Broker / T3 Pi models): sends both the ScreenCaptureKit
@@ -822,8 +799,8 @@ without interrupting the conversation or leaking onto screen shares (see
 
 - **Activation & pre-brief (`ModelPreferences`, `AdvocateBrief`, `AdvocatePreset`):**
   - Controlled by an independent start/stop toggle shortcut (default `Option + Shift + Space`,
-    configurable via `ModelPreferences.advocateShortcut`), completely separate from push-to-talk
-    and Drive shortcuts.
+    configurable via `ModelPreferences.advocateShortcut`), completely separate from Talk
+    (`Control + Option`) and Continuous Live Companion (`Option + Command + Space`).
   - Users pre-brief counterparty, goal, optional background notes, and callout language from
     presets (`Medical / Practitioner`, `Negotiation / Sales`, `Technical / Review`, `Custom`).
 - **Continuous VAD listening (`Sources/LocalClicky/Voice/AdvocateAudioListener.swift`):**
