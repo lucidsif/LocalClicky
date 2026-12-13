@@ -507,7 +507,7 @@ private extension AdvocateAudioListener {
             let overallRMS = Self.rmsLevel(ofPCM16Data: pcm16Data)
             guard overallRMS >= minimumNonSilenceRMS else { return nil }
 
-            let floatSamples = Self.pcm16ToFloatSamples(pcm16Data)
+            let floatSamples = BuddyPCM16AudioConverter.floatSamples(fromPCM16Data: pcm16Data)
             let wavData = BuddyWAVFileBuilder.buildWAVData(
                 fromPCM16MonoAudio: pcm16Data,
                 sampleRate: sampleRateInt
@@ -537,24 +537,6 @@ private extension AdvocateAudioListener {
                 }
             }
             return Float(sqrt(summedSquares / Double(sampleCount)))
-        }
-
-        private static func pcm16ToFloatSamples(_ pcm16Data: Data) -> [Float] {
-            let sampleCount = pcm16Data.count / bytesPerSample
-            guard sampleCount > 0 else { return [] }
-
-            var samples = [Float]()
-            samples.reserveCapacity(sampleCount)
-            pcm16Data.withUnsafeBytes { rawBuffer in
-                for index in 0..<sampleCount {
-                    let raw = rawBuffer.loadUnaligned(
-                        fromByteOffset: index * bytesPerSample,
-                        as: Int16.self
-                    )
-                    samples.append(Float(Int16(littleEndian: raw)) / 32768.0)
-                }
-            }
-            return samples
         }
     }
 }

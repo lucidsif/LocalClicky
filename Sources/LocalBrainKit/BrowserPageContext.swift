@@ -338,7 +338,7 @@ public enum BrowserPageIntent {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    fileprivate static func containsWholePhrase(_ phrase: String, in text: String) -> Bool {
+    public static func containsWholePhrase(_ phrase: String, in text: String) -> Bool {
         let target = phrase.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !target.isEmpty else { return false }
         var searchStart = text.startIndex
@@ -405,6 +405,19 @@ public enum BrowserPageContext {
             return false
         }
         return supportedBrowserBundleIDs.contains(raw.lowercased())
+    }
+
+    /// Parses a URL string and returns its lowercased host with any leading `"www."` stripped,
+    /// or `nil` when empty or unparseable.
+    public static func normalizedHost(from urlString: String?) -> String? {
+        guard let trimmed = urlString?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty,
+              let host = URLComponents(string: trimmed)?.host?.lowercased(),
+              !host.isEmpty else {
+            return nil
+        }
+        let stripped = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        return stripped.isEmpty ? nil : stripped
     }
 
     /// Pure, fast relevance check to decide whether an ambient (non-explicit) question while
@@ -719,10 +732,8 @@ public enum BrowserPageContext {
                 return capAtWordOrLimit(collapseInlineWhitespace(title), limit: maxWebTitleCharacters)
             }
             if let rawURL = page.url?.trimmingCharacters(in: .whitespacesAndNewlines),
-               let parsed = URL(string: rawURL),
-               let host = parsed.host, !host.isEmpty {
-                let cleanHost = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
-                let pathTokens = parsed.pathComponents
+               let cleanHost = normalizedHost(from: rawURL) {
+                let pathTokens = (URL(string: rawURL)?.pathComponents ?? [])
                     .filter { $0 != "/" && !$0.isEmpty }
                     .prefix(3)
                     .map { $0.replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "_", with: " ") }
@@ -851,15 +862,14 @@ public enum BrowserPageContext {
             }
         }
         if let rawURL = url?.trimmingCharacters(in: .whitespacesAndNewlines), !rawURL.isEmpty {
-            if let parsed = URL(string: rawURL), let host = parsed.host, !host.isEmpty {
-                let cleanHost = host.lowercased().hasPrefix("www.") ? String(host.dropFirst(4)) : host
+            if let cleanHost = normalizedHost(from: rawURL) {
                 for segment in cleanHost.split(separator: ".") {
                     for tok in tokenizeAll(String(segment))
                     where tok.count >= 3 && !urlNoiseTokens.contains(tok) && !stopWords.contains(tok) {
                         tokens.insert(tok)
                     }
                 }
-                for component in parsed.pathComponents where component != "/" && !component.isEmpty {
+                for component in (URL(string: rawURL)?.pathComponents ?? []) where component != "/" && !component.isEmpty {
                     for dotPart in component.split(separator: ".") {
                         for tok in tokenizeAll(String(dotPart))
                         where tok.count >= 3 && !urlNoiseTokens.contains(tok) && !stopWords.contains(tok) {

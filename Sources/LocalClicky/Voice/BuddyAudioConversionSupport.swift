@@ -67,9 +67,52 @@ final class BuddyPCM16AudioConverter {
 
         return Data(bytes: pcmDataPointer, count: byteCount)
     }
+
+    /// Converts mono 16-bit little-endian signed PCM bytes into normalized `[-1.0, 1.0]` Float32 samples.
+    static func floatSamples(fromPCM16Data data: Data) -> [Float] {
+        let bytesPerSample = MemoryLayout<Int16>.size
+        let sampleCount = data.count / bytesPerSample
+        guard sampleCount > 0 else { return [] }
+
+        var samples = [Float]()
+        samples.reserveCapacity(sampleCount)
+        data.withUnsafeBytes { rawBuffer in
+            for index in 0..<sampleCount {
+                let raw = rawBuffer.loadUnaligned(
+                    fromByteOffset: index * bytesPerSample,
+                    as: Int16.self
+                )
+                samples.append(Float(Int16(littleEndian: raw)) / 32768.0)
+            }
+        }
+        return samples
+    }
 }
 
 enum BuddyWAVFileBuilder {
+    /// Wraps mono Float32 samples in `[-1.0, 1.0]` (with optional leading silence)
+    /// into an in-memory 16-bit PCM WAV payload.
+    static func buildWAVData(
+        fromFloatSamples samples: UnsafePointer<Float>,
+        count: Int,
+        sampleRate: Int,
+        leadInSilenceSamples: Int = 0
+    ) -> Data {
+        let safeCount = max(0, count)
+        let leadIn = max(0, leadInSilenceSamples)
+        let totalSamples = safeCount + leadIn
+
+        var pcm = [Int16](repeating: 0, count: totalSamples)
+        for index in 0..<safeCount {
+            let sample = samples[index]
+            let clamped = sample.isFinite ? max(-1.0, min(1.0, sample)) : 0.0
+            pcm[leadIn + index] = Int16(clamped * 32767.0).littleEndian
+        }
+
+        let pcmData = pcm.withUnsafeBytes { Data($0) }
+        return buildWAVData(fromPCM16MonoAudio: pcmData, sampleRate: sampleRate)
+    }
+
     static func buildWAVData(
         fromPCM16MonoAudio pcm16AudioData: Data,
         sampleRate: Int,

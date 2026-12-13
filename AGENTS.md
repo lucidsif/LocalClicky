@@ -80,18 +80,40 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   default**: whenever `activeBackend == .piMaple`, `Auto` STT and TTS resolve strictly to
   `.onDeviceCPU` (`0%` Studio load), while every engine remains explicitly pickable. Run
   `scripts/fetch-bengali-voice.sh` to install default `whisper-large-v3-turbo` +
-  `vits-coqui-bn-custom_female` (plus optional `--kokoro` for Kokoro English TTS).
+  `vits-coqui-bn-custom_female` (plus optional `--kokoro` for Kokoro English TTS). Shared DRY
+  voice/network/failover helpers keep these paths unified: `SherpaModelLocator` (single model
+  discovery path for Whisper/Piper/Bengali VITS/Kokoro), `SequentialWAVAudioPlayer` (shared WAV
+  playback queue for Piper and Speech Server TTS), `PiSecurityPolicy.isLoopbackURL` (shared
+  loopback/port guard across Studio Broker and Speech Server), and
+  `TurnPromptPlanner.supportsTextOnlyBusyFailover`. See `docs/VOICE-AND-ADVOCATE.md`.
+- **Tap-to-Toggle Dictation & Continuous Live Companion**: `DictationTriggerMode` lets users
+  switch `Ctrl + Option` between `Hold` (`Hold to talk`, default) and `Tap toggle` (`Press to
+  start / stop`) in **Voice & Language**. **Continuous Live Companion** (toggle shortcut
+  `Option + Command + Space`, configurable) runs hands-free two-way voice by reusing
+  `AdvocateAudioListener` + `SherpaWhisperTranscriptionProvider.shared` + `LiveCompanionEchoGate`
+  (`0.55 s` post-speech guard) + `LiveCompanionPolicy` (EN/BN stop commands & filler gate) +
+  on-demand screen/Safari watching (`0` idle LLM calls — screen/page context is captured only
+  after the user speaks) with a floating `LiveCompanionOverlayWindow`. See
+  `docs/SHORTCUTS-AND-CAPABILITIES.md`.
 - **Silent Real-Time Conversational Advocate**: decoupled start/stop toggle shortcut (default
   `option + shift + space`, configurable via `ModelPreferences.advocateShortcut`), pre‑briefed
   context/goal + presets (`Medical / Practitioner`, `Negotiation / Sales`, `Technical / Review`,
   `Custom`; `AdvocateBrief`), continuous VAD audio tap (`AdvocateAudioListener`, `750 ms` silence
-  hang, `11 s` max flush), zero‑LLM EN/BN backchannel noise gate (`AdvocateNoiseGate`), 12‑turn
-  rolling window + 24‑item Claims Ledger (`AdvocateSessionState`), locked JSON evaluation contract
+  hang, `11 s` max flush), zero‑LLM EN/BN backchannel noise gate (`AdvocateNoiseGate`), **3.5 s
+  turn coalescing** (batching rapid utterances into a single evaluation), 12‑turn rolling window +
+  24‑item Claims Ledger (`AdvocateSessionState`), locked JSON evaluation contract
   (`AdvocatePromptBuilder` / `AdvocateResponseParser`, `5 s` cooldown bypassed for `high` /
-  `contradiction`, max 3 active callouts), and a 100% silent (`tts_enabled = false`) hand‑drawn
-  visual coaching overlay (`AdvocateOverlayWindow`, non‑activating, `sharingType = .none` so it
-  stays invisible on screen shares) with full 3‑backend parity (Studio Broker, T3 Pi, T3 Maple,
-  plus explicit `ModelPreferences.advocateBackendOverride`).
+  `contradiction`, max 3 active callouts), **stealth failover notices** (routing Maple failover
+  status strictly to `advocateOverlayModel.statusMessage` inside the hidden HUD with zero audio
+  or cursor flashes), and a 100% silent (`tts_enabled = false`) hand‑drawn visual coaching overlay
+  (`AdvocateOverlayWindow`, non‑activating, `sharingType = .none` so it stays invisible on screen
+  shares) with full 3‑backend parity (Studio Broker, T3 Pi, T3 Maple, plus explicit
+  `ModelPreferences.advocateBackendOverride`).
+- **Self-Introspection**: `SelfIntrospectionIntent` detects questions about LocalClicky itself
+  (shortcuts, modes, active engine/voice stack, capabilities, or why T3 Maple behaves differently
+  on vision vs pointing) and `LocalClickySelfGuide` injects a live runtime snapshot of configured
+  shortcuts, per-role backends, capabilities, and engine limitations into the prompt across all 3
+  engines (`0` images, zero token overhead on normal turns). See `docs/SHORTCUTS-AND-CAPABILITIES.md`.
 - **Actions (all deterministic + structurally safe)**:
   - **Browser**: `BrowserCommandPlanner` (NL → known URLs) + `BrowserActionExecutor`
     (`NSWorkspace.open`). Navigation only — can't click/submit/send.
@@ -327,6 +349,8 @@ See `docs/ARCHITECTURE.md` for the full pipeline.
 | `Sources/LocalBrainKit/SpokenLanguage.swift` | Bilingual EN + Bengali (বাংলা) mode (`SpokenLanguageMode`), explicit STT/TTS engine preferences (`VoiceSTTPreference`, `VoiceTTSPreference`) with Maple‑mode `.onDeviceCPU` `Auto` resolution, script/switch detection (`SpokenLanguageDetector`), and Bengali response prompt directive. |
 | `Sources/LocalBrainKit/LocalSpeechServerClient.swift` | Loopback‑only HTTP client (`127.0.0.1:8301` default, blocking T3 ports `3773`/`3774`) for the shared Mac Studio speech sidecar (`GET /health`, `POST /v1/audio/transcriptions`, `POST /v1/audio/speech`). |
 | `Sources/LocalBrainKit/ConversationalAdvocate.swift` | Pure 4‑stage Silent Real‑Time Conversational Advocate core: `AdvocatePreset`/`AdvocateBrief`, EN/BN backchannel `AdvocateNoiseGate`, bounded 12‑turn / 24‑claim `AdvocateSessionState` with 5 s cooldown & pinning, 0‑image `AdvocatePromptBuilder`, and lenient JSON `AdvocateResponseParser`. |
+| `Sources/LocalBrainKit/LiveCompanion.swift` | Pure Tap-to-Toggle dictation (`DictationTriggerMode`) and Continuous Live Companion core: `LiveCompanionEchoGate` (`0.55 s` post-speech guard) and `LiveCompanionPolicy` (EN/BN stop-command detection, filler gating, and on-demand screen-watching hint). |
+| `Sources/LocalBrainKit/LocalClickySelfGuide.swift` | Pure self-introspection detector (`SelfIntrospectionIntent`) and live runtime capability/shortcut/limitation prompt builder (`LocalClickySelfGuide`, `LocalClickyRuntimeCapabilities`) across all 3 engines. |
 | `Sources/LocalBrainKit/SpokenTextSegmenter.swift` | Splits a streaming answer into speakable sentences on `.`/`!`/`?` and Bengali dari (`।`), skipping `[POINT]` tags (`SpokenTextSanitizer` preserves `U+0980..U+09FF` and conjunct joiners). |
 | `Sources/LocalBrainKit/BrowserCommandPlanner.swift`, `CustomSites.swift` | Maps a spoken command → concrete browser URLs (known‑site table, Gmail compose, plus the user's own `ModelPreferences.customSites` name → address table, empty by default, tried first). |
 | `Sources/LocalBrainKit/AppCommandPlanner.swift` | Pure NL → app‑name extraction + deterministic install‑name matching (used by the launcher and unit‑tested). |
@@ -348,6 +372,8 @@ See `docs/ARCHITECTURE.md` for the full pipeline.
 | `Sources/LocalClicky/Capture/InkTurnPreparer.swift`, `AccessibilityHarvester.swift` | At key up: composite the ink onto the press‑time JPEG, cut the close‑up, harvest AX elements under the ink (200 ms budget, off main). |
 | `Sources/LocalClicky/Capture/ScreenTextRecognizer.swift` | 100% on‑device Apple Vision OCR (`VNRecognizeTextRequest`) on `InkTurn.tightOCRRect` (plus nearby crop context) and full‑screen OCR fallback (`Ink→OCR` / `Screen→OCR`) for text‑only backends/models. |
 | `Sources/localbrain-harness/main.swift` | Headless end‑to‑end verification CLI. |
+| `docs/SHORTCUTS-AND-CAPABILITIES.md` | Complete reference for keyboard shortcuts, conflict rules, per-engine capability/limitation matrix, voice triggers, and self-introspection. |
+| `docs/VOICE-AND-ADVOCATE.md` | Guide to multilingual EN/বাংলা voice, configurable local STT/TTS stack, Maple-mode `0%` Studio default, and Silent Conversational Advocate. |
 
 ## Build & verify
 

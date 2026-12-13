@@ -125,6 +125,22 @@ public enum PiSecurityPolicy {
         guard let port = url.port else { return false }
         return blockedHostPorts.contains(port)
     }
+
+    /// True only when `url` uses `http`/`https` on a loopback host (`127.0.0.1`,
+    /// `localhost`, or `::1` with or without IPv6 brackets) and does not target
+    /// blocked T3 Code control-plane ports.
+    public static func isLoopbackURL(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let rawHost = url.host?.lowercased() else {
+            return false
+        }
+        let host = rawHost.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        guard host == "127.0.0.1" || host == "localhost" || host == "::1" else {
+            return false
+        }
+        return !isBlockedURL(url)
+    }
 }
 
 /// Strict LF-only JSONL framer. Splits exclusively on `0x0A` (`\n`) and strips a
@@ -1524,7 +1540,7 @@ public actor PiHarnessClient: InferenceProvider {
                 images.append(
                     PiRPCOutboundCommand.ImageAttachment(
                         dataBase64: data.base64EncodedString(),
-                        mimeType: imageMimeType(for: data)
+                        mimeType: InferenceChatMessage.imageMimeType(for: data)
                     )
                 )
             }
@@ -1561,16 +1577,5 @@ public actor PiHarnessClient: InferenceProvider {
         }
 
         return (blocks.joined(separator: "\n\n"), images)
-    }
-
-    private static func imageMimeType(for data: Data) -> String {
-        if data.count >= 4,
-           data[data.startIndex] == 0x89,
-           data[data.index(data.startIndex, offsetBy: 1)] == 0x50,
-           data[data.index(data.startIndex, offsetBy: 2)] == 0x4E,
-           data[data.index(data.startIndex, offsetBy: 3)] == 0x47 {
-            return "image/png"
-        }
-        return "image/jpeg"
     }
 }

@@ -51,12 +51,7 @@ public final class OpenAICompatClient: InferenceProvider, @unchecked Sendable {
     /// True only when `url` uses `http`/`https` on a loopback host and does not target
     /// blocked T3 Code control-plane ports.
     public static func isValidLoopbackURL(_ url: URL) -> Bool {
-        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
-              let host = url.host?.lowercased(),
-              host == "127.0.0.1" || host == "localhost" || host == "::1" else {
-            return false
-        }
-        return !PiSecurityPolicy.isBlockedURL(url)
+        PiSecurityPolicy.isLoopbackURL(url)
     }
 
     static func healthURL(from baseURL: URL) -> URL {
@@ -447,7 +442,7 @@ public final class OpenAICompatClient: InferenceProvider, @unchecked Sendable {
                 parts.append(["type": "text", "text": message.content])
             }
             for imageData in message.images {
-                let mime = imageMimeType(for: imageData)
+                let mime = InferenceChatMessage.imageMimeType(for: imageData)
                 let base64 = imageData.base64EncodedString()
                 parts.append([
                     "type": "image_url",
@@ -478,16 +473,5 @@ public final class OpenAICompatClient: InferenceProvider, @unchecked Sendable {
             "enable_thinking": request.thinkingLevel != .off,
         ]
         return try JSONSerialization.data(withJSONObject: body, options: [])
-    }
-
-    private static func imageMimeType(for data: Data) -> String {
-        if data.count >= 4,
-           data[data.startIndex] == 0x89,
-           data[data.index(data.startIndex, offsetBy: 1)] == 0x50,
-           data[data.index(data.startIndex, offsetBy: 2)] == 0x4E,
-           data[data.index(data.startIndex, offsetBy: 3)] == 0x47 {
-            return "image/png"
-        }
-        return "image/jpeg"
     }
 }

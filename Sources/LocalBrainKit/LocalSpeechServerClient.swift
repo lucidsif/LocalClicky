@@ -130,17 +130,7 @@ public final class LocalSpeechServerClient: Sendable {
     /// Accepts ONLY `http`/`https` targeting loopback hosts (`127.0.0.1`, `localhost`, or `::1`),
     /// and rejects T3 Code control-plane ports (`3773`, `3774`).
     public static func isLoopbackURL(_ url: URL) -> Bool {
-        guard let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https",
-              let rawHost = url.host?.lowercased() else {
-            return false
-        }
-        let host = rawHost
-            .trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-        guard host == "127.0.0.1" || host == "localhost" || host == "::1" else {
-            return false
-        }
-        return !PiSecurityPolicy.isBlockedURL(url)
+        PiSecurityPolicy.isLoopbackURL(url)
     }
 
     /// Maps a `SpokenLanguage` to the default voice name exposed by the speech sidecar.

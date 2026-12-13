@@ -220,11 +220,6 @@ public struct AdvocateCallout: Identifiable, Equatable, Sendable {
 /// backchannels, filler fragments, and near-duplicate repeats before paying
 /// for an inference turn.
 public enum AdvocateNoiseGate {
-    private static let whisperArtifactRegex = try! NSRegularExpression(
-        pattern: #"(?i)(?:\[\s*(?:blank_audio|silence|music|inaudible|noise|applause|laughter|crosstalk|cough|sigh)\s*\]|\(\s*(?:blank_audio|blank audio|silence|music|inaudible|noise|applause|laughter|crosstalk|cough|sigh)\s*\))"#,
-        options: []
-    )
-
     private static let backchannelPhrases: Set<String> = Set([
         // English backchannels & greetings
         "yeah", "yes", "yep", "yup", "no", "nope", "ok", "okay", "k",
@@ -275,8 +270,7 @@ public enum AdvocateNoiseGate {
         _ transcript: String,
         previousEvaluatedText: String? = nil
     ) -> Bool {
-        let strippedArtifacts = stripWhisperArtifacts(transcript)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let strippedArtifacts = SpokenLanguageDetector.stripWhisperArtifacts(transcript)
         guard !strippedArtifacts.isEmpty else { return false }
 
         let normalized = normalizeForComparison(strippedArtifacts)
@@ -289,7 +283,7 @@ public enum AdvocateNoiseGate {
 
         // Reject near-duplicates of the previously evaluated utterance.
         if let previousEvaluatedText {
-            let prevNormalized = normalizeForComparison(stripWhisperArtifacts(previousEvaluatedText))
+            let prevNormalized = normalizeForComparison(SpokenLanguageDetector.stripWhisperArtifacts(previousEvaluatedText))
             if !prevNormalized.isEmpty && isNearDuplicate(normalized, prevNormalized) {
                 return false
             }
@@ -313,11 +307,6 @@ public enum AdvocateNoiseGate {
     }
 
     // MARK: - Private helpers
-
-    private static func stripWhisperArtifacts(_ text: String) -> String {
-        let range = NSRange(text.startIndex..., in: text)
-        return whisperArtifactRegex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: " ")
-    }
 
     private static func normalizeForComparison(_ text: String) -> String {
         let precomposed = text.precomposedStringWithCanonicalMapping.lowercased()

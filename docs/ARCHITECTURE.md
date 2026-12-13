@@ -797,12 +797,28 @@ responses through a unified, configurable, 100% local voice stack with zero clou
   - Run `./scripts/fetch-bengali-voice.sh` to install default `whisper-large-v3-turbo` +
     `vits-coqui-bn-custom_female` (and `--kokoro` for optional Kokoro English TTS) into both
     `vendor/sherpa/` and `~/Library/Application Support/LocalClicky/sherpa/`.
+- **Shared DRY voice, audio & loopback helpers:**
+  - `SherpaModelLocator` (`Sources/LocalClicky/Local/SherpaModelLocator.swift`) centralizes model
+    directory search across bundle resources, `~/Library/Application Support/LocalClicky/sherpa/`,
+    and repo `vendor/sherpa/` (plus `preferredOnnxFile` selection) for Whisper STT, Piper,
+    Bengali VITS, and Kokoro TTS.
+  - `SequentialWAVAudioPlayer` (`Sources/LocalClicky/Local/SequentialWAVAudioPlayer.swift`)
+    provides one shared serialized `AVAudioPlayer` WAV queue used by both in-process
+    `PiperSpeechSynthesisClient` and loopback `SpeechSynthesisCoordinator` Speech Server clips.
+  - `SherpaWhisperTranscriptionProvider.shared` shares a single resident in-process Whisper
+    recognizer across push-to-talk dictation, Conversational Advocate, and Continuous Live
+    Companion so weights are never double-loaded into RAM.
+  - `PiSecurityPolicy.isLoopbackURL` (reused by `OpenAICompatClient` and `LocalSpeechServerClient`)
+    and `TurnPromptPlanner.supportsTextOnlyBusyFailover` keep loopback enforcement and text-only
+    busy failover logic in one place.
+  - See [`docs/VOICE-AND-ADVOCATE.md`](VOICE-AND-ADVOCATE.md) for the full voice & Advocate guide.
 
 ## Silent Real-Time Conversational Advocate
 
 Conversational Advocate mode is a decoupled, 100% silent (`tts_enabled = false`) live
 conversation coach that listens continuously and renders glanceable hand-drawn visual cues
-without interrupting the conversation or leaking onto screen shares:
+without interrupting the conversation or leaking onto screen shares (see
+[`docs/VOICE-AND-ADVOCATE.md`](VOICE-AND-ADVOCATE.md)):
 
 - **Activation & pre-brief (`ModelPreferences`, `AdvocateBrief`, `AdvocatePreset`):**
   - Controlled by an independent start/stop toggle shortcut (default `Option + Shift + Space`,
@@ -814,12 +830,14 @@ without interrupting the conversation or leaking onto screen shares:
   - Runs its own `AVAudioEngine` 16 kHz mono PCM16 tap (independent of `BuddyDictationManager`)
     with RMS hysteresis onset/continuation, `250 ms` pre-roll, **`750 ms` silence hang**, and
     **`11 s` max utterance flush**, producing both WAV bytes (for loopback Speech Server STT) and
-    normalized `Float` samples (for in-process `SherpaWhisperTranscriptionProvider`).
+    normalized `Float` samples (for in-process `SherpaWhisperTranscriptionProvider.shared`).
 - **4-stage pure evaluation core (`Sources/LocalBrainKit/ConversationalAdvocate.swift`):**
-  1. **Zero-LLM EN/BN noise gate (`AdvocateNoiseGate`):** strips Whisper silence/music tags,
-     drops English and Bengali backchannels/fillers and `>= 90%` prefix near-duplicates, and
-     passes substantive utterances (`>= 4` content words, or `>= 3` with numeric/clinical/
-     commercial strong cues) before spending an inference turn.
+  1. **Zero-LLM EN/BN noise gate & 3.5 s turn coalescing (`AdvocateNoiseGate`):** strips Whisper
+     silence/music tags, drops English and Bengali backchannels/fillers and `>= 90%` prefix
+     near-duplicates, and passes substantive utterances (`>= 4` content words, or `>= 3` with
+     numeric/clinical/commercial strong cues) before spending an inference turn. Rapid utterances
+     arriving within `3.5 s` of the last evaluation are coalesced into a single turn before
+     flushing.
   2. **Bounded state & Claims Ledger (`AdvocateSessionState`):** maintains a **12-turn** rolling
      transcript window and a deduplicated **24-item** Claims Ledger (recording factual claims even
      on `noop` or cooldown-suppressed turns), enforces a **`5 s` visual cooldown** bypassed only
@@ -831,12 +849,54 @@ without interrupting the conversation or leaking onto screen shares:
      or pinned via `ModelPreferences.advocateBackendOverride`), heavily biased toward `noop`
      (~75%), and parses the locked JSON contract (`action`, `severity`, `claim_summary`,
      `verdict_badge`, `ask_prompt`, `visual_mark`, `claim_to_record`) even if wrapped in `<think>`
-     blocks or code fences.
+     blocks or code fences. Automatic Maple failover posts stealth status notices exclusively to
+     `advocateOverlayModel.statusMessage` inside the hidden HUD — never speaking or flashing
+     visible cursor text.
   4. **Silent hand-drawn overlay (`Sources/LocalClicky/Overlay/AdvocateOverlayWindow.swift`):**
      renders a compact floating status pill and up to 3 dark-glass callout cards with
      Rough/Excalidraw-style double-pass ink glyphs and wavy `Pause & ask` underlines in a
      non-activating panel with `sharingType = .none` (invisible on Zoom/Meet screen shares) and
      zero audio output.
+
+## Tap-to-Toggle Dictation & Continuous Live Companion
+
+LocalClicky supports both flexible Talk activation and a hands-free continuous conversation mode
+(see [`docs/SHORTCUTS-AND-CAPABILITIES.md`](SHORTCUTS-AND-CAPABILITIES.md)):
+
+- **Tap-to-Toggle Dictation (`DictationTriggerMode` in `Sources/LocalBrainKit/LiveCompanion.swift`):**
+  - Persisted via `ModelPreferences.dictationTriggerMode` (`Hold` / `Hold to talk` default vs
+    `Tap toggle` / `Press to start / stop`) and wired in `VoiceSessionController`, allowing
+    `Control + Option` to either record while held or toggle recording on/off with single taps.
+- **Continuous Live Companion (`LiveCompanion.swift`, `Sources/LocalClicky/Overlay/LiveCompanionOverlayWindow.swift`):**
+  - Activated via its own conflict-free toggle shortcut (default `Option + Command + Space`,
+    configurable via `ModelPreferences.liveCompanionShortcut`).
+  - Reuses `AdvocateAudioListener` for continuous 16 kHz VAD capture and
+    `SherpaWhisperTranscriptionProvider.shared` (or loopback Speech Server per STT preference) for
+    local transcription, gated by `LiveCompanionEchoGate` (blocking audio while TTS speaks plus a
+    `0.55 s` post-speech tail) and `LiveCompanionPolicy` (filtering EN/BN fillers and recognizing
+    spoken EN/BN stop commands).
+  - **On-demand screen & Safari watching (`0` idle LLM calls):** when Watch Screen is toggled on,
+    LocalClicky never polls or calls an LLM while the user is silent; screen/browser context is
+    captured only when a spoken user utterance arrives, attaching `LiveCompanionPolicy.liveScreenWatchingHint`
+    and working across Studio Broker, T3 Pi, and text-only T3 Maple (`Screen→OCR` + `Page AX`).
+  - `LiveCompanionOverlayWindowController` renders a compact non-activating floating pill
+    (`sharingType = .none`) showing live state, audio level, Watch Screen toggle, and Stop control.
+
+## Self-Introspection (`LocalClickySelfGuide.swift`)
+
+`Sources/LocalBrainKit/LocalClickySelfGuide.swift` lets users ask LocalClicky directly about its
+own shortcuts, modes, active engines, voice stack, or engine-specific limitations without
+memorizing documentation (see [`docs/SHORTCUTS-AND-CAPABILITIES.md`](SHORTCUTS-AND-CAPABILITIES.md)):
+
+- **`SelfIntrospectionIntent`** detects meta-questions about LocalClicky (shortcuts, hotkeys,
+  capabilities, active backend/voice setup, Maple vision/pointing differences, Advocate/Live
+  Companion usage) while returning `false` on ordinary world, code, screen, 3D, or third-party app
+  turns so normal turns incur zero prompt token overhead.
+- **`LocalClickySelfGuide`** formats a compact, grounded system block from a live
+  `LocalClickyRuntimeCapabilities` snapshot (current remapped shortcuts, Talk trigger mode,
+  per-role backends, STT/TTS preferences, Bengali install availability, and drawing/web toggles)
+  and injects it across all three engines (**Studio Broker**, **T3 Pi**, and **T3 Maple**, `0`
+  images).
 
 ## Measured on this dev machine (M2, 16 GB)
 

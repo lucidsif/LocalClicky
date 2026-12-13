@@ -135,6 +135,10 @@ struct CompanionPanelView: View {
                             .padding(.horizontal, DS.Spacing.lg)
                             .padding(.top, DS.Spacing.sm)
 
+                        liveCompanionSection
+                            .padding(.horizontal, DS.Spacing.lg)
+                            .padding(.top, DS.Spacing.sm)
+
                         conversationalAdvocateSection
                             .padding(.horizontal, DS.Spacing.lg)
                             .padding(.top, DS.Spacing.sm)
@@ -417,7 +421,10 @@ struct CompanionPanelView: View {
     @ViewBuilder
     private var permissionsCopySection: some View {
         if companionManager.allPermissionsGranted {
-            Text("Hold \(BuddyPushToTalkShortcut.pushToTalkDisplayText) to talk.")
+            let talkPrompt = companionManager.dictationTriggerMode == .tapToToggle
+                ? "Tap \(BuddyPushToTalkShortcut.pushToTalkDisplayText) to start or stop talking."
+                : "Hold \(BuddyPushToTalkShortcut.pushToTalkDisplayText) to talk."
+            Text(talkPrompt)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundColor(DS.Colors.textSecondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -680,6 +687,9 @@ struct CompanionPanelView: View {
         }
         if !ordered.contains(driveBackend) {
             ordered.append(driveBackend)
+        }
+        if let adv = companionManager.advocateBackendOverride, !ordered.contains(adv) {
+            ordered.append(adv)
         }
         return ordered
     }
@@ -1141,24 +1151,6 @@ struct CompanionPanelView: View {
 
     // MARK: - Voice & Language
 
-    private func sttPreferenceLabel(_ preference: VoiceSTTPreference) -> String {
-        switch preference {
-        case .auto: return "Auto"
-        case .speechServer: return "Speech Server (8301)"
-        case .onDeviceCPU: return "Whisper CPU"
-        case .appleBuiltIn: return "Apple"
-        }
-    }
-
-    private func ttsPreferenceLabel(_ preference: VoiceTTSPreference) -> String {
-        switch preference {
-        case .auto: return "Auto"
-        case .speechServer: return "Speech Server"
-        case .onDeviceCPU: return "Neural CPU"
-        case .appleBuiltIn: return "Apple"
-        }
-    }
-
     private var voiceLanguageSection: some View {
         _ = companionManager.voiceEngineRevision
         let mode = companionManager.spokenLanguageMode
@@ -1168,12 +1160,48 @@ struct CompanionPanelView: View {
             || ttsPref.effectiveAllowsStudioSpeechServer(activeBackend: companionManager.activeBackend)
         let serverHealthy = companionManager.isSpeechServerHealthy
         let ttsBengaliReady = companionManager.isBengaliTTSAvailable
+        let needsBengaliSTTWarning = mode == .bengali
+            && !companionManager.isBengaliSTTInstalled
+            && !serverHealthy
 
         return VStack(alignment: .leading, spacing: 6) {
             Text("VOICE & LANGUAGE")
                 .font(.system(size: 10, weight: .semibold, design: .rounded))
                 .foregroundColor(DS.Colors.textTertiary)
                 .accessibilityAddTraits(.isHeader)
+
+            // Dictation trigger mode (Hold vs Tap toggle)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack {
+                    Text("Dictation mode")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(DS.Colors.textSecondary)
+
+                    Spacer()
+
+                    Picker(
+                        "Dictation mode",
+                        selection: Binding(
+                            get: { companionManager.dictationTriggerMode },
+                            set: { companionManager.setDictationTriggerMode($0) }
+                        )
+                    ) {
+                        ForEach(DictationTriggerMode.allCases, id: \.self) { trigger in
+                            Text(trigger.shortLabel).tag(trigger)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 148)
+                    .accessibilityLabel("Dictation mode")
+                }
+
+                Text("\(BuddyPushToTalkShortcut.pushToTalkDisplayText): \(companionManager.dictationTriggerMode.hintText)")
+                    .font(.system(size: 9.5, weight: .regular))
+                    .foregroundColor(DS.Colors.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.vertical, 1)
 
             // Spoken language picker
             HStack {
@@ -1207,6 +1235,36 @@ struct CompanionPanelView: View {
             }
             .padding(.vertical, 1)
 
+            if needsBengaliSTTWarning {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11))
+                        .foregroundColor(DS.Colors.warning)
+                        .padding(.top, 1)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Bengali mic needs Whisper")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundColor(DS.Colors.warningText)
+                        Text("Apple Speech is English-only. Run ./scripts/fetch-bengali-voice.sh for offline Bengali recognition.")
+                            .font(.system(size: 9.5))
+                            .foregroundColor(DS.Colors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
+                        .fill(DS.Colors.warning.opacity(0.10))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
+                        .stroke(DS.Colors.warning.opacity(0.32), lineWidth: 0.75)
+                )
+            }
+
             // STT engine picker
             HStack {
                 Text("STT engine")
@@ -1221,17 +1279,17 @@ struct CompanionPanelView: View {
                             companionManager.setVoiceSTTPreference(option)
                         }) {
                             if option == sttPref {
-                                Label(sttPreferenceLabel(option), systemImage: "checkmark")
+                                Label(option.shortLabel, systemImage: "checkmark")
                             } else {
-                                Text(sttPreferenceLabel(option))
+                                Text(option.shortLabel)
                             }
                         }
                     }
                 } label: {
-                    MenuChip(text: sttPreferenceLabel(sttPref))
+                    MenuChip(text: sttPref.shortLabel)
                 }
                 .accessibilityLabel("STT engine")
-                .accessibilityValue(sttPreferenceLabel(sttPref))
+                .accessibilityValue(sttPref.shortLabel)
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .frame(maxWidth: 175, alignment: .trailing)
@@ -1253,17 +1311,17 @@ struct CompanionPanelView: View {
                             companionManager.setVoiceTTSPreference(option)
                         }) {
                             if option == ttsPref {
-                                Label(ttsPreferenceLabel(option), systemImage: "checkmark")
+                                Label(option.shortLabel, systemImage: "checkmark")
                             } else {
-                                Text(ttsPreferenceLabel(option))
+                                Text(option.shortLabel)
                             }
                         }
                     }
                 } label: {
-                    MenuChip(text: ttsPreferenceLabel(ttsPref))
+                    MenuChip(text: ttsPref.shortLabel)
                 }
                 .accessibilityLabel("TTS engine")
-                .accessibilityValue(ttsPreferenceLabel(ttsPref))
+                .accessibilityValue(ttsPref.shortLabel)
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .frame(maxWidth: 175, alignment: .trailing)
@@ -1420,6 +1478,161 @@ struct CompanionPanelView: View {
         }
     }
 
+    // MARK: - Live Companion (Hands-Free Voice + Screen Watching)
+
+    private var liveCompanionSection: some View {
+        let isActive = companionManager.isLiveCompanionActive
+        let currentShortcut = companionManager.liveCompanionShortcut
+        let shortcutConflictsTalk = currentShortcut.conflicts(with: BuddyPushToTalkShortcut.currentShortcutOption)
+        let shortcutConflictsDrive = currentShortcut.conflicts(with: driveShortcut)
+        let shortcutConflictsAdvocate = currentShortcut.conflicts(with: companionManager.advocateShortcut)
+        let sky = Color(hex: "#38BDF8")
+        let coral = Color(hex: "#F87171")
+
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 6) {
+                Text("LIVE COMPANION · HANDS-FREE")
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .foregroundColor(DS.Colors.textTertiary)
+                    .accessibilityAddTraits(.isHeader)
+
+                Spacer()
+
+                Text(currentShortcut.displayText)
+                    .font(.system(size: 9, weight: .medium, design: .monospaced))
+                    .foregroundColor(DS.Colors.textSecondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(
+                        Capsule()
+                            .fill(DS.Colors.surface2)
+                    )
+                    .overlay(
+                        Capsule()
+                            .stroke(DS.Colors.borderSubtle, lineWidth: 0.5)
+                    )
+            }
+
+            // Primary Start / Stop Live Companion button
+            Button(action: { companionManager.toggleLiveCompanionMode() }) {
+                HStack(spacing: 7) {
+                    Circle()
+                        .fill(isActive ? coral : sky)
+                        .frame(width: 7, height: 7)
+                        .shadow(color: (isActive ? coral : sky).opacity(0.6), radius: 3)
+
+                    Text(isActive ? "Stop Live Companion" : "Start Live Companion")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(DS.Colors.textPrimary)
+
+                    Spacer()
+
+                    if companionManager.liveCompanionCallsUsed > 0 {
+                        let calls = companionManager.liveCompanionCallsUsed
+                        Text("\(calls) \(calls == 1 ? "call" : "calls")")
+                            .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                            .foregroundColor(DS.Colors.textSecondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(
+                                Capsule()
+                                    .fill(Color.white.opacity(0.08))
+                            )
+                    }
+
+                    Image(systemName: isActive ? "stop.fill" : "waveform.and.mic")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(isActive ? coral : sky)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .frame(maxWidth: .infinity)
+                .background(
+                    RoundedRectangle(cornerRadius: DS.CornerRadius.medium, style: .continuous)
+                        .fill((isActive ? coral : sky).opacity(0.14))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: DS.CornerRadius.medium, style: .continuous)
+                        .stroke((isActive ? coral : sky).opacity(0.40), lineWidth: 0.8)
+                )
+            }
+            .buttonStyle(.plain)
+            .pointerCursor()
+            .accessibilityLabel(isActive ? "Stop Live Companion" : "Start Live Companion")
+
+            // Conflict-aware toggle shortcut picker
+            HStack {
+                Text("Toggle shortcut")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(DS.Colors.textSecondary)
+
+                Spacer()
+
+                Menu {
+                    ForEach(BuddyPushToTalkShortcut.ShortcutOption.allCases, id: \.self) { option in
+                        let conflictsTalk = option.conflicts(with: BuddyPushToTalkShortcut.currentShortcutOption)
+                        let conflictsDrive = option.conflicts(with: driveShortcut)
+                        let conflictsAdvocate = option.conflicts(with: companionManager.advocateShortcut)
+                        let conflicts = conflictsTalk || conflictsDrive || conflictsAdvocate
+                        Button(action: {
+                            companionManager.setLiveCompanionShortcut(option)
+                        }) {
+                            if option == currentShortcut {
+                                Label(option.displayText, systemImage: "checkmark")
+                            } else if conflictsTalk {
+                                Text("\(option.displayText)  ·  used by Talk")
+                            } else if conflictsDrive {
+                                Text("\(option.displayText)  ·  used by Drive")
+                            } else if conflictsAdvocate {
+                                Text("\(option.displayText)  ·  used by Advocate")
+                            } else {
+                                Text(option.displayText)
+                            }
+                        }
+                        .disabled(conflicts)
+                    }
+                } label: {
+                    MenuChip(text: currentShortcut.displayText)
+                }
+                .accessibilityLabel("Live Companion toggle shortcut")
+                .accessibilityValue(currentShortcut.displayText)
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(maxWidth: 185, alignment: .trailing)
+                .pointerCursor()
+            }
+            .padding(.vertical, 1)
+
+            if shortcutConflictsTalk || shortcutConflictsDrive || shortcutConflictsAdvocate {
+                let conflictTarget = shortcutConflictsTalk ? "Talk" : (shortcutConflictsDrive ? "Drive" : "Advocate")
+                Text("Conflicts with \(conflictTarget) — choose another shortcut.")
+                    .font(.system(size: 9.5, weight: .regular))
+                    .foregroundColor(DS.Colors.warningText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            // Watch screen on each question toggle
+            VStack(alignment: .leading, spacing: 3) {
+                Toggle(isOn: Binding(
+                    get: { companionManager.liveCompanionWatchScreen },
+                    set: { companionManager.setLiveCompanionWatchScreen($0) }
+                )) {
+                    Text("Watch screen on each question")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundColor(DS.Colors.textSecondary)
+                }
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .tint(DS.Colors.accent)
+
+                Text("0 calls while silent · reads Safari/screen only when you speak")
+                    .font(.system(size: 9.5, weight: .regular))
+                    .foregroundColor(DS.Colors.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
     // MARK: - Conversational Advocate (Silent)
 
     private var advocateEngineLabel: String {
@@ -1435,6 +1648,7 @@ struct CompanionPanelView: View {
         let currentShortcut = companionManager.advocateShortcut
         let shortcutConflictsTalk = currentShortcut.conflicts(with: BuddyPushToTalkShortcut.currentShortcutOption)
         let shortcutConflictsDrive = currentShortcut.conflicts(with: driveShortcut)
+        let shortcutConflictsLive = currentShortcut.conflicts(with: companionManager.liveCompanionShortcut)
         let emerald = Color(hex: "#34D399")
         let coral = Color(hex: "#F87171")
 
@@ -1508,7 +1722,8 @@ struct CompanionPanelView: View {
                     ForEach(BuddyPushToTalkShortcut.ShortcutOption.allCases, id: \.self) { option in
                         let conflictsTalk = option.conflicts(with: BuddyPushToTalkShortcut.currentShortcutOption)
                         let conflictsDrive = option.conflicts(with: driveShortcut)
-                        let conflicts = conflictsTalk || conflictsDrive
+                        let conflictsLive = option.conflicts(with: companionManager.liveCompanionShortcut)
+                        let conflicts = conflictsTalk || conflictsDrive || conflictsLive
                         Button(action: {
                             companionManager.setAdvocateShortcut(option)
                         }) {
@@ -1518,6 +1733,8 @@ struct CompanionPanelView: View {
                                 Text("\(option.displayText)  ·  used by Talk")
                             } else if conflictsDrive {
                                 Text("\(option.displayText)  ·  used by Drive")
+                            } else if conflictsLive {
+                                Text("\(option.displayText)  ·  used by Live")
                             } else {
                                 Text(option.displayText)
                             }
@@ -1536,8 +1753,9 @@ struct CompanionPanelView: View {
             }
             .padding(.vertical, 1)
 
-            if shortcutConflictsTalk || shortcutConflictsDrive {
-                Text("Conflicts with \(shortcutConflictsTalk ? "Talk" : "Drive") — choose another shortcut.")
+            if shortcutConflictsTalk || shortcutConflictsDrive || shortcutConflictsLive {
+                let conflictTarget = shortcutConflictsTalk ? "Talk" : (shortcutConflictsDrive ? "Drive" : "Live Companion")
+                Text("Conflicts with \(conflictTarget) — choose another shortcut.")
                     .font(.system(size: 9.5, weight: .regular))
                     .foregroundColor(DS.Colors.warningText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1784,7 +2002,11 @@ struct CompanionPanelView: View {
     // MARK: - Drive Mode
 
     private var driveBackend: InferenceBackend {
-        InferenceBackend(rawValue: driveBackendRaw) ?? .studioBroker
+        _ = (driveSelectionRevision, companionManager.selectionRevision)
+        guard UserDefaults.standard.string(forKey: ModelPreferences.driveBackendKey) != nil else {
+            return companionManager.activeBackend
+        }
+        return InferenceBackend(rawValue: driveBackendRaw) ?? companionManager.activeBackend
     }
 
     private var driveShortcut: BuddyPushToTalkShortcut.ShortcutOption {
@@ -1798,27 +2020,11 @@ struct CompanionPanelView: View {
     }
 
     private var effectiveDriveModelIdentifier: String {
-        _ = driveSelectionRevision
+        _ = (driveSelectionRevision, companionManager.selectionRevision)
         if let profile = selectedDriveProfile {
             return profile.id
         }
-        if let stored = ModelPreferences.selectedDriveModel(for: driveBackend), !stored.isEmpty {
-            return stored
-        }
-        let visionModels = companionManager.providerCatalog.models(for: driveBackend, role: .vision)
-        if let preferredVision = SelectionContext.preferredModel(for: .grounding, in: visionModels, backend: driveBackend)?.id
-            ?? visionModels.first?.id {
-            return preferredVision
-        }
-        let chatModels = companionManager.providerCatalog.models(for: driveBackend, role: .chat)
-        if let preferredChat = SelectionContext.preferredModel(for: .chat, in: chatModels, backend: driveBackend)?.id
-            ?? chatModels.first?.id {
-            return preferredChat
-        }
-        let status = companionManager.providerCatalog.status(for: driveBackend)
-        return status?.defaultModel
-            ?? status?.models.first?.id
-            ?? ""
+        return companionManager.resolvedDriveModelId(backend: driveBackend, profile: nil)
     }
 
     private var effectiveDriveDisplayLabel: String {
@@ -2192,9 +2398,13 @@ struct CompanionPanelView: View {
             if let currentIdentifier, !currentIdentifier.isEmpty {
                 return displayLabel(forIdentifier: currentIdentifier, backend: effectiveBackend)
             }
-            if (role == .vision || role == .grounding),
-               discovered.isEmpty && matchingProfiles.isEmpty {
-                return "None (text-only)"
+            if discovered.isEmpty && matchingProfiles.isEmpty {
+                if role == .vision {
+                    return "On-device OCR + Page AX"
+                }
+                if role == .grounding {
+                    return "Needs vision (Studio/Pi)"
+                }
             }
             return "None"
         }()
@@ -2664,6 +2874,9 @@ struct CompanionPanelView: View {
         }
         switch companionManager.voiceState {
         case .idle:
+            if companionManager.isLiveCompanionActive {
+                return "Live"
+            }
             return companionManager.isAdvocateActive ? "Advocate" : "Active"
         case .listening:
             return "Listening"

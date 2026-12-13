@@ -14,13 +14,12 @@
 //  resident makes synthesis effectively instant.
 //
 
-import AVFoundation
 import CSherpaOnnx
 import Foundation
 import LocalBrainKit
 
 @MainActor
-final class PiperSpeechSynthesisClient: NSObject, SpeechSynthesizing, AVAudioPlayerDelegate {
+final class PiperSpeechSynthesisClient: SpeechSynthesizing {
 
     private struct VoiceModelFiles {
         let modelURL: URL
@@ -50,23 +49,18 @@ final class PiperSpeechSynthesisClient: NSObject, SpeechSynthesizing, AVAudioPla
     /// matters.
     private let engine: SynthesisEngine
 
-    /// WAV clips waiting to play, so successive sentences (streamed from the
-    /// model) speak back-to-back without overlapping.
-    private struct QueuedClip {
-        let wav: Data
-        let id: Int?
-        /// Silence at the front of the clip, so the first word is heard this
-        /// long after the clip starts.
-        let leadInSilenceSeconds: Double
-    }
-    private var clipQueue: [QueuedClip] = []
-    private var player: AVAudioPlayer?
-    private(set) var isPlaying = false
+    /// Shared sequential WAV player so successive streamed sentences play back-to-back
+    /// without overlapping or race-induced cutoffs.
+    private let audioPlayer = SequentialWAVAudioPlayer()
+    var isPlaying: Bool { audioPlayer.isPlaying }
     /// Bumped on every `stopPlayback()` so an in-flight synthesis from a
     /// cancelled turn is discarded instead of playing after Escape / barge-in.
     private var playbackGeneration: UInt64 = 0
     /// Called when a clip queued with an id starts playing (see SpeechSynthesizing).
-    var onClipStart: (@MainActor (SpeechClipStart) -> Void)?
+    var onClipStart: (@MainActor (SpeechClipStart) -> Void)? {
+        get { audioPlayer.onClipStart }
+        set { audioPlayer.onClipStart = newValue }
+    }
 
     /// Returns nil if the bundled English voice can't be found or the model won't load,
     /// so the coordinator can fall back to the Apple voice. (A factory rather
@@ -149,7 +143,6 @@ final class PiperSpeechSynthesisClient: NSObject, SpeechSynthesizing, AVAudioPla
         self.language = .english
         self.sampleRate = Int(SherpaOnnxOfflineTtsSampleRate(ttsPointer))
         self.engine = SynthesisEngine(handle: ttsHandle)
-        super.init()
     }
 
     private init?(language: SpokenLanguage, files: VoiceModelFiles) {
@@ -188,7 +181,6 @@ final class PiperSpeechSynthesisClient: NSObject, SpeechSynthesizing, AVAudioPla
         self.language = language
         self.sampleRate = Int(SherpaOnnxOfflineTtsSampleRate(ttsPointer))
         self.engine = SynthesisEngine(handle: ttsHandle)
-        super.init()
     }
 
     // MARK: - SpeechSynthesizing
@@ -209,7 +201,7 @@ final class PiperSpeechSynthesisClient: NSObject, SpeechSynthesizing, AVAudioPla
             // beginning" problem. Prepend a short silence so the warm-up eats the
             // silence, not the first word. Mid-answer clips don't need it (the device
             // is already running), so they stay gapless.
-            let isColdStart = (player == nil && clipQueue.isEmpty)
+            let isColdStart = !audioPlayer.isPlaying
             let leadInSilenceSeconds = isColdStart ? 0.18 : 0.0
 
             guard let wav = await engine.synthesize(chunk, leadInSilenceSeconds: leadInSilenceSeconds) else {
@@ -218,7 +210,7 @@ final class PiperSpeechSynthesisClient: NSObject, SpeechSynthesizing, AVAudioPla
             try Task.checkCancellation()
             guard generation == playbackGeneration else { throw CancellationError() }
             let chunkClipID = (index == 0) ? clipID : nil
-            guard enqueue(QueuedClip(wav: wav, id: chunkClipID, leadInSilenceSeconds: leadInSilenceSeconds)) else {
+            guard audioPlayer.enqueue(wav: wav, clipID: chunkClipID, leadInSilenceSeconds: leadInSilenceSeconds) else {
                 throw PiperError.playbackFailed
             }
         }
@@ -226,10 +218,7 @@ final class PiperSpeechSynthesisClient: NSObject, SpeechSynthesizing, AVAudioPla
 
     func stopPlayback() {
         playbackGeneration &+= 1
-        clipQueue.removeAll()
-        player?.stop()
-        player = nil
-        isPlaying = false
+        audioPlayer.stopPlayback()
     }
 
     /// One throwaway synthesis to pay the graph's first-run cost up front, so the
@@ -287,104 +276,12 @@ final class PiperSpeechSynthesisClient: NSObject, SpeechSynthesizing, AVAudioPla
                 return nil
             }
             let leadInSamples = max(0, Int(leadInSilenceSeconds * Double(sampleRate)))
-            return PiperSpeechSynthesisClient.makeWAVData(
-                samples: samples, count: Int(generated.n),
-                sampleRate: sampleRate, leadInSilenceSamples: leadInSamples)
-        }
-    }
-
-    /// Wraps mono float32 samples in [-1, 1] as a 16-bit PCM WAV so AVAudioPlayer
-    /// can play them straight from memory (no temp file).
-    private nonisolated static func makeWAVData(samples: UnsafePointer<Float>, count: Int, sampleRate: Int,
-                                                leadInSilenceSamples: Int = 0) -> Data {
-        let channels = 1, bitsPerSample = 16
-        let blockAlign = channels * bitsPerSample / 8
-        let byteRate = sampleRate * blockAlign
-        let leadIn = max(0, leadInSilenceSamples)
-        let totalSamples = count + leadIn
-        let dataSize = totalSamples * blockAlign
-
-        var data = Data(capacity: 44 + dataSize)
-        func putString(_ s: String) { data.append(contentsOf: s.utf8) }
-        func putU32(_ v: UInt32) { var x = v.littleEndian; withUnsafeBytes(of: &x) { data.append(contentsOf: $0) } }
-        func putU16(_ v: UInt16) { var x = v.littleEndian; withUnsafeBytes(of: &x) { data.append(contentsOf: $0) } }
-
-        putString("RIFF"); putU32(UInt32(36 + dataSize)); putString("WAVE")
-        putString("fmt "); putU32(16); putU16(1); putU16(UInt16(channels))
-        putU32(UInt32(sampleRate)); putU32(UInt32(byteRate))
-        putU16(UInt16(blockAlign)); putU16(UInt16(bitsPerSample))
-        putString("data"); putU32(UInt32(dataSize))
-
-        var pcm = [Int16](repeating: 0, count: totalSamples)   // leading entries stay 0 (silence)
-        for i in 0..<count {
-            let sample = samples[i]
-            let clamped = sample.isFinite ? max(-1.0, min(1.0, sample)) : 0.0
-            pcm[leadIn + i] = Int16(clamped * 32767.0)
-        }
-        pcm.withUnsafeBytes { data.append(contentsOf: $0) }
-        return data
-    }
-
-    // MARK: - Playback queue
-
-    private func enqueue(_ clip: QueuedClip) -> Bool {
-        clipQueue.append(clip)
-        isPlaying = true
-        startNextIfIdle()
-        return true
-    }
-
-    /// Starts the next queued clip *only when nothing is currently the active
-    /// player*. Advancement between clips is otherwise driven solely by the
-    /// finish-delegate (guarded by player identity). This is what prevents the
-    /// cut-off bug: when a freshly-synthesized clip was enqueued in the gap
-    /// between a clip finishing and its delegate running, the old code could start
-    /// the next clip *and then* have the stale delegate nil out that
-    /// now-current-and-playing player — silencing it mid-sentence. Keying every
-    /// transition off `player == nil` + the delegate's identity check makes each
-    /// clip play to completion before the next begins.
-    private func startNextIfIdle() {
-        guard player == nil else { return }
-        guard !clipQueue.isEmpty else {
-            isPlaying = false
-            return
-        }
-        let clip = clipQueue.removeFirst()
-        do {
-            let newPlayer = try AVAudioPlayer(data: clip.wav)
-            newPlayer.delegate = self
-            newPlayer.prepareToPlay()
-            player = newPlayer
-            isPlaying = true
-            // If playback can't actually start, the finish-delegate never fires,
-            // so isPlaying would stay true forever — wedging the transient-hide
-            // loop and anything that waits on isPlaying. Drop the clip and move on.
-            if newPlayer.play() {
-                // The clip is playing now. Whoever queued it with an id hears
-                // about it here, once, and never for a clip dropped above or
-                // below.
-                if let id = clip.id {
-                    onClipStart?(SpeechClipStart(id: id, audibleIn: clip.leadInSilenceSeconds))
-                }
-            } else {
-                player = nil
-                startNextIfIdle()
-            }
-        } catch {
-            // Skip the bad clip and keep going rather than getting stuck.
-            startNextIfIdle()
-        }
-    }
-
-    // Delegate callbacks arrive off the main actor — hop back before touching state.
-    nonisolated func audioPlayerDidFinishPlaying(_ finishedPlayer: AVAudioPlayer, successfully flag: Bool) {
-        Task { @MainActor in
-            // Only advance when the player that finished is still the active one;
-            // a stale callback from an already-superseded clip must not nil out
-            // (and thus silence) the clip currently playing.
-            guard self.player === finishedPlayer else { return }
-            self.player = nil
-            self.startNextIfIdle()
+            return BuddyWAVFileBuilder.buildWAVData(
+                fromFloatSamples: samples,
+                count: Int(generated.n),
+                sampleRate: sampleRate,
+                leadInSilenceSamples: leadInSamples
+            )
         }
     }
 
@@ -392,77 +289,17 @@ final class PiperSpeechSynthesisClient: NSObject, SpeechSynthesizing, AVAudioPla
 
     private static func locateVoiceDirectory() -> URL? {
         let voiceFile = "en_US-ryan-medium.onnx"
-
-        // 1) Inside LocalClicky.app: Contents/Resources/sherpa/voice
-        if let resources = Bundle.main.resourceURL {
-            let bundled = resources.appendingPathComponent("sherpa/voice", isDirectory: true)
-            if FileManager.default.fileExists(atPath: bundled.appendingPathComponent(voiceFile).path) {
-                return bundled
-            }
+        return SherpaModelLocator.findModel(subpath: "voice") { directory in
+            FileManager.default.fileExists(atPath: directory.appendingPathComponent(voiceFile).path)
+                ? directory
+                : nil
         }
-
-        // 2) Development (`swift run`): walk up from the executable to the repo
-        //    root and look in vendor/sherpa/voice.
-        var directory = Bundle.main.executableURL?.deletingLastPathComponent()
-        for _ in 0..<5 {
-            guard let current = directory else { break }
-            let candidate = current.appendingPathComponent("vendor/sherpa/voice", isDirectory: true)
-            if FileManager.default.fileExists(atPath: candidate.appendingPathComponent(voiceFile).path) {
-                return candidate
-            }
-            directory = current.deletingLastPathComponent()
-        }
-        return nil
     }
 
     private static func locateBengaliVoiceFiles() -> VoiceModelFiles? {
-        var searchRoots: [URL] = []
-
-        // 1) Inside LocalClicky.app: Contents/Resources/sherpa/voice-bn
-        if let resources = Bundle.main.resourceURL {
-            searchRoots.append(resources.appendingPathComponent("sherpa/voice-bn", isDirectory: true))
+        SherpaModelLocator.findModel(subpath: "voice-bn") { directory in
+            resolveBengaliVoiceFiles(in: directory)
         }
-
-        // 2) User Application Support: ~/Library/Application Support/LocalClicky/sherpa/voice-bn
-        if let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
-            searchRoots.append(appSupport.appendingPathComponent("LocalClicky/sherpa/voice-bn", isDirectory: true))
-        }
-
-        // 3) Development (`swift run`): walk up from the executable to the repo
-        //    root and look in vendor/sherpa/voice-bn.
-        var directory = Bundle.main.executableURL?.deletingLastPathComponent()
-        for _ in 0..<5 {
-            guard let current = directory else { break }
-            searchRoots.append(current.appendingPathComponent("vendor/sherpa/voice-bn", isDirectory: true))
-            directory = current.deletingLastPathComponent()
-        }
-
-        let fm = FileManager.default
-        for root in searchRoots {
-            var isDir: ObjCBool = false
-            guard fm.fileExists(atPath: root.path, isDirectory: &isDir), isDir.boolValue else {
-                continue
-            }
-            if let direct = resolveBengaliVoiceFiles(in: root) {
-                return direct
-            }
-            // Also check one subdirectory level deep (e.g. voice-bn/vits-coqui-bn-custom_female/).
-            if let children = try? fm.contentsOfDirectory(
-                at: root,
-                includingPropertiesForKeys: [.isDirectoryKey],
-                options: [.skipsHiddenFiles]
-            ) {
-                let subdirs = children
-                    .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
-                    .sorted { $0.lastPathComponent < $1.lastPathComponent }
-                for subdir in subdirs {
-                    if let nested = resolveBengaliVoiceFiles(in: subdir) {
-                        return nested
-                    }
-                }
-            }
-        }
-        return nil
     }
 
     private static func resolveBengaliVoiceFiles(in directory: URL) -> VoiceModelFiles? {
@@ -474,25 +311,7 @@ final class PiperSpeechSynthesisClient: NSObject, SpeechSynthesizing, AVAudioPla
         }
 
         // Prefer model.onnx; otherwise accept the first *.onnx file in the directory.
-        let preferredModel = directory.appendingPathComponent("model.onnx")
-        var preferredIsDir: ObjCBool = false
-        let modelURL: URL
-        if fm.fileExists(atPath: preferredModel.path, isDirectory: &preferredIsDir), !preferredIsDir.boolValue {
-            modelURL = preferredModel
-        } else if let entries = try? fm.contentsOfDirectory(
-            at: directory,
-            includingPropertiesForKeys: [.isRegularFileKey],
-            options: [.skipsHiddenFiles]
-        ) {
-            let onnxFiles = entries
-                .filter {
-                    $0.pathExtension.lowercased() == "onnx"
-                        && (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
-                }
-                .sorted { $0.lastPathComponent < $1.lastPathComponent }
-            guard let firstModel = onnxFiles.first else { return nil }
-            modelURL = firstModel
-        } else {
+        guard let modelURL = SherpaModelLocator.preferredOnnxFile(in: directory, preferInt8: false) else {
             return nil
         }
 
@@ -510,53 +329,9 @@ final class PiperSpeechSynthesisClient: NSObject, SpeechSynthesizing, AVAudioPla
     }
 
     private static func locateKokoroVoiceFiles() -> KokoroVoiceModelFiles? {
-        var searchRoots: [URL] = []
-
-        // 1) Inside LocalClicky.app: Contents/Resources/sherpa/voice-kokoro
-        if let resources = Bundle.main.resourceURL {
-            searchRoots.append(resources.appendingPathComponent("sherpa/voice-kokoro", isDirectory: true))
+        SherpaModelLocator.findModel(subpath: "voice-kokoro") { directory in
+            resolveKokoroVoiceFiles(in: directory)
         }
-
-        // 2) User Application Support: ~/Library/Application Support/LocalClicky/sherpa/voice-kokoro
-        if let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
-            searchRoots.append(appSupport.appendingPathComponent("LocalClicky/sherpa/voice-kokoro", isDirectory: true))
-        }
-
-        // 3) Development (`swift run`): walk up from the executable to the repo
-        //    root and look in vendor/sherpa/voice-kokoro.
-        var directory = Bundle.main.executableURL?.deletingLastPathComponent()
-        for _ in 0..<5 {
-            guard let current = directory else { break }
-            searchRoots.append(current.appendingPathComponent("vendor/sherpa/voice-kokoro", isDirectory: true))
-            directory = current.deletingLastPathComponent()
-        }
-
-        let fm = FileManager.default
-        for root in searchRoots {
-            var isDir: ObjCBool = false
-            guard fm.fileExists(atPath: root.path, isDirectory: &isDir), isDir.boolValue else {
-                continue
-            }
-            if let direct = resolveKokoroVoiceFiles(in: root) {
-                return direct
-            }
-            // Also check one subdirectory level deep (e.g. voice-kokoro/kokoro-en-v0_19/).
-            if let children = try? fm.contentsOfDirectory(
-                at: root,
-                includingPropertiesForKeys: [.isDirectoryKey],
-                options: [.skipsHiddenFiles]
-            ) {
-                let subdirs = children
-                    .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
-                    .sorted { $0.lastPathComponent < $1.lastPathComponent }
-                for subdir in subdirs {
-                    if let nested = resolveKokoroVoiceFiles(in: subdir) {
-                        return nested
-                    }
-                }
-            }
-        }
-        return nil
     }
 
     private static func resolveKokoroVoiceFiles(in directory: URL) -> KokoroVoiceModelFiles? {
@@ -580,25 +355,7 @@ final class PiperSpeechSynthesisClient: NSObject, SpeechSynthesizing, AVAudioPla
             return nil
         }
 
-        let preferredModel = directory.appendingPathComponent("model.onnx")
-        var preferredIsDir: ObjCBool = false
-        let modelURL: URL
-        if fm.fileExists(atPath: preferredModel.path, isDirectory: &preferredIsDir), !preferredIsDir.boolValue {
-            modelURL = preferredModel
-        } else if let entries = try? fm.contentsOfDirectory(
-            at: directory,
-            includingPropertiesForKeys: [.isRegularFileKey],
-            options: [.skipsHiddenFiles]
-        ) {
-            let onnxFiles = entries
-                .filter {
-                    $0.pathExtension.lowercased() == "onnx"
-                        && (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
-                }
-                .sorted { $0.lastPathComponent < $1.lastPathComponent }
-            guard let firstModel = onnxFiles.first else { return nil }
-            modelURL = firstModel
-        } else {
+        guard let modelURL = SherpaModelLocator.preferredOnnxFile(in: directory, preferInt8: false) else {
             return nil
         }
 

@@ -52,6 +52,10 @@ node scripts/repo-map/build-graph.mjs   # Refresh 0-token LLM repo map (<100ms)
 
 See [`docs/UNDERSTAND-FOR-BOTH.md`](docs/UNDERSTAND-FOR-BOTH.md) for the full guide, vertical-slice overview, and optional Understand-Anything dashboard setup.
 
+Key feature references:
+- [`docs/SHORTCUTS-AND-CAPABILITIES.md`](docs/SHORTCUTS-AND-CAPABILITIES.md) — all keyboard shortcuts, conflict rules, per-engine capability & limitation matrix, voice triggers, and built-in self-introspection.
+- [`docs/VOICE-AND-ADVOCATE.md`](docs/VOICE-AND-ADVOCATE.md) — bilingual English + Bengali (বাংলা) voice, configurable local STT/TTS stack, Maple-mode `0%` Studio default, and Silent Conversational Advocate.
+
 ---
 
 | Capability | Original Clicky | LocalClicky |
@@ -162,10 +166,22 @@ scripts/release.sh            # build + DMG + publish the GitHub Release (mainta
 
 ## How to use it
 
-- **Hold Control + Option and speak. Release to send.** LocalClicky transcribes
-  on-device, screenshots your current screen, asks the local vision model, speaks
-  the answer, and — when it helps — flies the blue cursor to the relevant button,
-  menu, or field.
+- **Talk on `Control + Option` (Hold or Tap-to-Toggle):** hold **Control + Option**
+  while speaking and release to send — or switch **Voice & Language** to **Press to start
+  / stop** (tap-toggle) to tap once to start listening and tap again to send. LocalClicky
+  transcribes on-device, screenshots your current screen when relevant, asks your local
+  model, speaks the answer, and flies the blue cursor to point when needed.
+- **Continuous Live Companion (`Option + Command + Space`):** press once to start
+  hands-free two-way voice conversation (and optionally watch your screen or open Safari
+  page on demand, with `0` idle LLM calls while silent) with automatic echo gating and
+  EN/BN spoken stop commands (*"stop live mode"*, *"লাইভ মোড বন্ধ করো"*); press again or
+  click **Stop** on the floating pill to end. See
+  [`docs/SHORTCUTS-AND-CAPABILITIES.md`](docs/SHORTCUTS-AND-CAPABILITIES.md).
+- **Ask LocalClicky about itself (built-in self-introspection):** no need to memorize
+  hotkeys or engine rules — just ask *"what are your shortcuts?"*, *"what can you do?"*,
+  *"which engine and voice stack am I using?"*, or *"why can't T3 Maple point with the
+  cursor?"*. LocalClicky injects its live configured shortcuts, engines, and capabilities
+  into the turn across **Studio Broker**, **T3 Pi**, and **T3 Maple**.
 - **Speak & respond in Bengali (বাংলা) + configurable local voice stack:** pick
   **Auto (EN + বাংলা)**, **English**, or **বাংলা** in the panel's **Voice & Language**
   section — or ask mid-conversation (*"respond in Bengali"*, *"বাংলায় বলো"*). Run
@@ -174,7 +190,8 @@ scripts/release.sh            # build + DMG + publish the GitHub Release (mainta
   Kokoro English neural TTS). Separate **STT** and **TTS** pickers let you choose **Auto**,
   **Studio Speech Server (`127.0.0.1:8301`)**, **On-Device CPU**, or **Apple Built-In**.
   When **T3 Maple** is your active backend, **Auto** automatically resolves STT and TTS to
-  **On-Device CPU** (0% Studio load) while keeping every engine explicitly selectable.
+  **On-Device CPU** (0% Studio load) while keeping every engine explicitly selectable. See
+  [`docs/VOICE-AND-ADVOCATE.md`](docs/VOICE-AND-ADVOCATE.md).
 - **Silent Conversational Advocate mode (`Option + Shift + Space`):** toggle live,
   100% silent visual coaching during calls or meetings without touching push-to-talk.
   Set a quick pre-brief (who you're talking to, your goal, and optional background notes)

@@ -497,9 +497,11 @@ public enum TurnPromptPlanner {
            !customSystem.isEmpty {
             systemWithContext += "\n\n" + customSystem
         }
-        if !(wantsGrounding || input.wantsSketch || input.inkPlan?.kind == .naming),
-           let languageLine = SpokenLanguageDetector.responseLanguageInstruction(for: input.responseLanguage) {
-            systemWithContext += "\n\n" + languageLine
+        if !(wantsGrounding || input.wantsSketch || input.inkPlan?.kind == .naming) {
+            systemWithContext = SpokenLanguageDetector.appendingResponseLanguageInstruction(
+                to: systemWithContext,
+                for: input.responseLanguage
+            )
         }
 
         var chatMessages: [InferenceChatMessage] = [.system(systemWithContext)]
@@ -598,6 +600,22 @@ public enum TurnPromptPlanner {
         )
     }
 
+    /// True when `messages` carry extracted text context (highlighted text, Accessibility
+    /// labels, open webpage content, circled-ink OCR, or full-screen OCR) that allows a
+    /// text-only Maple failover to answer accurately once images are stripped.
+    public static func supportsTextOnlyBusyFailover(messages: [InferenceChatMessage]) -> Bool {
+        let textContextMarkers = [
+            "Highlighted text (from ",
+            "Text and labels read directly from the app",
+            "Open webpage content (from ",
+            "Exact text inside the user's ",
+            "Visible screen text (from ",
+        ]
+        return messages.contains { message in
+            textContextMarkers.contains { message.content.contains($0) }
+        }
+    }
+
     /// Strips attached images and retargets any vision/screenshot-specific leading
     /// system prompt to `SelectionContext.selectedTextQuestionSystemPrompt` so a
     /// text-only Maple failover answers from extracted text rather than referring
@@ -610,12 +628,13 @@ public enum TurnPromptPlanner {
                 if message.content == SelectionContext.inkQuestionSystemPrompt
                     || lower.contains("screenshot")
                     || lower.contains("zoomed in on what they marked") {
-                    if let bengaliLine = SpokenLanguageDetector.responseLanguageInstruction(for: .bengali),
-                       message.content.contains(bengaliLine) {
-                        updatedContent = SelectionContext.selectedTextQuestionSystemPrompt + "\n\n" + bengaliLine
-                    } else {
-                        updatedContent = SelectionContext.selectedTextQuestionSystemPrompt
-                    }
+                    let hasBengaliInstruction = SpokenLanguageDetector
+                        .responseLanguageInstruction(for: .bengali)
+                        .map { message.content.contains($0) } ?? false
+                    updatedContent = SpokenLanguageDetector.appendingResponseLanguageInstruction(
+                        to: SelectionContext.selectedTextQuestionSystemPrompt,
+                        for: hasBengaliInstruction ? .bengali : .english
+                    )
                 } else {
                     updatedContent = message.content
                 }

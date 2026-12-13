@@ -8,7 +8,6 @@
 //  to Apple's AVSpeechSynthesizer if needed. Everything stays local either way.
 //
 
-import AVFoundation
 import Foundation
 import LocalBrainKit
 
@@ -85,14 +84,21 @@ final class SpeechSynthesisCoordinator: SpeechSynthesizing {
         didSet {
             guard speechServerURL != oldValue else { return }
             speechServerClient = LocalSpeechServerClient(baseURL: speechServerURL)
-            lastSpeechServerHealthy = false
+            speechServerRetryAfter = nil
+            updateSpeechServerHealth(false)
         }
     }
 
+    private static let speechServerRetryCooldownSeconds: TimeInterval = 30.0
     private var speechServerClient: LocalSpeechServerClient
     private var lastSpeechServerHealthy = false
+    private var speechServerRetryAfter: Date? = nil
     private var speechServerGeneration: UInt64 = 0
-    private let serverAudioQueue = ServerWAVPlaybackQueue()
+    private let serverAudioQueue = SequentialWAVAudioPlayer()
+
+    /// Called on the main actor whenever `isSpeechServerHealthy` transitions between
+    /// healthy and unhealthy (e.g. transient server error or post-cooldown recovery).
+    var onSpeechServerHealthChanged: (@MainActor (Bool) -> Void)?
 
     private var kokoroEnglish: PiperSpeechSynthesisClient?
     private var neural: PiperSpeechSynthesisClient?
@@ -115,11 +121,25 @@ final class SpeechSynthesisCoordinator: SpeechSynthesizing {
     var isSpeechServerHealthy: Bool { lastSpeechServerHealthy }
 
     /// Probes the loopback Speech Server (`GET /health`) and caches the result.
+    /// On failure, enters a 30-second cooldown before subsequent utterances re-probe.
     @discardableResult
     func refreshSpeechServerHealth() async -> Bool {
         let healthy = await speechServerClient.checkHealth(timeoutSeconds: 0.5) != nil
-        lastSpeechServerHealthy = healthy
+        if healthy {
+            speechServerRetryAfter = nil
+        } else {
+            speechServerRetryAfter = Date().addingTimeInterval(Self.speechServerRetryCooldownSeconds)
+        }
+        updateSpeechServerHealth(healthy)
         return healthy
+    }
+
+    private func updateSpeechServerHealth(_ healthy: Bool) {
+        let changed = (lastSpeechServerHealthy != healthy)
+        lastSpeechServerHealthy = healthy
+        if changed {
+            onSpeechServerHealthChanged?(healthy)
+        }
     }
 
     /// True if a neural voice (Speech Server, Kokoro-82M, or Piper) is active for English.
@@ -265,16 +285,25 @@ final class SpeechSynthesisCoordinator: SpeechSynthesizing {
             return
         }
 
-        // Studio Speech Server (loopback 127.0.0.1:8301 svara-tts) when allowed & healthy.
-        if ttsPreference.effectiveAllowsStudioSpeechServer(activeBackend: activeBackend) && lastSpeechServerHealthy {
-            let handled = try await trySpeakViaSpeechServer(
-                originalText: text,
-                cleaned: cleaned,
-                language: language,
-                clipID: clipID
-            )
-            if handled {
-                return
+        // Studio Speech Server (loopback 127.0.0.1:8301 svara-tts) when allowed & healthy
+        // (or when a previous transient-failure cooldown has elapsed).
+        let allowsServer = ttsPreference.effectiveAllowsStudioSpeechServer(activeBackend: activeBackend)
+        if allowsServer {
+            var serverReady = lastSpeechServerHealthy
+            if !serverReady, let retryAfter = speechServerRetryAfter, Date() >= retryAfter {
+                serverReady = await refreshSpeechServerHealth()
+                try Task.checkCancellation()
+            }
+            if serverReady {
+                let handled = try await trySpeakViaSpeechServer(
+                    originalText: text,
+                    cleaned: cleaned,
+                    language: language,
+                    clipID: clipID
+                )
+                if handled {
+                    return
+                }
             }
         }
 
@@ -322,8 +351,9 @@ final class SpeechSynthesisCoordinator: SpeechSynthesizing {
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
-                lastSpeechServerHealthy = false
-                print("⚠️ Studio Speech Server TTS failed (\(error)); falling back to on-device voice.")
+                speechServerRetryAfter = Date().addingTimeInterval(Self.speechServerRetryCooldownSeconds)
+                updateSpeechServerHealth(false)
+                print("⚠️ Studio Speech Server TTS failed (\(error)); cooling down for \(Int(Self.speechServerRetryCooldownSeconds))s and falling back to on-device voice.")
                 if index == 0 {
                     // Nothing queued yet — let the caller speak the entire utterance on-device.
                     return false
@@ -584,74 +614,5 @@ final class SpeechSynthesisCoordinator: SpeechSynthesizing {
     enum SpeechSynthesisError: Error {
         case neuralTimedOut
         case serverPlaybackFailed
-    }
-}
-
-// MARK: - Sequential WAV Playback Queue (for loopback Speech Server audio)
-
-@MainActor
-private final class ServerWAVPlaybackQueue: NSObject, AVAudioPlayerDelegate {
-    private struct QueuedClip {
-        let wav: Data
-        let id: Int?
-    }
-
-    private var clipQueue: [QueuedClip] = []
-    private var player: AVAudioPlayer?
-    private(set) var isPlaying = false
-    var onClipStart: (@MainActor (SpeechClipStart) -> Void)?
-
-    @discardableResult
-    func enqueue(wav: Data, clipID: Int?) -> Bool {
-        guard !wav.isEmpty else { return false }
-        clipQueue.append(QueuedClip(wav: wav, id: clipID))
-        isPlaying = true
-        return startNextIfIdle()
-    }
-
-    func stopPlayback() {
-        clipQueue.removeAll()
-        player?.stop()
-        player = nil
-        isPlaying = false
-    }
-
-    @discardableResult
-    private func startNextIfIdle() -> Bool {
-        guard player == nil else { return true }
-        guard !clipQueue.isEmpty else {
-            isPlaying = false
-            return true
-        }
-        let clip = clipQueue.removeFirst()
-        do {
-            let newPlayer = try AVAudioPlayer(data: clip.wav)
-            newPlayer.delegate = self
-            newPlayer.prepareToPlay()
-            player = newPlayer
-            isPlaying = true
-            if newPlayer.play() {
-                if let id = clip.id {
-                    onClipStart?(SpeechClipStart(id: id, audibleIn: 0))
-                }
-                return true
-            } else {
-                player = nil
-                startNextIfIdle()
-                return false
-            }
-        } catch {
-            player = nil
-            startNextIfIdle()
-            return false
-        }
-    }
-
-    nonisolated func audioPlayerDidFinishPlaying(_ finishedPlayer: AVAudioPlayer, successfully flag: Bool) {
-        Task { @MainActor in
-            guard self.player === finishedPlayer else { return }
-            self.player = nil
-            self.startNextIfIdle()
-        }
     }
 }

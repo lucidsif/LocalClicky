@@ -166,9 +166,24 @@ final class CompanionManager: ObservableObject {
     @Published var voiceSTTPreference: VoiceSTTPreference = ModelPreferences.voiceSTTPreference
     @Published var voiceTTSPreference: VoiceTTSPreference = ModelPreferences.voiceTTSPreference
     @Published var speechServerURL: String = ModelPreferences.speechServerURL
+    @Published var dictationTriggerMode: DictationTriggerMode = ModelPreferences.dictationTriggerMode
     @Published private(set) var isSpeechServerHealthy: Bool = false
     @Published private(set) var voiceEngineRevision: Int = 0
     private var speechServerHealthGeneration: Int = 0
+
+    // MARK: - Continuous Live Companion (Hands-Free Voice + Screen Watching)
+
+    @Published var liveCompanionShortcut: BuddyPushToTalkShortcut.ShortcutOption = ModelPreferences.liveCompanionShortcut
+    @Published var liveCompanionWatchScreen: Bool = ModelPreferences.liveCompanionWatchScreen
+    @Published private(set) var isLiveCompanionActive: Bool = false
+    @Published private(set) var liveCompanionCallsUsed: Int = 0
+    let liveCompanionOverlayModel = LiveCompanionOverlayModel()
+    private let liveCompanionOverlayController = LiveCompanionOverlayWindowController()
+    private var liveCompanionEchoGate = LiveCompanionEchoGate()
+    private var lastLiveCompanionUtterance: String?
+    private var liveCompanionTurnTask: Task<Void, Never>?
+    private var liveCompanionLevelCancellable: AnyCancellable?
+    private var liveCompanionSpeechDrainTask: Task<Void, Never>?
 
     // MARK: - Silent Real-Time Conversational Advocate
 
@@ -185,7 +200,10 @@ final class CompanionManager: ObservableObject {
     private var advocatePendingSegments: [AdvocateAudioSegment] = []
     private var advocateExpiryTimer: Timer?
     private var advocateLevelCancellable: AnyCancellable?
-    private var advocateWhisperProvider: SherpaWhisperTranscriptionProvider?
+    private var advocateLastEvaluationAt: Date?
+    private var advocatePendingCoalescedText: String?
+    private var advocateCoalesceFlushTask: Task<Void, Never>?
+    private static let advocateMinEvaluationIntervalSeconds: TimeInterval = 3.5
 
     var isBengaliSTTInstalled: Bool { SherpaWhisperTranscriptionProvider.isModelInstalled }
     var isBengaliTTSAvailable: Bool { speechSynthesizer.hasBengaliVoice }
@@ -480,8 +498,12 @@ final class CompanionManager: ObservableObject {
         speechSynthesizer.activeBackend = activeBackend
         speechSynthesizer.ttsPreference = voiceTTSPreference
         speechSynthesizer.speechServerURL = ModelPreferences.resolvedSpeechServerURL
+        speechSynthesizer.onSpeechServerHealthChanged = { [weak self] healthy in
+            self?.isSpeechServerHealthy = healthy
+        }
         configureMissingVoiceFallback()
         configureAdvocateOverlayCallbacks()
+        configureLiveCompanionOverlayCallbacks()
     }
 
     private func configureMissingVoiceFallback() {
@@ -508,6 +530,13 @@ final class CompanionManager: ObservableObject {
     func setSpokenLanguageMode(_ mode: SpokenLanguageMode) {
         guard mode != spokenLanguageMode else { return }
         spokenLanguageMode = mode
+    }
+
+    func setDictationTriggerMode(_ mode: DictationTriggerMode) {
+        guard mode != dictationTriggerMode else { return }
+        dictationTriggerMode = mode
+        ModelPreferences.dictationTriggerMode = mode
+        voiceSessionController.isTapToToggleDictationEnabled = (mode == .tapToToggle)
     }
 
     func setVoiceSTTPreference(_ preference: VoiceSTTPreference) {
@@ -681,10 +710,15 @@ final class CompanionManager: ObservableObject {
 
     func setActiveBackend(_ backend: InferenceBackend) {
         guard backend != activeBackend else { return }
+        let previousBackend = activeBackend
         activeBackend = backend
         ModelPreferences.activeBackend = backend
         if backend == .piMaple {
+            advocateBackendOverride = nil
+            ModelPreferences.advocateBackendOverride = nil
             ModelPreferences.driveBackend = .piMaple
+        } else if ModelPreferences.driveBackend == previousBackend {
+            ModelPreferences.driveBackend = backend
         }
         selectionRevision &+= 1
         refreshVoiceEngines()
@@ -739,86 +773,44 @@ final class CompanionManager: ObservableObject {
     }
 
     func applyStudioBestPreset() {
-        let backendChanged = activeBackend != .studioBroker
-        activeBackend = .studioBroker
-        ModelPreferences.activeBackend = .studioBroker
-        ModelPreferences.clearAllRoleBackendOverrides()
-        ModelPreferences.driveBackend = .studioBroker
-        for role in ModelRole.allCases {
-            let preferredId = SelectionContext.preferredModel(
-                for: role,
-                in: providerCatalog.models(for: .studioBroker, role: role),
-                backend: .studioBroker
-            )?.id
-            ModelPreferences.setSelectedProfileID(nil, for: role, backend: .studioBroker)
-            ModelPreferences.setSelectedModel(preferredId, for: .studioBroker, role: role)
-        }
-        let driveId = preferredDriveModelIdForPreset(backend: .studioBroker)
-        ModelPreferences.setSelectedDriveProfileID(nil, backend: .studioBroker)
-        ModelPreferences.setSelectedDriveModel(driveId, for: .studioBroker)
-        selectionRevision &+= 1
-        if backendChanged {
-            refreshVoiceEngines()
-        }
-        if providerCatalog.status(for: .studioBroker)?.ready != true {
-            refreshProviders()
-        }
+        applySingleBackendPreset(.studioBroker)
     }
 
     /// Strict Maple-only mode: routes all roles through T3 Maple and clears any
     /// Studio Broker / T3 Pi overrides so local Mac Studio engines are never called.
     func applyMapleOnlyPreset() {
-        let backendChanged = activeBackend != .piMaple
-        activeBackend = .piMaple
-        ModelPreferences.activeBackend = .piMaple
-        ModelPreferences.clearAllRoleBackendOverrides()
-        advocateBackendOverride = nil
-        ModelPreferences.advocateBackendOverride = nil
-        ModelPreferences.driveBackend = .piMaple
-        for role in ModelRole.allCases {
-            let preferredId = SelectionContext.preferredModel(
-                for: role,
-                in: providerCatalog.models(for: .piMaple, role: role),
-                backend: .piMaple
-            )?.id
-            ModelPreferences.setSelectedProfileID(nil, for: role, backend: .piMaple)
-            ModelPreferences.setSelectedModel(preferredId, for: .piMaple, role: role)
-        }
-        let driveId = preferredDriveModelIdForPreset(backend: .piMaple)
-        ModelPreferences.setSelectedDriveProfileID(nil, backend: .piMaple)
-        ModelPreferences.setSelectedDriveModel(driveId, for: .piMaple)
-        selectionRevision &+= 1
-        if backendChanged {
-            refreshVoiceEngines()
-        }
-        if providerCatalog.status(for: .piMaple)?.ready != true {
-            refreshProviders()
-        }
+        applySingleBackendPreset(.piMaple)
     }
 
     func applyPiT3Preset() {
-        let backendChanged = activeBackend != .piT3
-        activeBackend = .piT3
-        ModelPreferences.activeBackend = .piT3
+        applySingleBackendPreset(.piT3)
+    }
+
+    private func applySingleBackendPreset(_ backend: InferenceBackend) {
+        let backendChanged = activeBackend != backend
+        activeBackend = backend
+        ModelPreferences.activeBackend = backend
         ModelPreferences.clearAllRoleBackendOverrides()
-        ModelPreferences.driveBackend = .piT3
+        advocateBackendOverride = nil
+        ModelPreferences.advocateBackendOverride = nil
+        ModelPreferences.driveBackend = backend
         for role in ModelRole.allCases {
             let preferredId = SelectionContext.preferredModel(
                 for: role,
-                in: providerCatalog.models(for: .piT3, role: role),
-                backend: .piT3
+                in: providerCatalog.models(for: backend, role: role),
+                backend: backend
             )?.id
-            ModelPreferences.setSelectedProfileID(nil, for: role, backend: .piT3)
-            ModelPreferences.setSelectedModel(preferredId, for: .piT3, role: role)
+            ModelPreferences.setSelectedProfileID(nil, for: role, backend: backend)
+            ModelPreferences.setSelectedModel(preferredId, for: backend, role: role)
         }
-        let driveId = preferredDriveModelIdForPreset(backend: .piT3)
-        ModelPreferences.setSelectedDriveProfileID(nil, backend: .piT3)
-        ModelPreferences.setSelectedDriveModel(driveId, for: .piT3)
+        let driveId = preferredDriveModelIdForPreset(backend: backend)
+        ModelPreferences.setSelectedDriveProfileID(nil, backend: backend)
+        ModelPreferences.setSelectedDriveModel(driveId, for: backend)
         selectionRevision &+= 1
         if backendChanged {
             refreshVoiceEngines()
         }
-        if providerCatalog.status(for: .piT3)?.ready != true {
+        if providerCatalog.status(for: backend)?.ready != true {
             refreshProviders()
         }
     }
@@ -1030,6 +1022,7 @@ final class CompanionManager: ObservableObject {
     /// Restores per-role engine overrides and per-backend model/profile selections to defaults.
     func resetModelsToDefaults() {
         ModelPreferences.resetToDefaults()
+        advocateBackendOverride = nil
         selectionRevision &+= 1
         refreshProviders()
     }
@@ -1125,6 +1118,7 @@ final class CompanionManager: ObservableObject {
 
     func stop() {
         stopAdvocateMode()
+        stopLiveCompanionMode()
         voiceSessionController.stopAll()
         overlaySceneCoordinator.stopAll()
         pendingKeepFromPill = false
@@ -1361,6 +1355,8 @@ final class CompanionManager: ObservableObject {
     }
 
     private func bindVoiceAndShortcutControllers() {
+        voiceSessionController.isTapToToggleDictationEnabled = (dictationTriggerMode == .tapToToggle)
+        voiceSessionController.setLiveCompanionShortcut(liveCompanionShortcut)
         voiceSessionController.bind(
             onAudioPower: { [weak self] powerLevel in
                 self?.currentAudioPowerLevel = powerLevel
@@ -1388,6 +1384,9 @@ final class CompanionManager: ObservableObject {
             },
             onAdvocateToggle: { [weak self] in
                 self?.toggleAdvocateMode()
+            },
+            onLiveCompanionToggle: { [weak self] in
+                self?.toggleLiveCompanionMode()
             }
         )
     }
@@ -1483,6 +1482,13 @@ final class CompanionManager: ObservableObject {
 
     private func handleTalkShortcutPressed() {
         prepareForShortcutPress(recordMarksAtPress: true)
+        if spokenLanguageMode == .bengali && !isBengaliSTTInstalled && !isSpeechServerHealthy {
+            streamSideText(
+                "Bengali mic needs Whisper — run ./scripts/fetch-bengali-voice.sh",
+                holdSeconds: 4.5,
+                autoDismiss: true
+            )
+        }
         inkTrail.beginStrokeIfNeeded(at: NSEvent.mouseLocation)
         beginTurnTimer()
         startPressCapture(timer: turnTimer)
@@ -1698,7 +1704,7 @@ final class CompanionManager: ObservableObject {
     /// Captures a screenshot, sends it with the transcript to the local vision
     /// model, plays the spoken answer via on-device TTS, and — if the model
     /// returned a [POINT:x,y] tag — flies the blue cursor to that element.
-    private func sendTranscriptToLocalModel(transcript: String) {
+    private func sendTranscriptToLocalModel(transcript: String, fromLiveCompanion: Bool = false) {
         // While a run waits for its yes, whatever was said is the answer, not a new turn.
         if let run = mediaAgentRun, run.isAsking {
             run.answer(ConsentAnswer.parse(transcript) ?? .no)
@@ -1781,6 +1787,14 @@ final class CompanionManager: ObservableObject {
                     currentResponseTask = nil
                     currentResponseIdentifier = nil
                     setActivityStatus(nil)
+                }
+                if fromLiveCompanion {
+                    if speechSynthesizer.isPlaying {
+                        scheduleLiveCompanionSpeechDrain()
+                    } else {
+                        liveCompanionOverlayModel.isThinking = false
+                        liveCompanionOverlayModel.isSpeaking = false
+                    }
                 }
             }
 
@@ -1911,7 +1925,8 @@ final class CompanionManager: ObservableObject {
                         transcript: transcript,
                         responseIdentifier: responseIdentifier,
                         timer: timer,
-                        startedAt: inferenceStartedAt
+                        startedAt: inferenceStartedAt,
+                        responseLanguage: responseLanguage
                     )
                     settleAfterAction()
                     return
@@ -1949,7 +1964,12 @@ final class CompanionManager: ObservableObject {
                 defer { sketchCanvas.finishExtend(with: nil) }
                 // Conceptual sketches run without a screenshot so Studio Broker, T3 Pi, and text-only T3 Maple
                 // can all draw directly on the chat role with zero VLM prefill.
+                let liveWatchScreen = fromLiveCompanion && LiveCompanionPolicy.shouldAttachLiveScreenContext(
+                    route: route,
+                    watchScreenEnabled: liveCompanionWatchScreen
+                )
                 var useScreen = (route == .screen || route == .screenPoint || route == .screenClick || wantsDrawing)
+                    || (liveWatchScreen && hasScreenRecordingPermission && !isTextOnlyMode)
                 let wantsPointing = (route == .screenPoint || route == .screenClick)
                 // A drawing turn grounds like a pointing turn: the model's
                 // coordinates are in the full image, so no close-up, a tight
@@ -1986,10 +2006,10 @@ final class CompanionManager: ObservableObject {
                 // even off-screen text.
                 let explicitPageRef = BrowserPageIntent.explicitlyReferencesWebPage(transcript)
                 let browserPage: BrowserPageSnapshot?
-                if route == .screen || (route == .text && explicitPageRef) {
+                if route == .screen || (route == .text && explicitPageRef) || liveWatchScreen {
                     browserPage = await readFrontBrowserPageIfApplicable(
                         transcript: transcript,
-                        route: route,
+                        route: liveWatchScreen ? .screen : route,
                         requireRelevanceOverlap: false
                     )
                 } else if route == .text, BrowserPageIntent.shouldCheckAmbientBrowserPage(transcript) {
@@ -2144,6 +2164,13 @@ final class CompanionManager: ObservableObject {
                         return
                     }
                 }
+                var turnEnvironmentContext = Self.currentEnvironmentContext()
+                if liveWatchScreen {
+                    turnEnvironmentContext += "\n\n" + LiveCompanionPolicy.liveScreenWatchingHint
+                }
+                if SelfIntrospectionIntent.isAskingAboutLocalClicky(transcript) {
+                    turnEnvironmentContext += "\n\n" + LocalClickySelfGuide.promptBlock(for: currentRuntimeCapabilities())
+                }
                 let plannedPrompt = TurnPromptPlanner.build(
                     TurnPromptInput(
                         transcript: transcript,
@@ -2173,7 +2200,7 @@ final class CompanionManager: ObservableObject {
                         screenshotHeightInPixels: screenCapture?.screenshotHeightInPixels ?? 0,
                         modelId: resolvedTarget.modelId,
                         mapleTextOnlyFallbackFromScreen: mapleTextOnlyFallbackFromScreen,
-                        environmentContext: Self.currentEnvironmentContext(),
+                        environmentContext: turnEnvironmentContext,
                         customSystemPrompt: resolvedTarget.profile?.systemPrompt,
                         conversationHistory: conversationHistory.map {
                             TurnHistoryExchange(userTranscript: $0.userTranscript, assistantResponse: $0.assistantResponse)
@@ -2222,6 +2249,10 @@ final class CompanionManager: ObservableObject {
                         if Task.isCancelled { break }
                         guard let self else { break }
                         self.setActivityStatus(nil)
+                        if fromLiveCompanion && self.isLiveCompanionActive {
+                            self.liveCompanionOverlayModel.isThinking = false
+                            self.liveCompanionOverlayModel.isSpeaking = true
+                        }
                         do {
                             try await self.speechSynthesizer.speakText(sentence.text, clipID: sentence.clipID)
                             timer?.mark(.firstAudio)
@@ -2317,7 +2348,7 @@ final class CompanionManager: ObservableObject {
                         .browserPageReady(
                             appName: browserPage.appName,
                             characterCount: browserPage.fullText.count,
-                            host: Self.shortHost(from: browserPage.url),
+                            host: BrowserPageContext.normalizedHost(from: browserPage.url),
                             backendLabel: resolvedTarget.backend.shortName
                         )
                     )
@@ -2599,10 +2630,7 @@ final class CompanionManager: ObservableObject {
                     ? SketchHistory.note(for: SketchIntent.figure(transcript) ?? .freeform("something"),
                                          drew: (scheduler?.closedCount ?? 0) > 0)
                     : spokenText
-                conversationHistory.append((userTranscript: transcript, assistantResponse: historyText))
-                if conversationHistory.count > 10 {
-                    conversationHistory.removeFirst(conversationHistory.count - 10)
-                }
+                recordConversationExchange(user: transcript, assistant: historyText)
                 // Remember the answer so "copy your answer" can put it on the
                 // clipboard (only real answers — not browser/app confirmations).
                 let trimmedSpoken = spokenText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2635,6 +2663,9 @@ final class CompanionManager: ObservableObject {
                 }
                 if !spokenText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     voiceState = .responding
+                }
+                if fromLiveCompanion && isLiveCompanionActive {
+                    await drainLiveCompanionSpeechIfNeeded()
                 }
             } catch InferenceError.cancelled, is CancellationError {
                 // User spoke again — response was interrupted.
@@ -2685,10 +2716,7 @@ final class CompanionManager: ObservableObject {
             print("🌐 Browser: opened \(opened)/\(plan.actions.count) — \(plan.actions.map { $0.label }.joined(separator: ", "))")
         }
 
-        conversationHistory.append((userTranscript: transcript, assistantResponse: plan.spokenSummary))
-        if conversationHistory.count > 10 {
-            conversationHistory.removeFirst(conversationHistory.count - 10)
-        }
+        recordConversationExchange(user: transcript, assistant: plan.spokenSummary)
         previousTurnUsedScreen = false
 
         voiceState = .responding
@@ -2743,10 +2771,7 @@ final class CompanionManager: ObservableObject {
         // The history holds a neutral note, not the sentence: a later chat turn recites a sentence it finds there
         // for a drawing that is gone. lastSpokenAnswer keeps the real sentence for "copy your answer".
         let note = plan.drawings.isEmpty ? "(could not draw that)" : SketchHistory.note(for: request?.figure ?? .freeform("something"))
-        conversationHistory.append((userTranscript: transcript, assistantResponse: note))
-        if conversationHistory.count > 10 {
-            conversationHistory.removeFirst(conversationHistory.count - 10)
-        }
+        recordConversationExchange(user: transcript, assistant: note)
         lastSpokenAnswer = plan.spokenSentence
         previousTurnUsedScreen = false
 
@@ -2962,7 +2987,8 @@ final class CompanionManager: ObservableObject {
         transcript: String,
         responseIdentifier: UUID,
         timer: TurnTimer?,
-        startedAt: Date
+        startedAt: Date,
+        responseLanguage: SpokenLanguage = .english
     ) async {
         let stageTitle = VisualStageIntent.title(from: transcript)
         let is3D = VisualStageIntent.wants3D(transcript)
@@ -3041,7 +3067,7 @@ final class CompanionManager: ObservableObject {
             timer?.mark(.requestSent)
 
             var stageMessages: [InferenceChatMessage] = [
-                .system(VisualStagePrompts.systemPrompt(is3D: is3D)),
+                .system(VisualStagePrompts.systemPrompt(is3D: is3D, responseLanguage: responseLanguage)),
             ]
             if SketchIntent.isConversationalReference(transcript) {
                 for exchange in conversationHistory.suffix(2) {
@@ -3089,7 +3115,9 @@ final class CompanionManager: ObservableObject {
                 return
             }
 
+            var parsedNarration = ""
             if let parsed = VisualStageParser.parse(responseText) {
+                parsedNarration = parsed.narration
                 let streamedCount = is3D ? live3DStreamState.dispatchedCount : 0
                 visualStageWindowManager.render(
                     title: stageTitle,
@@ -3103,10 +3131,7 @@ final class CompanionManager: ObservableObject {
                 if earlySpeechFlag.trip(), !parsed.narration.isEmpty {
                     speechContinuation.yield(parsed.narration)
                 }
-                conversationHistory.append((userTranscript: transcript, assistantResponse: "(showed interactive visual: \(stageTitle))"))
-                if conversationHistory.count > 10 {
-                    conversationHistory.removeFirst(conversationHistory.count - 10)
-                }
+                recordConversationExchange(user: transcript, assistant: "(showed interactive visual: \(stageTitle))")
                 if !parsed.narration.isEmpty {
                     lastSpokenAnswer = parsed.narration
                 }
@@ -3122,6 +3147,12 @@ final class CompanionManager: ObservableObject {
             }
             speechContinuation.finish()
             await speakingTask.value
+            if !Task.isCancelled && !parsedNarration.isEmpty {
+                presentBengaliVoiceFallbackTextIfNeeded(
+                    spokenText: parsedNarration,
+                    responseLanguage: responseLanguage
+                )
+            }
         } catch InferenceError.cancelled, is CancellationError {
             visualStageWindowManager.hide()
             speechContinuation.finish()
@@ -3204,10 +3235,7 @@ final class CompanionManager: ObservableObject {
             }
         }
 
-        conversationHistory.append((userTranscript: transcript, assistantResponse: summary))
-        if conversationHistory.count > 10 {
-            conversationHistory.removeFirst(conversationHistory.count - 10)
-        }
+        recordConversationExchange(user: transcript, assistant: summary)
         previousTurnUsedScreen = false
 
         voiceState = .responding
@@ -3244,20 +3272,27 @@ final class CompanionManager: ObservableObject {
         responseLanguage: SpokenLanguage = .english
     ) async {
         voiceState = .processing
+        defer { setActivityStatus(nil) }
         var answer = ""
         var failureMessage: String?
         let startedAt = Date()
         var turnBackend = roleBackend(for: .chat)
         var turnModelId = selectedIdentifier(for: .chat, backend: turnBackend) ?? turnBackend.shortName
         let userMessage = selectedText.map { "\(transcript)\n\n\(SelectionContext.promptBlock(for: $0))" } ?? transcript
-        var systemPrompt = LocalPrompts.conciseText
-        if let languageInstruction = SpokenLanguageDetector.responseLanguageInstruction(for: responseLanguage) {
-            systemPrompt += "\n\n" + languageInstruction
-        }
+        let systemPrompt = SpokenLanguageDetector.appendingResponseLanguageInstruction(
+            to: LocalPrompts.conciseText,
+            for: responseLanguage
+        )
         do {
             let target = try await resolveTargetForTurn(role: .chat, requiresVision: false)
             turnBackend = target.backend
             turnModelId = target.modelId
+            setActivityStatus(
+                .thinking(
+                    backendShortName: target.backend.shortName,
+                    contextNote: responseLanguage == .bengali ? "বাংলা" : nil
+                )
+            )
             let (text, metrics) = try await streamInferenceTurn(
                 target: target,
                 role: .chat,
@@ -3290,8 +3325,7 @@ final class CompanionManager: ObservableObject {
             streamSideText(failureMessage ?? "hmm, i couldn't get that one. try asking again.", holdSeconds: 5, autoDismiss: true)
             return
         }
-        conversationHistory.append((userTranscript: transcript, assistantResponse: answer))
-        if conversationHistory.count > 10 { conversationHistory.removeFirst(conversationHistory.count - 10) }
+        recordConversationExchange(user: transcript, assistant: answer)
         lastSpokenAnswer = answer
         // The user explicitly asked for the answer *in text*, so this turn is
         // text-only: render it in the blue side-text and do NOT speak it. (Every
@@ -3314,18 +3348,11 @@ final class CompanionManager: ObservableObject {
         liveActivityStatus = status
     }
 
-    private static func shortHost(from rawURL: String?) -> String? {
-        guard let raw = rawURL?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !raw.isEmpty,
-              let host = URLComponents(string: raw)?.host,
-              !host.isEmpty else {
-            return nil
+    private func recordConversationExchange(user: String, assistant: String) {
+        conversationHistory.append((userTranscript: user, assistantResponse: assistant))
+        if conversationHistory.count > 10 {
+            conversationHistory.removeFirst(conversationHistory.count - 10)
         }
-        if host.lowercased().hasPrefix("www.") {
-            let stripped = String(host.dropFirst(4))
-            return stripped.isEmpty ? nil : stripped
-        }
-        return host
     }
 
     private func resolveTargetBrowserApplication(
@@ -3489,7 +3516,7 @@ final class CompanionManager: ObservableObject {
             }
         }
 
-        let host = Self.shortHost(from: doc.url)
+        let host = BrowserPageContext.normalizedHost(from: doc.url)
         setActivityStatus(
             .browserPageReady(
                 appName: target.localizedName,
@@ -3684,9 +3711,10 @@ final class CompanionManager: ObservableObject {
                 userMessage = "question: \(transcript)\n\nfetched web content (source of truth):\n\(results ?? "")"
             }
         }
-        if let languageInstruction = SpokenLanguageDetector.responseLanguageInstruction(for: responseLanguage) {
-            systemPrompt += "\n\n" + languageInstruction
-        }
+        systemPrompt = SpokenLanguageDetector.appendingResponseLanguageInstruction(
+            to: systemPrompt,
+            for: responseLanguage
+        )
         do {
             let target = try await resolveTargetForTurn(role: .chat, requiresVision: false)
             turnBackend = target.backend
@@ -3741,8 +3769,7 @@ final class CompanionManager: ObservableObject {
             catch { print("⚠️ TTS error during web-reach: \(error)") }
             return
         }
-        conversationHistory.append((userTranscript: transcript, assistantResponse: answer))
-        if conversationHistory.count > 10 { conversationHistory.removeFirst(conversationHistory.count - 10) }
+        recordConversationExchange(user: transcript, assistant: answer)
         lastSpokenAnswer = answer
         voiceState = .responding
         do { try await speechSynthesizer.speakText(answer) }
@@ -3770,7 +3797,7 @@ final class CompanionManager: ObservableObject {
         timerService.startTimer(seconds: request.seconds, spokenDuration: request.spokenDuration)
         print("⏲️ Timer: set for \(request.seconds)s (\(request.spokenDuration))")
         let message = "okay, timer set for \(request.spokenDuration). i'll let you know when it's done."
-        conversationHistory.append((userTranscript: transcript, assistantResponse: message))
+        recordConversationExchange(user: transcript, assistant: message)
         voiceState = .responding
         do { try await speechSynthesizer.speakText(message) }
         catch { print("⚠️ TTS error during timer: \(error)") }
@@ -3784,8 +3811,7 @@ final class CompanionManager: ObservableObject {
         switch intent {
         case .needsQuery:
             let message = AgentNarration.needsQueryLine
-            conversationHistory.append((userTranscript: transcript, assistantResponse: message))
-            if conversationHistory.count > 10 { conversationHistory.removeFirst(conversationHistory.count - 10) }
+            recordConversationExchange(user: transcript, assistant: message)
             voiceState = .responding
             do { try await speechSynthesizer.speakText(message) }
             catch { print("⚠️ TTS error during play-media: \(error)") }
@@ -3803,10 +3829,7 @@ final class CompanionManager: ObservableObject {
             run.start { [weak self] finalState in
                 guard let self else { return }
                 let line = AgentNarration.line(for: finalState, query: request.query)
-                self.conversationHistory.append((userTranscript: transcript, assistantResponse: line))
-                if self.conversationHistory.count > 10 {
-                    self.conversationHistory.removeFirst(self.conversationHistory.count - 10)
-                }
+                self.recordConversationExchange(user: transcript, assistant: line)
                 self.lastSpokenAnswer = line
             }
         }
@@ -3815,8 +3838,7 @@ final class CompanionManager: ObservableObject {
     /// Speaks one fixed reply and records the turn.
     private func speakReply(_ message: String, for transcript: String) async {
         previousTurnUsedScreen = false
-        conversationHistory.append((userTranscript: transcript, assistantResponse: message))
-        if conversationHistory.count > 10 { conversationHistory.removeFirst(conversationHistory.count - 10) }
+        recordConversationExchange(user: transcript, assistant: message)
         lastSpokenAnswer = message
         voiceState = .responding
         do { try await speechSynthesizer.speakText(message) }
@@ -3869,8 +3891,7 @@ final class CompanionManager: ObservableObject {
         run.start { [weak self] finalState in
             guard let self else { return }
             let line = DraftNarration.line(for: finalState)
-            self.conversationHistory.append((userTranscript: transcript, assistantResponse: line))
-            if self.conversationHistory.count > 10 { self.conversationHistory.removeFirst(self.conversationHistory.count - 10) }
+            self.recordConversationExchange(user: transcript, assistant: line)
             self.lastSpokenAnswer = line
             if draftBackend == .piT3 || draftBackend == .piMaple {
                 self.refreshWorkerStates()
@@ -3950,6 +3971,11 @@ final class CompanionManager: ObservableObject {
     }
 
     func startAdvocateMode() {
+        // Mutual exclusion with Live Companion: both share `advocateAudioListener`.
+        if isLiveCompanionActive {
+            stopLiveCompanionMode()
+        }
+
         // Guarantee 100% silent startup: stop any active speech and cancel any
         // in-flight push-to-talk response before opening the Advocate listener.
         speechSynthesizer.stopPlayback()
@@ -3965,6 +3991,10 @@ final class CompanionManager: ObservableObject {
 
         advocateEvaluationTask?.cancel()
         advocateEvaluationTask = nil
+        advocateCoalesceFlushTask?.cancel()
+        advocateCoalesceFlushTask = nil
+        advocatePendingCoalescedText = nil
+        advocateLastEvaluationAt = nil
         advocatePendingSegments.removeAll()
 
         advocateState = AdvocateSessionState(brief: advocateBrief)
@@ -3976,6 +4006,7 @@ final class CompanionManager: ObservableObject {
         advocateOverlayModel.briefTitle = formattedAdvocateBriefTitle(for: advocateBrief)
         advocateOverlayModel.callouts = []
         advocateOverlayModel.claimsTrackedCount = 0
+        advocateOverlayModel.callsUsed = 0
         advocateOverlayModel.statusMessage = nil
 
         advocateOverlayController.show(model: advocateOverlayModel)
@@ -4013,6 +4044,9 @@ final class CompanionManager: ObservableObject {
                     self.advocateExpiryTimer = nil
                     self.advocateLevelCancellable?.cancel()
                     self.advocateLevelCancellable = nil
+                    self.advocateCoalesceFlushTask?.cancel()
+                    self.advocateCoalesceFlushTask = nil
+                    self.advocatePendingCoalescedText = nil
                     self.isAdvocateActive = false
                 }
             )
@@ -4025,14 +4059,23 @@ final class CompanionManager: ObservableObject {
             advocateExpiryTimer = nil
             advocateLevelCancellable?.cancel()
             advocateLevelCancellable = nil
+            advocateCoalesceFlushTask?.cancel()
+            advocateCoalesceFlushTask = nil
+            advocatePendingCoalescedText = nil
             isAdvocateActive = false
         }
     }
 
     func stopAdvocateMode() {
-        advocateAudioListener.stop()
+        if !isLiveCompanionActive {
+            advocateAudioListener.stop()
+        }
         advocateEvaluationTask?.cancel()
         advocateEvaluationTask = nil
+        advocateCoalesceFlushTask?.cancel()
+        advocateCoalesceFlushTask = nil
+        advocatePendingCoalescedText = nil
+        advocateLastEvaluationAt = nil
         advocatePendingSegments.removeAll()
         advocateExpiryTimer?.invalidate()
         advocateExpiryTimer = nil
@@ -4046,10 +4089,14 @@ final class CompanionManager: ObservableObject {
     }
 
     func clearAdvocateSession() {
+        advocateCoalesceFlushTask?.cancel()
+        advocateCoalesceFlushTask = nil
+        advocatePendingCoalescedText = nil
         advocateState = AdvocateSessionState(brief: advocateBrief)
         advocateClaimsLedger = []
         advocateOverlayModel.callouts = []
         advocateOverlayModel.claimsTrackedCount = 0
+        advocateOverlayModel.callsUsed = 0
         advocateOverlayModel.statusMessage = nil
     }
 
@@ -4062,24 +4109,64 @@ final class CompanionManager: ObservableObject {
         }
         advocatePendingSegments.append(segment)
 
-        guard advocateEvaluationTask == nil else { return }
+        startAdvocateQueueDrainIfNeeded()
+    }
+
+    private func startAdvocateQueueDrainIfNeeded() {
+        guard isAdvocateActive, advocateEvaluationTask == nil else { return }
         advocateEvaluationTask = Task { @MainActor [weak self] in
             await self?.drainAdvocateSegmentQueue()
         }
     }
 
+    private func scheduleAdvocateCoalesceFlush(delay: TimeInterval) {
+        advocateCoalesceFlushTask?.cancel()
+        let clampedDelay = max(0.05, delay)
+        advocateCoalesceFlushTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(clampedDelay * 1_000_000_000))
+            guard let self, self.isAdvocateActive, !Task.isCancelled else { return }
+            self.advocateCoalesceFlushTask = nil
+            self.startAdvocateQueueDrainIfNeeded()
+        }
+    }
+
     private func drainAdvocateSegmentQueue() async {
         defer { advocateEvaluationTask = nil }
-        while isAdvocateActive && !Task.isCancelled && !advocatePendingSegments.isEmpty {
-            let nextSegment = advocatePendingSegments.removeFirst()
-            await processAdvocateAudioSegment(nextSegment)
+        while isAdvocateActive && !Task.isCancelled {
+            if !advocatePendingSegments.isEmpty {
+                let nextSegment = advocatePendingSegments.removeFirst()
+                await processAdvocateAudioSegment(nextSegment)
+            } else if let pending = advocatePendingCoalescedText, !pending.isEmpty {
+                let elapsed = advocateLastEvaluationAt.map { Date().timeIntervalSince($0) } ?? .infinity
+                if elapsed < Self.advocateMinEvaluationIntervalSeconds {
+                    scheduleAdvocateCoalesceFlush(delay: Self.advocateMinEvaluationIntervalSeconds - elapsed)
+                    break
+                }
+                advocateCoalesceFlushTask?.cancel()
+                advocateCoalesceFlushTask = nil
+                advocatePendingCoalescedText = nil
+                let advocateBackend = advocateBackendOverride ?? roleBackend(for: .chat)
+                await evaluateAdvocateTranscript(pending, advocateBackend: advocateBackend)
+            } else {
+                break
+            }
         }
     }
 
     private func processAdvocateAudioSegment(_ segment: AdvocateAudioSegment) async {
         guard isAdvocateActive, !Task.isCancelled else { return }
 
-        guard let rawTranscript = await transcribeAdvocateSegment(segment) else { return }
+        let advocateBackend = advocateBackendOverride ?? roleBackend(for: .chat)
+        let languageHint: String = {
+            let calloutHint = advocateBrief.calloutLanguage.whisperLanguageHint
+            if !calloutHint.isEmpty { return calloutHint }
+            return spokenLanguageMode.whisperLanguageHint
+        }()
+        guard let rawTranscript = await transcribeAudioSegment(
+            segment,
+            effectiveBackend: advocateBackend,
+            languageHint: languageHint
+        ) else { return }
         guard isAdvocateActive, !Task.isCancelled else { return }
 
         let transcript = rawTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -4095,14 +4182,45 @@ final class CompanionManager: ObservableObject {
             return
         }
 
+        // Quota-saving turn coalescing: enforce a minimum 3.5 s gap between
+        // Advocate LLM evaluations so rapid speaking batches into one call.
+        let combined: String
+        if let existing = advocatePendingCoalescedText, !existing.isEmpty {
+            combined = "\(existing) \(transcript)"
+        } else {
+            combined = transcript
+        }
+
+        if let lastEval = advocateLastEvaluationAt {
+            let elapsed = Date().timeIntervalSince(lastEval)
+            if elapsed < Self.advocateMinEvaluationIntervalSeconds {
+                advocatePendingCoalescedText = combined
+                scheduleAdvocateCoalesceFlush(delay: Self.advocateMinEvaluationIntervalSeconds - elapsed)
+                return
+            }
+        }
+
+        advocateCoalesceFlushTask?.cancel()
+        advocateCoalesceFlushTask = nil
+        advocatePendingCoalescedText = nil
+        await evaluateAdvocateTranscript(combined, advocateBackend: advocateBackend)
+    }
+
+    private func evaluateAdvocateTranscript(
+        _ transcript: String,
+        advocateBackend primaryBackend: InferenceBackend
+    ) async {
+        guard isAdvocateActive, !Task.isCancelled else { return }
+
         advocateState.appendTurn(AdvocateTranscriptTurn(text: transcript))
         advocateState.lastEvaluatedTranscript = transcript
+        advocateLastEvaluationAt = Date()
 
         advocateOverlayModel.isEvaluating = true
         defer { advocateOverlayModel.isEvaluating = false }
 
         let startedAt = Date()
-        let primaryBackend = advocateBackendOverride ?? roleBackend(for: .chat)
+        let fallbackModelId = selectedIdentifier(for: .chat, backend: primaryBackend) ?? primaryBackend.shortName
         let resolvedTarget: ResolvedRoleTarget
         do {
             resolvedTarget = try await resolveTarget(role: .chat, backend: primaryBackend, requiresVision: false)
@@ -4115,10 +4233,22 @@ final class CompanionManager: ObservableObject {
             ), let mapleTarget = try? await resolveTarget(role: .chat, backend: .piMaple, requiresVision: false) {
                 resolvedTarget = mapleTarget
             } else {
+                recordFailedTurn(
+                    label: "Advocate",
+                    backend: primaryBackend,
+                    modelId: fallbackModelId,
+                    startedAt: startedAt
+                )
                 advocateOverlayModel.statusMessage = "Advocate engine unavailable"
                 return
             }
         } catch {
+            recordFailedTurn(
+                label: "Advocate",
+                backend: primaryBackend,
+                modelId: fallbackModelId,
+                startedAt: startedAt
+            )
             advocateOverlayModel.statusMessage = "Advocate engine unavailable"
             return
         }
@@ -4130,6 +4260,8 @@ final class CompanionManager: ObservableObject {
             latestUtterance: transcript
         )
 
+        advocateOverlayModel.callsUsed += 1
+
         do {
             let (rawReply, metrics) = try await streamInferenceTurn(
                 target: resolvedTarget,
@@ -4140,6 +4272,9 @@ final class CompanionManager: ObservableObject {
                 thinkingLevel: .off,
                 resetSession: true,
                 turnHeader: "advocate-eval",
+                onFailoverNotice: { [weak self] notice in
+                    self?.advocateOverlayModel.statusMessage = notice
+                },
                 onAccumulated: { _ in }
             )
             guard isAdvocateActive, !Task.isCancelled else { return }
@@ -4161,20 +4296,278 @@ final class CompanionManager: ObservableObject {
                 modelId: resolvedTarget.modelId,
                 startedAt: startedAt
             )
+            advocateOverlayModel.statusMessage = "Evaluation failed"
         }
     }
 
-    private func transcribeAdvocateSegment(_ segment: AdvocateAudioSegment) async -> String? {
-        let languageHint: String = {
-            let calloutHint = advocateBrief.calloutLanguage.whisperLanguageHint
-            if !calloutHint.isEmpty { return calloutHint }
-            return spokenLanguageMode.whisperLanguageHint
+    // MARK: - Continuous Live Companion (Hands-Free Voice + Screen Watching)
+
+    private func configureLiveCompanionOverlayCallbacks() {
+        liveCompanionOverlayModel.onToggleWatchScreen = { [weak self] in
+            guard let self else { return }
+            self.setLiveCompanionWatchScreen(!self.liveCompanionWatchScreen)
+        }
+        liveCompanionOverlayModel.onStopRequested = { [weak self] in
+            self?.stopLiveCompanionMode()
+        }
+    }
+
+    func setLiveCompanionWatchScreen(_ enabled: Bool) {
+        guard enabled != liveCompanionWatchScreen else { return }
+        liveCompanionWatchScreen = enabled
+        ModelPreferences.liveCompanionWatchScreen = enabled
+        liveCompanionOverlayModel.watchScreen = enabled
+    }
+
+    func setLiveCompanionShortcut(_ option: BuddyPushToTalkShortcut.ShortcutOption) {
+        guard option != liveCompanionShortcut else { return }
+        liveCompanionShortcut = option
+        ModelPreferences.liveCompanionShortcut = option
+        voiceSessionController.setLiveCompanionShortcut(option)
+    }
+
+    func toggleLiveCompanionMode() {
+        if isLiveCompanionActive {
+            stopLiveCompanionMode()
+        } else {
+            startLiveCompanionMode()
+        }
+    }
+
+    func startLiveCompanionMode() {
+        // Mutual exclusion with Silent Advocate: both share `advocateAudioListener`.
+        if isAdvocateActive {
+            stopAdvocateMode()
+        }
+
+        if buddyDictationManager.isDictationInProgress {
+            buddyDictationManager.cancelCurrentDictation(preserveDraftText: false)
+        }
+
+        liveCompanionTurnTask?.cancel()
+        liveCompanionTurnTask = nil
+        liveCompanionSpeechDrainTask?.cancel()
+        liveCompanionSpeechDrainTask = nil
+        liveCompanionEchoGate.reset()
+        lastLiveCompanionUtterance = nil
+        liveCompanionCallsUsed = 0
+
+        let chatBackend = roleBackend(for: .chat)
+        liveCompanionOverlayModel.isListening = true
+        liveCompanionOverlayModel.isThinking = false
+        liveCompanionOverlayModel.isSpeaking = false
+        liveCompanionOverlayModel.watchScreen = liveCompanionWatchScreen
+        liveCompanionOverlayModel.audioLevel = 0
+        liveCompanionOverlayModel.callsUsed = 0
+        liveCompanionOverlayModel.lastHeardPreview = nil
+        liveCompanionOverlayModel.backendLabel = chatBackend.shortName
+
+        liveCompanionOverlayController.show(model: liveCompanionOverlayModel)
+
+        liveCompanionLevelCancellable?.cancel()
+        liveCompanionLevelCancellable = advocateAudioListener.$currentLevel
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] level in
+                self?.liveCompanionOverlayModel.audioLevel = level
+            }
+
+        do {
+            try advocateAudioListener.start(
+                onSegmentReady: { [weak self] segment in
+                    self?.handleLiveCompanionAudioSegment(segment)
+                },
+                onError: { [weak self] message in
+                    guard let self else { return }
+                    self.liveCompanionOverlayModel.isListening = false
+                    self.liveCompanionOverlayModel.isThinking = false
+                    self.liveCompanionOverlayModel.isSpeaking = false
+                    self.liveCompanionOverlayModel.lastHeardPreview = message
+                    self.liveCompanionLevelCancellable?.cancel()
+                    self.liveCompanionLevelCancellable = nil
+                    self.isLiveCompanionActive = false
+                }
+            )
+            isLiveCompanionActive = true
+        } catch {
+            liveCompanionOverlayModel.isListening = false
+            liveCompanionOverlayModel.isThinking = false
+            liveCompanionOverlayModel.isSpeaking = false
+            liveCompanionOverlayModel.lastHeardPreview = error.localizedDescription
+            liveCompanionLevelCancellable?.cancel()
+            liveCompanionLevelCancellable = nil
+            isLiveCompanionActive = false
+        }
+    }
+
+    func stopLiveCompanionMode() {
+        liveCompanionTurnTask?.cancel()
+        liveCompanionTurnTask = nil
+        liveCompanionSpeechDrainTask?.cancel()
+        liveCompanionSpeechDrainTask = nil
+        if !isAdvocateActive {
+            advocateAudioListener.stop()
+        }
+        liveCompanionLevelCancellable?.cancel()
+        liveCompanionLevelCancellable = nil
+        liveCompanionOverlayController.hide()
+        liveCompanionOverlayModel.isListening = false
+        liveCompanionOverlayModel.isThinking = false
+        liveCompanionOverlayModel.isSpeaking = false
+        liveCompanionOverlayModel.audioLevel = 0
+        liveCompanionEchoGate.reset()
+        isLiveCompanionActive = false
+    }
+
+    private func handleLiveCompanionAudioSegment(_ segment: AdvocateAudioSegment) {
+        guard isLiveCompanionActive else { return }
+        let segmentStart = Date().addingTimeInterval(-segment.durationSeconds)
+        guard liveCompanionEchoGate.shouldAcceptAudioSegment(
+            isAssistantSpeaking: speechSynthesizer.isPlaying || voiceState == .responding,
+            segmentStartedAt: segmentStart
+        ) else {
+            return
+        }
+        guard currentResponseTask == nil, liveCompanionTurnTask == nil else {
+            return
+        }
+
+        let chatBackend = roleBackend(for: .chat)
+        let languageHint = spokenLanguageMode.whisperLanguageHint
+        liveCompanionTurnTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.liveCompanionTurnTask = nil }
+
+            guard let rawTranscript = await self.transcribeAudioSegment(
+                segment,
+                effectiveBackend: chatBackend,
+                languageHint: languageHint
+            ) else {
+                return
+            }
+            guard self.isLiveCompanionActive, !Task.isCancelled else { return }
+            guard self.liveCompanionEchoGate.shouldAcceptAudioSegment(
+                isAssistantSpeaking: self.speechSynthesizer.isPlaying || self.voiceState == .responding,
+                segmentStartedAt: segmentStart
+            ) else {
+                return
+            }
+            guard self.currentResponseTask == nil else { return }
+
+            let transcript = rawTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+            if LiveCompanionPolicy.wantsStopLiveCompanion(transcript) {
+                self.stopLiveCompanionMode()
+                await self.speakOnly("live mode paused.")
+                if !self.buddyDictationManager.isDictationInProgress {
+                    self.voiceState = .idle
+                }
+                return
+            }
+
+            guard LiveCompanionPolicy.shouldProcessUtterance(
+                transcript,
+                previousUserUtterance: self.lastLiveCompanionUtterance
+            ) else {
+                return
+            }
+
+            self.lastLiveCompanionUtterance = transcript
+            self.lastTranscript = transcript
+            self.liveCompanionOverlayModel.lastHeardPreview = String(transcript.prefix(64))
+            self.liveCompanionOverlayModel.backendLabel = chatBackend.shortName
+            self.liveCompanionCallsUsed += 1
+            self.liveCompanionOverlayModel.callsUsed = self.liveCompanionCallsUsed
+            self.liveCompanionOverlayModel.isThinking = true
+            self.liveCompanionOverlayModel.isSpeaking = false
+            self.sendTranscriptToLocalModel(transcript: transcript, fromLiveCompanion: true)
+        }
+    }
+
+    private func drainLiveCompanionSpeechIfNeeded() async {
+        guard isLiveCompanionActive else { return }
+        liveCompanionOverlayModel.isThinking = false
+        if speechSynthesizer.isPlaying {
+            liveCompanionOverlayModel.isSpeaking = true
+            let deadline = Date().addingTimeInterval(45)
+            while speechSynthesizer.isPlaying && isLiveCompanionActive && !Task.isCancelled && Date() < deadline {
+                try? await Task.sleep(nanoseconds: 60_000_000)
+            }
+            liveCompanionEchoGate.recordSpeechEnded()
+        }
+        liveCompanionOverlayModel.isSpeaking = false
+    }
+
+    private func scheduleLiveCompanionSpeechDrain() {
+        liveCompanionSpeechDrainTask?.cancel()
+        liveCompanionSpeechDrainTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.drainLiveCompanionSpeechIfNeeded()
+        }
+    }
+
+    // MARK: - Self-Introspection Runtime Snapshot
+
+    func currentRuntimeCapabilities() -> LocalClickyRuntimeCapabilities {
+        let chatBackend = roleBackend(for: .chat)
+        let visionBackend = roleBackend(for: .vision)
+        let groundingBackend = roleBackend(for: .grounding)
+        let driveBackend = ModelPreferences.driveBackend
+        let advocateBackend = advocateBackendOverride ?? chatBackend
+
+        let hasVisionModel: Bool = {
+            if let profile = resolvedProfile(for: .vision, backend: visionBackend) {
+                return profile.supportsVision
+            }
+            return !providerCatalog.models(for: visionBackend, role: .vision).isEmpty
+                || customProfiles.contains { $0.backend == visionBackend && $0.roles.contains(.vision) && $0.supportsVision }
         }()
 
-        let effectiveSTT = voiceSTTPreference.effectivePreference(activeBackend: activeBackend)
+        let hasGroundingModel: Bool = {
+            if let profile = resolvedProfile(for: .grounding, backend: groundingBackend) {
+                return profile.supportsVision
+            }
+            return !providerCatalog.models(for: groundingBackend, role: .grounding).isEmpty
+                || !providerCatalog.models(for: groundingBackend, role: .vision).isEmpty
+                || customProfiles.contains { $0.backend == groundingBackend && $0.roles.contains(.grounding) && $0.supportsVision }
+        }()
 
-        // 1. Optional loopback Speech Server (only when user allows it & it's healthy).
-        if voiceSTTPreference.effectiveAllowsStudioSpeechServer(activeBackend: activeBackend) && isSpeechServerHealthy {
+        return LocalClickyRuntimeCapabilities(
+            activeBackend: activeBackend,
+            chatBackend: chatBackend,
+            visionBackend: visionBackend,
+            groundingBackend: groundingBackend,
+            driveBackend: driveBackend,
+            advocateBackend: advocateBackend,
+            hasVisionModel: hasVisionModel,
+            hasGroundingModel: hasGroundingModel,
+            talkShortcut: BuddyPushToTalkShortcut.pushToTalkDisplayText,
+            dictationTriggerModeName: dictationTriggerMode.displayName,
+            driveShortcut: ModelPreferences.driveShortcut.displayText,
+            advocateShortcut: advocateShortcut.displayText,
+            liveCompanionShortcut: liveCompanionShortcut.displayText,
+            isAdvocateActive: isAdvocateActive,
+            isLiveCompanionActive: isLiveCompanionActive,
+            liveCompanionWatchScreen: liveCompanionWatchScreen,
+            spokenLanguageMode: spokenLanguageMode,
+            sttPreference: voiceSTTPreference,
+            ttsPreference: voiceTTSPreference,
+            isBengaliSTTInstalled: isBengaliSTTInstalled,
+            isBengaliTTSAvailable: isBengaliTTSAvailable,
+            drawingEnabled: drawingEnabled,
+            autoWebSearchOnPageGap: ModelPreferences.autoWebSearchOnPageGap
+        )
+    }
+
+    // MARK: - Shared Continuous Audio Segment Transcription
+
+    private func transcribeAudioSegment(
+        _ segment: AdvocateAudioSegment,
+        effectiveBackend: InferenceBackend,
+        languageHint: String
+    ) async -> String? {
+        let effectiveSTT = voiceSTTPreference.effectivePreference(activeBackend: effectiveBackend)
+
+        // 1. Optional loopback Speech Server (only when allowed for `effectiveBackend` & healthy).
+        if voiceSTTPreference.effectiveAllowsStudioSpeechServer(activeBackend: effectiveBackend) && isSpeechServerHealthy {
             if let serverResult = await LocalSpeechServerTranscriptionProvider.transcribeViaServer(
                 wavData: segment.wavData,
                 languageHint: languageHint,
@@ -4187,18 +4580,9 @@ final class CompanionManager: ObservableObject {
             }
         }
 
-        // 2. Warm resident on-device CPU Whisper (sherpa-onnx) — zero Studio GPU load.
+        // 2. Shared warm resident on-device CPU Whisper (sherpa-onnx) — zero Studio GPU load.
         if effectiveSTT != .appleBuiltIn && SherpaWhisperTranscriptionProvider.isModelInstalled {
-            let whisper: SherpaWhisperTranscriptionProvider
-            if let existing = advocateWhisperProvider {
-                existing.languageHint = languageHint
-                whisper = existing
-            } else {
-                let created = SherpaWhisperTranscriptionProvider(languageHint: languageHint)
-                advocateWhisperProvider = created
-                whisper = created
-            }
-            if let text = await whisper.transcribeSamples(
+            if let text = await SherpaWhisperTranscriptionProvider.shared.transcribeSamples(
                 segment.floatSamples,
                 sampleRate: 16_000,
                 languageHint: languageHint
@@ -4335,9 +4719,7 @@ final class CompanionManager: ObservableObject {
 
         pendingKeepFromPill = false
         let startedAt = Date()
-        let driveBackend = UserDefaults.standard.string(forKey: ModelPreferences.driveBackendKey) != nil
-            ? ModelPreferences.driveBackend
-            : activeBackend
+        let driveBackend = ModelPreferences.driveBackend
         let driveProfile = ModelPreferences.selectedDriveProfileID(backend: driveBackend)
             .flatMap { id in customProfiles.first(where: { $0.id == id && $0.backend == driveBackend }) }
 
@@ -4477,10 +4859,7 @@ final class CompanionManager: ObservableObject {
                 self.pendingDriveFollowUp = nil
             }
             let endBody = DriveNarration.endCard(end, driveKey: ModelPreferences.driveShortcut.displayText).body
-            self.conversationHistory.append((userTranscript: originalTranscript, assistantResponse: endBody))
-            if self.conversationHistory.count > 10 {
-                self.conversationHistory.removeFirst(self.conversationHistory.count - 10)
-            }
+            self.recordConversationExchange(user: originalTranscript, assistant: endBody)
             self.lastSpokenAnswer = endBody
             self.refreshWorkerStates()
             self.settleAfterAction()
@@ -4526,7 +4905,7 @@ final class CompanionManager: ObservableObject {
             }
         }
         print("🎵 Spotify: \(action) → \(outcome)")
-        conversationHistory.append((userTranscript: transcript, assistantResponse: message))
+        recordConversationExchange(user: transcript, assistant: message)
         voiceState = .responding
         do { try await speechSynthesizer.speakText(message) }
         catch { print("⚠️ TTS error during spotify: \(error)") }
@@ -5045,7 +5424,7 @@ final class CompanionManager: ObservableObject {
         )
     }
 
-    private func resolvedDriveModelId(backend: InferenceBackend, profile: ModelProfile?) -> String {
+    func resolvedDriveModelId(backend: InferenceBackend, profile: ModelProfile?) -> String {
         if let profile { return profile.baseModelId }
         if let stored = ModelPreferences.selectedDriveModel(for: backend), !stored.isEmpty {
             return stored
@@ -5088,6 +5467,7 @@ final class CompanionManager: ObservableObject {
         resetSession: Bool,
         turnHeader: String?,
         allowFailover: Bool = true,
+        onFailoverNotice: (@MainActor (String) -> Void)? = nil,
         onAccumulated: @escaping @Sendable (String) -> Void
     ) async throws -> (text: String, metrics: InferenceTurnMetrics) {
         let failoverEnabled = allowFailover
@@ -5153,13 +5533,10 @@ final class CompanionManager: ObservableObject {
                 notice = "\(target.backend.shortName.lowercased()) busy — using maple"
             } else if needsVision,
                       role != .grounding || turnHeader == InferenceTurnHeader.inkExplain,
-                      messages.contains(where: {
-                          $0.content.contains("Highlighted text (from ")
-                              || $0.content.contains("Text and labels read directly from the app")
-                      }),
+                      TurnPromptPlanner.supportsTextOnlyBusyFailover(messages: messages),
                       let textMaple = try? await resolveTarget(role: .chat, backend: .piMaple, requiresVision: false) {
                 // Local vision engine is saturated and Maple is text-only, but we
-                // already have local AX/highlighted text — answer from that via Maple.
+                // already have local AX/OCR/webpage/highlighted text — answer from that via Maple.
                 mapleTarget = textMaple
                 retryMessages = TurnPromptPlanner.retargetingForTextOnlyFailover(messages)
                 notice = "\(target.backend.shortName.lowercased()) busy — answering from text via maple"
@@ -5168,7 +5545,9 @@ final class CompanionManager: ObservableObject {
             }
 
             print("⚡ \(target.backend.displayName) busy/unavailable (\(effectiveError.localizedDescription)); failing over \(role.displayName) to T3 Maple (\(mapleTarget.modelId)).")
-            if companionSideText == nil {
+            if let onFailoverNotice {
+                onFailoverNotice(notice)
+            } else if companionSideText == nil {
                 streamSideText(notice, holdSeconds: 2.5, autoDismiss: true)
             }
             let retryAccumulator = AccumulatedTextBox()

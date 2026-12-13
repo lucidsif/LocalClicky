@@ -20,15 +20,6 @@ import LocalClickyActions
 final class DriveAgentRun: AgentWorld {
     private static let appLaunchSettleSeconds = 0.4
     private static let urlOpenSettleSeconds = 0.5
-    private static let browserBundlePrefixes = [
-        "com.google.Chrome",
-        "org.chromium.Chromium",
-        "com.brave.Browser",
-        "com.microsoft.edgemac",
-        "company.thebrowser.Browser",
-        "com.apple.Safari",
-        "org.mozilla.firefox",
-    ]
 
     private let inferenceProvider: any InferenceProvider
     private let inferenceBackend: InferenceBackend
@@ -818,7 +809,7 @@ final class DriveAgentRun: AgentWorld {
     }
 
     private static func isBrowser(bundleIdentifier: String) -> Bool {
-        browserBundlePrefixes.contains { bundleIdentifier.hasPrefix($0) }
+        BrowserPageContext.isSupportedBrowser(bundleIdentifier: bundleIdentifier)
     }
 
     private static func cgRect(forAppKitRect rect: CGRect, primaryHeight: CGFloat) -> CGRect {

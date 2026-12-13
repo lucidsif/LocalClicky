@@ -230,12 +230,15 @@ public struct TurnActivityStatus: Equatable, Sendable {
 
     private static func sanitizedHost(_ raw: String?) -> String? {
         guard let trimmed = trimmedNonEmpty(raw) else { return nil }
-        let lower = trimmed.lowercased()
-        if lower.hasPrefix("www.") {
-            let stripped = String(trimmed.dropFirst(4))
-            return stripped.isEmpty ? nil : stripped
+        if let parsed = BrowserPageContext.normalizedHost(from: trimmed) {
+            return parsed
         }
-        return trimmed
+        if !trimmed.contains("://"),
+           !trimmed.contains("/"),
+           !trimmed.contains(where: \.isWhitespace) {
+            return BrowserPageContext.normalizedHost(from: "https://\(trimmed)")
+        }
+        return nil
     }
 
     private static func trimmedNonEmpty(_ raw: String?) -> String? {

@@ -26,6 +26,7 @@ final class AdvocateOverlayModel: ObservableObject {
     @Published var briefTitle: String = ""
     @Published var statusMessage: String? = nil
     @Published var claimsTrackedCount: Int = 0
+    @Published var callsUsed: Int = 0
     @Published var callouts: [AdvocateCallout] = []
 
     var onStopRequested: (@MainActor () -> Void)?
@@ -39,6 +40,7 @@ final class AdvocateOverlayModel: ObservableObject {
         briefTitle: String = "",
         statusMessage: String? = nil,
         claimsTrackedCount: Int = 0,
+        callsUsed: Int = 0,
         callouts: [AdvocateCallout] = [],
         onStopRequested: (@MainActor () -> Void)? = nil,
         onDismissCallout: (@MainActor (UUID) -> Void)? = nil,
@@ -50,6 +52,7 @@ final class AdvocateOverlayModel: ObservableObject {
         self.briefTitle = briefTitle
         self.statusMessage = statusMessage
         self.claimsTrackedCount = claimsTrackedCount
+        self.callsUsed = callsUsed
         self.callouts = callouts
         self.onStopRequested = onStopRequested
         self.onDismissCallout = onDismissCallout
@@ -568,14 +571,20 @@ struct AdvocateOverlayView: View {
         let showSilentBadge = !trimmedBriefTitle.isEmpty && !trimmedBriefTitle.localizedCaseInsensitiveContains("silent")
 
         let stateText: String = {
-            let base = model.isEvaluating
-                ? "Evaluating…"
-                : (model.isListening ? "Listening" : "Paused")
+            var parts: [String] = [
+                model.isEvaluating
+                    ? "Evaluating…"
+                    : (model.isListening ? "Listening" : "Paused")
+            ]
             if model.claimsTrackedCount > 0 {
                 let noun = model.claimsTrackedCount == 1 ? "claim" : "claims"
-                return "\(base) · \(model.claimsTrackedCount) \(noun)"
+                parts.append("\(model.claimsTrackedCount) \(noun)")
             }
-            return base
+            if model.callsUsed > 0 {
+                let callNoun = model.callsUsed == 1 ? "call" : "calls"
+                parts.append("\(model.callsUsed) \(callNoun) · 0 img")
+            }
+            return parts.joined(separator: " · ")
         }()
 
         return HStack(spacing: 10) {

@@ -39,6 +39,21 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
         }
     }
     private var isAdvocateShortcutPressed = false
+    private static let liveCompanionShortcutDefaultsKey = "localClicky.liveCompanionShortcut"
+    /// Universal toggle hotkey for Continuous Live Companion (fires once on `.pressed`).
+    private let liveCompanionToggleSubject = PassthroughSubject<Void, Never>()
+    var liveCompanionTogglePublisher: AnyPublisher<Void, Never> {
+        liveCompanionToggleSubject.eraseToAnyPublisher()
+    }
+    var liveCompanionShortcutOption: BuddyPushToTalkShortcut.ShortcutOption = GlobalPushToTalkShortcutMonitor.storedLiveCompanionShortcut() {
+        didSet {
+            if liveCompanionShortcutOption != oldValue {
+                isLiveCompanionShortcutPressed = false
+            }
+        }
+    }
+    private var isLiveCompanionShortcutPressed = false
+    private var hasExplicitLiveCompanionShortcutOverride = false
     private var defaultsObserver: NSObjectProtocol?
 
     private var globalEventTap: CFMachPort?
@@ -70,6 +85,7 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
 
         driveShortcutOption = ModelPreferences.driveShortcut
         advocateShortcutOption = ModelPreferences.advocateShortcut
+        reloadLiveCompanionShortcut()
         if defaultsObserver == nil {
             defaultsObserver = NotificationCenter.default.addObserver(
                 forName: UserDefaults.didChangeNotification,
@@ -79,6 +95,7 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
                 MainActor.assumeIsolated {
                     self?.reloadDriveShortcut()
                     self?.reloadAdvocateShortcut()
+                    self?.reloadLiveCompanionShortcut()
                 }
             }
         }
@@ -138,6 +155,7 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
         isShortcutCurrentlyPressed = false
         isDriveShortcutPressed = false
         isAdvocateShortcutPressed = false
+        isLiveCompanionShortcutPressed = false
 
         if let defaultsObserver {
             NotificationCenter.default.removeObserver(defaultsObserver)
@@ -181,6 +199,53 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
         }
     }
 
+    /// Explicitly updates the Continuous Live Companion toggle shortcut.
+    func setLiveCompanionShortcutOption(_ option: BuddyPushToTalkShortcut.ShortcutOption) {
+        hasExplicitLiveCompanionShortcutOverride = true
+        let changed = option != liveCompanionShortcutOption
+        liveCompanionShortcutOption = option
+        if isLiveCompanionShortcutPressed && (changed || liveCompanionShortcutConflicts(option)) {
+            isLiveCompanionShortcutPressed = false
+        }
+    }
+
+    /// Reloads the Continuous Live Companion toggle shortcut from UserDefaults if stored,
+    /// preserving any explicit in-memory override when the defaults key is absent.
+    func reloadLiveCompanionShortcut() {
+        guard let raw = UserDefaults.standard.string(forKey: Self.liveCompanionShortcutDefaultsKey),
+              let updated = BuddyPushToTalkShortcut.ShortcutOption(rawValue: raw) else {
+            if !hasExplicitLiveCompanionShortcutOverride {
+                let fallback: BuddyPushToTalkShortcut.ShortcutOption = .optionCommandSpace
+                let changed = fallback != liveCompanionShortcutOption
+                liveCompanionShortcutOption = fallback
+                if isLiveCompanionShortcutPressed && (changed || liveCompanionShortcutConflicts(fallback)) {
+                    isLiveCompanionShortcutPressed = false
+                }
+            } else if isLiveCompanionShortcutPressed && liveCompanionShortcutConflicts(liveCompanionShortcutOption) {
+                isLiveCompanionShortcutPressed = false
+            }
+            return
+        }
+        hasExplicitLiveCompanionShortcutOverride = false
+        let changed = updated != liveCompanionShortcutOption
+        liveCompanionShortcutOption = updated
+        if isLiveCompanionShortcutPressed && (changed || liveCompanionShortcutConflicts(updated)) {
+            isLiveCompanionShortcutPressed = false
+        }
+    }
+
+    private static func storedLiveCompanionShortcut() -> BuddyPushToTalkShortcut.ShortcutOption {
+        UserDefaults.standard.string(forKey: liveCompanionShortcutDefaultsKey)
+            .flatMap(BuddyPushToTalkShortcut.ShortcutOption.init(rawValue:))
+            ?? .optionCommandSpace
+    }
+
+    private func liveCompanionShortcutConflicts(_ option: BuddyPushToTalkShortcut.ShortcutOption) -> Bool {
+        option.conflicts(with: BuddyPushToTalkShortcut.currentShortcutOption)
+            || option.conflicts(with: driveShortcutOption)
+            || option.conflicts(with: advocateShortcutOption)
+    }
+
     private func handleGlobalEventTap(
         eventType: CGEventType,
         event: CGEvent
@@ -205,6 +270,7 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
                 driveShortcutTransitionPublisher.send(.released)
             }
             isAdvocateShortcutPressed = false
+            isLiveCompanionShortcutPressed = false
             return Unmanaged.passUnretained(event)
         }
 
@@ -238,6 +304,25 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
             }
         } else if isAdvocateShortcutPressed {
             isAdvocateShortcutPressed = false
+        }
+
+        let liveCompanionConflicts = liveCompanionShortcutConflicts(liveCompanionShortcutOption)
+        if !liveCompanionConflicts {
+            let liveCompanionTransition = BuddyPushToTalkShortcut.shortcutTransition(
+                for: eventType,
+                keyCode: eventKeyCode,
+                modifierFlagsRawValue: event.flags.rawValue,
+                wasShortcutPreviouslyPressed: isLiveCompanionShortcutPressed,
+                option: liveCompanionShortcutOption
+            )
+            if liveCompanionTransition == .pressed {
+                isLiveCompanionShortcutPressed = true
+                liveCompanionToggleSubject.send()
+            } else if liveCompanionTransition == .released {
+                isLiveCompanionShortcutPressed = false
+            }
+        } else if isLiveCompanionShortcutPressed {
+            isLiveCompanionShortcutPressed = false
         }
 
         if !driveShortcutOption.conflicts(with: BuddyPushToTalkShortcut.currentShortcutOption) {

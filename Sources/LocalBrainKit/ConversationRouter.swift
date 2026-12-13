@@ -433,28 +433,9 @@ public enum ConversationRouter {
         }
         let webNouns = ["website", "web site", "web page", "webpage", "browser", "tab",
                         "my email", "my inbox", "my mail", "the internet"]
-        if webNouns.contains(where: { containsWholePhrase($0, in: text) }) { return true }
-        if CustomSites.entries(from: customSites).contains(where: { containsWholePhrase($0.keyword, in: text) }) { return true }
-        return knownSites.contains { containsWholePhrase($0, in: text) }
-    }
-
-    private static func containsWholePhrase(_ phrase: String, in text: String) -> Bool {
-        let target = phrase.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !target.isEmpty else { return false }
-        var searchStart = text.startIndex
-        while let range = text.range(of: target, range: searchStart..<text.endIndex) {
-            let leftOK = range.lowerBound == text.startIndex || {
-                let ch = text[text.index(before: range.lowerBound)]
-                return !ch.isLetter && !ch.isNumber
-            }()
-            let rightOK = range.upperBound == text.endIndex || {
-                let ch = text[range.upperBound]
-                return !ch.isLetter && !ch.isNumber
-            }()
-            if leftOK && rightOK { return true }
-            searchStart = range.upperBound
-        }
-        return false
+        if webNouns.contains(where: { BrowserPageIntent.containsWholePhrase($0, in: text) }) { return true }
+        if CustomSites.entries(from: customSites).contains(where: { BrowserPageIntent.containsWholePhrase($0.keyword, in: text) }) { return true }
+        return knownSites.contains { BrowserPageIntent.containsWholePhrase($0, in: text) }
     }
 
     /// Site keywords the planner also knows how to turn into URLs. Kept in sync
@@ -513,8 +494,8 @@ public enum ConversationRouter {
             "dropdown", "text box", "text field", "input field",
             "search field", "form field", "slider", "the screen",
         ]
-        if deictic.contains(where: { containsWholePhrase($0, in: masked) }) { return true }
-        if uiNouns.contains(where: { containsWholePhrase($0, in: masked) }) { return true }
+        if deictic.contains(where: { BrowserPageIntent.containsWholePhrase($0, in: masked) }) { return true }
+        if uiNouns.contains(where: { BrowserPageIntent.containsWholePhrase($0, in: masked) }) { return true }
         return false
     }
 

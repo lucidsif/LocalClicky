@@ -374,6 +374,19 @@ public struct InferenceChatMessage: Equatable, Sendable {
     public static func assistant(_ content: String) -> InferenceChatMessage {
         InferenceChatMessage(role: "assistant", content: content)
     }
+
+    /// Detects the image MIME type from raw bytes (`image/png` for PNG magic bytes,
+    /// defaulting to `image/jpeg`).
+    public static func imageMimeType(for data: Data) -> String {
+        if data.count >= 4,
+           data[data.startIndex] == 0x89,
+           data[data.index(data.startIndex, offsetBy: 1)] == 0x50,
+           data[data.index(data.startIndex, offsetBy: 2)] == 0x4E,
+           data[data.index(data.startIndex, offsetBy: 3)] == 0x47 {
+            return "image/png"
+        }
+        return "image/jpeg"
+    }
 }
 
 /// Backend-agnostic streaming chat request.

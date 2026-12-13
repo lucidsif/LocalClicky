@@ -35,6 +35,9 @@ enum ModelPreferences {
     static let advocateShortcutKey = "localClicky.advocateShortcut"
     static let advocateBackendKey = "localClicky.advocateBackend"
     static let advocateBriefKey = "localClicky.advocateBrief"
+    static let dictationTriggerModeKey = "localClicky.dictationTriggerMode"
+    static let liveCompanionShortcutKey = "localClicky.liveCompanionShortcut"
+    static let liveCompanionWatchScreenKey = "localClicky.liveCompanionWatchScreen"
     static let defaultMapleWorkingDirectory = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
         .appendingPathComponent("code/LocalClicky", isDirectory: true).path
     static let defaultMaxScreenshotEdge = 1440
@@ -271,10 +274,40 @@ enum ModelPreferences {
         }
     }
 
+    /// How push-to-talk dictation activates: hold-to-talk (default) or tap-to-toggle.
+    static var dictationTriggerMode: DictationTriggerMode {
+        get {
+            UserDefaults.standard.string(forKey: dictationTriggerModeKey)
+                .flatMap(DictationTriggerMode.init(rawValue:)) ?? .hold
+        }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: dictationTriggerModeKey) }
+    }
+
+    /// Universal toggle hotkey for Continuous Live Companion. Defaults to `option + cmd + space`.
+    static var liveCompanionShortcut: BuddyPushToTalkShortcut.ShortcutOption {
+        get {
+            UserDefaults.standard.string(forKey: liveCompanionShortcutKey)
+                .flatMap(BuddyPushToTalkShortcut.ShortcutOption.init(rawValue:))
+                ?? .optionCommandSpace
+        }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: liveCompanionShortcutKey) }
+    }
+
+    /// Whether Continuous Live Companion attaches open browser/screen context on each spoken question.
+    /// Defaults to `true` (0 model calls while silent).
+    static var liveCompanionWatchScreen: Bool {
+        get {
+            UserDefaults.standard.object(forKey: liveCompanionWatchScreenKey) == nil
+                ? true
+                : UserDefaults.standard.bool(forKey: liveCompanionWatchScreenKey)
+        }
+        set { UserDefaults.standard.set(newValue, forKey: liveCompanionWatchScreenKey) }
+    }
+
     static var driveBackend: InferenceBackend {
         get {
             UserDefaults.standard.string(forKey: driveBackendKey)
-                .flatMap(InferenceBackend.init(rawValue:)) ?? .studioBroker
+                .flatMap(InferenceBackend.init(rawValue:)) ?? activeBackend
         }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: driveBackendKey) }
     }
@@ -413,6 +446,8 @@ enum ModelPreferences {
     /// Clear per-role backend overrides and per-backend model/profile selections.
     static func resetToDefaults() {
         clearAllRoleBackendOverrides()
+        UserDefaults.standard.removeObject(forKey: advocateBackendKey)
+        UserDefaults.standard.removeObject(forKey: driveBackendKey)
         for backend in InferenceBackend.allCases {
             for role in ModelRole.allCases {
                 UserDefaults.standard.removeObject(forKey: backendModelKey(for: backend, role: role))

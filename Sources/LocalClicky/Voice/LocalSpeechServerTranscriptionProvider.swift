@@ -163,7 +163,6 @@ private final class LocalSpeechServerTranscriptionSession: BuddyStreamingTranscr
     private var isCancelled = false
     private var hasRequestedFinalTranscript = false
     private var decodeTask: Task<Void, Never>?
-    private var activeFallbackSession: (any BuddyStreamingTranscriptionSession)?
 
     init(
         client: LocalSpeechServerClient,
@@ -244,12 +243,21 @@ private final class LocalSpeechServerTranscriptionSession: BuddyStreamingTranscr
             } catch {
                 guard !Task.isCancelled else { return }
                 print("⚠️ Speech Server transcription failed (\(error)); checking on-device Whisper fallback.")
-                if let fallbackWhisper, fallbackWhisper.isConfigured {
-                    await self.runWhisperFallback(
-                        provider: fallbackWhisper,
-                        pcm16Data: capturedPCM,
-                        originalError: error
+                let whisperProvider: SherpaWhisperTranscriptionProvider? =
+                    fallbackWhisper ?? (SherpaWhisperTranscriptionProvider.isModelInstalled ? SherpaWhisperTranscriptionProvider.shared : nil)
+                if let whisperProvider, whisperProvider.isConfigured {
+                    let samples = BuddyPCM16AudioConverter.floatSamples(fromPCM16Data: capturedPCM)
+                    let fallbackText = await whisperProvider.transcribeSamples(
+                        samples,
+                        sampleRate: Int32(Self.targetSampleRate),
+                        languageHint: languageHint
                     )
+                    guard !Task.isCancelled else { return }
+                    if let fallbackText {
+                        self.deliverFinalTranscript(fallbackText)
+                    } else {
+                        self.deliverError(error)
+                    }
                 } else {
                     self.deliverError(error)
                 }
@@ -272,98 +280,17 @@ private final class LocalSpeechServerTranscriptionSession: BuddyStreamingTranscr
         isCancelled = true
         let taskToCancel = decodeTask
         decodeTask = nil
-        let fallbackToCancel = activeFallbackSession
-        activeFallbackSession = nil
         pcmBuffer.removeAll(keepingCapacity: false)
         lock.unlock()
 
         guard !alreadyCancelled else { return }
         taskToCancel?.cancel()
-        fallbackToCancel?.cancel()
-    }
-
-    private func runWhisperFallback(
-        provider: SherpaWhisperTranscriptionProvider,
-        pcm16Data: Data,
-        originalError: Error
-    ) async {
-        guard let buffer = Self.makePCM16Buffer(from: pcm16Data, sampleRate: Double(Self.targetSampleRate)) else {
-            deliverError(originalError)
-            return
-        }
-
-        do {
-            let fallbackSession = try await provider.startStreamingSession(
-                keyterms: [],
-                onTranscriptUpdate: { [weak self] text in
-                    self?.deliverTranscriptUpdate(text)
-                },
-                onFinalTranscriptReady: { [weak self] text in
-                    self?.deliverFinalTranscript(text)
-                },
-                onError: { [weak self] fallbackError in
-                    self?.deliverError(fallbackError)
-                }
-            )
-
-            if !registerFallbackSession(fallbackSession) {
-                fallbackSession.cancel()
-                return
-            }
-
-            fallbackSession.appendAudioBuffer(buffer)
-            fallbackSession.requestFinalTranscript()
-        } catch {
-            deliverError(originalError)
-        }
-    }
-
-    private func registerFallbackSession(_ session: any BuddyStreamingTranscriptionSession) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        guard !isCancelled else { return false }
-        activeFallbackSession = session
-        return true
-    }
-
-    private static func makePCM16Buffer(from pcm16Data: Data, sampleRate: Double) -> AVAudioPCMBuffer? {
-        let frameCount = pcm16Data.count / Self.bytesPerSample
-        guard frameCount > 0,
-              let format = AVAudioFormat(
-                commonFormat: .pcmFormatInt16,
-                sampleRate: sampleRate,
-                channels: 1,
-                interleaved: true
-              ),
-              let buffer = AVAudioPCMBuffer(
-                pcmFormat: format,
-                frameCapacity: AVAudioFrameCount(frameCount)
-              ),
-              let channelData = buffer.int16ChannelData else {
-            return nil
-        }
-
-        buffer.frameLength = AVAudioFrameCount(frameCount)
-        pcm16Data.withUnsafeBytes { rawBytes in
-            guard let baseAddress = rawBytes.baseAddress else { return }
-            memcpy(channelData[0], baseAddress, frameCount * Self.bytesPerSample)
-        }
-        return buffer
-    }
-
-    private func deliverTranscriptUpdate(_ text: String) {
-        lock.lock()
-        let cancelled = isCancelled
-        lock.unlock()
-        guard !cancelled else { return }
-        onTranscriptUpdate(text)
     }
 
     private func deliverFinalTranscript(_ text: String) {
         lock.lock()
         let cancelled = isCancelled
         decodeTask = nil
-        activeFallbackSession = nil
         lock.unlock()
         guard !cancelled else { return }
 
@@ -375,7 +302,6 @@ private final class LocalSpeechServerTranscriptionSession: BuddyStreamingTranscr
         lock.lock()
         let cancelled = isCancelled
         decodeTask = nil
-        activeFallbackSession = nil
         lock.unlock()
         guard !cancelled else { return }
 

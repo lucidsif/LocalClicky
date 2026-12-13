@@ -1,0 +1,169 @@
+# LocalClicky — Shortcuts, Modes, Capabilities & Engine Limitations
+
+A quick, complete reference for every keyboard shortcut, voice trigger, operating mode, and per-engine capability across **Studio Broker**, **T3 Pi**, and **T3 Maple**.
+
+---
+
+## 1. Keyboard Shortcuts & Configuration
+
+LocalClicky listens through a listen-only global `CGEvent` tap (requires macOS **Accessibility** permission), so every shortcut works from any app without stealing focus.
+
+| Shortcut (Default) | Mode / Action | Trigger Style | Where to Configure |
+|---|---|---|---|
+| `Control + Option` | **Talk / Dictation** — voice Q&A, screen & webpage reading, pointing, 2D/3D visuals, quick actions | **Hold to talk** *(default)* or **Press to start / stop** (tap-toggle) | Menu-bar panel → **Voice & Language** → Dictation trigger mode |
+| `Option + Command + Space` | **Continuous Live Companion** — hands-free two-way conversation + optional live screen watching, automatic echo gating | **Toggle** (press once to start, press again or speak a stop command to stop) | Menu-bar panel → **Live Companion** shortcut picker (`localClicky.liveCompanionShortcut`) |
+| `Option + Shift + Space` | **Silent Conversational Advocate** — passive real-time meeting/call coach with 100% silent, screen-share-invisible hand-drawn HUD | **Toggle** (press once to start, press again or click **Stop** on the pill to stop) | Menu-bar panel → **Conversational Advocate** shortcut picker (`localClicky.advocateShortcut`) |
+| `Shift + Control + Space` | **Drive / Computer Use** — multi-step desktop & browser automation with `[e1]..[eN]` Accessibility refs and consent cards | **Push-to-talk** (hold while stating the task, release to run) | Menu-bar panel → **Drive** shortcut picker (`localClicky.driveShortcut`) |
+| `Escape` *(plain, no modifiers)* | **Universal Cancel / Dismiss** — cancels active dictation or in-flight response, stops speech immediately, clears transient on-screen marks/sketches, closes the Visual Stage, and answers **No** on active consent cards | **Tap** (ignored when LocalClicky is completely idle and silent) | Built-in (non-remappable; ignores synthetic agent key events) |
+
+### Configuring Talk / Dictation Mode (`Control + Option`)
+
+Open the LocalClicky menu-bar panel → **Voice & Language** and choose between:
+
+- **Hold to talk** *(default)* — Hold `Control + Option` while speaking, release to send.
+- **Press to start / stop** *(tap-toggle)* — Tap `Control + Option` once to start listening, tap it again to stop and send (ideal for longer questions or Bengali dictation).
+
+### Configurable Shortcut Presets & Conflict Rules
+
+The three remappable shortcuts (**Drive**, **Conversational Advocate**, and **Continuous Live Companion**) can each be assigned any of LocalClicky's built-in shortcut options:
+
+- **Modifier-only:** `Control + Option`, `Shift + Function`, `Shift + Control`
+- **Modifier + Space:** `Control + Option + Space`, `Shift + Control + Space`, `Option + Shift + Space`, `Option + Command + Space`
+
+#### Why Conflict Checking Exists (and Why the Defaults Never Collide)
+
+Two shortcuts conflict (`BuddyPushToTalkShortcut.ShortcutOption.conflicts(with:)`) if:
+
+1. **They are identical**, **or**
+2. **A modifier + Space shortcut's modifiers are a superset of a modifier-only shortcut.** For example, `Control + Option + Space` conflicts with modifier-only `Control + Option` because pressing `Control + Option` triggers Talk immediately before `Space` is pressed.
+
+The four default shortcuts are strictly conflict-free by construction:
+
+- **Talk (`Control + Option`)** is modifier-only on `{Control, Option}`.
+- **Live Companion (`Option + Command + Space`)** uses `{Option, Command} + Space` — does not contain `Control`, so it never trips Talk.
+- **Advocate (`Option + Shift + Space`)** uses `{Option, Shift} + Space` — does not contain `Control`, so it never trips Talk.
+- **Drive (`Shift + Control + Space`)** uses `{Shift, Control} + Space` — does not contain `Option`, so it never trips Talk.
+- The three `+ Space` shortcuts each have distinct modifier pairs, so none can trigger another.
+
+If you reassign a shortcut to one that collides with another active shortcut, LocalClicky disables the colliding trigger rather than double-firing two modes at once.
+
+---
+
+## 2. Capabilities & Limitations Matrix by Engine
+
+LocalClicky supports three 100% local inference engines — **Studio Broker** (`http://127.0.0.1:8895/v1`, default), **T3 Pi** (`~/.local/bin/pi-t3`), and **T3 Maple** (`~/.local/bin/pi-maple`) — and lets you mix engines independently per role (**Chat**, **Vision**, **Grounding**, **Drive**, and optional **Advocate** override).
+
+### Why T3 Maple Shows `On-device OCR + Page AX` for Vision and `Needs vision (Studio/Pi)` for Pointing
+
+`pi-maple` advertises text-only models (`input: ["text"]`), so it does not accept raw image attachments. Rather than disabling screen awareness in Maple mode, LocalClicky automatically grounds T3 Maple using 100% on-device macOS APIs:
+
+- **General screen questions (`Screen→OCR`)** — On-device Apple Vision OCR (`VNRecognizeTextRequest`) extracts screen text + frontmost app context (`0` images sent).
+- **Circled / underlined screen ink (`Ink→OCR`)** — On-device Apple Vision OCR reads the tight crop around your ink mark plus nearby context (`0` images sent), even for short terms like `"headless node"`.
+- **Safari & Chromium browser webpages (`Page`)** — Accessibility (`AXWebArea`) reads the full webpage text in document order, including sections scrolled below the viewport (`0` images sent).
+- **Computer Use / Drive (`AX-only`)** — Runs `AgentLoop` using reading-ordered `[e1]..[eN]` interactive Accessibility refs (up to `3,600` chars per step) plus app/URL/key/scroll actions (`0` images sent).
+
+The **only** capability that genuinely requires a multimodal image-input model is **pixel-coordinate cursor pointing** (`[POINT:x,y]` / screen clicking & visual marking), which is why Maple displays **`Needs vision (Studio/Pi)`** for Pointing. You can keep T3 Maple as your default engine and assign **Studio Broker** or **T3 Pi** solely to the **Grounding** role if you want mixed-backend pointing.
+
+### Full Engine Capability Matrix
+
+| Capability | Studio Broker (`127.0.0.1:8895/v1`) | T3 Pi (`pi-t3`) | T3 Maple (`pi-maple`) |
+|---|---|---|---|
+| **Voice Chat** | Full support (streaming TTS, thinking control, custom profiles) | Full support (warm JSON-RPC worker) | Full support (warm JSON-RPC worker, `0%` Studio GPU) |
+| **Full Safari / Browser Page Q&A** | Full support (`AXWebArea` full-page text, below-the-fold, `0` images; Safari, Chrome, Brave, Edge, Arc, Orion, Firefox, Dia) | Full support (`AXWebArea`, `0` images) | Full support (`AXWebArea`, `0` images) |
+| **Screen & Circled-Ink Reading** | Native VLM vision (`supportsVision` models) + OCR fallback if a text-only model is chosen | Native VLM vision (when a vision model is selected) + OCR fallback for text-only models | **`On-device OCR + Page AX`** — automatic `Screen→OCR` + `Ink→OCR` + browser `Page` (`0` images) |
+| **Pixel Cursor Pointing (`[POINT:x,y]`)** | Full support (grounding-capable VLM + AX/window titlebar snapping) | Full support (when a grounding/vision model is selected) | **`Needs vision (Studio/Pi)`** — text-only models cannot output pixel coordinates; assign Studio Broker or T3 Pi to the Grounding role for pointing |
+| **2D Hand-Drawn Sketching** | Full support (`0` images, streaming step-by-step Rough-style strokes, 120 FPS motion, `Keep` / `Add` / `Undo`) | Full support (`0` images, full parity) | Full support (`0` images, full parity) |
+| **Real-Time Streaming 3D WebGL Stage** | Full support (`0` images, offline `window.LC3D` WebGL1 PBR renderer, live primitive streaming & progressive draw-in) | Full support (`0` images, full parity) | Full support (`0` images, full parity) |
+| **Computer Use / Drive** | Full support — **`Vision + AX`** (screenshot + `[e1]..[eN]` AX refs) or **`AX-only`** for text models | Full support — **`Vision + AX`** or **`AX-only`** depending on selected model | Full support — **`AX-only`** (`[e1]..[eN]` refs up to `3,600` chars + `open_app` / `open_url` / `key` / `scroll`, `0` images) |
+| **Bengali (বাংলা) Voice** | Full support (`Auto` prefers Studio Speech Server `127.0.0.1:8301` → on-device CPU Whisper + Bengali VITS) | Full support (`Auto` prefers Studio Speech Server `127.0.0.1:8301` → on-device CPU Whisper + Bengali VITS) | Full support (`Auto` uses on-device CPU Whisper + Bengali VITS directly; side-text fallback if voice weights are not installed) |
+| **Silent Conversational Advocate** | Full support (`0` images, `tts_enabled = false`, `sharingType = .none` HUD, Claims Ledger) | Full support (`0` images, full parity) | Full support (`0` images, full parity; ideal for `0%` Studio GPU live meeting coaching) |
+| **Continuous Live Companion** | Full support (hands-free VAD, echo gating, optional live screen/page watching) | Full support (hands-free VAD, echo gating, optional live screen/page watching) | Full support (hands-free VAD, echo gating, live `Screen→OCR` + `Page AX` watching) |
+| **Maple-Mode `0%` Studio GPU CPU Voice Default** | `Auto` STT/TTS checks Studio Speech Server (`127.0.0.1:8301`) first, then falls back to on-device CPU | `Auto` STT/TTS checks Studio Speech Server (`127.0.0.1:8301`) first, then falls back to on-device CPU | **`Auto` resolves strictly to On-Device CPU (`0%` Studio GPU / zero calls to `127.0.0.1:8301`)**; Studio Speech Server and Apple Built-In remain explicitly pickable if desired |
+
+> **Automatic Failover:** When **Auto-failover to Maple** (`localClicky.autoFailoverToMaple`, enabled by default) is on, any Studio Broker or T3 Pi turn that is offline, overloaded, or stalls before its first token transparently fails over to T3 Maple for that turn without changing your saved preferences.
+
+---
+
+## 3. Voice Triggers Quick Reference
+
+### 3D WebGL Stage vs. 2D Hand-Drawn Sketching
+
+Both run on the **Chat** role with **zero screenshots** (full parity across Studio Broker, T3 Pi, and T3 Maple) while **Drawing** is enabled:
+
+| Goal | What to Say | Routing Result |
+|---|---|---|
+| **Force 3D for any subject** | *"show me a 3D model of ..."*, *"visualize ... in 3D"*, *"build a three-dimensional ..."*, *"3D cutaway of ..."* | **3D WebGL Stage** (`window.LC3D`, interactive drag-to-orbit, scroll-to-zoom, progressive draw-in, `Play`/`Pause`/`0.5×`/`1×`/`2×`/`Replay`/`Reset View`) |
+| **Auto-3D mechanical / math / bio subjects** | *"show how a V8 engine works"*, *"draw a jet turbine cutaway"*, *"animate a solar system orbit"*, *"visualize gradient descent / DNA / human heart"* | **3D WebGL Stage** (built-in 3D domain detection) |
+| **Force 2D native sketch** | *"draw ... in 2D"*, *"sketch a flat diagram of ..."*, *"two-dimensional architecture diagram of ..."* | **2D Hand-Drawn Sketch** on screen (unless paired with a simulation verb or explicit `"3D"`) |
+| **Conceptual 2D sketch** | *"sketch this out"*, *"draw out how DNS works"*, *"map out this architecture"*, *"diagram what we just discussed"* | **2D Hand-Drawn Sketch** (streams step-by-step with narration; floating `Pause`/`Replay`/`Keep`/`Clear` pill) |
+| **Template figures (zero LLM call)** | *"draw tic tac toe"*, *"draw a star"*, *"draw a smiley face"*, *"draw a checkmark"* | Instant deterministic 2D template sketch |
+| **Manage an active/kept sketch** | *"keep it"*, *"add a cache layer"*, *"undo that"*, *"describe the sketch"*, *"clear that"* / *"erase the star"* | Persists, extends, undoes, reads back, or clears the sketch |
+
+### Browser Webpage Q&A & Opt-In Web Enrichment
+
+Supported browsers: **Safari** (and Technology Preview), **Chrome / Chromium**, **Brave**, **Edge**, **Arc**, **Orion**, **Firefox**, and **Dia**.
+
+| Goal | What to Say | Behavior |
+|---|---|---|
+| **Ask about the open webpage** | *"summarize this page"*, *"what does this article say about pricing?"*, *"based on this webpage, what's the deadline?"*, *"in Safari, what are the key takeaways?"* | Reads full `AXWebArea` text locally (including below the fold), no scrolling or focus steal, `0` cloud requests |
+| **Ambient page grounding** | Ask a topical question while a relevant webpage is frontmost | Automatically attaches the open page only when its content overlaps your question |
+| **Combine open page + live web** | *"based on this page, also check the web for the latest price"*, *"compare this article with current news online"* | Reads open page + runs opt-in `WebReachTool` (`"checking the web…"` indicator, amber `WEB` badge); falls back to page-only if offline |
+| **Auto web enrichment on page gaps** | Toggle **Auto web search on page gap** (`localClicky.autoWebSearchOnPageGap`, default **Off**) | Off = 100% local unless you explicitly ask to check online; On = enriches page answers automatically when live/external facts are requested |
+| **Standalone opt-in web lookup** | *"look up ... online"*, *"search the web for ..."*, *"what's the latest weather in ..."* | Runs `WebReachTool` and speaks the synthesized answer |
+
+### Bengali (বাংলা) Voice & Local Speech Setup
+
+| Goal | What to Say |
+|---|---|
+| **Switch replies to Bengali** | *"respond in Bengali"*, *"speak in Bangla"*, *"বাংলায় বলো"*, *"বাংলায় উত্তর দাও"* |
+| **Switch replies back to English** | *"switch to English"*, *"back to English"*, *"ইংরেজিতে বলো"* |
+| **Sticky bilingual mode (`Auto`)** | Speak directly in Bengali or English — `Auto (EN + বাংলা)` detects the script per turn and stays in Bengali until you switch back |
+
+#### Required Setup for Bengali Voice (`./scripts/fetch-bengali-voice.sh`)
+
+```bash
+# Install offline Whisper large-v3-turbo (STT) + Bengali neural voice (vits-coqui-bn-custom_female)
+./scripts/fetch-bengali-voice.sh
+
+# Optional: also install Kokoro-82M English neural TTS upgrade
+./scripts/fetch-bengali-voice.sh --kokoro
+```
+
+> **Why macOS Apple Speech alone cannot hear Bengali:** `AppleSpeechTranscriptionProvider` uses macOS `SFSpeechRecognizer` bound to the system / `en-US` locale and does not provide on-device Bengali dictation. Likewise, `AVSpeechSynthesizer` silently drops Bengali Unicode if no macOS `bn-BD` / `bn-IN` voice is installed. Running `./scripts/fetch-bengali-voice.sh` installs in-process `sherpa-onnx` Whisper CPU (for hearing Bengali and English offline) and `vits-coqui-bn-custom_female` (for speaking Bengali offline) — or you can use the loopback Studio Speech Server at `http://127.0.0.1:8301`. If no Bengali TTS voice is installed yet, LocalClicky displays the Bengali reply as visible side-text beside the blue cursor instead of going silent.
+
+### Continuous Live Companion Spoken Stop Commands
+
+While **Continuous Live Companion** (`Option + Command + Space`) is active, automatic echo gating blocks LocalClicky's own voice (plus a `0.55 s` post-speech tail) and filters fillers (`"um"`, `"uh"`, `"hmm"`, `"হুঁ"`). Stop it hands-free by saying any of:
+
+- **English:** *"stop live mode"*, *"stop live companion"*, *"stop listening"*, *"pause listening"*, *"exit live mode"*, *"turn off live mode"*, *"disable live mode"*, *"end live mode"*, *"leave live mode"*, *"pause live mode"*, *"quit live mode"*
+- **Bengali:** *"লাইভ মোড বন্ধ করো"*, *"লাইভ মোড বন্ধ করুন"*, *"লাইভ মোড থামাও"*, *"শোনা বন্ধ করো"*, *"শোনা বন্ধ করুন"*, *"লাইভ কম্প্যানিয়ন বন্ধ করো"*
+
+### Productivity, Media, Computer Use & Utility Commands
+
+| Category | Example Voice Commands | Safety / Behavior |
+|---|---|---|
+| **Email Drafts** | *"draft an email to Bob in Gmail saying I'll send the deck tonight"*, *"reply to this email saying sounds good"* | Writes draft body locally and opens Gmail compose / Fastmail `mailto:` (or fills active Gmail draft via AX). **Never sends** — *"click send"* is always refused by `SendGuard`. |
+| **Bear Notes** | *"write a note in Bear: groceries milk eggs coffee"* | Appends/creates via Bear's URL scheme deterministically. |
+| **Spotify** | *"play Despacito on Spotify"*, *"pause Spotify"*, *"next song on Spotify"* | Controls the local Spotify desktop app via AppleScript/scripting bridge. |
+| **YouTube Playback** | *"go to YouTube and play lo-fi beats"*, *"can you play ..."* | Fetches top match, asks for confirmation naming the video title, opens & plays in Chrome via `AXPress` without moving your cursor. |
+| **Timers** | *"set a timer for 4 minutes"*, *"set a 30 second timer"* | In-app countdown timer that speaks/notifies on completion. |
+| **Clipboard** | *"copy your answer"*, *"put that on my clipboard"* | Copies the last spoken answer to `NSPasteboard`. |
+| **Side-Text Display** | *"give me that in text"*, *"give me the regex in text"*, *"show me the text"* | Renders concise copyable text beside the blue cursor. |
+| **Apps & Browser** | *"open Notes"*, *"launch Calendar"*, *"open a new tab and go to GitHub"*, *"google Swift concurrency"* | Deterministic app launch (`LocalAppLauncher`) or URL navigation (`NSWorkspace.open`, never clicks/submits). |
+| **Pointing & Clicking** | *"where is the Settings button?"*, *"point at the search bar"*, *"point out to me again"* | Flies the blue cursor to the target element (requires a vision-capable Grounding model on Studio Broker or T3 Pi). |
+| **Multi-Step Drive** | Hold `Shift + Control + Space`, or say *"drive: open Safari, go to ..., and click ..."* | Runs the shared `AgentLoop` (`Vision + AX` or `AX-only`) with `RiskGate` consent cards (`Return` = Yes, `Escape` = No). |
+
+---
+
+## 4. Built-In Self-Introspection (`LocalClickySelfGuide`)
+
+You never have to memorize this document. Whenever you ask LocalClicky about **itself** — its keyboard shortcuts, current active engine, per-role model assignments, voice/STT/TTS stack, Bengali setup, or why a capability behaves differently on T3 Maple vs. Studio Broker / T3 Pi — LocalClicky automatically injects live runtime self-knowledge via **`LocalClickySelfGuide`** into the turn prompt.
+
+- **Works identically across all 3 engines** (Studio Broker, T3 Pi, and T3 Maple — `0` images required).
+- **Reflects your live configuration** (your currently bound shortcuts, active Talk trigger mode, selected engines per role, active STT/TTS stack, and language mode — not just static defaults).
+- **Try asking directly by voice:**
+  - *"What are your keyboard shortcuts?"*
+  - *"Which engine and voice stack am I using right now?"*
+  - *"Why can't T3 Maple point with the cursor, and what can it still see on my screen?"*
+  - *"How do I turn on Continuous Live Companion or Silent Advocate mode?"*
+  - *"How do I switch you to Bengali?"*

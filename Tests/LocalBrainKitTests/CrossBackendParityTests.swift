@@ -2939,4 +2939,1019 @@ final class CrossBackendParityTests: XCTestCase {
         XCTAssertEqual(textOnlySpoken[.piT3], textOnlySpoken[.piMaple])
         XCTAssertEqual(textOnlySpoken[.piMaple], visionSpoken[.studioBroker])
     }
+
+    // MARK: - 23. Silent Conversational Advocate parity across all backends
+
+    func testSilentConversationalAdvocateParityAcrossAllBackends() async throws {
+        // 1) Noise gate drops Whisper artifacts and EN/BN backchannels, passes clinical utterances.
+        XCTAssertFalse(AdvocateNoiseGate.shouldEvaluate("<|en|> [BLANK_AUDIO] (silence)"))
+        XCTAssertFalse(AdvocateNoiseGate.shouldEvaluate("yeah okay sure"))
+        XCTAssertFalse(AdvocateNoiseGate.shouldEvaluate("হ্যাঁ ঠিক আছে"))
+        XCTAssertTrue(AdvocateNoiseGate.shouldEvaluate("We should start blood leech therapy right away today."))
+        XCTAssertTrue(AdvocateNoiseGate.shouldEvaluate("আমরা এখনই রক্ত জোঁক থেরাপি শুরু করতে পারি।"))
+
+        let catalog = makeCatalog(mapleHasVision: false)
+
+        // 2) Ayurvedic caution -> rare-case checkmark flow across Studio Broker, T3 Pi, and T3 Maple.
+        var englishEvaluations: [InferenceBackend: (AdvocateEvaluation, AdvocateEvaluation)] = [:]
+        var bengaliEvaluations: [InferenceBackend: AdvocateEvaluation] = [:]
+
+        for backend in allBackends {
+            let status = try XCTUnwrap(catalog.status(for: backend))
+            let target = try TurnTargetPlanner.resolveVisionAwareTarget(
+                role: .chat,
+                backend: backend,
+                requiresVision: false,
+                status: status,
+                catalog: catalog,
+                selectedModelId: nil,
+                selectedProfile: nil
+            )
+
+            let brief = AdvocateBrief(
+                counterparty: "Ayurvedic practitioner",
+                goal: AdvocatePreset.medical.exampleGoal,
+                backgroundNotes: "Initial consultation, no labs yet.",
+                calloutLanguage: .auto,
+                preset: .medical
+            )
+            var session = AdvocateSessionState(brief: brief)
+            let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+
+            // Turn 1: unusual recommendation before diagnosis -> high-severity caution warning_box
+            let turn1Utterance = "Before any tests, I recommend blood leech therapy this afternoon."
+            session.appendTurn(AdvocateTranscriptTurn(timestamp: t0, speakerLabel: "practitioner", text: turn1Utterance))
+            let turn1Messages = AdvocatePromptBuilder.buildMessages(state: session, latestUtterance: turn1Utterance)
+            XCTAssertEqual(turn1Messages.count, 2)
+            XCTAssertTrue(turn1Messages.allSatisfy { $0.images.isEmpty })
+
+            let turn1Reply = [
+                "<think>No diagnosis yet; unusual treatment recommended.</think>\n```json\n",
+                #"{"action":"caution","severity":"high","claim_summary":"Blood leech therapy suggested before diagnosis","verdict_badge":"Needs Diagnosis","ask_prompt":"Pause & ask: Why recommend this before diagnosing what we're treating?","visual_mark":"warning_box","claim_to_record":"Recommended blood leech therapy prior to diagnosis"}"#,
+                "\n```",
+            ]
+            let turn1Dispatched = try await dispatchThroughBackend(
+                backend: backend,
+                target: target,
+                messages: turn1Messages,
+                replyChunks: turn1Reply
+            )
+            let eval1 = try XCTUnwrap(AdvocateResponseParser.parse(turn1Dispatched.finalText))
+            XCTAssertEqual(eval1.action, .caution)
+            XCTAssertEqual(eval1.severity, .high)
+            XCTAssertEqual(eval1.visualMark, .warningBox)
+            let callout1 = try XCTUnwrap(session.apply(eval1, now: t0))
+            XCTAssertTrue(callout1.pinned)
+            XCTAssertNil(callout1.expiresAt)
+            XCTAssertEqual(session.claimsLedger, ["Recommended blood leech therapy prior to diagnosis"])
+
+            // Turn 2: rare-case clinical rationale -> calm checkmark support update
+            let t1 = t0.addingTimeInterval(6.0)
+            let turn2Utterance = "Only in a rare one-percent localized venous congestion case after imaging would we consider it."
+            session.appendTurn(AdvocateTranscriptTurn(timestamp: t1, speakerLabel: "practitioner", text: turn2Utterance))
+            let turn2Messages = AdvocatePromptBuilder.buildMessages(state: session, latestUtterance: turn2Utterance)
+            XCTAssertTrue(turn2Messages.allSatisfy { $0.images.isEmpty })
+            XCTAssertTrue(turn2Messages[1].content.contains("Recommended blood leech therapy prior to diagnosis"))
+
+            let turn2Reply = [
+                #"{"action":"support","severity":"low","claim_summary":"Clarified as a ~1% rare edge case after imaging","verdict_badge":"Rare Edge Case","ask_prompt":"Pause & ask: Can we confirm imaging first?","visual_mark":"checkmark","claim_to_record":"Clarified leech therapy only applies in ~1% venous congestion cases after imaging"}"#,
+            ]
+            let turn2Dispatched = try await dispatchThroughBackend(
+                backend: backend,
+                target: target,
+                messages: turn2Messages,
+                replyChunks: turn2Reply
+            )
+            let eval2 = try XCTUnwrap(AdvocateResponseParser.parse(turn2Dispatched.finalText))
+            XCTAssertEqual(eval2.action, .support)
+            XCTAssertEqual(eval2.severity, .low)
+            XCTAssertEqual(eval2.visualMark, .checkmark)
+            let callout2 = try XCTUnwrap(session.apply(eval2, now: t1))
+            XCTAssertFalse(callout2.pinned)
+            XCTAssertNotNil(callout2.expiresAt)
+            XCTAssertEqual(session.activeCallouts.count, 2)
+            englishEvaluations[backend] = (eval1, eval2)
+
+            // Turn 3: Bengali callout parity
+            let bnBrief = AdvocateBrief(
+                counterparty: "চিকিৎসক",
+                goal: "নিরাপদ চিকিৎসা নিশ্চিত করা",
+                calloutLanguage: .bengali,
+                preset: .medical
+            )
+            let bnState = AdvocateSessionState(brief: bnBrief)
+            let bnUtterance = "কোনো পরীক্ষা ছাড়াই আজ থেকেই জোঁক থেরাপি শুরু করুন।"
+            let bnMessages = AdvocatePromptBuilder.buildMessages(state: bnState, latestUtterance: bnUtterance)
+            XCTAssertTrue(bnMessages.allSatisfy { $0.images.isEmpty })
+            XCTAssertTrue(bnMessages[0].content.contains("বাংলা"))
+
+            let bnReply = [
+                "<think>Bengali caution response</think>\n",
+                #"{"action":"caution","severity":"high","claim_summary":"পরীক্ষা ছাড়াই জোঁক থেরাপির পরামর্শ","verdict_badge":"যাচাই করুন","ask_prompt":"থামুন ও জিজ্ঞেস করুন: রোগ নির্ণয়ের আগে কেন এই চিকিৎসা?","visual_mark":"warning_box","claim_to_record":"পরীক্ষা ছাড়াই জোঁক থেরাপির পরামর্শ"}"#,
+            ]
+            let bnDispatched = try await dispatchThroughBackend(
+                backend: backend,
+                target: target,
+                messages: bnMessages,
+                replyChunks: bnReply
+            )
+            let bnEval = try XCTUnwrap(AdvocateResponseParser.parse(bnDispatched.finalText))
+            XCTAssertEqual(bnEval.action, .caution)
+            XCTAssertEqual(bnEval.visualMark, .warningBox)
+            XCTAssertTrue(SpokenLanguageDetector.containsBengaliScript(bnEval.claimSummary))
+            XCTAssertTrue(SpokenLanguageDetector.containsBengaliScript(bnEval.verdictBadge))
+            XCTAssertTrue(SpokenLanguageDetector.containsBengaliScript(bnEval.askPrompt ?? ""))
+            bengaliEvaluations[backend] = bnEval
+        }
+
+        XCTAssertEqual(englishEvaluations[.studioBroker]?.0, englishEvaluations[.piT3]?.0)
+        XCTAssertEqual(englishEvaluations[.piT3]?.0, englishEvaluations[.piMaple]?.0)
+        XCTAssertEqual(englishEvaluations[.studioBroker]?.1, englishEvaluations[.piT3]?.1)
+        XCTAssertEqual(englishEvaluations[.piT3]?.1, englishEvaluations[.piMaple]?.1)
+        XCTAssertEqual(bengaliEvaluations[.studioBroker], bengaliEvaluations[.piT3])
+        XCTAssertEqual(bengaliEvaluations[.piT3], bengaliEvaluations[.piMaple])
+
+        // 3) StudioFailoverPolicy parity across Studio Broker, T3 Pi, and T3 Maple.
+        XCTAssertTrue(
+            StudioFailoverPolicy.shouldFailoverToMaple(
+                error: .transportFailure("timeout"),
+                backend: .studioBroker,
+                enabled: true,
+                receivedAnyToken: false
+            )
+        )
+        XCTAssertTrue(
+            StudioFailoverPolicy.shouldFailoverToMaple(
+                error: .providerNotReady(.piT3, "busy"),
+                backend: .piT3,
+                enabled: true,
+                receivedAnyToken: false
+            )
+        )
+        XCTAssertFalse(
+            StudioFailoverPolicy.shouldFailoverToMaple(
+                error: .transportFailure("timeout"),
+                backend: .piMaple,
+                enabled: true,
+                receivedAnyToken: false
+            )
+        )
+        XCTAssertFalse(
+            StudioFailoverPolicy.shouldFailoverToMaple(
+                error: .transportFailure("mid-stream disconnect"),
+                backend: .studioBroker,
+                enabled: true,
+                receivedAnyToken: true
+            )
+        )
+        XCTAssertFalse(
+            StudioFailoverPolicy.shouldFailoverToMaple(
+                error: .cancelled,
+                backend: .studioBroker,
+                enabled: true,
+                receivedAnyToken: false
+            )
+        )
+    }
+
+    // MARK: - 24. Bengali end-to-end dispatch, streaming, and failover parity across all backends
+
+    func testBengaliEndToEndDispatchStreamingAndFailoverParityAcrossAllBackends() async throws {
+        let bnInstruction = try XCTUnwrap(SpokenLanguageDetector.responseLanguageInstruction(for: .bengali))
+        XCTAssertEqual(
+            SpokenLanguageDetector.appendingResponseLanguageInstruction(to: "base", for: .english),
+            "base"
+        )
+        let once = SpokenLanguageDetector.appendingResponseLanguageInstruction(to: "base", for: .bengali)
+        XCTAssertTrue(once.contains(bnInstruction))
+        XCTAssertEqual(
+            SpokenLanguageDetector.appendingResponseLanguageInstruction(to: once, for: .bengali),
+            once
+        )
+
+        let safariPage = BrowserPageSnapshot(
+            appName: "Safari",
+            bundleIdentifier: "com.apple.Safari",
+            title: "Swift Concurrency Guide",
+            url: "https://docs.swift.org/concurrency",
+            fullText: "Actors protect mutable state in Swift concurrency with automatic isolation checks."
+        )
+
+        // Includes Bengali script, ZWJ (U+200D) / ZWNJ (U+200C) conjuncts, and dari (।).
+        let bengaliChunks = [
+            "সুইফট অ্যাক্টর র\u{200D}্য\u{09BE}প করা স্টেটকে নিরাপদ রাখে। ",
+            "এতে ডেটা রেস\u{200C}এর ঝুঁকি কমে যায়।",
+        ]
+
+        let visionCatalog = makeCatalog(mapleHasVision: false)
+
+        // 1) Studio Broker vision turn (1 img) + Bengali response
+        let studioStatus = try XCTUnwrap(visionCatalog.status(for: .studioBroker))
+        let studioVision = try TurnTargetPlanner.resolveVisionAwareTarget(
+            role: .vision,
+            backend: .studioBroker,
+            requiresVision: true,
+            status: studioStatus,
+            catalog: visionCatalog,
+            selectedModelId: nil,
+            selectedProfile: nil
+        )
+        let studioPlanned = TurnPromptPlanner.build(
+            TurnPromptInput(
+                transcript: "আমার স্ক্রিনে কী আছে বাংলায় বলো",
+                screenshotImageData: fullScreenshotJPEG,
+                screenshotWidthInPixels: 1920,
+                screenshotHeightInPixels: 1080,
+                modelId: studioVision.modelId,
+                environmentContext: envContext,
+                baseTurnLabel: "Screen",
+                responseLanguage: .bengali
+            )
+        )
+        XCTAssertEqual(studioPlanned.turnLabel, "Screen (1 img)")
+        XCTAssertEqual(studioPlanned.userImages.count, 1)
+        XCTAssertTrue(studioPlanned.messages[0].content.contains(bnInstruction))
+
+        // 2) T3 Pi chat/vision turn + Bengali response
+        let piT3Status = try XCTUnwrap(visionCatalog.status(for: .piT3))
+        let piT3Vision = try TurnTargetPlanner.resolveVisionAwareTarget(
+            role: .vision,
+            backend: .piT3,
+            requiresVision: true,
+            status: piT3Status,
+            catalog: visionCatalog,
+            selectedModelId: nil,
+            selectedProfile: nil
+        )
+        let piT3Planned = TurnPromptPlanner.build(
+            TurnPromptInput(
+                transcript: "এই পেজটা বাংলায় সংক্ষেপে বলো",
+                screenshotImageData: fullScreenshotJPEG,
+                screenshotWidthInPixels: 1920,
+                screenshotHeightInPixels: 1080,
+                modelId: piT3Vision.modelId,
+                environmentContext: envContext,
+                baseTurnLabel: "Screen",
+                browserPage: safariPage,
+                responseLanguage: .bengali
+            )
+        )
+        XCTAssertEqual(piT3Planned.turnLabel, "Page (1 img)")
+        XCTAssertEqual(piT3Planned.userImages.count, 1)
+        XCTAssertTrue(piT3Planned.messages[0].content.hasPrefix(BrowserPageContext.pageQuestionSystemPrompt))
+        XCTAssertTrue(piT3Planned.messages[0].content.contains(bnInstruction))
+
+        // 3) T3 Maple Screen→OCR & Page turns (0 images) + Bengali response
+        let mapleStatus = try XCTUnwrap(visionCatalog.status(for: .piMaple))
+        let mapleChat = try TurnTargetPlanner.resolveVisionAwareTarget(
+            role: .chat,
+            backend: .piMaple,
+            requiresVision: false,
+            status: mapleStatus,
+            catalog: visionCatalog,
+            selectedModelId: nil,
+            selectedProfile: nil
+        )
+        let mapleScreenOCR = TurnPromptPlanner.build(
+            TurnPromptInput(
+                transcript: "স্ক্রিনে কী দেখাচ্ছে?",
+                screenshotImageData: fullScreenshotJPEG,
+                screenshotWidthInPixels: 1920,
+                screenshotHeightInPixels: 1080,
+                modelId: mapleChat.modelId,
+                mapleTextOnlyFallbackFromScreen: true,
+                environmentContext: envContext,
+                baseTurnLabel: "Screen",
+                screenOCRText: "Build Succeeded — Swift Concurrency",
+                screenAppName: "Xcode",
+                responseLanguage: .bengali
+            )
+        )
+        XCTAssertEqual(mapleScreenOCR.turnLabel, "Screen→OCR")
+        XCTAssertTrue(mapleScreenOCR.userImages.isEmpty)
+        XCTAssertTrue(mapleScreenOCR.messages[0].content.contains(bnInstruction))
+
+        let maplePage = TurnPromptPlanner.build(
+            TurnPromptInput(
+                transcript: "এই পেজটা বাংলায় সংক্ষেপে বলো",
+                screenshotImageData: fullScreenshotJPEG,
+                screenshotWidthInPixels: 1920,
+                screenshotHeightInPixels: 1080,
+                modelId: mapleChat.modelId,
+                mapleTextOnlyFallbackFromScreen: true,
+                environmentContext: envContext,
+                baseTurnLabel: "Screen",
+                browserPage: safariPage,
+                responseLanguage: .bengali
+            )
+        )
+        XCTAssertEqual(maplePage.turnLabel, "Page")
+        XCTAssertTrue(maplePage.userImages.isEmpty)
+        XCTAssertTrue(maplePage.messages[0].content.hasPrefix(BrowserPageContext.pageQuestionSystemPrompt))
+        XCTAssertTrue(maplePage.messages[0].content.contains(bnInstruction))
+
+        // 4) Dispatch across all 3 backends & verify streaming on dari (।) + ZWJ/ZWNJ preservation
+        let plans: [(InferenceBackend, PlannedRoleTarget, PlannedTurnPrompt)] = [
+            (.studioBroker, studioVision, studioPlanned),
+            (.piT3, piT3Vision, piT3Planned),
+            (.piMaple, mapleChat, mapleScreenOCR),
+            (.piMaple, mapleChat, maplePage),
+        ]
+        var streamedSanitized: [String] = []
+        for (backend, target, planned) in plans {
+            let dispatched = try await dispatchThroughBackend(
+                backend: backend,
+                target: target,
+                messages: planned.messages,
+                replyChunks: bengaliChunks
+            )
+            let prefix = SpokenTextSegmenter.speakablePrefix(dispatched.finalText)
+            let first = try XCTUnwrap(
+                SpokenTextSegmenter.nextCompleteSentences(speakable: prefix, alreadySpoken: 0),
+                "Expected sentence split on Bengali dari (।) for \(backend)"
+            )
+            XCTAssertTrue(first.text.hasSuffix("।"))
+            let rest = SpokenTextSegmenter.remainder(speakable: prefix, alreadySpoken: first.newSpokenLength)
+            XCTAssertTrue(rest.hasSuffix("।"))
+
+            let sanitized = SpokenTextSanitizer.sanitize(first.text + " " + rest)
+            XCTAssertTrue(SpokenLanguageDetector.containsBengaliScript(sanitized))
+            XCTAssertTrue(sanitized.unicodeScalars.contains("\u{200D}"), "Expected ZWJ preserved")
+            XCTAssertTrue(sanitized.unicodeScalars.contains("\u{200C}"), "Expected ZWNJ preserved")
+            XCTAssertTrue(sanitized.contains("।"))
+            streamedSanitized.append(sanitized)
+        }
+        XCTAssertEqual(Set(streamedSanitized).count, 1)
+
+        // 5) retargetingForTextOnlyFailover preserves webpage prompt + Bengali instruction & strips images
+        let retargetedPage = TurnPromptPlanner.retargetingForTextOnlyFailover(piT3Planned.messages)
+        XCTAssertTrue(retargetedPage.allSatisfy { $0.images.isEmpty })
+        XCTAssertTrue(retargetedPage[0].content.hasPrefix(BrowserPageContext.pageQuestionSystemPrompt))
+        XCTAssertTrue(retargetedPage[0].content.contains(bnInstruction))
+
+        let retargetedScreen = TurnPromptPlanner.retargetingForTextOnlyFailover(studioPlanned.messages)
+        XCTAssertTrue(retargetedScreen.allSatisfy { $0.images.isEmpty })
+        XCTAssertTrue(retargetedScreen[0].content.hasPrefix(SelectionContext.selectedTextQuestionSystemPrompt))
+        XCTAssertTrue(retargetedScreen[0].content.contains(bnInstruction))
+        XCTAssertEqual(retargetedScreen[0].content.components(separatedBy: bnInstruction).count - 1, 1)
+    }
+
+    // MARK: - 25. Maple-mode voice stack isolation and loopback security parity
+
+    func testMapleModeVoiceStackIsolationAndLoopbackSecurityParity() throws {
+        // 1) Auto STT/TTS resolves to on-device CPU (no Studio Speech Server) ONLY on .piMaple.
+        for backend in InferenceBackend.allCases {
+            let expectedAutoSTT: VoiceSTTPreference = (backend == .piMaple) ? .onDeviceCPU : .auto
+            let expectedAutoTTS: VoiceTTSPreference = (backend == .piMaple) ? .onDeviceCPU : .auto
+            let expectedAllowsStudio = (backend != .piMaple)
+
+            XCTAssertEqual(VoiceSTTPreference.auto.effectivePreference(activeBackend: backend), expectedAutoSTT)
+            XCTAssertEqual(VoiceSTTPreference.auto.effectiveAllowsStudioSpeechServer(activeBackend: backend), expectedAllowsStudio)
+            XCTAssertEqual(VoiceTTSPreference.auto.effectivePreference(activeBackend: backend), expectedAutoTTS)
+            XCTAssertEqual(VoiceTTSPreference.auto.effectiveAllowsStudioSpeechServer(activeBackend: backend), expectedAllowsStudio)
+
+            // Explicit overrides are respected on every backend, including Maple.
+            XCTAssertEqual(VoiceSTTPreference.speechServer.effectivePreference(activeBackend: backend), .speechServer)
+            XCTAssertTrue(VoiceSTTPreference.speechServer.effectiveAllowsStudioSpeechServer(activeBackend: backend))
+            XCTAssertEqual(VoiceSTTPreference.appleBuiltIn.effectivePreference(activeBackend: backend), .appleBuiltIn)
+            XCTAssertFalse(VoiceSTTPreference.appleBuiltIn.effectiveAllowsStudioSpeechServer(activeBackend: backend))
+            XCTAssertEqual(VoiceSTTPreference.onDeviceCPU.effectivePreference(activeBackend: backend), .onDeviceCPU)
+            XCTAssertFalse(VoiceSTTPreference.onDeviceCPU.effectiveAllowsStudioSpeechServer(activeBackend: backend))
+
+            XCTAssertEqual(VoiceTTSPreference.speechServer.effectivePreference(activeBackend: backend), .speechServer)
+            XCTAssertTrue(VoiceTTSPreference.speechServer.effectiveAllowsStudioSpeechServer(activeBackend: backend))
+            XCTAssertEqual(VoiceTTSPreference.appleBuiltIn.effectivePreference(activeBackend: backend), .appleBuiltIn)
+            XCTAssertFalse(VoiceTTSPreference.appleBuiltIn.effectiveAllowsStudioSpeechServer(activeBackend: backend))
+            XCTAssertEqual(VoiceTTSPreference.onDeviceCPU.effectivePreference(activeBackend: backend), .onDeviceCPU)
+            XCTAssertFalse(VoiceTTSPreference.onDeviceCPU.effectiveAllowsStudioSpeechServer(activeBackend: backend))
+        }
+
+        // 2) Loopback validation parity across PiSecurityPolicy, OpenAICompatClient, and LocalSpeechServerClient.
+        let allowedURLs = [
+            "http://127.0.0.1:8895/v1",
+            "https://127.0.0.1:8301/health",
+            "http://localhost:8301",
+            "http://[::1]:8895/v1",
+            "https://[::1]:8301/v1/audio/speech",
+        ]
+        for raw in allowedURLs {
+            let url = try XCTUnwrap(URL(string: raw))
+            XCTAssertTrue(PiSecurityPolicy.isLoopbackURL(url), "PiSecurityPolicy should allow \(raw)")
+            XCTAssertTrue(OpenAICompatClient.isValidLoopbackURL(url), "OpenAICompatClient should allow \(raw)")
+            XCTAssertTrue(LocalSpeechServerClient.isLoopbackURL(url), "LocalSpeechServerClient should allow \(raw)")
+        }
+
+        let rejectedURLs = [
+            "https://api.openai.com/v1",
+            "http://192.168.1.50:8895/v1",
+            "http://10.0.0.4:8301/health",
+            "ftp://127.0.0.1:8301/file",
+            "file:///Users/tester/secret.txt",
+            "http://127.0.0.1:3773/api",
+            "http://localhost:3774/ws",
+            "http://[::1]:3773/rpc",
+        ]
+        for raw in rejectedURLs {
+            let url = try XCTUnwrap(URL(string: raw))
+            XCTAssertFalse(PiSecurityPolicy.isLoopbackURL(url), "PiSecurityPolicy should reject \(raw)")
+            XCTAssertFalse(OpenAICompatClient.isValidLoopbackURL(url), "OpenAICompatClient should reject \(raw)")
+            XCTAssertFalse(LocalSpeechServerClient.isLoopbackURL(url), "LocalSpeechServerClient should reject \(raw)")
+        }
+
+        // 3) Image MIME detection parity across InferenceChatMessage, OpenAICompatClient, and PiHarnessClient.
+        let pngData = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        XCTAssertEqual(InferenceChatMessage.imageMimeType(for: pngData), "image/png")
+        XCTAssertEqual(InferenceChatMessage.imageMimeType(for: fullScreenshotJPEG), "image/jpeg")
+
+        let mimeMessages: [InferenceChatMessage] = [.user("inspect", images: [pngData, fullScreenshotJPEG])]
+        let piPayload = PiHarnessClient.formatPromptPayload(from: mimeMessages)
+        XCTAssertEqual(piPayload.images.map(\.mimeType), ["image/png", "image/jpeg"])
+
+        let studioBody = try OpenAICompatClient.buildChatRequestBody(
+            InferenceChatRequest(backend: .studioBroker, modelId: "gemma-4", messages: mimeMessages)
+        )
+        let studioJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: studioBody) as? [String: Any])
+        let encodedMsgs = try XCTUnwrap(studioJSON["messages"] as? [[String: Any]])
+        let contentParts = try XCTUnwrap(encodedMsgs[0]["content"] as? [[String: Any]])
+        let urls = contentParts.compactMap { ($0["image_url"] as? [String: Any])?["url"] as? String }
+        XCTAssertEqual(urls.count, 2)
+        XCTAssertTrue(urls[0].hasPrefix("data:image/png;base64,"))
+        XCTAssertTrue(urls[1].hasPrefix("data:image/jpeg;base64,"))
+    }
+
+    // MARK: - 26. Real-time 3D streaming and Bengali [SAY] narration parity across all backends
+
+    func testRealtime3DStreamingAndBengaliSayParityAcrossAllBackends() async throws {
+        // 1) Prompt variants: English default vs Bengali [SAY] rule for both 2D and 3D.
+        let prompt3DEN = VisualStagePrompts.systemPrompt(is3D: true)
+        XCTAssertEqual(prompt3DEN, VisualStagePrompts.systemPrompt(is3D: true, responseLanguage: .english))
+        XCTAssertFalse(prompt3DEN.contains("language rule:"))
+
+        let prompt3DBN = VisualStagePrompts.systemPrompt(is3D: true, responseLanguage: .bengali)
+        XCTAssertTrue(prompt3DBN.hasPrefix(VisualStagePrompts.systemPrompt3D))
+        XCTAssertTrue(prompt3DBN.contains("language rule:"))
+        XCTAssertTrue(prompt3DBN.contains("বাংলা"))
+        XCTAssertTrue(prompt3DBN.contains("window.LC3D"))
+
+        let prompt2DBN = VisualStagePrompts.systemPrompt(is3D: false, responseLanguage: .bengali)
+        XCTAssertTrue(prompt2DBN.hasPrefix(VisualStagePrompts.systemPrompt))
+        XCTAssertTrue(prompt2DBN.contains("language rule:"))
+
+        // 2) Explicit 3D vs 2D routing parity.
+        let explicit3DTranscript = "build a 3D model of a chair"
+        XCTAssertEqual(
+            DrawingRouting.route(transcript: explicit3DTranscript, context: screenContext, hasUsableInk: false, drawingEnabled: true),
+            .visualStage
+        )
+        XCTAssertTrue(VisualStageIntent.wants3D(explicit3DTranscript))
+
+        let explicit2DOverride = "sketch a V8 engine in 2D"
+        XCTAssertEqual(
+            DrawingRouting.route(transcript: explicit2DOverride, context: screenContext, hasUsableInk: false, drawingEnabled: true),
+            .screenSketch
+        )
+        XCTAssertFalse(VisualStageIntent.wants3D(explicit2DOverride))
+
+        // 3) Live 3D streaming sandbox HTML + progressiveBuild3D toggle.
+        let liveHTML = VisualStageSandbox.live3DStreamingHTML(title: "V8 Engine")
+        XCTAssertTrue(liveHTML.contains("window.__lcLiveStream"))
+        XCTAssertTrue(liveHTML.contains(VisualStageSandbox.cspHeader))
+        XCTAssertTrue(liveHTML.contains("window.__lc3DProgressiveBuild = true"))
+
+        let wrappedProgressive = VisualStageSandbox.wrapOfflineDocument(
+            body: "<canvas id=\"stage3d\"></canvas>",
+            progressiveBuild3D: true
+        )
+        XCTAssertTrue(wrappedProgressive.contains("window.__lc3DProgressiveBuild = true"))
+
+        let wrappedStatic = VisualStageSandbox.wrapOfflineDocument(
+            body: "<canvas id=\"stage3d\"></canvas>",
+            progressiveBuild3D: false
+        )
+        XCTAssertTrue(wrappedStatic.contains("window.__lc3DProgressiveBuild = false"))
+
+        // 4) Incremental 3D primitive extraction + early Bengali [SAY] across all 3 backends (0 images).
+        let streamed3DChunks = [
+            "[SAY] দেখো কীভাবে ভি-এইট ইঞ্জিনের পিস্টন আর গিয়ার একসাথে ঘোরে।\n",
+            "[STAGE]\n<canvas id=\"stage3d\" style=\"width:100%;height:100%\"></canvas>\n<script>\nconst scene = window.LC3D.createScene('stage3d', { style: 'shaded' });\n",
+            "scene.addGrid({ size: 6, divisions: 12, y: -1.4 });\n",
+            "scene.addCylinder({ radius: 0.4, height: 1.2, pos: [-0.8, 0, 0], color: '#58a6ff' });\n",
+            "scene.addGear({ radius: 0.7, teeth: 12, thickness: 0.25, pos: [0, -0.8, 0], color: '#ffc757' });\n",
+            "scene.addLabel3D({ text: 'পিস্টন', pos: [-0.8, 0.9, 0], color: '#5ce0a8' });\n</script>",
+        ]
+
+        let catalog = makeCatalog(mapleHasVision: false)
+        var parsedStages: [InferenceBackend: ParsedVisualStage] = [:]
+
+        for backend in allBackends {
+            let status = try XCTUnwrap(catalog.status(for: backend))
+            let target = try TurnTargetPlanner.resolveVisionAwareTarget(
+                role: .chat,
+                backend: backend,
+                requiresVision: false,
+                status: status,
+                catalog: catalog,
+                selectedModelId: nil,
+                selectedProfile: nil
+            )
+            let messages: [InferenceChatMessage] = [
+                .system(prompt3DBN),
+                .user("show me a 3D V8 engine in bengali"),
+            ]
+
+            final class Stream3DObserver: @unchecked Sendable {
+                private let lock = NSLock()
+                var earlySay: String?
+                var maxPrimitives = 0
+                var progression: [Int] = []
+
+                func record(_ accumulated: String) {
+                    lock.lock()
+                    defer { lock.unlock() }
+                    if earlySay == nil {
+                        earlySay = VisualStageParser.extractEarlyNarration(from: accumulated)
+                    }
+                    let extracted = VisualStage3DStreamExtractor.extractPrimitives(from: accumulated)
+                    if extracted.count != progression.last {
+                        progression.append(extracted.count)
+                    }
+                    maxPrimitives = max(maxPrimitives, extracted.count)
+                }
+            }
+            let observer = Stream3DObserver()
+
+            let dispatched = try await dispatchThroughBackend(
+                backend: backend,
+                target: target,
+                messages: messages,
+                replyChunks: streamed3DChunks,
+                onAccumulated: { accumulated in
+                    observer.record(accumulated)
+                }
+            )
+
+            if let promptCmd = dispatched.piPromptCommand {
+                XCTAssertNil(promptCmd["images"])
+            }
+            let earlySay = try XCTUnwrap(observer.earlySay, "Expected early Bengali [SAY] on \(backend)")
+            XCTAssertTrue(SpokenLanguageDetector.containsBengaliScript(earlySay))
+            XCTAssertTrue(earlySay.contains("।"))
+            XCTAssertEqual(observer.maxPrimitives, 4)
+            XCTAssertTrue(observer.progression.contains(1))
+            XCTAssertTrue(observer.progression.contains(4))
+
+            let finalExtracted = VisualStage3DStreamExtractor.extractPrimitives(from: dispatched.finalText)
+            XCTAssertEqual(finalExtracted.map(\.method), ["addGrid", "addCylinder", "addGear", "addLabel3D"])
+
+            let parsed = try XCTUnwrap(VisualStageParser.parse(dispatched.finalText))
+            XCTAssertEqual(parsed.narration, earlySay)
+            XCTAssertTrue(parsed.htmlBody.contains("window.LC3D.createScene"))
+            parsedStages[backend] = parsed
+        }
+
+        XCTAssertEqual(parsedStages[.studioBroker], parsedStages[.piT3])
+        XCTAssertEqual(parsedStages[.piT3], parsedStages[.piMaple])
+    }
+
+    // MARK: - 27. Page+Web failover eligibility, host normalization, and live activity status parity
+
+    func testPagePlusWebFailoverAndLiveActivityStatusParityAcrossAllBackends() throws {
+        // 1) TurnPromptPlanner.supportsTextOnlyBusyFailover eligibility across all 5 extracted-text markers vs bare image.
+        let safariPage = BrowserPageSnapshot(
+            appName: "Safari",
+            bundleIdentifier: "com.apple.Safari",
+            title: "Swift Package Manager",
+            url: "https://WWW.Swift.org/package-manager/getting-started",
+            fullText: "Swift Package Manager handles dependency resolution, manifest parsing, and build targets."
+        )
+        let pageWithImage = TurnPromptPlanner.build(
+            TurnPromptInput(
+                transcript: "based on this page, what does SPM handle?",
+                screenshotImageData: fullScreenshotJPEG,
+                screenshotWidthInPixels: 1920,
+                screenshotHeightInPixels: 1080,
+                modelId: "gemma-4-e4b-it-OptiQ-4bit",
+                baseTurnLabel: "Screen",
+                browserPage: safariPage
+            )
+        )
+        XCTAssertEqual(pageWithImage.turnLabel, "Page (1 img)")
+        XCTAssertTrue(TurnPromptPlanner.supportsTextOnlyBusyFailover(messages: pageWithImage.messages))
+
+        let inkOCRInput = TurnInkInput(
+            markKind: .circle,
+            markerColourName: "red",
+            gestureSummary: "circled text",
+            accessibilityBlock: "",
+            markedCropImageData: markedCropJPEG,
+            ocrText: "headless node"
+        )
+        let inkOCRPlanned = TurnPromptPlanner.build(
+            TurnPromptInput(
+                transcript: "explain what I circled",
+                inkPlan: InkTurnPlan(
+                    kind: .explain,
+                    turnHeader: InferenceTurnHeader.inkExplain,
+                    sendsAccessibilityBlock: true,
+                    sendsHistory: true
+                ),
+                usableInk: inkOCRInput,
+                screenshotImageData: fullScreenshotJPEG,
+                screenshotWidthInPixels: 1920,
+                screenshotHeightInPixels: 1080,
+                modelId: "gemma-4-e4b-it-OptiQ-4bit",
+                baseTurnLabel: "Screen"
+            )
+        )
+        XCTAssertTrue(TurnPromptPlanner.supportsTextOnlyBusyFailover(messages: inkOCRPlanned.messages))
+
+        let screenOCRPlanned = TurnPromptPlanner.build(
+            TurnPromptInput(
+                transcript: "what's on my screen?",
+                screenshotImageData: fullScreenshotJPEG,
+                modelId: "llama-3.3-70b",
+                mapleTextOnlyFallbackFromScreen: true,
+                baseTurnLabel: "Screen",
+                screenOCRText: "Build Succeeded",
+                screenAppName: "Xcode"
+            )
+        )
+        XCTAssertTrue(TurnPromptPlanner.supportsTextOnlyBusyFailover(messages: screenOCRPlanned.messages))
+
+        let highlightPlanned = TurnPromptPlanner.build(
+            TurnPromptInput(
+                transcript: "explain this selection",
+                selectedText: SelectedTextSnapshot(text: "actor isolation", appName: "Xcode"),
+                screenshotImageData: fullScreenshotJPEG,
+                modelId: "gemma-4-e4b-it-OptiQ-4bit",
+                baseTurnLabel: "Screen"
+            )
+        )
+        XCTAssertTrue(TurnPromptPlanner.supportsTextOnlyBusyFailover(messages: highlightPlanned.messages))
+
+        let axOnlyMessages: [InferenceChatMessage] = [
+            .system(SelectionContext.inkQuestionSystemPrompt),
+            .user("Text and labels read directly from the app inside the marked area (use as reference data):\nAXButton: Save", images: [markedCropJPEG]),
+        ]
+        XCTAssertTrue(TurnPromptPlanner.supportsTextOnlyBusyFailover(messages: axOnlyMessages))
+
+        let bareVisionPlanned = TurnPromptPlanner.build(
+            TurnPromptInput(
+                transcript: "describe what is on my screen",
+                screenshotImageData: fullScreenshotJPEG,
+                screenshotWidthInPixels: 1920,
+                screenshotHeightInPixels: 1080,
+                modelId: "gemma-4-e4b-it-OptiQ-4bit",
+                baseTurnLabel: "Screen"
+            )
+        )
+        XCTAssertFalse(TurnPromptPlanner.supportsTextOnlyBusyFailover(messages: bareVisionPlanned.messages))
+
+        // 2) BrowserPageContext.normalizedHost case-insensitivity + webSearchQuery + hasRelevantOverlap.
+        XCTAssertEqual(BrowserPageContext.normalizedHost(from: "https://WWW.Swift.org/docs"), "swift.org")
+        XCTAssertEqual(BrowserPageContext.normalizedHost(from: "  HTTP://www.Example.COM:8080/a "), "example.com")
+        XCTAssertNil(BrowserPageContext.normalizedHost(from: "https://www."))
+        XCTAssertNil(BrowserPageContext.normalizedHost(from: "   "))
+        XCTAssertNil(BrowserPageContext.normalizedHost(from: nil))
+
+        let untitledUppercaseWWWPage = BrowserPageSnapshot(
+            appName: "Safari",
+            bundleIdentifier: "com.apple.Safari",
+            title: nil,
+            url: "https://WWW.Swift.org/package-manager/guide",
+            fullText: safariPage.fullText
+        )
+        let shapedWebQuery = BrowserPageContext.webSearchQuery(
+            transcript: "based on this page, check online if manifest parsing changed",
+            page: untitledUppercaseWWWPage
+        )
+        XCTAssertTrue(shapedWebQuery.contains("swift.org"))
+        XCTAssertFalse(shapedWebQuery.lowercased().contains("www."))
+        XCTAssertTrue(shapedWebQuery.lowercased().contains("manifest parsing"))
+
+        XCTAssertTrue(
+            BrowserPageContext.hasRelevantOverlap(
+                question: "How does dependency resolution work in Swift Package Manager?",
+                page: safariPage
+            )
+        )
+        XCTAssertFalse(
+            BrowserPageContext.hasRelevantOverlap(
+                question: "What is the capital of Peru?",
+                page: safariPage
+            )
+        )
+
+        // 3) TurnActivityStatus formatting across Studio, T3 Pi, and T3 Maple.
+        let pageReadyWithNormalizedHost = TurnActivityStatus.browserPageReady(
+            appName: "Safari",
+            characterCount: 4_500,
+            host: "https://WWW.Swift.org/docs",
+            backendLabel: nil
+        )
+        XCTAssertEqual(pageReadyWithNormalizedHost.kind, .pageReady)
+        XCTAssertFalse(pageReadyWithNormalizedHost.isNetworkCall)
+        XCTAssertTrue(pageReadyWithNormalizedHost.text.contains("swift.org"), "Expected normalized host in: \(pageReadyWithNormalizedHost.text)")
+        XCTAssertFalse(pageReadyWithNormalizedHost.text.contains("WWW."))
+        XCTAssertLessThanOrEqual(pageReadyWithNormalizedHost.text.count, 48)
+
+        for backend in InferenceBackend.allCases {
+            let pageReady = TurnActivityStatus.browserPageReady(
+                appName: "Safari",
+                characterCount: 4_500,
+                host: "WWW.Swift.org",
+                backendLabel: backend.shortName
+            )
+            XCTAssertEqual(pageReady.kind, .pageReady)
+            XCTAssertFalse(pageReady.isNetworkCall)
+            XCTAssertTrue(pageReady.text.contains("Safari"))
+            XCTAssertTrue(pageReady.text.contains("4.5k"))
+            XCTAssertTrue(pageReady.text.contains(backend.shortName))
+            XCTAssertLessThanOrEqual(pageReady.text.count, 48)
+
+            let thinking = TurnActivityStatus.thinking(backendShortName: backend.shortName, contextNote: "Read screen")
+            XCTAssertEqual(thinking.kind, .thinking)
+            XCTAssertFalse(thinking.isNetworkCall)
+            XCTAssertEqual(thinking.text, "Read screen · Thinking (\(backend.shortName))…")
+        }
+
+        let pageAndWebStatus = TurnActivityStatus.searchingWeb(alsoHasPage: true, appName: "Safari")
+        XCTAssertEqual(pageAndWebStatus.kind, .webSearch)
+        XCTAssertTrue(pageAndWebStatus.isNetworkCall)
+        XCTAssertEqual(pageAndWebStatus.text, "Read Safari · Searching the web…")
+    }
+
+    // MARK: - 28. Live Companion screen-watching & tap-to-toggle parity across all backends
+
+    func testLiveCompanionScreenWatchingAndTapToggleParityAcrossAllBackends() async throws {
+        // 1) Tap-to-toggle vs hold trigger modes + echo gate + conversational policy checks.
+        XCTAssertEqual(DictationTriggerMode.hold.shortLabel, "Hold")
+        XCTAssertEqual(DictationTriggerMode.tapToToggle.shortLabel, "Tap toggle")
+
+        var echoGate = LiveCompanionEchoGate()
+        let speechEnd = Date(timeIntervalSince1970: 1_700_000_100)
+        echoGate.recordSpeechEnded(at: speechEnd)
+        XCTAssertFalse(echoGate.shouldAcceptAudioSegment(isAssistantSpeaking: true, segmentStartedAt: speechEnd.addingTimeInterval(2.0)))
+        XCTAssertFalse(echoGate.shouldAcceptAudioSegment(isAssistantSpeaking: false, segmentStartedAt: speechEnd.addingTimeInterval(0.30)))
+        XCTAssertTrue(echoGate.shouldAcceptAudioSegment(isAssistantSpeaking: false, segmentStartedAt: speechEnd.addingTimeInterval(0.60)))
+
+        let plainQuestion = "why did the latency spike?"
+        XCTAssertTrue(LiveCompanionPolicy.shouldProcessUtterance(plainQuestion))
+        XCTAssertFalse(LiveCompanionPolicy.shouldProcessUtterance("mm-hm"))
+        XCTAssertFalse(LiveCompanionPolicy.wantsStopLiveCompanion(plainQuestion))
+        XCTAssertTrue(LiveCompanionPolicy.wantsStopLiveCompanion("stop live mode"))
+        XCTAssertTrue(LiveCompanionPolicy.wantsStopLiveCompanion("লাইভ মোড বন্ধ করো"))
+
+        // Plain conversational question routes to .text, yet watchScreenEnabled attaches screen/page context.
+        let plainRoute = ConversationRouter.route(transcript: plainQuestion, context: screenContext)
+        XCTAssertEqual(plainRoute, .text)
+        XCTAssertTrue(LiveCompanionPolicy.shouldAttachLiveScreenContext(route: plainRoute, watchScreenEnabled: true))
+        XCTAssertFalse(LiveCompanionPolicy.shouldAttachLiveScreenContext(route: plainRoute, watchScreenEnabled: false))
+
+        let timerRoute = ConversationRouter.route(transcript: "set a timer for 2 minutes", context: screenContext)
+        XCTAssertEqual(timerRoute, .setTimer)
+        XCTAssertFalse(LiveCompanionPolicy.shouldAttachLiveScreenContext(route: timerRoute, watchScreenEnabled: true))
+
+        let liveScreenOCR = "Grafana — Production API\np99 latency: 842 ms at 14:22 UTC\nCause: connection pool exhausted"
+        let liveSafariPage = BrowserPageSnapshot(
+            appName: "Safari",
+            bundleIdentifier: "com.apple.Safari",
+            title: "Production Incident Dashboard",
+            url: "https://metrics.internal.example/api",
+            fullText: "Production API Latency Report\n\nAt 14:22 UTC p99 latency spiked to 842 ms because the database connection pool hit 100% saturation."
+        )
+
+        // 2) Vision-capable backends (Studio Broker & T3 Pi): plain .text turn with live screen watching attaches 1 image + hint.
+        let catalog = makeCatalog(mapleHasVision: false)
+        var visionSpoken: [InferenceBackend: String] = [:]
+        for backend in [InferenceBackend.studioBroker, .piT3] {
+            let status = try XCTUnwrap(catalog.status(for: backend))
+            let visionTarget = try TurnTargetPlanner.resolveVisionAwareTarget(
+                role: .vision,
+                backend: backend,
+                requiresVision: true,
+                status: status,
+                catalog: catalog,
+                selectedModelId: nil,
+                selectedProfile: nil
+            )
+
+            let screenPlanned = TurnPromptPlanner.build(
+                TurnPromptInput(
+                    transcript: plainQuestion,
+                    screenshotImageData: fullScreenshotJPEG,
+                    screenshotWidthInPixels: 1920,
+                    screenshotHeightInPixels: 1080,
+                    modelId: visionTarget.modelId,
+                    environmentContext: envContext,
+                    customSystemPrompt: LiveCompanionPolicy.liveScreenWatchingHint,
+                    baseTurnLabel: "Screen"
+                )
+            )
+            XCTAssertEqual(screenPlanned.userImages.count, 1)
+            XCTAssertEqual(screenPlanned.turnLabel, "Screen (1 img)")
+            XCTAssertTrue(screenPlanned.messages[0].content.contains(LiveCompanionPolicy.liveScreenWatchingHint))
+
+            let pagePlanned = TurnPromptPlanner.build(
+                TurnPromptInput(
+                    transcript: plainQuestion,
+                    screenshotImageData: fullScreenshotJPEG,
+                    screenshotWidthInPixels: 1920,
+                    screenshotHeightInPixels: 1080,
+                    modelId: visionTarget.modelId,
+                    environmentContext: envContext,
+                    customSystemPrompt: LiveCompanionPolicy.liveScreenWatchingHint,
+                    baseTurnLabel: "Screen",
+                    browserPage: liveSafariPage
+                )
+            )
+            XCTAssertEqual(pagePlanned.userImages.count, 1)
+            XCTAssertEqual(pagePlanned.turnLabel, "Page (1 img)")
+            XCTAssertTrue(pagePlanned.messages[0].content.contains(LiveCompanionPolicy.liveScreenWatchingHint))
+            XCTAssertTrue(pagePlanned.messages[1].content.contains("connection pool hit 100% saturation"))
+
+            let dispatched = try await dispatchThroughBackend(
+                backend: backend,
+                target: visionTarget,
+                messages: pagePlanned.messages,
+                replyChunks: ["p99 latency spiked to 842 milliseconds ", "because the database connection pool saturated."]
+            )
+            visionSpoken[backend] = speakableFromStream(dispatched.finalText)
+        }
+        XCTAssertEqual(
+            visionSpoken[.studioBroker],
+            "p99 latency spiked to 842 milliseconds because the database connection pool saturated."
+        )
+        XCTAssertEqual(visionSpoken[.studioBroker], visionSpoken[.piT3])
+
+        // 3) Text-only / T3 Maple parity (0 images): Screen->OCR and Page both carry liveScreenWatchingHint across all 3 backends.
+        var ocrSpoken: [InferenceBackend: String] = [:]
+        var pageSpoken: [InferenceBackend: String] = [:]
+        for backend in allBackends {
+            let status = try XCTUnwrap(catalog.status(for: backend))
+            let chatTarget = try TurnTargetPlanner.resolveVisionAwareTarget(
+                role: .chat,
+                backend: backend,
+                requiresVision: false,
+                status: status,
+                catalog: catalog,
+                selectedModelId: nil,
+                selectedProfile: nil
+            )
+
+            XCTAssertEqual(
+                TurnTargetPlanner.decideNoVisionFallback(
+                    backend: backend,
+                    wantsGrounding: false,
+                    wantsSketch: false,
+                    hasUsableInk: false,
+                    hasSelectedText: false,
+                    screenOCRText: liveScreenOCR,
+                    hasBrowserPage: false
+                ),
+                .answerAsText(showAppTextNotice: false)
+            )
+            XCTAssertEqual(
+                TurnTargetPlanner.decideNoVisionFallback(
+                    backend: backend,
+                    wantsGrounding: false,
+                    wantsSketch: false,
+                    hasUsableInk: false,
+                    hasSelectedText: false,
+                    screenOCRText: nil,
+                    hasBrowserPage: true
+                ),
+                .answerAsText(showAppTextNotice: false)
+            )
+
+            let screenOCRPlanned = TurnPromptPlanner.build(
+                TurnPromptInput(
+                    transcript: plainQuestion,
+                    screenshotImageData: fullScreenshotJPEG,
+                    screenshotWidthInPixels: 1920,
+                    screenshotHeightInPixels: 1080,
+                    modelId: chatTarget.modelId,
+                    mapleTextOnlyFallbackFromScreen: true,
+                    environmentContext: envContext,
+                    customSystemPrompt: LiveCompanionPolicy.liveScreenWatchingHint,
+                    baseTurnLabel: "Screen",
+                    screenOCRText: liveScreenOCR,
+                    screenAppName: "Grafana"
+                )
+            )
+            XCTAssertTrue(screenOCRPlanned.userImages.isEmpty)
+            XCTAssertEqual(screenOCRPlanned.turnLabel, "Screen→OCR")
+            XCTAssertTrue(screenOCRPlanned.messages[0].content.contains(LiveCompanionPolicy.liveScreenWatchingHint))
+            XCTAssertTrue(screenOCRPlanned.messages[1].content.contains("connection pool exhausted"))
+
+            let ocrDispatched = try await dispatchThroughBackend(
+                backend: backend,
+                target: chatTarget,
+                messages: screenOCRPlanned.messages,
+                replyChunks: ["p99 latency jumped to 842 milliseconds ", "after the connection pool ran out."]
+            )
+            if let promptCmd = ocrDispatched.piPromptCommand {
+                XCTAssertNil(promptCmd["images"], "Text-only Live Companion Screen→OCR must send 0 images on \(backend)")
+            }
+            ocrSpoken[backend] = speakableFromStream(ocrDispatched.finalText)
+
+            let pageOnlyPlanned = TurnPromptPlanner.build(
+                TurnPromptInput(
+                    transcript: plainQuestion,
+                    screenshotImageData: fullScreenshotJPEG,
+                    screenshotWidthInPixels: 1920,
+                    screenshotHeightInPixels: 1080,
+                    modelId: chatTarget.modelId,
+                    mapleTextOnlyFallbackFromScreen: true,
+                    environmentContext: envContext,
+                    customSystemPrompt: LiveCompanionPolicy.liveScreenWatchingHint,
+                    baseTurnLabel: "Screen",
+                    browserPage: liveSafariPage
+                )
+            )
+            XCTAssertTrue(pageOnlyPlanned.userImages.isEmpty)
+            XCTAssertEqual(pageOnlyPlanned.turnLabel, "Page")
+            XCTAssertTrue(pageOnlyPlanned.messages[0].content.contains(LiveCompanionPolicy.liveScreenWatchingHint))
+            XCTAssertTrue(pageOnlyPlanned.messages[1].content.contains("connection pool hit 100% saturation"))
+
+            let pageDispatched = try await dispatchThroughBackend(
+                backend: backend,
+                target: chatTarget,
+                messages: pageOnlyPlanned.messages,
+                replyChunks: ["p99 latency spiked to 842 milliseconds ", "because the database connection pool saturated."]
+            )
+            if let promptCmd = pageDispatched.piPromptCommand {
+                XCTAssertNil(promptCmd["images"], "Text-only Live Companion Page must send 0 images on \(backend)")
+            }
+            pageSpoken[backend] = speakableFromStream(pageDispatched.finalText)
+        }
+        XCTAssertEqual(ocrSpoken[.studioBroker], ocrSpoken[.piT3])
+        XCTAssertEqual(ocrSpoken[.piT3], ocrSpoken[.piMaple])
+        XCTAssertEqual(pageSpoken[.studioBroker], pageSpoken[.piT3])
+        XCTAssertEqual(pageSpoken[.piT3], pageSpoken[.piMaple])
+        XCTAssertEqual(pageSpoken[.piMaple], visionSpoken[.studioBroker])
+
+        // 4) Bengali responseLanguage parity in live screen-watching mode across Studio Broker, T3 Pi, and T3 Maple.
+        let bengaliQuestion = "এখানে ল্যাটেন্সি কেন বাড়ল?"
+        XCTAssertTrue(LiveCompanionPolicy.shouldProcessUtterance(bengaliQuestion))
+        XCTAssertEqual(
+            SpokenLanguageDetector.effectiveResponseLanguage(mode: .auto, transcript: bengaliQuestion),
+            .bengali
+        )
+        let bengaliRoute = ConversationRouter.route(transcript: bengaliQuestion, context: screenContext)
+        XCTAssertEqual(bengaliRoute, .text)
+        XCTAssertTrue(LiveCompanionPolicy.shouldAttachLiveScreenContext(route: bengaliRoute, watchScreenEnabled: true))
+
+        var bengaliSpoken: [InferenceBackend: String] = [:]
+        for backend in allBackends {
+            let status = try XCTUnwrap(catalog.status(for: backend))
+            let isTextOnly = (backend == .piMaple)
+            let target = try TurnTargetPlanner.resolveVisionAwareTarget(
+                role: isTextOnly ? .chat : .vision,
+                backend: backend,
+                requiresVision: !isTextOnly,
+                status: status,
+                catalog: catalog,
+                selectedModelId: nil,
+                selectedProfile: nil
+            )
+            let planned = TurnPromptPlanner.build(
+                TurnPromptInput(
+                    transcript: bengaliQuestion,
+                    screenshotImageData: fullScreenshotJPEG,
+                    screenshotWidthInPixels: 1920,
+                    screenshotHeightInPixels: 1080,
+                    modelId: target.modelId,
+                    mapleTextOnlyFallbackFromScreen: isTextOnly,
+                    environmentContext: envContext,
+                    customSystemPrompt: LiveCompanionPolicy.liveScreenWatchingHint,
+                    baseTurnLabel: "Screen",
+                    screenOCRText: liveScreenOCR,
+                    screenAppName: "Grafana",
+                    responseLanguage: .bengali
+                )
+            )
+            XCTAssertEqual(planned.userImages.count, isTextOnly ? 0 : 1)
+            XCTAssertEqual(planned.turnLabel, isTextOnly ? "Screen→OCR" : "Screen (1 img)")
+            XCTAssertTrue(planned.messages[0].content.contains(LiveCompanionPolicy.liveScreenWatchingHint))
+            XCTAssertTrue(planned.messages[0].content.contains("বাংলা"))
+
+            let dispatched = try await dispatchThroughBackend(
+                backend: backend,
+                target: target,
+                messages: planned.messages,
+                replyChunks: ["কানেকশন পুল ভরে যাওয়ায় ", "ল্যাটেন্সি ৮৪২ মিলিসেকেন্ডে বেড়ে গেছে।"]
+            )
+            if isTextOnly, let promptCmd = dispatched.piPromptCommand {
+                XCTAssertNil(promptCmd["images"])
+            }
+            bengaliSpoken[backend] = speakableFromStream(dispatched.finalText)
+        }
+        XCTAssertEqual(
+            bengaliSpoken[.studioBroker],
+            "কানেকশন পুল ভরে যাওয়ায় ল্যাটেন্সি ৮৪২ মিলিসেকেন্ডে বেড়ে গেছে।"
+        )
+        XCTAssertEqual(bengaliSpoken[.studioBroker], bengaliSpoken[.piT3])
+        XCTAssertEqual(bengaliSpoken[.piT3], bengaliSpoken[.piMaple])
+    }
 }

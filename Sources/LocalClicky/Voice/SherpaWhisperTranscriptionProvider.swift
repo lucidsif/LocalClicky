@@ -11,6 +11,7 @@
 import AVFoundation
 import CSherpaOnnx
 import Foundation
+import LocalBrainKit
 
 enum SherpaWhisperTranscriptionError: LocalizedError {
     case modelNotInstalled
@@ -30,6 +31,10 @@ enum SherpaWhisperTranscriptionError: LocalizedError {
 }
 
 final class SherpaWhisperTranscriptionProvider: BuddyTranscriptionProvider {
+    /// Shared process-wide instance so push-to-talk dictation, Speech Server fallback,
+    /// and Conversational Advocate reuse a single warm Whisper ONNX recognizer in RAM.
+    static let shared = SherpaWhisperTranscriptionProvider(languageHint: "")
+
     struct ModelFiles: Sendable {
         let directory: URL
         let encoder: URL
@@ -148,95 +153,24 @@ final class SherpaWhisperTranscriptionProvider: BuddyTranscriptionProvider {
     }
 
     static func locateModelFiles() -> ModelFiles? {
-        for candidate in candidateModelDirectories() {
-            if let files = findModelFiles(inOrUnder: candidate) {
-                return files
-            }
+        SherpaModelLocator.findModel(subpath: "asr-whisper") { directory in
+            resolveModelFiles(in: directory)
         }
-        return nil
-    }
-
-    private static func candidateModelDirectories() -> [URL] {
-        var candidates: [URL] = []
-
-        // 1) Bundled inside LocalClicky.app: Contents/Resources/sherpa/asr-whisper
-        if let resources = Bundle.main.resourceURL {
-            candidates.append(resources.appendingPathComponent("sherpa/asr-whisper", isDirectory: true))
-        }
-
-        // 2) User Application Support: ~/Library/Application Support/LocalClicky/sherpa/asr-whisper
-        if let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
-            candidates.append(appSupport.appendingPathComponent("LocalClicky/sherpa/asr-whisper", isDirectory: true))
-        }
-
-        // 3) Development (`swift run` / repo checkout): walk up from executable to vendor/sherpa/asr-whisper
-        var directory = Bundle.main.executableURL?.deletingLastPathComponent()
-        for _ in 0..<6 {
-            guard let current = directory else { break }
-            candidates.append(current.appendingPathComponent("vendor/sherpa/asr-whisper", isDirectory: true))
-            directory = current.deletingLastPathComponent()
-        }
-
-        return candidates
-    }
-
-    private static func findModelFiles(inOrUnder directory: URL) -> ModelFiles? {
-        let fm = FileManager.default
-        var isDirectory: ObjCBool = false
-        guard fm.fileExists(atPath: directory.path, isDirectory: &isDirectory), isDirectory.boolValue else {
-            return nil
-        }
-
-        if let direct = resolveModelFiles(in: directory) {
-            return direct
-        }
-
-        // Check one level deep in case an archive folder (e.g. sherpa-onnx-whisper-turbo/)
-        // was extracted directly inside asr-whisper/.
-        guard let children = try? fm.contentsOfDirectory(
-            at: directory,
-            includingPropertiesForKeys: [.isDirectoryKey],
-            options: [.skipsHiddenFiles]
-        ) else {
-            return nil
-        }
-
-        let subdirectories = children
-            .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
-            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-
-        for subdir in subdirectories {
-            if let nested = resolveModelFiles(in: subdir) {
-                return nested
-            }
-        }
-
-        return nil
     }
 
     private static func resolveModelFiles(in directory: URL) -> ModelFiles? {
+        let encoder = SherpaModelLocator.preferredOnnxFile(in: directory, matching: "encoder", preferInt8: true)
+        let decoder = SherpaModelLocator.preferredOnnxFile(in: directory, matching: "decoder", preferInt8: true)
+
         let fm = FileManager.default
-        guard let contents = try? fm.contentsOfDirectory(
+        let tokens: URL? = (try? fm.contentsOfDirectory(
             at: directory,
             includingPropertiesForKeys: [.isRegularFileKey],
             options: [.skipsHiddenFiles]
-        ) else {
-            return nil
-        }
-
-        let files = contents
+        ))?
             .filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-
-        func firstMatching(_ predicate: (String) -> Bool) -> URL? {
-            files.first { predicate($0.lastPathComponent.lowercased()) }
-        }
-
-        let encoder = firstMatching { $0.contains("encoder") && $0.hasSuffix(".int8.onnx") }
-            ?? firstMatching { $0.contains("encoder") && $0.hasSuffix(".onnx") }
-        let decoder = firstMatching { $0.contains("decoder") && $0.hasSuffix(".int8.onnx") }
-            ?? firstMatching { $0.contains("decoder") && $0.hasSuffix(".onnx") }
-        let tokens = firstMatching { $0.hasSuffix("tokens.txt") }
+            .first { $0.lastPathComponent.lowercased().hasSuffix("tokens.txt") }
 
         guard let encoder, let decoder, let tokens else {
             return nil
@@ -373,27 +307,7 @@ private actor WhisperEngine {
     }
 
     private static func cleanTranscript(_ raw: String) -> String {
-        var text = raw
-
-        // Strip any Whisper control tokens (<|...|>) if emitted.
-        if let regex = try? NSRegularExpression(pattern: "<\\|[^|]+\\|>", options: []) {
-            let range = NSRange(text.startIndex..<text.endIndex, in: text)
-            text = regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: " ")
-        }
-
-        // Strip common Whisper silence / non-speech hallucination markers.
-        let artifactPattern = #"(?i)(?:\[(?:blank_audio|silence|inaudible|no\s+speech|music|applause|laughter)\]|\((?:silence|inaudible|blank\s+audio|music|applause|laughter)\))"#
-        if let regex = try? NSRegularExpression(pattern: artifactPattern, options: []) {
-            let range = NSRange(text.startIndex..<text.endIndex, in: text)
-            text = regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: " ")
-        }
-
-        let collapsed = text
-            .components(separatedBy: .whitespacesAndNewlines)
-            .filter { !$0.isEmpty }
-            .joined(separator: " ")
-
-        return collapsed.trimmingCharacters(in: .whitespacesAndNewlines)
+        SpokenLanguageDetector.stripWhisperArtifacts(raw)
     }
 }
 
@@ -442,22 +356,17 @@ private final class SherpaWhisperTranscriptionSession: BuddyStreamingTranscripti
         guard samples.count < Self.maximumSampleCount else { return }
 
         guard let pcmData = converter.convertToPCM16Data(from: audioBuffer) else { return }
-        let incomingCount = pcmData.count / MemoryLayout<Int16>.size
+        let bytesPerSample = MemoryLayout<Int16>.size
+        let incomingCount = pcmData.count / bytesPerSample
         guard incomingCount > 0 else { return }
 
         let remainingCapacity = Self.maximumSampleCount - samples.count
         let countToAppend = min(incomingCount, remainingCapacity)
         guard countToAppend > 0 else { return }
 
-        var int16Samples = [Int16](repeating: 0, count: countToAppend)
-        _ = int16Samples.withUnsafeMutableBytes { destination in
-            pcmData.copyBytes(to: destination, count: countToAppend * MemoryLayout<Int16>.size)
-        }
-
-        samples.reserveCapacity(samples.count + countToAppend)
-        for sample in int16Samples {
-            samples.append(Float(Int16(littleEndian: sample)) / 32768.0)
-        }
+        let byteCount = countToAppend * bytesPerSample
+        let boundedPCM = (byteCount == pcmData.count) ? pcmData : pcmData.prefix(byteCount)
+        samples.append(contentsOf: BuddyPCM16AudioConverter.floatSamples(fromPCM16Data: boundedPCM))
     }
 
     func requestFinalTranscript() {

@@ -42,7 +42,6 @@ enum BuddyTranscriptionProviderFactory {
         activeBackend: InferenceBackend = .studioBroker,
         speechServerURL: URL = LocalSpeechServerClient.defaultBaseURL
     ) -> any BuddyTranscriptionProvider {
-        let localFallback: any BuddyTranscriptionProvider = makeLocalFallback(for: mode)
         let effective = sttPreference.effectivePreference(activeBackend: activeBackend)
         let provider: any BuddyTranscriptionProvider
 
@@ -51,17 +50,14 @@ enum BuddyTranscriptionProviderFactory {
             provider = AppleSpeechTranscriptionProvider()
         case .onDeviceCPU:
             if SherpaWhisperTranscriptionProvider.isModelInstalled {
-                provider = SherpaWhisperTranscriptionProvider(languageHint: mode.whisperLanguageHint)
+                let whisper = SherpaWhisperTranscriptionProvider.shared
+                whisper.languageHint = mode.whisperLanguageHint
+                provider = whisper
             } else {
                 provider = AppleSpeechTranscriptionProvider()
             }
-        case .speechServer:
-            provider = LocalSpeechServerTranscriptionProvider(
-                baseURL: speechServerURL,
-                languageHint: mode.whisperLanguageHint,
-                fallbackProvider: localFallback
-            )
-        case .auto:
+        case .speechServer, .auto:
+            let localFallback: any BuddyTranscriptionProvider = makeLocalFallback(for: mode)
             provider = LocalSpeechServerTranscriptionProvider(
                 baseURL: speechServerURL,
                 languageHint: mode.whisperLanguageHint,
@@ -93,7 +89,9 @@ enum BuddyTranscriptionProviderFactory {
             return AppleSpeechTranscriptionProvider()
         case .auto, .bengali:
             if SherpaWhisperTranscriptionProvider.isModelInstalled {
-                return SherpaWhisperTranscriptionProvider(languageHint: mode.whisperLanguageHint)
+                let whisper = SherpaWhisperTranscriptionProvider.shared
+                whisper.languageHint = mode.whisperLanguageHint
+                return whisper
             } else {
                 return AppleSpeechTranscriptionProvider()
             }

@@ -246,6 +246,49 @@ public enum SpokenLanguageDetector {
         }
     }
 
+    /// Appends the non-English response-language instruction to `systemPrompt` when needed,
+    /// returning `systemPrompt` unchanged for `.english` or when the instruction is already present.
+    public static func appendingResponseLanguageInstruction(
+        to systemPrompt: String,
+        for language: SpokenLanguage
+    ) -> String {
+        guard let instruction = responseLanguageInstruction(for: language),
+              !systemPrompt.contains(instruction) else {
+            return systemPrompt
+        }
+        return systemPrompt + "\n\n" + instruction
+    }
+
+    private static let whisperControlTokenRegex = try! NSRegularExpression(
+        pattern: #"<\|[^|]*\|>"#,
+        options: []
+    )
+
+    private static let whisperBracketArtifactRegex = try! NSRegularExpression(
+        pattern: #"(?i)(?:\[\s*(?:blank[\s_]+audio|silence|no[\s_]+speech|music|applause|laughter|cough|sigh|crosstalk|inaudible|sound|noise|typing|clicking)\s*\]|\(\s*(?:blank[\s_]+audio|silence|no[\s_]+speech|music|applause|laughter|cough|sigh|crosstalk|inaudible|sound|noise|typing|clicking)\s*\))"#,
+        options: []
+    )
+
+    /// Strips Whisper control tokens (`<|...|>`) and bracketed/parenthesized silence or
+    /// non-speech artifacts, then collapses whitespace and trims.
+    public static func stripWhisperArtifacts(_ text: String) -> String {
+        var cleaned = whisperControlTokenRegex.stringByReplacingMatches(
+            in: text,
+            options: [],
+            range: NSRange(text.startIndex..., in: text),
+            withTemplate: " "
+        )
+        cleaned = whisperBracketArtifactRegex.stringByReplacingMatches(
+            in: cleaned,
+            options: [],
+            range: NSRange(cleaned.startIndex..., in: cleaned),
+            withTemplate: " "
+        )
+        return cleaned
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     // MARK: - Private helpers
 
     private struct PhraseMatch {

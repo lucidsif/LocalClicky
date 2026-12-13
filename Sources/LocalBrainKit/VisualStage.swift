@@ -544,7 +544,17 @@ public enum VisualStagePrompts {
         """
 
     public static func systemPrompt(is3D: Bool) -> String {
-        is3D ? systemPrompt3D : systemPrompt
+        systemPrompt(is3D: is3D, responseLanguage: .english)
+    }
+
+    public static func systemPrompt(is3D: Bool, responseLanguage: SpokenLanguage) -> String {
+        let base = is3D ? systemPrompt3D : systemPrompt
+        switch responseLanguage {
+        case .english:
+            return base
+        case .bengali:
+            return base + "\n\n" + "language rule: write the [SAY] narration (and any short visible title/callout text meant for the user to read) in natural, clear spoken Bengali (বাংলা) using Bengali script ending sentences with dari (।), while keeping all HTML tags, CSS, JavaScript, and window.LC3D / window.LCInk API code in standard English/ASCII."
+        }
     }
 }
 

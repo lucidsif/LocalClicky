@@ -12,8 +12,8 @@
       "sh",
       "mjs"
     ],
-    "analyzedAt": "2026-12-13T03:09:19.175Z",
-    "gitCommitHash": "56c3576"
+    "analyzedAt": "2026-12-13T03:48:40.235Z",
+    "gitCommitHash": "b423896"
   },
   "nodes": [
     {
@@ -37,9 +37,9 @@
       "name": "AGENTS.md",
       "filePath": "AGENTS.md",
       "layer": "config-docs",
-      "lines": 373,
+      "lines": 384,
       "exports": [],
-      "summary": "AGENTS.md (373 lines)",
+      "summary": "AGENTS.md (384 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -52,9 +52,9 @@
       "name": "README.md",
       "filePath": "README.md",
       "layer": "config-docs",
-      "lines": 573,
+      "lines": 581,
       "exports": [],
-      "summary": "README.md (573 lines)",
+      "summary": "README.md (581 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -67,9 +67,9 @@
       "name": "ARCHITECTURE.md",
       "filePath": "docs/ARCHITECTURE.md",
       "layer": "config-docs",
-      "lines": 877,
+      "lines": 900,
       "exports": [],
-      "summary": "docs/ARCHITECTURE.md (877 lines)",
+      "summary": "docs/ARCHITECTURE.md (900 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -389,7 +389,7 @@
       "name": "BrowserPageContext.swift",
       "filePath": "Sources/LocalBrainKit/BrowserPageContext.swift",
       "layer": "routing-inference",
-      "lines": 1082,
+      "lines": 1092,
       "exports": [
         "BrowserPageSnapshot",
         "BrowserPageIntent",
@@ -515,7 +515,7 @@
       "name": "ConversationRouter.swift",
       "filePath": "Sources/LocalBrainKit/ConversationRouter.swift",
       "layer": "routing-inference",
-      "lines": 566,
+      "lines": 547,
       "exports": [
         "ConversationRoute",
         "ConversationRouter",
@@ -534,7 +534,7 @@
       "name": "ConversationalAdvocate.swift",
       "filePath": "Sources/LocalBrainKit/ConversationalAdvocate.swift",
       "layer": "routing-inference",
-      "lines": 823,
+      "lines": 812,
       "exports": [
         "AdvocatePreset",
         "AdvocateBrief",
@@ -786,7 +786,7 @@
       "name": "InferenceProvider.swift",
       "filePath": "Sources/LocalBrainKit/InferenceProvider.swift",
       "layer": "routing-inference",
-      "lines": 454,
+      "lines": 467,
       "exports": [
         "InferenceBackend",
         "InferenceTurnHeader",
@@ -985,6 +985,44 @@
       "complexity": "medium"
     },
     {
+      "id": "Sources/LocalBrainKit/LiveCompanion.swift",
+      "type": "file",
+      "name": "LiveCompanion.swift",
+      "filePath": "Sources/LocalBrainKit/LiveCompanion.swift",
+      "layer": "routing-inference",
+      "lines": 297,
+      "exports": [
+        "DictationTriggerMode",
+        "LiveCompanionEchoGate",
+        "LiveCompanionPolicy"
+      ],
+      "summary": "LiveCompanion.swift  LocalBrainKit   Pure, deterministic core models and policies for:    1. DictationTriggerMode (hold-to-talk vs tap-to-toggle dictation)    2. LiveCompanionEchoGate (prevents continuous hands-free mode from hearing       ",
+      "tags": [
+        "routing-inference",
+        "swift"
+      ],
+      "complexity": "high"
+    },
+    {
+      "id": "Sources/LocalBrainKit/LocalClickySelfGuide.swift",
+      "type": "file",
+      "name": "LocalClickySelfGuide.swift",
+      "filePath": "Sources/LocalBrainKit/LocalClickySelfGuide.swift",
+      "layer": "routing-inference",
+      "lines": 547,
+      "exports": [
+        "LocalClickyRuntimeCapabilities",
+        "SelfIntrospectionIntent",
+        "LocalClickySelfGuide"
+      ],
+      "summary": "LocalClickySelfGuide.swift  LocalBrainKit   On-demand self-introspection intent detector and live runtime self-knowledge  prompt block across Studio Broker, T3 Pi, and T3 Maple (zero token overhead  on normal turns). Pure Swift, no AppKit, ",
+      "tags": [
+        "routing-inference",
+        "swift"
+      ],
+      "complexity": "high"
+    },
+    {
       "id": "Sources/LocalBrainKit/LocalModels.swift",
       "type": "file",
       "name": "LocalModels.swift",
@@ -1025,7 +1063,7 @@
       "name": "LocalSpeechServerClient.swift",
       "filePath": "Sources/LocalBrainKit/LocalSpeechServerClient.swift",
       "layer": "routing-inference",
-      "lines": 327,
+      "lines": 317,
       "exports": [
         "LocalSpeechServerHealth",
         "LocalSpeechTranscriptionResult",
@@ -1139,7 +1177,7 @@
       "name": "OpenAICompatClient.swift",
       "filePath": "Sources/LocalBrainKit/OpenAICompatClient.swift",
       "layer": "routing-inference",
-      "lines": 494,
+      "lines": 478,
       "exports": [
         "OpenAICompatClient"
       ],
@@ -1179,7 +1217,7 @@
       "name": "PiHarnessClient.swift",
       "filePath": "Sources/LocalBrainKit/PiHarnessClient.swift",
       "layer": "routing-inference",
-      "lines": 1577,
+      "lines": 1582,
       "exports": [
         "PiLaunchMode",
         "PiSecurityPolicy",
@@ -1610,7 +1648,7 @@
       "name": "SpokenLanguage.swift",
       "filePath": "Sources/LocalBrainKit/SpokenLanguage.swift",
       "layer": "routing-inference",
-      "lines": 352,
+      "lines": 395,
       "exports": [
         "SpokenLanguage",
         "SpokenLanguageMode",
@@ -1735,7 +1773,7 @@
       "name": "TurnActivityStatus.swift",
       "filePath": "Sources/LocalBrainKit/TurnActivityStatus.swift",
       "layer": "routing-inference",
-      "lines": 249,
+      "lines": 252,
       "exports": [
         "TurnActivityKind",
         "TurnActivityStatus"
@@ -1745,7 +1783,7 @@
         "routing-inference",
         "swift"
       ],
-      "complexity": "medium"
+      "complexity": "high"
     },
     {
       "id": "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
@@ -1753,7 +1791,7 @@
       "name": "TurnExecutionPlanner.swift",
       "filePath": "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
       "layer": "routing-inference",
-      "lines": 629,
+      "lines": 648,
       "exports": [
         "PlannedRoleTarget",
         "MapleNoVisionDecision",
@@ -1797,7 +1835,7 @@
       "name": "VisualStage.swift",
       "filePath": "Sources/LocalBrainKit/VisualStage.swift",
       "layer": "routing-inference",
-      "lines": 1983,
+      "lines": 1993,
       "exports": [
         "VisualStageIntent",
         "VisualStagePrompts",
@@ -2069,7 +2107,7 @@
       "name": "DriveAgentRun.swift",
       "filePath": "Sources/LocalClicky/Agent/DriveAgentRun.swift",
       "layer": "agents-actions-safety",
-      "lines": 883,
+      "lines": 874,
       "exports": [
         "DriveAgentRun"
       ],
@@ -2175,7 +2213,7 @@
       "name": "CompanionManager.swift",
       "filePath": "Sources/LocalClicky/App/CompanionManager.swift",
       "layer": "app-shell-voice",
-      "lines": 5408,
+      "lines": 5787,
       "exports": [
         "CompanionVoiceState",
         "RecentTurnSummary",
@@ -2231,7 +2269,7 @@
       "name": "VoiceSessionController.swift",
       "filePath": "Sources/LocalClicky/App/VoiceSessionController.swift",
       "layer": "app-shell-voice",
-      "lines": 183,
+      "lines": 248,
       "exports": [
         "VoiceSessionController"
       ],
@@ -2418,7 +2456,7 @@
       "name": "ModelPreferences.swift",
       "filePath": "Sources/LocalClicky/Local/ModelPreferences.swift",
       "layer": "app-shell-voice",
-      "lines": 426,
+      "lines": 461,
       "exports": [
         "ModelPreferences"
       ],
@@ -2452,7 +2490,7 @@
       "name": "PiperSpeechSynthesisClient.swift",
       "filePath": "Sources/LocalClicky/Local/PiperSpeechSynthesisClient.swift",
       "layer": "app-shell-voice",
-      "lines": 615,
+      "lines": 372,
       "exports": [
         "PiperSpeechSynthesisClient",
         "PiperError"
@@ -2465,12 +2503,46 @@
       "complexity": "high"
     },
     {
+      "id": "Sources/LocalClicky/Local/SequentialWAVAudioPlayer.swift",
+      "type": "file",
+      "name": "SequentialWAVAudioPlayer.swift",
+      "filePath": "Sources/LocalClicky/Local/SequentialWAVAudioPlayer.swift",
+      "layer": "app-shell-voice",
+      "lines": 102,
+      "exports": [
+        "SequentialWAVAudioPlayer"
+      ],
+      "summary": "SequentialWAVAudioPlayer.swift  LocalClicky   Shared sequential WAV playback queue backed by AVAudioPlayer. Used by both  in-process sherpa-onnx TTS clients and the loopback Studio Speech Server so  streamed sentences play back-to-back with",
+      "tags": [
+        "app-shell-voice",
+        "swift"
+      ],
+      "complexity": "medium"
+    },
+    {
+      "id": "Sources/LocalClicky/Local/SherpaModelLocator.swift",
+      "type": "file",
+      "name": "SherpaModelLocator.swift",
+      "filePath": "Sources/LocalClicky/Local/SherpaModelLocator.swift",
+      "layer": "app-shell-voice",
+      "lines": 138,
+      "exports": [
+        "SherpaModelLocator"
+      ],
+      "summary": "SherpaModelLocator.swift  LocalClicky   Unified filesystem locator for bundled, user-installed (Application Support),  and repo-checkout (`vendor/sherpa/...`) sherpa-onnx ASR and TTS models.",
+      "tags": [
+        "app-shell-voice",
+        "swift"
+      ],
+      "complexity": "medium"
+    },
+    {
       "id": "Sources/LocalClicky/Local/SpeechSynthesizing.swift",
       "type": "file",
       "name": "SpeechSynthesizing.swift",
       "filePath": "Sources/LocalClicky/Local/SpeechSynthesizing.swift",
       "layer": "app-shell-voice",
-      "lines": 658,
+      "lines": 619,
       "exports": [
         "StreamingSpeechProgress",
         "SpeechClipStart",
@@ -2491,7 +2563,7 @@
       "name": "AdvocateOverlayWindow.swift",
       "filePath": "Sources/LocalClicky/Overlay/AdvocateOverlayWindow.swift",
       "layer": "vision-overlays-ui",
-      "lines": 1118,
+      "lines": 1127,
       "exports": [
         "AdvocateOverlayModel",
         "AdvocateHandDrawnGlyph",
@@ -2602,6 +2674,26 @@
       "complexity": "medium"
     },
     {
+      "id": "Sources/LocalClicky/Overlay/LiveCompanionOverlayWindow.swift",
+      "type": "file",
+      "name": "LiveCompanionOverlayWindow.swift",
+      "filePath": "Sources/LocalClicky/Overlay/LiveCompanionOverlayWindow.swift",
+      "layer": "vision-overlays-ui",
+      "lines": 474,
+      "exports": [
+        "LiveCompanionOverlayModel",
+        "LiveCompanionOverlayView",
+        "LiveCompanionOverlayPanel",
+        "LiveCompanionOverlayWindowController"
+      ],
+      "summary": "LiveCompanionOverlayWindow.swift  LocalClicky   Compact, non-activating floating dark-glass HUD for Continuous Live Companion  (hands-free voice + optional screen-watching mode). Positioned top-right of  the active display, invisible to scr",
+      "tags": [
+        "vision-overlays-ui",
+        "swift"
+      ],
+      "complexity": "high"
+    },
+    {
       "id": "Sources/LocalClicky/Overlay/OverlayWindow.swift",
       "type": "file",
       "name": "OverlayWindow.swift",
@@ -2668,7 +2760,7 @@
       "name": "CompanionPanelView.swift",
       "filePath": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
       "layer": "vision-overlays-ui",
-      "lines": 2770,
+      "lines": 2983,
       "exports": [
         "PanelLayoutMetrics",
         "CompanionPanelView"
@@ -2772,7 +2864,7 @@
       "name": "AdvocateAudioListener.swift",
       "filePath": "Sources/LocalClicky/Voice/AdvocateAudioListener.swift",
       "layer": "app-shell-voice",
-      "lines": 561,
+      "lines": 543,
       "exports": [
         "AdvocateAudioSegment",
         "AdvocateAudioListenerError",
@@ -2811,7 +2903,7 @@
       "name": "BuddyAudioConversionSupport.swift",
       "filePath": "Sources/LocalClicky/Voice/BuddyAudioConversionSupport.swift",
       "layer": "app-shell-voice",
-      "lines": 109,
+      "lines": 152,
       "exports": [
         "BuddyPCM16AudioConverter",
         "BuddyWAVFileBuilder"
@@ -2829,7 +2921,7 @@
       "name": "BuddyDictationManager.swift",
       "filePath": "Sources/LocalClicky/Voice/BuddyDictationManager.swift",
       "layer": "app-shell-voice",
-      "lines": 1031,
+      "lines": 1038,
       "exports": [
         "BuddyPushToTalkShortcut",
         "ShortcutOption",
@@ -2851,7 +2943,7 @@
       "name": "BuddyTranscriptionProvider.swift",
       "filePath": "Sources/LocalClicky/Voice/BuddyTranscriptionProvider.swift",
       "layer": "app-shell-voice",
-      "lines": 103,
+      "lines": 101,
       "exports": [
         "BuddyStreamingTranscriptionSession",
         "BuddyTranscriptionProvider",
@@ -2870,7 +2962,7 @@
       "name": "GlobalPushToTalkShortcutMonitor.swift",
       "filePath": "Sources/LocalClicky/Voice/GlobalPushToTalkShortcutMonitor.swift",
       "layer": "app-shell-voice",
-      "lines": 281,
+      "lines": 366,
       "exports": [
         "GlobalPushToTalkShortcutMonitor"
       ],
@@ -2887,7 +2979,7 @@
       "name": "LocalSpeechServerTranscriptionProvider.swift",
       "filePath": "Sources/LocalClicky/Voice/LocalSpeechServerTranscriptionProvider.swift",
       "layer": "app-shell-voice",
-      "lines": 389,
+      "lines": 315,
       "exports": [
         "LocalSpeechServerTranscriptionError",
         "LocalSpeechServerTranscriptionProvider"
@@ -2905,7 +2997,7 @@
       "name": "SherpaWhisperTranscriptionProvider.swift",
       "filePath": "Sources/LocalClicky/Voice/SherpaWhisperTranscriptionProvider.swift",
       "layer": "app-shell-voice",
-      "lines": 546,
+      "lines": 455,
       "exports": [
         "SherpaWhisperTranscriptionError",
         "SherpaWhisperTranscriptionProvider",
@@ -3369,15 +3461,16 @@
       "name": "CrossBackendParityTests.swift",
       "filePath": "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 2943,
+      "lines": 3958,
       "exports": [
         "CrossBackendParityTests",
         "StreamTracker",
         "SketchStreamCollector",
         "LockedStepCollector",
-        "StageNarrationTracker"
+        "StageNarrationTracker",
+        "Stream3DObserver"
       ],
-      "summary": "Exports: CrossBackendParityTests, StreamTracker, SketchStreamCollector, LockedStepCollector, StageNarrationTracker",
+      "summary": "Exports: CrossBackendParityTests, StreamTracker, SketchStreamCollector, LockedStepCollector, StageNarrationTracker, Stream3DObserver",
       "tags": [
         "tests-harness-scripts",
         "swift"
@@ -3793,6 +3886,40 @@
         "swift"
       ],
       "complexity": "medium"
+    },
+    {
+      "id": "Tests/LocalBrainKitTests/LiveCompanionTests.swift",
+      "type": "file",
+      "name": "LiveCompanionTests.swift",
+      "filePath": "Tests/LocalBrainKitTests/LiveCompanionTests.swift",
+      "layer": "tests-harness-scripts",
+      "lines": 278,
+      "exports": [
+        "LiveCompanionTests"
+      ],
+      "summary": "Exports: LiveCompanionTests",
+      "tags": [
+        "tests-harness-scripts",
+        "swift"
+      ],
+      "complexity": "high"
+    },
+    {
+      "id": "Tests/LocalBrainKitTests/LocalClickySelfGuideTests.swift",
+      "type": "file",
+      "name": "LocalClickySelfGuideTests.swift",
+      "filePath": "Tests/LocalBrainKitTests/LocalClickySelfGuideTests.swift",
+      "layer": "tests-harness-scripts",
+      "lines": 255,
+      "exports": [
+        "LocalClickySelfGuideTests"
+      ],
+      "summary": "Exports: LocalClickySelfGuideTests",
+      "tags": [
+        "tests-harness-scripts",
+        "swift"
+      ],
+      "complexity": "high"
     },
     {
       "id": "Tests/LocalBrainKitTests/MarkGeometryTests.swift",
@@ -5376,6 +5503,36 @@
       "description": "references WebPageReading"
     },
     {
+      "source": "Sources/LocalBrainKit/LiveCompanion.swift",
+      "target": "Sources/LocalBrainKit/ConversationRouter.swift",
+      "type": "dependency",
+      "description": "references ConversationRoute"
+    },
+    {
+      "source": "Sources/LocalBrainKit/LiveCompanion.swift",
+      "target": "Sources/LocalBrainKit/SpokenLanguage.swift",
+      "type": "dependency",
+      "description": "references SpokenLanguageDetector"
+    },
+    {
+      "source": "Sources/LocalBrainKit/LocalClickySelfGuide.swift",
+      "target": "Sources/LocalBrainKit/SpokenLanguage.swift",
+      "type": "dependency",
+      "description": "references SpokenLanguageMode, VoiceSTTPreference, VoiceTTSPreference"
+    },
+    {
+      "source": "Sources/LocalBrainKit/LocalClickySelfGuide.swift",
+      "target": "Sources/LocalBrainKit/InferenceProvider.swift",
+      "type": "dependency",
+      "description": "references InferenceBackend"
+    },
+    {
+      "source": "Sources/LocalBrainKit/LocalClickySelfGuide.swift",
+      "target": "Sources/LocalBrainKit/SendGuard.swift",
+      "type": "dependency",
+      "description": "references SendGuard"
+    },
+    {
       "source": "Sources/LocalBrainKit/LocalModels.swift",
       "target": "Sources/LocalBrainKit/InferenceProvider.swift",
       "type": "dependency",
@@ -5784,6 +5941,12 @@
       "description": "references ModelRole"
     },
     {
+      "source": "Sources/LocalBrainKit/TurnActivityStatus.swift",
+      "target": "Sources/LocalBrainKit/BrowserPageContext.swift",
+      "type": "dependency",
+      "description": "references BrowserPageContext"
+    },
+    {
       "source": "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
       "target": "Sources/LocalBrainKit/InferenceProvider.swift",
       "type": "dependency",
@@ -5842,6 +6005,12 @@
       "target": "Sources/LocalBrainKit/PointThenDraw.swift",
       "type": "dependency",
       "description": "references PointDrawKind"
+    },
+    {
+      "source": "Sources/LocalBrainKit/VisualStage.swift",
+      "target": "Sources/LocalBrainKit/SpokenLanguage.swift",
+      "type": "dependency",
+      "description": "references SpokenLanguage"
     },
     {
       "source": "Sources/LocalBrainKit/VisualStage.swift",
@@ -6387,7 +6556,7 @@
       "source": "Sources/LocalClicky/App/VoiceSessionController.swift",
       "target": "Sources/LocalClicky/Voice/BuddyDictationManager.swift",
       "type": "dependency",
-      "description": "references BuddyDictationManager"
+      "description": "references BuddyDictationManager, BuddyPushToTalkShortcut, ShortcutOption"
     },
     {
       "source": "Sources/LocalClicky/App/VoiceSessionController.swift",
@@ -6577,6 +6746,12 @@
     },
     {
       "source": "Sources/LocalClicky/Local/ModelPreferences.swift",
+      "target": "Sources/LocalBrainKit/LiveCompanion.swift",
+      "type": "dependency",
+      "description": "references DictationTriggerMode"
+    },
+    {
+      "source": "Sources/LocalClicky/Local/ModelPreferences.swift",
       "target": "Sources/LocalBrainKit/LocalModels.swift",
       "type": "dependency",
       "description": "references ModelRole"
@@ -6586,12 +6761,6 @@
       "target": "Sources/LocalBrainKit/LocalSpeechServerClient.swift",
       "type": "dependency",
       "description": "references LocalSpeechServerClient"
-    },
-    {
-      "source": "Sources/LocalClicky/Local/ModelPreferences.swift",
-      "target": "Sources/LocalBrainKit/OpenAICompatClient.swift",
-      "type": "dependency",
-      "description": "references OpenAICompatClient"
     },
     {
       "source": "Sources/LocalClicky/Local/PiProcessTransport.swift",
@@ -6628,6 +6797,30 @@
       "target": "Sources/LocalBrainKit/SpokenTextSanitizer.swift",
       "type": "dependency",
       "description": "references SpokenTextSanitizer"
+    },
+    {
+      "source": "Sources/LocalClicky/Local/PiperSpeechSynthesisClient.swift",
+      "target": "Sources/LocalClicky/Local/SequentialWAVAudioPlayer.swift",
+      "type": "dependency",
+      "description": "references SequentialWAVAudioPlayer"
+    },
+    {
+      "source": "Sources/LocalClicky/Local/PiperSpeechSynthesisClient.swift",
+      "target": "Sources/LocalClicky/Local/SherpaModelLocator.swift",
+      "type": "dependency",
+      "description": "references SherpaModelLocator"
+    },
+    {
+      "source": "Sources/LocalClicky/Local/PiperSpeechSynthesisClient.swift",
+      "target": "Sources/LocalClicky/Voice/BuddyAudioConversionSupport.swift",
+      "type": "dependency",
+      "description": "references BuddyWAVFileBuilder"
+    },
+    {
+      "source": "Sources/LocalClicky/Local/SequentialWAVAudioPlayer.swift",
+      "target": "Sources/LocalClicky/Local/SpeechSynthesizing.swift",
+      "type": "dependency",
+      "description": "references SpeechClipStart"
     },
     {
       "source": "Sources/LocalClicky/Local/SpeechSynthesizing.swift",
@@ -6670,6 +6863,12 @@
       "target": "Sources/LocalClicky/Local/PiperSpeechSynthesisClient.swift",
       "type": "dependency",
       "description": "references PiperSpeechSynthesisClient"
+    },
+    {
+      "source": "Sources/LocalClicky/Local/SpeechSynthesizing.swift",
+      "target": "Sources/LocalClicky/Local/SequentialWAVAudioPlayer.swift",
+      "type": "dependency",
+      "description": "references SequentialWAVAudioPlayer"
     },
     {
       "source": "Sources/LocalClicky/Overlay/AdvocateOverlayWindow.swift",
@@ -6804,6 +7003,18 @@
       "description": "references InkTrailModel"
     },
     {
+      "source": "Sources/LocalClicky/Overlay/LiveCompanionOverlayWindow.swift",
+      "target": "Sources/LocalClicky/Agent/AgentSessionSupport.swift",
+      "type": "dependency",
+      "description": "references AgentCardMargins"
+    },
+    {
+      "source": "Sources/LocalClicky/Overlay/LiveCompanionOverlayWindow.swift",
+      "target": "Sources/LocalClicky/Design/DesignSystem.swift",
+      "type": "dependency",
+      "description": "references Colors"
+    },
+    {
       "source": "Sources/LocalClicky/Overlay/OverlayWindow.swift",
       "target": "Sources/LocalClicky/Overlay/InkTrailModel.swift",
       "type": "dependency",
@@ -6885,7 +7096,7 @@
       "source": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
       "target": "Sources/LocalBrainKit/SpokenLanguage.swift",
       "type": "dependency",
-      "description": "references VoiceSTTPreference, VoiceTTSPreference, SpokenLanguageMode"
+      "description": "references SpokenLanguageMode, VoiceSTTPreference, VoiceTTSPreference"
     },
     {
       "source": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
@@ -7078,6 +7289,18 @@
       "target": "Sources/LocalClicky/Voice/BuddyTranscriptionProvider.swift",
       "type": "dependency",
       "description": "references BuddyTranscriptionProvider, BuddyStreamingTranscriptionSession"
+    },
+    {
+      "source": "Sources/LocalClicky/Voice/SherpaWhisperTranscriptionProvider.swift",
+      "target": "Sources/LocalBrainKit/SpokenLanguage.swift",
+      "type": "dependency",
+      "description": "references SpokenLanguageDetector"
+    },
+    {
+      "source": "Sources/LocalClicky/Voice/SherpaWhisperTranscriptionProvider.swift",
+      "target": "Sources/LocalClicky/Local/SherpaModelLocator.swift",
+      "type": "dependency",
+      "description": "references SherpaModelLocator"
     },
     {
       "source": "Sources/LocalClicky/Voice/SherpaWhisperTranscriptionProvider.swift",
@@ -7699,6 +7922,12 @@
     },
     {
       "source": "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
+      "target": "Sources/LocalBrainKit/ConversationalAdvocate.swift",
+      "type": "dependency",
+      "description": "references AdvocateNoiseGate, AdvocateEvaluation, AdvocateBrief"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
       "target": "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
       "type": "dependency",
       "description": "references PlannedRoleTarget, TurnTargetPlanner, TurnPromptPlanner"
@@ -7723,6 +7952,18 @@
     },
     {
       "source": "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
+      "target": "Sources/LocalBrainKit/LiveCompanion.swift",
+      "type": "dependency",
+      "description": "references DictationTriggerMode, LiveCompanionEchoGate, LiveCompanionPolicy"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
+      "target": "Sources/LocalBrainKit/SpokenLanguage.swift",
+      "type": "dependency",
+      "description": "references SpokenLanguageDetector, VoiceSTTPreference, VoiceTTSPreference"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
       "target": "Sources/LocalBrainKit/ActionAdapter.swift",
       "type": "dependency",
       "description": "references ParseError, ActionAdapter"
@@ -7732,24 +7973,6 @@
       "target": "Sources/LocalBrainKit/BrowserPageContext.swift",
       "type": "dependency",
       "description": "references BrowserPageSnapshot, BrowserPageContext"
-    },
-    {
-      "source": "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
-      "target": "Sources/LocalBrainKit/ComputerUseRefIndex.swift",
-      "type": "dependency",
-      "description": "references ComputerUseRefFormatter, ComputerUsePrompts"
-    },
-    {
-      "source": "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
-      "target": "Sources/LocalBrainKit/ConversationRouter.swift",
-      "type": "dependency",
-      "description": "references ConversationRouter, Context"
-    },
-    {
-      "source": "Tests/LocalBrainKitTests/CrossBackendParityTests.swift",
-      "target": "Sources/LocalBrainKit/DriveMode.swift",
-      "type": "dependency",
-      "description": "references DriveModelGuard, DriveSettings"
     },
     {
       "source": "Tests/LocalBrainKitTests/CustomSiteRoutingTests.swift",
@@ -8176,6 +8399,30 @@
       "target": "Sources/LocalBrainKit/PageProbe.swift",
       "type": "dependency",
       "description": "references PageProbeMatcher"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/LiveCompanionTests.swift",
+      "target": "Sources/LocalBrainKit/LiveCompanion.swift",
+      "type": "dependency",
+      "description": "references DictationTriggerMode, LiveCompanionEchoGate, LiveCompanionPolicy"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/LiveCompanionTests.swift",
+      "target": "Sources/LocalBrainKit/ConversationRouter.swift",
+      "type": "dependency",
+      "description": "references ConversationRoute"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/LocalClickySelfGuideTests.swift",
+      "target": "Sources/LocalBrainKit/LocalClickySelfGuide.swift",
+      "type": "dependency",
+      "description": "references SelfIntrospectionIntent, LocalClickySelfGuide, LocalClickyRuntimeCapabilities"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/LocalClickySelfGuideTests.swift",
+      "target": "Sources/LocalBrainKit/SendGuard.swift",
+      "type": "dependency",
+      "description": "references SendGuard"
     },
     {
       "source": "Tests/LocalBrainKitTests/MarkGeometryTests.swift",
@@ -8901,6 +9148,8 @@
         "Sources/LocalClicky/Local/ModelPreferences.swift",
         "Sources/LocalClicky/Local/PiProcessTransport.swift",
         "Sources/LocalClicky/Local/PiperSpeechSynthesisClient.swift",
+        "Sources/LocalClicky/Local/SequentialWAVAudioPlayer.swift",
+        "Sources/LocalClicky/Local/SherpaModelLocator.swift",
         "Sources/LocalClicky/Local/SpeechSynthesizing.swift",
         "Sources/LocalClicky/System/AppBundleConfiguration.swift",
         "Sources/LocalClicky/System/TempAppDebugLog.swift",
@@ -8931,6 +9180,8 @@
         "Sources/LocalBrainKit/GatewayErrorSpeech.swift",
         "Sources/LocalBrainKit/HandDrawnStroke.swift",
         "Sources/LocalBrainKit/InferenceProvider.swift",
+        "Sources/LocalBrainKit/LiveCompanion.swift",
+        "Sources/LocalBrainKit/LocalClickySelfGuide.swift",
         "Sources/LocalBrainKit/LocalModels.swift",
         "Sources/LocalBrainKit/LocalPrompts.swift",
         "Sources/LocalBrainKit/LocalSpeechServerClient.swift",
@@ -8995,6 +9246,7 @@
         "Sources/LocalClicky/Overlay/CompanionResponseOverlay.swift",
         "Sources/LocalClicky/Overlay/InkTrailModel.swift",
         "Sources/LocalClicky/Overlay/KeptSketchWindows.swift",
+        "Sources/LocalClicky/Overlay/LiveCompanionOverlayWindow.swift",
         "Sources/LocalClicky/Overlay/OverlayWindow.swift",
         "Sources/LocalClicky/Overlay/SketchControlsPillWindow.swift",
         "Sources/LocalClicky/Overlay/VisualStagePanel.swift",
@@ -9112,6 +9364,8 @@
         "Tests/LocalBrainKitTests/InkTurnTests.swift",
         "Tests/LocalBrainKitTests/InputInterlockTests.swift",
         "Tests/LocalBrainKitTests/LabelMapTests.swift",
+        "Tests/LocalBrainKitTests/LiveCompanionTests.swift",
+        "Tests/LocalBrainKitTests/LocalClickySelfGuideTests.swift",
         "Tests/LocalBrainKitTests/MarkGeometryTests.swift",
         "Tests/LocalBrainKitTests/MediaPlaybackCheckTests.swift",
         "Tests/LocalBrainKitTests/MediaResultPickerTests.swift",
