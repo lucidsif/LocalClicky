@@ -153,7 +153,9 @@ Toggle with `Option + Shift + Space` (configurable) and switch among **3 silent 
 - `ASK_BACK` (`ASK BACK`, **sky**) — flip a clarifying question back first
 - `REFRAME` (`REFRAME / DEFER`, **sky**) — reframe a trap premise or defer cleanly
 
-**Local Personal Facts (`ModelPreferences.personalQuickFacts`):** Optional on-device cheat sheet (work history years, health notes, meds, bio) stored strictly in local `UserDefaults` (ready to swap/augment with a Second Brain later). General/technical questions answer from model knowledge; personal questions answer **strictly from Personal Facts / Background Notes / Recent Turns** and never fabricate missing dates or medical details (`"Not in your notes"`). See [`docs/VOICE-AND-ADVOCATE.md`](VOICE-AND-ADVOCATE.md).
+**Local Personal Facts (`ModelPreferences.personalQuickFacts`):** Optional on-device cheat sheet (work history years, health notes, meds, bio) stored strictly in local `UserDefaults` (ready to swap/augment with a Second Brain later). General/technical questions answer from model knowledge; personal questions answer **strictly from Personal Facts / Background Notes / Recent Turns** and never fabricate missing dates or medical details (`"Not in your notes"`).
+
+**Acoustic Speaker ID & User-Only Loyalty:** On-device DSP voiceprinting (`SpeakerVoiceTracker`, `< 2 ms` CPU, EN + বাংলা) defaults to **`Auto (1st = You)`** so `[You]` utterances log context with **0 LLM calls** while only `[Counterparty]` speech triggers coaching/cues (with **`All = Them (Solo test)`** and 1-click **`Swap You ↔ Them`** in the pill), paired with a strict User-Only Loyalty Rule that advocates exclusively for `[You]`. See [`docs/VOICE-AND-ADVOCATE.md`](VOICE-AND-ADVOCATE.md).
 
 ### Productivity, Media, Computer Use & Utility Commands
 

@@ -1735,6 +1735,38 @@ struct CompanionPanelView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+            // Speaker ID segmented picker (1st = You | All = Them)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack {
+                    Text("Speaker ID")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(DS.Colors.textSecondary)
+
+                    Spacer()
+
+                    Picker(
+                        "Speaker ID",
+                        selection: Binding(
+                            get: { companionManager.advocateBrief.speakerMode },
+                            set: { companionManager.setAdvocateSpeakerMode($0) }
+                        )
+                    ) {
+                        ForEach(SpeakerAttributionMode.allCases, id: \.self) { option in
+                            Text(option.shortLabel).tag(option)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 176)
+                    .accessibilityLabel("Speaker identification mode")
+                }
+
+                Text(brief.speakerMode.hintText)
+                    .font(.system(size: 9.5, weight: .regular))
+                    .foregroundColor(DS.Colors.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             // Toggle shortcut picker
             HStack {
                 Text("Toggle shortcut")

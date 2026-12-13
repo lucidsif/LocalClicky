@@ -25,6 +25,9 @@ final class AdvocateOverlayModel: ObservableObject {
     @Published var audioLevel: CGFloat = 0
     @Published var briefTitle: String = ""
     @Published var mode: AdvocateMode = .coach
+    @Published var speakerMode: SpeakerAttributionMode = .autoFirstIsUser
+    @Published var hasEnrolledUserVoice: Bool = false
+    @Published var canSwapSpeakers: Bool = false
     @Published var statusMessage: String? = nil
     @Published var claimsTrackedCount: Int = 0
     @Published var callsUsed: Int = 0
@@ -36,6 +39,8 @@ final class AdvocateOverlayModel: ObservableObject {
     var onDismissCallout: (@MainActor (UUID) -> Void)?
     var onClearAll: (@MainActor () -> Void)?
     var onSelectMode: (@MainActor (AdvocateMode) -> Void)?
+    var onSelectSpeakerMode: (@MainActor (SpeakerAttributionMode) -> Void)?
+    var onSwapSpeakers: (@MainActor () -> Void)?
     var onLayoutMetricsChanged: (@MainActor () -> Void)?
 
     init(
@@ -44,6 +49,9 @@ final class AdvocateOverlayModel: ObservableObject {
         audioLevel: CGFloat = 0,
         briefTitle: String = "",
         mode: AdvocateMode = .coach,
+        speakerMode: SpeakerAttributionMode = .autoFirstIsUser,
+        hasEnrolledUserVoice: Bool = false,
+        canSwapSpeakers: Bool = false,
         statusMessage: String? = nil,
         claimsTrackedCount: Int = 0,
         callsUsed: Int = 0,
@@ -52,13 +60,18 @@ final class AdvocateOverlayModel: ObservableObject {
         onStopRequested: (@MainActor () -> Void)? = nil,
         onDismissCallout: (@MainActor (UUID) -> Void)? = nil,
         onClearAll: (@MainActor () -> Void)? = nil,
-        onSelectMode: (@MainActor (AdvocateMode) -> Void)? = nil
+        onSelectMode: (@MainActor (AdvocateMode) -> Void)? = nil,
+        onSelectSpeakerMode: (@MainActor (SpeakerAttributionMode) -> Void)? = nil,
+        onSwapSpeakers: (@MainActor () -> Void)? = nil
     ) {
         self.isListening = isListening
         self.isEvaluating = isEvaluating
         self.audioLevel = audioLevel
         self.briefTitle = briefTitle
         self.mode = mode
+        self.speakerMode = speakerMode
+        self.hasEnrolledUserVoice = hasEnrolledUserVoice
+        self.canSwapSpeakers = canSwapSpeakers
         self.statusMessage = statusMessage
         self.claimsTrackedCount = claimsTrackedCount
         self.callsUsed = callsUsed
@@ -68,6 +81,8 @@ final class AdvocateOverlayModel: ObservableObject {
         self.onDismissCallout = onDismissCallout
         self.onClearAll = onClearAll
         self.onSelectMode = onSelectMode
+        self.onSelectSpeakerMode = onSelectSpeakerMode
+        self.onSwapSpeakers = onSwapSpeakers
     }
 }
 
@@ -890,6 +905,9 @@ struct AdvocateOverlayView: View {
 
             // Compact 1-click inline mode switcher strip (Coach | Answer | Both)
             modeSwitcherStrip
+
+            // Compact Speaker ID row (1st = You / All = Them + 1-click Swap You ↔ Them)
+            speakerIdStrip
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -950,6 +968,81 @@ struct AdvocateOverlayView: View {
                         .stroke(Color.white.opacity(0.08), lineWidth: 0.7)
                 )
         )
+    }
+
+    private var speakerIdStrip: some View {
+        let isSoloTest = model.speakerMode == .alwaysCounterparty
+        let nextMode: SpeakerAttributionMode = isSoloTest ? .autoFirstIsUser : .alwaysCounterparty
+        let pillAccent: Color = isSoloTest
+            ? AdvocatePalette.sky
+            : (model.hasEnrolledUserVoice ? AdvocatePalette.emerald : AdvocatePalette.amber)
+        let pillText: String = {
+            if isSoloTest {
+                return "All = Them (Solo)"
+            }
+            return model.hasEnrolledUserVoice ? "1st = You · Locked" : "1st = You · Waiting"
+        }()
+
+        return HStack(spacing: 6) {
+            Button {
+                model.onSelectSpeakerMode?(nextMode)
+            } label: {
+                HStack(spacing: 4.5) {
+                    Image(systemName: isSoloTest ? "person.2.fill" : "person.wave.2.fill")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundColor(pillAccent)
+
+                    Text(pillText)
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundColor(Color.white.opacity(0.88))
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3.5)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(pillAccent.opacity(0.14))
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .stroke(pillAccent.opacity(0.36), lineWidth: 0.75)
+                        )
+                )
+                .contentShape(Capsule(style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .help("Click to toggle between Auto (1st = You) and All = Them (Solo test)")
+            .accessibilityLabel("Speaker identification: \(pillText). Click to switch mode.")
+
+            Spacer(minLength: 4)
+
+            if !isSoloTest && model.canSwapSpeakers {
+                Button {
+                    model.onSwapSpeakers?()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.left.arrow.right")
+                            .font(.system(size: 8.5, weight: .bold))
+                        Text("Swap You ↔ Them")
+                            .font(.system(size: 9.5, weight: .semibold))
+                    }
+                    .foregroundColor(Color.white.opacity(0.92))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3.5)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(AdvocatePalette.amber.opacity(0.18))
+                            .overlay(
+                                Capsule(style: .continuous)
+                                    .stroke(AdvocatePalette.amber.opacity(0.45), lineWidth: 0.8)
+                            )
+                    )
+                    .contentShape(Capsule(style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .help("Swap who is You vs Them (use if the other person spoke first)")
+                .accessibilityLabel("Swap You and Them")
+            }
+        }
     }
 
     // MARK: Subtle Latest-Heard Line

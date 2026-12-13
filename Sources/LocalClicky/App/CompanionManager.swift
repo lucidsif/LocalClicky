@@ -205,6 +205,10 @@ final class CompanionManager: ObservableObject {
     private var advocatePendingCoalescedText: String?
     private var advocateCoalesceFlushTask: Task<Void, Never>?
     private var advocateAnswerCueStreamGeneration: Int = 0
+    private var advocateSpeakerTracker = SpeakerVoiceTracker()
+    private var lastAdvocateUserSkippedTranscript: String? = nil
+    private var advocatePendingRecoveredTranscript: String? = nil
+    private var lastAdvocateEvaluatedSpeaker: SpeakerRole = .counterparty
     private static let advocateMinEvaluationIntervalSeconds: TimeInterval = 3.5
     private static let advocateFastCueIntervalSeconds: TimeInterval = 0.6
 
@@ -3940,6 +3944,18 @@ final class CompanionManager: ObservableObject {
         advocateOverlayModel.onSelectMode = { [weak self] mode in
             self?.setAdvocateMode(mode)
         }
+        advocateOverlayModel.onSelectSpeakerMode = { [weak self] mode in
+            self?.setAdvocateSpeakerMode(mode)
+        }
+        advocateOverlayModel.onSwapSpeakers = { [weak self] in
+            self?.swapAdvocateSpeakers()
+        }
+    }
+
+    private func syncAdvocateSpeakerOverlayState() {
+        advocateOverlayModel.speakerMode = advocateBrief.speakerMode
+        advocateOverlayModel.hasEnrolledUserVoice = advocateSpeakerTracker.hasEnrolledUserVoice
+        advocateOverlayModel.canSwapSpeakers = advocateSpeakerTracker.canSwapSpeakers
     }
 
     private func formattedAdvocateBriefTitle(for brief: AdvocateBrief) -> String {
@@ -3976,14 +3992,47 @@ final class CompanionManager: ObservableObject {
         }
     }
 
+    func setAdvocateSpeakerMode(_ mode: SpeakerAttributionMode) {
+        guard advocateBrief.speakerMode != mode else { return }
+        var updated = advocateBrief
+        updated.speakerMode = mode
+        setAdvocateBrief(updated)
+        advocateSpeakerTracker.mode = mode
+        syncAdvocateSpeakerOverlayState()
+        if isAdvocateActive {
+            advocateOverlayModel.statusMessage = mode == .alwaysCounterparty
+                ? "Speaker ID: All speech treated as Them (Solo test)"
+                : "Speaker ID: First voice locks as You"
+        }
+    }
+
+    func swapAdvocateSpeakers() {
+        guard advocateSpeakerTracker.canSwapSpeakers else { return }
+        advocateSpeakerTracker.swapSpeakers()
+        advocateState.swapRecordedSpeakers()
+        syncAdvocateSpeakerOverlayState()
+        advocateOverlayModel.statusMessage = "Swapped speakers (You ↔ Them)"
+
+        if let skipped = lastAdvocateUserSkippedTranscript {
+            lastAdvocateUserSkippedTranscript = nil
+            let trimmed = skipped.trimmingCharacters(in: .whitespacesAndNewlines)
+            if isAdvocateActive, !trimmed.isEmpty {
+                advocatePendingRecoveredTranscript = trimmed
+                startAdvocateQueueDrainIfNeeded()
+            }
+        }
+    }
+
     func setAdvocateBrief(_ brief: AdvocateBrief) {
         guard brief != advocateBrief else { return }
         advocateBrief = brief
         ModelPreferences.advocateBrief = brief
+        advocateSpeakerTracker.mode = brief.speakerMode
         if isAdvocateActive {
             advocateState.brief = brief
             advocateOverlayModel.mode = brief.mode
             advocateOverlayModel.briefTitle = formattedAdvocateBriefTitle(for: brief)
+            syncAdvocateSpeakerOverlayState()
         }
     }
 
@@ -4053,6 +4102,11 @@ final class CompanionManager: ObservableObject {
 
         advocateState = AdvocateSessionState(brief: advocateBrief)
         advocateClaimsLedger = []
+        advocateSpeakerTracker.mode = advocateBrief.speakerMode
+        advocateSpeakerTracker.reset()
+        lastAdvocateUserSkippedTranscript = nil
+        advocatePendingRecoveredTranscript = nil
+        lastAdvocateEvaluatedSpeaker = .counterparty
 
         advocateAnswerCueStreamGeneration &+= 1
         advocateOverlayModel.isListening = true
@@ -4065,8 +4119,15 @@ final class CompanionManager: ObservableObject {
         advocateOverlayModel.claimsTrackedCount = 0
         advocateOverlayModel.callsUsed = 0
         advocateOverlayModel.statusMessage = nil
+        syncAdvocateSpeakerOverlayState()
         advocateOverlayModel.onSelectMode = { [weak self] mode in
             self?.setAdvocateMode(mode)
+        }
+        advocateOverlayModel.onSelectSpeakerMode = { [weak self] mode in
+            self?.setAdvocateSpeakerMode(mode)
+        }
+        advocateOverlayModel.onSwapSpeakers = { [weak self] in
+            self?.swapAdvocateSpeakers()
         }
 
         advocateOverlayController.show(model: advocateOverlayModel)
@@ -4142,11 +4203,16 @@ final class CompanionManager: ObservableObject {
         advocateLevelCancellable?.cancel()
         advocateLevelCancellable = nil
         advocateAnswerCueStreamGeneration &+= 1
+        advocateSpeakerTracker.reset()
+        lastAdvocateUserSkippedTranscript = nil
+        advocatePendingRecoveredTranscript = nil
+        lastAdvocateEvaluatedSpeaker = .counterparty
         advocateOverlayController.hide()
         advocateOverlayModel.isListening = false
         advocateOverlayModel.isEvaluating = false
         advocateOverlayModel.audioLevel = 0
         advocateOverlayModel.streamingAnswerCue = nil
+        syncAdvocateSpeakerOverlayState()
         isAdvocateActive = false
     }
 
@@ -4155,6 +4221,11 @@ final class CompanionManager: ObservableObject {
         advocateCoalesceFlushTask = nil
         advocatePendingCoalescedText = nil
         advocateAnswerCueStreamGeneration &+= 1
+        advocateSpeakerTracker.mode = advocateBrief.speakerMode
+        advocateSpeakerTracker.reset()
+        lastAdvocateUserSkippedTranscript = nil
+        advocatePendingRecoveredTranscript = nil
+        lastAdvocateEvaluatedSpeaker = .counterparty
         advocateState = AdvocateSessionState(brief: advocateBrief)
         advocateClaimsLedger = []
         advocateOverlayModel.streamingAnswerCue = nil
@@ -4162,6 +4233,7 @@ final class CompanionManager: ObservableObject {
         advocateOverlayModel.claimsTrackedCount = 0
         advocateOverlayModel.callsUsed = 0
         advocateOverlayModel.statusMessage = nil
+        syncAdvocateSpeakerOverlayState()
     }
 
     private func handleAdvocateAudioSegment(_ segment: AdvocateAudioSegment) {
@@ -4208,7 +4280,17 @@ final class CompanionManager: ObservableObject {
     private func drainAdvocateSegmentQueue() async {
         defer { advocateEvaluationTask = nil }
         while isAdvocateActive && !Task.isCancelled {
-            if !advocatePendingSegments.isEmpty {
+            if let recovered = advocatePendingRecoveredTranscript, !recovered.isEmpty {
+                advocatePendingRecoveredTranscript = nil
+                lastAdvocateEvaluatedSpeaker = .counterparty
+                let advocateBackend = advocateBackendOverride ?? roleBackend(for: .chat)
+                await evaluateAdvocateTranscript(
+                    recovered,
+                    advocateBackend: advocateBackend,
+                    speakerRole: .counterparty,
+                    appendTurn: false
+                )
+            } else if !advocatePendingSegments.isEmpty {
                 let nextSegment = advocatePendingSegments.removeFirst()
                 await processAdvocateAudioSegment(nextSegment)
             } else if let pending = advocatePendingCoalescedText, !pending.isEmpty {
@@ -4224,7 +4306,11 @@ final class CompanionManager: ObservableObject {
                 advocateCoalesceFlushTask = nil
                 advocatePendingCoalescedText = nil
                 let advocateBackend = advocateBackendOverride ?? roleBackend(for: .chat)
-                await evaluateAdvocateTranscript(pending, advocateBackend: advocateBackend)
+                await evaluateAdvocateTranscript(
+                    pending,
+                    advocateBackend: advocateBackend,
+                    speakerRole: lastAdvocateEvaluatedSpeaker
+                )
             } else {
                 break
             }
@@ -4250,7 +4336,35 @@ final class CompanionManager: ObservableObject {
         let transcript = rawTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !transcript.isEmpty else { return }
 
-        advocateOverlayModel.statusMessage = "Heard: \(String(transcript.prefix(120)))"
+        // On-device acoustic speaker identification: first speaker enrolls as You
+        // in `.autoFirstIsUser` mode so your own voice is recorded as context
+        // with 0 LLM calls and never triggers coaching against yourself.
+        let speakerResult = advocateSpeakerTracker.classify(
+            samples: segment.floatSamples,
+            sampleRate: 16_000
+        )
+        syncAdvocateSpeakerOverlayState()
+
+        if speakerResult.role == .user {
+            advocateState.appendTurn(
+                AdvocateTranscriptTurn(
+                    speakerLabel: SpeakerRole.user.promptTag,
+                    text: transcript,
+                    speakerRole: .user
+                )
+            )
+            lastAdvocateUserSkippedTranscript = transcript
+            if speakerResult.justEnrolledUser {
+                advocateOverlayModel.statusMessage = "Voice locked (You): \"\(String(transcript.prefix(70)))\" — tap Swap if that was them"
+            } else {
+                advocateOverlayModel.statusMessage = "You: \(String(transcript.prefix(110)))"
+            }
+            return
+        }
+
+        lastAdvocateUserSkippedTranscript = nil
+        advocateOverlayModel.statusMessage = "\(speakerResult.role.shortDisplayLabel): \(String(transcript.prefix(110)))"
+        lastAdvocateEvaluatedSpeaker = speakerResult.role
 
         // Deterministic noise gate: 0 LLM calls on backchannels, filler, or repeats.
         guard AdvocateNoiseGate.shouldEvaluate(
@@ -4290,6 +4404,7 @@ final class CompanionManager: ObservableObject {
         await evaluateAdvocateTranscript(
             combined,
             advocateBackend: advocateBackend,
+            speakerRole: speakerResult.role,
             forceAnswerCue: answerCueTurn
         )
     }
@@ -4297,14 +4412,24 @@ final class CompanionManager: ObservableObject {
     private func evaluateAdvocateTranscript(
         _ transcript: String,
         advocateBackend primaryBackend: InferenceBackend,
-        forceAnswerCue: Bool = false
+        speakerRole: SpeakerRole = .counterparty,
+        forceAnswerCue: Bool = false,
+        appendTurn: Bool = true
     ) async {
         guard isAdvocateActive, !Task.isCancelled else { return }
 
         let answerCueTurn = isAnswerCueTurn(for: transcript, forceAnswerCue: forceAnswerCue)
         let turnLabel = answerCueTurn ? "Answer Cue" : "Advocate"
 
-        advocateState.appendTurn(AdvocateTranscriptTurn(text: transcript))
+        if appendTurn {
+            advocateState.appendTurn(
+                AdvocateTranscriptTurn(
+                    speakerLabel: speakerRole.promptTag,
+                    text: transcript,
+                    speakerRole: speakerRole
+                )
+            )
+        }
         advocateState.lastEvaluatedTranscript = transcript
         advocateLastEvaluationAt = Date()
 
@@ -4351,7 +4476,8 @@ final class CompanionManager: ObservableObject {
             let messages = AdvocatePromptBuilder.buildAnswerCueMessages(
                 state: advocateState,
                 latestUtterance: transcript,
-                personalFacts: personalQuickFacts
+                personalFacts: personalQuickFacts,
+                latestSpeaker: speakerRole
             )
 
             advocateOverlayModel.callsUsed += 1
@@ -4417,7 +4543,8 @@ final class CompanionManager: ObservableObject {
         let messages = AdvocatePromptBuilder.buildMessages(
             state: advocateState,
             latestUtterance: transcript,
-            personalFacts: personalQuickFacts
+            personalFacts: personalQuickFacts,
+            latestSpeaker: speakerRole
         )
 
         advocateOverlayModel.callsUsed += 1

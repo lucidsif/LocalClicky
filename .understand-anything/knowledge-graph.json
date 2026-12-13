@@ -12,8 +12,8 @@
       "sh",
       "mjs"
     ],
-    "analyzedAt": "2026-12-13T04:56:14.537Z",
-    "gitCommitHash": "9d0e86a"
+    "analyzedAt": "2026-12-13T05:09:24.086Z",
+    "gitCommitHash": "4102dfb"
   },
   "nodes": [
     {
@@ -37,9 +37,9 @@
       "name": "AGENTS.md",
       "filePath": "AGENTS.md",
       "layer": "config-docs",
-      "lines": 456,
+      "lines": 470,
       "exports": [],
-      "summary": "AGENTS.md (456 lines)",
+      "summary": "AGENTS.md (470 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -534,7 +534,7 @@
       "name": "ConversationalAdvocate.swift",
       "filePath": "Sources/LocalBrainKit/ConversationalAdvocate.swift",
       "layer": "routing-inference",
-      "lines": 1506,
+      "lines": 1554,
       "exports": [
         "AdvocatePreset",
         "AdvocateMode",
@@ -1610,6 +1610,27 @@
       "complexity": "medium"
     },
     {
+      "id": "Sources/LocalBrainKit/SpeakerVoiceTracker.swift",
+      "type": "file",
+      "name": "SpeakerVoiceTracker.swift",
+      "filePath": "Sources/LocalBrainKit/SpeakerVoiceTracker.swift",
+      "layer": "routing-inference",
+      "lines": 642,
+      "exports": [
+        "SpeakerRole",
+        "SpeakerAttributionMode",
+        "SpeakerVoiceProfile",
+        "SpeakerClassificationResult",
+        "SpeakerVoiceTracker"
+      ],
+      "summary": "SpeakerVoiceTracker.swift  LocalBrainKit   Pure, zero-dependency, sub-2 ms voiceprint extractor and two-speaker tracker  for Silent Conversational Advocate & Answer Cue. Distinguishes the user  (\"[You]\") from the counterparty (\"[Counterpart",
+      "tags": [
+        "routing-inference",
+        "swift"
+      ],
+      "complexity": "high"
+    },
+    {
       "id": "Sources/LocalBrainKit/SpeechMarkScheduler.swift",
       "type": "file",
       "name": "SpeechMarkScheduler.swift",
@@ -2201,7 +2222,7 @@
       "name": "CompanionManager.swift",
       "filePath": "Sources/LocalClicky/App/CompanionManager.swift",
       "layer": "app-shell-voice",
-      "lines": 5959,
+      "lines": 6086,
       "exports": [
         "CompanionVoiceState",
         "RecentTurnSummary",
@@ -2551,7 +2572,7 @@
       "name": "AdvocateOverlayWindow.swift",
       "filePath": "Sources/LocalClicky/Overlay/AdvocateOverlayWindow.swift",
       "layer": "vision-overlays-ui",
-      "lines": 1659,
+      "lines": 1752,
       "exports": [
         "AdvocateOverlayModel",
         "AdvocateHandDrawnGlyph",
@@ -2748,7 +2769,7 @@
       "name": "CompanionPanelView.swift",
       "filePath": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
       "layer": "vision-overlays-ui",
-      "lines": 3012,
+      "lines": 3044,
       "exports": [
         "PanelLayoutMetrics",
         "CompanionPanelView"
@@ -4425,6 +4446,23 @@
       "complexity": "high"
     },
     {
+      "id": "Tests/LocalBrainKitTests/SpeakerVoiceTrackerTests.swift",
+      "type": "file",
+      "name": "SpeakerVoiceTrackerTests.swift",
+      "filePath": "Tests/LocalBrainKitTests/SpeakerVoiceTrackerTests.swift",
+      "layer": "tests-harness-scripts",
+      "lines": 350,
+      "exports": [
+        "SpeakerVoiceTrackerTests"
+      ],
+      "summary": "Exports: SpeakerVoiceTrackerTests",
+      "tags": [
+        "tests-harness-scripts",
+        "swift"
+      ],
+      "complexity": "high"
+    },
+    {
       "id": "Tests/LocalBrainKitTests/SpeechMarkSchedulerTests.swift",
       "type": "file",
       "name": "SpeechMarkSchedulerTests.swift",
@@ -5208,6 +5246,12 @@
       "target": "Sources/LocalBrainKit/SpokenLanguage.swift",
       "type": "dependency",
       "description": "references SpokenLanguageMode, SpokenLanguage, SpokenLanguageDetector"
+    },
+    {
+      "source": "Sources/LocalBrainKit/ConversationalAdvocate.swift",
+      "target": "Sources/LocalBrainKit/SpeakerVoiceTracker.swift",
+      "type": "dependency",
+      "description": "references SpeakerAttributionMode, SpeakerRole"
     },
     {
       "source": "Sources/LocalBrainKit/ConversationalAdvocate.swift",
@@ -6810,6 +6854,12 @@
       "target": "Sources/LocalBrainKit/ConversationalAdvocate.swift",
       "type": "dependency",
       "description": "references AdvocateMode, StreamingAnswerCue, AdvocateCallout"
+    },
+    {
+      "source": "Sources/LocalClicky/Overlay/AdvocateOverlayWindow.swift",
+      "target": "Sources/LocalBrainKit/SpeakerVoiceTracker.swift",
+      "type": "dependency",
+      "description": "references SpeakerAttributionMode"
     },
     {
       "source": "Sources/LocalClicky/Overlay/AdvocateOverlayWindow.swift",
@@ -8924,6 +8974,18 @@
       "description": "references ScreenMapping"
     },
     {
+      "source": "Tests/LocalBrainKitTests/SpeakerVoiceTrackerTests.swift",
+      "target": "Sources/LocalBrainKit/ConversationalAdvocate.swift",
+      "type": "dependency",
+      "description": "references AdvocateBrief, AdvocateSessionState, AdvocateTranscriptTurn"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/SpeakerVoiceTrackerTests.swift",
+      "target": "Sources/LocalBrainKit/SpeakerVoiceTracker.swift",
+      "type": "dependency",
+      "description": "references SpeakerRole, SpeakerAttributionMode, SpeakerVoiceProfile"
+    },
+    {
       "source": "Tests/LocalBrainKitTests/SpeechMarkSchedulerTests.swift",
       "target": "Sources/LocalBrainKit/SpeechMarkScheduler.swift",
       "type": "dependency",
@@ -9122,6 +9184,7 @@
         "Sources/LocalBrainKit/OpenAICompatClient.swift",
         "Sources/LocalBrainKit/PiHarnessClient.swift",
         "Sources/LocalBrainKit/SelectionContext.swift",
+        "Sources/LocalBrainKit/SpeakerVoiceTracker.swift",
         "Sources/LocalBrainKit/SpokenLanguage.swift",
         "Sources/LocalBrainKit/SpokenTextSanitizer.swift",
         "Sources/LocalBrainKit/SpokenTextSegmenter.swift",
@@ -9330,6 +9393,7 @@
         "Tests/LocalBrainKitTests/SketchStepsTests.swift",
         "Tests/LocalBrainKitTests/SketchStreamTests.swift",
         "Tests/LocalBrainKitTests/SketchTemplateTests.swift",
+        "Tests/LocalBrainKitTests/SpeakerVoiceTrackerTests.swift",
         "Tests/LocalBrainKitTests/SpeechMarkSchedulerTests.swift",
         "Tests/LocalBrainKitTests/SpelledAddressTests.swift",
         "Tests/LocalBrainKitTests/SpokenTextSanitizerTests.swift",

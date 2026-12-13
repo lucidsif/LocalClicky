@@ -110,6 +110,7 @@ public struct AdvocateBrief: Equatable, Codable, Sendable {
     public var calloutLanguage: SpokenLanguageMode
     public var preset: AdvocatePreset
     public var mode: AdvocateMode
+    public var speakerMode: SpeakerAttributionMode
 
     public init(
         counterparty: String = "",
@@ -117,7 +118,8 @@ public struct AdvocateBrief: Equatable, Codable, Sendable {
         backgroundNotes: String = "",
         calloutLanguage: SpokenLanguageMode = .auto,
         preset: AdvocatePreset = .custom,
-        mode: AdvocateMode = .coach
+        mode: AdvocateMode = .coach,
+        speakerMode: SpeakerAttributionMode = .autoFirstIsUser
     ) {
         self.counterparty = counterparty
         self.goal = goal
@@ -125,6 +127,7 @@ public struct AdvocateBrief: Equatable, Codable, Sendable {
         self.calloutLanguage = calloutLanguage
         self.preset = preset
         self.mode = mode
+        self.speakerMode = speakerMode
     }
 
     enum CodingKeys: String, CodingKey {
@@ -134,6 +137,7 @@ public struct AdvocateBrief: Equatable, Codable, Sendable {
         case calloutLanguage
         case preset
         case mode
+        case speakerMode
     }
 
     public init(from decoder: Decoder) throws {
@@ -144,6 +148,7 @@ public struct AdvocateBrief: Equatable, Codable, Sendable {
         self.calloutLanguage = try container.decodeIfPresent(SpokenLanguageMode.self, forKey: .calloutLanguage) ?? .auto
         self.preset = try container.decodeIfPresent(AdvocatePreset.self, forKey: .preset) ?? .custom
         self.mode = try container.decodeIfPresent(AdvocateMode.self, forKey: .mode) ?? .coach
+        self.speakerMode = try container.decodeIfPresent(SpeakerAttributionMode.self, forKey: .speakerMode) ?? .autoFirstIsUser
     }
 
     public var isConfigured: Bool {
@@ -343,22 +348,30 @@ public struct AdvocateEvaluation: Equatable, Codable, Sendable {
 public struct AdvocateTranscriptTurn: Identifiable, Equatable, Sendable {
     public let id: UUID
     public let timestamp: Date
-    public let speakerLabel: String
+    public var speakerLabel: String
     public let text: String
     public let language: SpokenLanguage
+    public var speakerRole: SpeakerRole
 
     public init(
         id: UUID = UUID(),
         timestamp: Date = Date(),
         speakerLabel: String = "speaker",
         text: String,
-        language: SpokenLanguage? = nil
+        language: SpokenLanguage? = nil,
+        speakerRole: SpeakerRole = .unknown
     ) {
         self.id = id
         self.timestamp = timestamp
-        self.speakerLabel = speakerLabel
+        let trimmedLabel = speakerLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        if (trimmedLabel.isEmpty || trimmedLabel == "speaker") && speakerRole != .unknown {
+            self.speakerLabel = speakerRole.promptTag
+        } else {
+            self.speakerLabel = speakerLabel
+        }
         self.text = text
         self.language = language ?? SpokenLanguageDetector.detectSpeechLanguage(of: text)
+        self.speakerRole = speakerRole
     }
 }
 
@@ -736,6 +749,23 @@ public struct AdvocateSessionState: Equatable, Sendable {
         activeCallouts.removeAll { $0.id == id }
     }
 
+    /// Flips `.user` ↔ `.counterparty` speaker roles and labels across recorded
+    /// rolling turns so recent context reflects a manual speaker swap.
+    public mutating func swapRecordedSpeakers() {
+        for idx in rollingTurns.indices {
+            switch rollingTurns[idx].speakerRole {
+            case .user:
+                rollingTurns[idx].speakerRole = .counterparty
+                rollingTurns[idx].speakerLabel = SpeakerRole.counterparty.promptTag
+            case .counterparty:
+                rollingTurns[idx].speakerRole = .user
+                rollingTurns[idx].speakerLabel = SpeakerRole.user.promptTag
+            case .unknown:
+                break
+            }
+        }
+    }
+
     // MARK: - Private helpers
 
     private mutating func recordClaimIfPresent(_ rawClaim: String?) {
@@ -816,14 +846,16 @@ public enum AdvocatePromptBuilder {
     public static func buildMessages(
         state: AdvocateSessionState,
         latestUtterance: String,
-        personalFacts: String = ""
+        personalFacts: String = "",
+        latestSpeaker: SpeakerRole = .counterparty
     ) -> [InferenceChatMessage] {
         let language = effectiveCalloutLanguage(brief: state.brief, latestUtterance: latestUtterance)
         let systemPrompt = buildSystemPrompt(language: language)
         let userPrompt = buildUserPrompt(
             state: state,
             latestUtterance: latestUtterance,
-            personalFacts: personalFacts
+            personalFacts: personalFacts,
+            latestSpeaker: latestSpeaker
         )
         return [
             .system(systemPrompt),
@@ -836,14 +868,16 @@ public enum AdvocatePromptBuilder {
     public static func buildAnswerCueMessages(
         state: AdvocateSessionState,
         latestUtterance: String,
-        personalFacts: String = ""
+        personalFacts: String = "",
+        latestSpeaker: SpeakerRole = .counterparty
     ) -> [InferenceChatMessage] {
         let language = effectiveCalloutLanguage(brief: state.brief, latestUtterance: latestUtterance)
         let systemPrompt = buildAnswerCueSystemPrompt(language: language)
         let userPrompt = buildAnswerCueUserPrompt(
             state: state,
             latestUtterance: latestUtterance,
-            personalFacts: personalFacts
+            personalFacts: personalFacts,
+            latestSpeaker: latestSpeaker
         )
         return [
             .system(systemPrompt),
@@ -880,6 +914,12 @@ public enum AdvocatePromptBuilder {
         return """
         You are LocalClicky's silent real-time Answer Cue — an ultra-snappy live meeting teleprompter. You NEVER speak out loud; you display concise on-screen tactical cues and talking points the user can glance at mid-conversation.
 
+        USER-ONLY LOYALTY RULE:
+        - You advocate EXCLUSIVELY for the USER (`[You]`), NEVER for the counterparty (`[Counterparty]`).
+        - Transcript turns are labeled `[You]`, `[Counterparty]`, or `[Speaker (unverified)]`.
+        - NEVER critique, push back on, or suggest questions against `[You]`, and NEVER coach the counterparty.
+        - If the latest utterance is from `[You]` (or if `[Speaker (unverified)]` is clearly the user asking a question or pushing back on the counterparty), output ONLY `NOOP`.
+
         WHEN TO STAY COMPLETELY IDLE:
         - If the latest utterance is pure small talk, filler, acknowledgments, or does NOT ask a question or invite a response, output ONLY `NOOP` as the very first token and nothing else.
 
@@ -911,7 +951,8 @@ public enum AdvocatePromptBuilder {
     private static func buildAnswerCueUserPrompt(
         state: AdvocateSessionState,
         latestUtterance: String,
-        personalFacts: String
+        personalFacts: String,
+        latestSpeaker: SpeakerRole = .counterparty
     ) -> String {
         var sections: [String] = []
 
@@ -950,7 +991,7 @@ public enum AdvocatePromptBuilder {
         }
 
         let trimmedUtterance = latestUtterance.trimmingCharacters(in: .whitespacesAndNewlines)
-        sections.append("LATEST UTTERANCE:\n\(trimmedUtterance)")
+        sections.append("LATEST UTTERANCE [\(latestSpeaker.promptTag)]:\n\(trimmedUtterance)")
 
         return sections.joined(separator: "\n\n")
     }
@@ -970,6 +1011,12 @@ public enum AdvocatePromptBuilder {
 
         return """
         You are LocalClicky's silent real-time Conversational Advocate. You listen to a live conversation and coach the user visually through compact on-screen callouts—never interrupt out loud.
+
+        USER-ONLY LOYALTY RULE:
+        - You advocate EXCLUSIVELY for the USER (`[You]`), NEVER for the counterparty (`[Counterparty]`).
+        - Transcript turns are labeled `[You]`, `[Counterparty]`, or `[Speaker (unverified)]`.
+        - NEVER critique, push back on, or suggest questions against `[You]`, and NEVER coach the counterparty.
+        - If the latest utterance is from `[You]` (or if `[Speaker (unverified)]` is clearly the user asking a question or pushing back on the counterparty), return `"action": "noop"`.
 
         SILENCE BIAS:
         - Default heavily to `"action": "noop"` (~75% of utterances).
@@ -999,7 +1046,8 @@ public enum AdvocatePromptBuilder {
     private static func buildUserPrompt(
         state: AdvocateSessionState,
         latestUtterance: String,
-        personalFacts: String = ""
+        personalFacts: String = "",
+        latestSpeaker: SpeakerRole = .counterparty
     ) -> String {
         var sections: [String] = []
 
@@ -1045,7 +1093,7 @@ public enum AdvocatePromptBuilder {
 
         // 4. Latest utterance
         let trimmedUtterance = latestUtterance.trimmingCharacters(in: .whitespacesAndNewlines)
-        sections.append("LATEST UTTERANCE:\n\(trimmedUtterance)")
+        sections.append("LATEST UTTERANCE [\(latestSpeaker.promptTag)]:\n\(trimmedUtterance)")
 
         return sections.joined(separator: "\n\n")
     }

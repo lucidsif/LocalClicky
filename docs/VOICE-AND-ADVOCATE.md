@@ -165,15 +165,26 @@ Every live Answer Cue picks the smartest tactical conversational move first and 
 | `ASK_BACK` (`.askBack`) | `ASK BACK` | Sky | Flip a clarifying question back before answering |
 | `REFRAME` (`.reframe`) | `REFRAME / DEFER` | Sky | Reframe a trap premise or defer cleanly without getting boxed in |
 
+### On-Device Acoustic Speaker Identification & User-Only Loyalty Guard
+
+To ensure the silent overlay only critiques or answers the **other person**—never your own voice—LocalClicky performs zero-dependency, language-agnostic (EN + বাংলা) acoustic speaker tracking (`SpeakerVoiceTracker` / `SpeakerVoiceProfile`, `Sources/LocalBrainKit/SpeakerVoiceTracker.swift`) directly on the 16 kHz mic buffer (`< 2 ms` CPU via 12-band Goertzel vocal-formant timbre + normalized autocorrelation F0 pitch):
+
+- **Two attribution modes (`SpeakerAttributionMode`, switchable in both `CompanionPanelView` and the floating `AdvocateOverlayWindow` status pill):**
+  - **`Auto (1st = You)`** *(default)*: The first speaker automatically enrolls as **`You`**. Subsequent utterances matching `You` are logged as `[You]` into `rollingTurns` with **0 LLM calls**—preserving full two-sided conversation context without ever critiquing or answering your own speech. Distinct voices enroll/classify as **`[Counterparty]`**, and borderline utterances are tagged **`[Speaker (unverified)]`**.
+  - **`All = Them (Solo test)`**: Treats all incoming speech as the counterparty for solo testing or noisy single-speaker environments.
+- **1-click `Swap You ↔ Them` recovery:** If the counterparty happened to speak first, clicking **`Swap You ↔ Them`** in the floating HUD pill swaps the enrolled voiceprints and recorded turn labels (`swapRecordedSpeakers`) and immediately evaluates any just-skipped first utterance.
+- **User-Only Loyalty Rule (`AdvocatePromptBuilder`):** Both Coach and Answer Cue prompts explicitly label turns `[You]` / `[Counterparty]` / `[Speaker (unverified)]` and enforce strict loyalty to `[You]`—advocating exclusively for `[You]`, never arguing for or coaching the counterparty, and emitting `noop` / `NOOP` if an utterance is from `[You]`.
+
 ### 4-Stage Real-Time Pipeline
 
 ```
 Live Mic (16 kHz mono)
   │
-  ▼  Stage 1: Continuous VAD + Local STT (AdvocateAudioListener)
+  ▼  Stage 1: Continuous VAD + Acoustic Speaker ID + Local STT
+     (AdvocateAudioListener + SpeakerVoiceTracker)
      RMS hysteresis (start 0.018 / continue 0.010), 250 ms pre-roll,
-     450 ms min speech, 1.10 s silence hang, 14 s max forced flush
-     (relaxed hang keeps natural breathing pauses from chopping claims)
+     450 ms min speech, 1.10 s silence hang, 14 s max forced flush;
+     < 2 ms Goertzel + F0 voiceprint tags [You] / [Counterparty] / [Speaker (unverified)]
   │
   ▼  Stage 2: Deterministic EN/BN Noise Gate & Question Detector (AdvocateNoiseGate)
      Zero-LLM filter: strips Whisper tags ([BLANK_AUDIO], etc.), drops
@@ -181,13 +192,13 @@ Live Mic (16 kHz mono)
      questions via looksLikeQuestion for Answer Cue / Both fast-track
   │
   ▼  Stage 3: Bounded Session State & Claims Ledger (AdvocateSessionState)
-     12-turn rolling window + 24-item deduplicated Claims Ledger
-     (records concrete facts even on noop or cooldown suppression)
+     12-turn speaker-labeled rolling window + 24-item deduplicated Claims Ledger
+     ([You] utterances log context with 0 LLM calls; records concrete facts even on noop/cooldown)
   │
-  ▼  Stage 4: Dual-Path Evaluator (0 images, EN + বাংলা, 3-backend parity)
+  ▼  Stage 4: Dual-Path Evaluator (0 images, EN + বাংলা, User-Only Loyalty, 3-backend parity)
      ├─ Answer Cue / Both (question, 340 max tokens): skips 3.5 s wait
      │  (0.6 s guard), streams AnswerCueMove + 2–4 bullets token-by-token
-     │  (AnswerCueStreamParser / StreamingAnswerCue) or NOOP on small talk
+     │  (AnswerCueStreamParser / StreamingAnswerCue) or NOOP on small talk / [You]
      └─ Coach / Both (statement, 420 max tokens): 3.5 s coalescing → locked
         JSON evaluator (AdvocatePromptBuilder / AdvocateResponseParser, ~75%
         noop silence bias, 5 s cooldown bypassed for high/contradiction,
@@ -227,7 +238,7 @@ Every substantive utterance is evaluated with a compact single-object JSON contr
 - **100% silent (`tts_enabled = false`):** Advocate never invokes TTS or plays audio—coaching is purely visual.
 - **Non-activating:** Floating panel never steals keyboard focus from Zoom, Google Meet, browsers, or notes.
 - **Invisible on screen shares:** Sets `window.sharingType = .none`, keeping the status pill and coaching cards hidden from screen sharing and screen capture tools.
-- **Hand-drawn visual grammar, wider readable stack & live pill:** Renders a compact dark-glass status pill (listening indicator, live audio level, 1-click `Coach` / `Answer` / `Both` mode switcher, claims count, Stop/Clear controls) and up to **5** callout or streaming Answer Cue cards inside a **`388 pt`** untruncated stack that auto-scrolls when cards exceed screen height, featuring Rough/Excalidraw-style double-pass animated ink glyphs (`checkmark`, `warning_box`, `underline`, `question_callout`, `answer_card`), boxed `FOR YOU` reasoning + `SAY TO THEM` sections, tactical `AnswerCueMove` color badges, and wavy ask-prompt underlines (`Respects Reduce Motion`).
+- **Hand-drawn visual grammar, wider readable stack & live pill:** Renders a compact dark-glass status pill (listening indicator, live audio level, 1-click `Coach` / `Answer` / `Both` mode switcher, `Auto (1st = You)` / `All = Them` attribution mode toggle, 1-click `Swap You ↔ Them` button, claims count, Stop/Clear controls) and up to **5** callout or streaming Answer Cue cards inside a **`388 pt`** untruncated stack that auto-scrolls when cards exceed screen height, featuring Rough/Excalidraw-style double-pass animated ink glyphs (`checkmark`, `warning_box`, `underline`, `question_callout`, `answer_card`), boxed `FOR YOU` reasoning + `SAY TO THEM` sections, tactical `AnswerCueMove` color badges, and wavy ask-prompt underlines (`Respects Reduce Motion`).
 
 ### Full 3-Backend Parity
 

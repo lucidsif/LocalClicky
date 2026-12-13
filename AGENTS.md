@@ -158,7 +158,21 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
     (`localClicky.personalQuickFacts`, structured to swap/augment with a Second Brain later).
     General/technical questions answer from model knowledge; personal questions answer **strictly
     from Personal Facts / Background Notes / Recent Turns** and never fabricate missing dates or
-    medical details (`"Not in your notes"`). See `docs/VOICE-AND-ADVOCATE.md`.
+    medical details (`"Not in your notes"`).
+  - **On-Device Acoustic Speaker ID & User-Only Loyalty Guard (`SpeakerVoiceTracker` /
+    `SpeakerVoiceProfile`, `SpeakerAttributionMode`, `AdvocatePromptBuilder`):** zero-dependency,
+    language-agnostic (EN + বাংলা) DSP voiceprint extraction (`< 2 ms` CPU, 12-band Goertzel
+    vocal-formant timbre + normalized autocorrelation F0 pitch) straight from the 16 kHz mic
+    buffer. Switchable in `CompanionPanelView` and `AdvocateOverlayWindow` between
+    `Auto (1st = You)` (default: first speaker enrolls as `You`; matching utterances log `[You]`
+    into `rollingTurns` with **0 LLM calls**, distinct voices classify as `[Counterparty]`,
+    borderline utterances as `[Speaker (unverified)]`) and `All = Them (Solo test)` (solo testing
+    or noisy single-speaker environments). A 1-click `Swap You ↔ Them` pill button flips
+    voiceprints + recorded labels (`swapRecordedSpeakers`) and immediately evaluates any
+    just-skipped first utterance. Both Coach and Answer Cue prompts label turns
+    `[You]`/`[Counterparty]`/`[Speaker (unverified)]` and enforce a strict User-Only Loyalty Rule
+    (advocate exclusively for `[You]`, never coach/argue for the counterparty, and emit
+    `noop`/`NOOP` on `[You]` utterances). See `docs/VOICE-AND-ADVOCATE.md`.
 - **Self-Introspection**: `SelfIntrospectionIntent` detects questions about LocalClicky itself
   (shortcuts, modes, active engine/voice stack, capabilities, or why T3 Maple behaves differently
   on vision vs pointing) and `LocalClickySelfGuide` injects a live runtime snapshot of configured
@@ -394,7 +408,7 @@ See `docs/ARCHITECTURE.md` for the full pipeline.
 | `Sources/LocalClicky/Actions/ClickActionExecutor.swift`, `DriveInputExecutor.swift` | Posts tagged foreground clicks (`ClickActionExecutor`) and tagged foreground typing, key combos, and scroll (`DriveInputExecutor`). |
 | `Sources/LocalBrainKit/SpokenLanguage.swift` | Bilingual EN + Bengali (বাংলা) mode (`SpokenLanguageMode`), explicit STT/TTS engine preferences (`VoiceSTTPreference`, `VoiceTTSPreference`) with Maple‑mode `.onDeviceCPU` `Auto` resolution, script/Banglish/switch detection (`SpokenLanguageDetector`, 3-turn sticky context, one-off translation separation), and dual-boundary Bengali Unicode prompt enforcement (`responseLanguageInstruction` + `appendingUserTurnLanguageReminder`). |
 | `Sources/LocalBrainKit/LocalSpeechServerClient.swift` | Loopback‑only HTTP client (`127.0.0.1:8301` default, blocking T3 ports `3773`/`3774`) for the shared Mac Studio speech sidecar (`GET /health`, `POST /v1/audio/transcriptions`, `POST /v1/audio/speech`). |
-| `Sources/LocalBrainKit/ConversationalAdvocate.swift` | Pure 4‑stage Silent Real‑Time Conversational Advocate & Answer Cue core: `AdvocateMode` (`Coach` \| `Answer Cue` \| `Both`), `AdvocatePreset`/`AdvocateBrief`, `AnswerCueMove` (6 tactical moves), `AdvocateEvaluation` (with dedicated `reasoning` for `FOR YOU` vs. `ask_prompt` `SAY TO THEM`), EN/BN `AdvocateNoiseGate` (backchannels + `looksLikeQuestion`), bounded 12‑turn / 24‑claim `AdvocateSessionState` (5 s cooldown, 60 s ephemeral lifetime, pinning for `caution`/`contradiction`/`high`/medium+high `verify`/`answer`, max 5 cards), 0‑image `AdvocatePromptBuilder` (with local Personal Facts grounding), lenient JSON `AdvocateResponseParser`, and token-by-token `AnswerCueStreamParser` / `StreamingAnswerCue`. |
+| `Sources/LocalBrainKit/ConversationalAdvocate.swift`, `SpeakerVoiceTracker.swift` | Pure 4‑stage Silent Real‑Time Conversational Advocate & Answer Cue core: `AdvocateMode` (`Coach` \| `Answer Cue` \| `Both`), `AdvocatePreset`/`AdvocateBrief`, `AnswerCueMove` (6 tactical moves), `AdvocateEvaluation` (with dedicated `reasoning` for `FOR YOU` vs. `ask_prompt` `SAY TO THEM`), EN/BN `AdvocateNoiseGate` (backchannels + `looksLikeQuestion`), on-device acoustic speaker ID (`SpeakerVoiceTracker` / `SpeakerVoiceProfile`, `< 2 ms` 12-band Goertzel + F0 pitch, `SpeakerAttributionMode`, `swapRecordedSpeakers`), bounded 12‑turn / 24‑claim `AdvocateSessionState` (5 s cooldown, 60 s ephemeral lifetime, pinning for `caution`/`contradiction`/`high`/medium+high `verify`/`answer`, max 5 cards), 0‑image `AdvocatePromptBuilder` (with local Personal Facts grounding & User-Only Loyalty Rule), lenient JSON `AdvocateResponseParser`, and token-by-token `AnswerCueStreamParser` / `StreamingAnswerCue`. |
 | `Sources/LocalBrainKit/LiveCompanion.swift` | Pure Tap-to-Toggle dictation (`DictationTriggerMode`) and Continuous Live Companion core: `LiveCompanionEchoGate` (`0.55 s` post-speech guard) and `LiveCompanionPolicy` (EN/BN stop-command detection, filler gating, and on-demand screen-watching hint). |
 | `Sources/LocalBrainKit/LocalClickySelfGuide.swift` | Pure self-introspection detector (`SelfIntrospectionIntent`) and live runtime capability/shortcut/limitation prompt builder (`LocalClickySelfGuide`, `LocalClickyRuntimeCapabilities`) across all 3 engines. |
 | `Sources/LocalBrainKit/SpokenTextSegmenter.swift` | Splits a streaming answer into speakable sentences on `.`/`!`/`?` and Bengali dari (`।`), skipping `[POINT]` tags (`SpokenTextSanitizer` preserves `U+0980..U+09FF` and conjunct joiners, and `prepareForBengaliVITS` normalizes Bengali `৭`/`৯`, ASCII `0–9`, and unsupported ASCII punctuation for `vits-coqui-bn-custom_female`). |
