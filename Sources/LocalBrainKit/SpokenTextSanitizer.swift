@@ -222,6 +222,58 @@ public enum SpokenTextSanitizer {
         return filtered
     }
 
+    /// Prepares text specifically for `vits-coqui-bn-custom_female`'s character
+    /// vocabulary (`tokens.txt`, which covers Bengali letters, vowel signs, `০-৬`,
+    /// `৮`, ZWNJ `\u{200C}`, `।`, `—`, `‘`, `’`, `.`, `?`, `-`, `!`, `|`, `,`, and
+    /// space, while omitting `৭`, `৯`, ASCII digits `0-9`, `:`, `;`, `(`, `)`, `/`,
+    /// `%`, and ASCII `'`).
+    public static func prepareForBengaliVITS(_ text: String) -> String {
+        var prepared = sanitize(text)
+        guard !prepared.isEmpty else { return "" }
+
+        let hasBengali = SpokenLanguageDetector.containsBengaliScript(prepared)
+
+        var mapped = String()
+        mapped.reserveCapacity(prepared.count + 16)
+        for scalar in prepared.unicodeScalars {
+            switch scalar.value {
+            case 0x09ED: // ৭
+                mapped.append(" সাত ")
+            case 0x09EF: // ৯
+                mapped.append(" নয় ")
+            case 0x30 where hasBengali: mapped.append("০")
+            case 0x31 where hasBengali: mapped.append("১")
+            case 0x32 where hasBengali: mapped.append("২")
+            case 0x33 where hasBengali: mapped.append("৩")
+            case 0x34 where hasBengali: mapped.append("৪")
+            case 0x35 where hasBengali: mapped.append("৫")
+            case 0x36 where hasBengali: mapped.append("৬")
+            case 0x37 where hasBengali: mapped.append(" সাত ")
+            case 0x38 where hasBengali: mapped.append("৮")
+            case 0x39 where hasBengali: mapped.append(" নয় ")
+            case 0x3A, 0x3B, 0x28, 0x29: // : ; ( )
+                mapped.append(", ")
+            case 0x2F: // /
+                mapped.append(" ")
+            case 0x25: // %
+                mapped.append(" শতাংশ ")
+            case 0x27: // ASCII '
+                mapped.append("\u{2019}")
+            default:
+                mapped.unicodeScalars.append(scalar)
+            }
+        }
+        prepared = mapped
+
+        prepared = replacingRegex(prepared, pattern: #"\s+"#, with: " ")
+        prepared = replacingRegex(prepared, pattern: #"\s+([,।.?!])"#, with: "$1")
+        prepared = replacingRegex(prepared, pattern: #"(?:,\s*){2,}"#, with: ", ")
+        prepared = replacingRegex(prepared, pattern: #",\s*([।.?!])"#, with: "$1")
+        prepared = prepared.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ",")))
+        prepared = replacingRegex(prepared, pattern: #"\s+"#, with: " ")
+        return prepared.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     /// Sanitizes `text` and splits it into short, clean, punctuated chunks safe
     /// for Piper VITS synthesis. Returns `[]` when there is nothing speakable.
     public static func chunkForSynthesis(

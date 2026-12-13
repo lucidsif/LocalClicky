@@ -187,7 +187,17 @@ final class PiperSpeechSynthesisClient: SpeechSynthesizing {
 
     func speakText(_ text: String, clipID: Int?) async throws {
         try Task.checkCancellation()
-        let chunks = SpokenTextSanitizer.chunkForSynthesis(text)
+        let preparedText = (language == .bengali)
+            ? SpokenTextSanitizer.prepareForBengaliVITS(text)
+            : text
+        let rawChunks = SpokenTextSanitizer.chunkForSynthesis(preparedText)
+        let chunks: [String] = (language == .bengali)
+            ? rawChunks.compactMap { chunk in
+                let prepared = SpokenTextSanitizer.prepareForBengaliVITS(chunk)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                return prepared.isEmpty ? nil : prepared
+            }
+            : rawChunks
         guard !chunks.isEmpty else { return }
 
         let generation = playbackGeneration

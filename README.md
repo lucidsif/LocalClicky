@@ -184,7 +184,10 @@ scripts/release.sh            # build + DMG + publish the GitHub Release (mainta
   into the turn across **Studio Broker**, **T3 Pi**, and **T3 Maple**.
 - **Speak & respond in Bengali (বাংলা) + configurable local voice stack:** pick
   **Auto (EN + বাংলা)**, **English**, or **বাংলা** in the panel's **Voice & Language**
-  section — or ask mid-conversation (*"respond in Bengali"*, *"বাংলায় বলো"*). Run
+  section — or switch naturally by voice (*"respond to me in Bangla"*, *"বাংলায় কথা বলো"*,
+  *"switch back to English"*), which automatically persists your mode and enforces Bengali
+  Unicode replies across all three engines (with Banglish detection, on-device Whisper UTF-8/retry
+  hardening, and Bengali VITS digit/punctuation normalization). Run
   `./scripts/fetch-bengali-voice.sh` once to install on-device CPU `whisper-large-v3-turbo`
   STT and `vits-coqui-bn-custom_female` Bengali neural TTS (add `--kokoro` for optional
   Kokoro English neural TTS). Separate **STT** and **TTS** pickers let you choose **Auto**,
@@ -193,7 +196,8 @@ scripts/release.sh            # build + DMG + publish the GitHub Release (mainta
   **On-Device CPU** (0% Studio load) while keeping every engine explicitly selectable. See
   [`docs/VOICE-AND-ADVOCATE.md`](docs/VOICE-AND-ADVOCATE.md).
 - **Silent Conversational Advocate mode (`Option + Shift + Space`):** toggle live,
-  100% silent visual coaching during calls or meetings without touching push-to-talk.
+  100% silent bilingual (**English**, **বাংলা**, or **Auto**) visual coaching during calls or
+  meetings without touching push-to-talk.
   Set a quick pre-brief (who you're talking to, your goal, and optional background notes)
   from presets (**Medical / Practitioner**, **Negotiation / Sales**, **Technical / Review**,
   or **Custom**) in the panel, then press **Option + Shift + Space** (configurable) to start

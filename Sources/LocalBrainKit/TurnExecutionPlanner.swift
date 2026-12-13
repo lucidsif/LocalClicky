@@ -589,6 +589,13 @@ public enum TurnPromptPlanner {
             userText += "\n\n" + SelectionContext.promptBlock(for: selectedText)
         }
 
+        if !(wantsGrounding || input.wantsSketch || input.inkPlan?.kind == .naming) {
+            userText = SpokenLanguageDetector.appendingUserTurnLanguageReminder(
+                to: userText,
+                for: input.responseLanguage
+            )
+        }
+
         chatMessages.append(.user(userText, images: userImages))
         return PlannedTurnPrompt(
             messages: chatMessages,

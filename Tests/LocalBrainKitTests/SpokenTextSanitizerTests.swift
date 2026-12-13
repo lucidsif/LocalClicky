@@ -111,4 +111,48 @@ final class SpokenTextSanitizerTests: XCTestCase {
             ["প্রথম বাক্য।", "দ্বিতীয় বাক্য।"]
         )
     }
+
+    func testPrepareForBengaliVITSReplacesUnsupportedDigitsAndPunctuation() {
+        // Empty and non-speakable noise stay empty
+        XCTAssertEqual(SpokenTextSanitizer.prepareForBengaliVITS(""), "")
+        XCTAssertEqual(SpokenTextSanitizer.prepareForBengaliVITS("   ---   "), "")
+        XCTAssertEqual(SpokenTextSanitizer.prepareForBengaliVITS("।"), "")
+
+        // Bengali digits ৭ and ৯ are spoken out; ০-৬ and ৮ are preserved
+        XCTAssertEqual(
+            SpokenTextSanitizer.prepareForBengaliVITS("সময় ৭:৪৯।"),
+            "সময় সাত, ৪ নয়।"
+        )
+        XCTAssertEqual(
+            SpokenTextSanitizer.prepareForBengaliVITS("সংখ্যা ০১২৩৪৫৬৮।"),
+            "সংখ্যা ০১২৩৪৫৬৮।"
+        )
+
+        // ASCII digits 0-9 convert when Bengali script is present
+        XCTAssertEqual(
+            SpokenTextSanitizer.prepareForBengaliVITS("দাম 0123456789 টাকা।"),
+            "দাম ০১২৩৪৫৬ সাত ৮ নয় টাকা।"
+        )
+
+        // Punctuation missing from VITS vocab: :, ;, (, ), /, %, ASCII '
+        XCTAssertEqual(
+            SpokenTextSanitizer.prepareForBengaliVITS("এটা: ভালো; (সকাল/বিকেল) 50% 'ঠিক' আছে।"),
+            "এটা, ভালো, সকাল বিকেল, ৫০ শতাংশ ’ঠিক’ আছে।"
+        )
+
+        // ZWNJ preserved in Bengali words
+        XCTAssertEqual(
+            SpokenTextSanitizer.prepareForBengaliVITS("র\u{200C}্যাব আসছে।"),
+            "র\u{200C}্যাব আসছে।"
+        )
+
+        // Pure English text keeps ASCII digits intact while normalizing punctuation
+        let pureEnglish = SpokenTextSanitizer.prepareForBengaliVITS("Version 7: 90% (ok)")
+        XCTAssertTrue(pureEnglish.contains("7"))
+        XCTAssertTrue(pureEnglish.contains("90"))
+        XCTAssertFalse(pureEnglish.contains(":"))
+        XCTAssertFalse(pureEnglish.contains("("))
+        XCTAssertFalse(pureEnglish.contains(")"))
+        XCTAssertFalse(pureEnglish.contains("%"))
+    }
 }

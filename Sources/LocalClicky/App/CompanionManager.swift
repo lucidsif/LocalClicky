@@ -571,6 +571,7 @@ final class CompanionManager: ObservableObject {
         if speechSynthesizer.hasBengaliVoice {
             hasLoggedMissingBengaliVoiceHint = false
         }
+        SherpaWhisperTranscriptionProvider.shared.languageHint = spokenLanguageMode.whisperLanguageHint
         buddyDictationManager.setTranscriptionProvider(
             BuddyTranscriptionProviderFactory.makeProvider(
                 for: spokenLanguageMode,
@@ -1803,6 +1804,18 @@ final class CompanionManager: ObservableObject {
                     drawingEnabled: drawingEnabled,
                     sketchCanvas: sketchCanvas.status
                 )
+                if let explicitSwitch = SpokenLanguageDetector.explicitConversationModeSwitch(in: transcript) {
+                    switch explicitSwitch {
+                    case .bengali:
+                        if spokenLanguageMode != .bengali {
+                            spokenLanguageMode = .bengali
+                        }
+                    case .english:
+                        if spokenLanguageMode == .bengali {
+                            spokenLanguageMode = .auto
+                        }
+                    }
+                }
                 let responseLanguage = effectiveResponseLanguage(for: transcript)
                 previousTurnWasPointing = (route == .screenPoint || route == .screenClick)
                 let drawnAtPress = marksShownAtPress
@@ -1811,6 +1824,37 @@ final class CompanionManager: ObservableObject {
                 if !Self.sketchRoutes.contains(route) { discardUnkeptSketch() }
 
                 timer?.setRoute(String(describing: route))
+
+                if inkPackage == nil,
+                   let standaloneSwitch = SpokenLanguageDetector.isStandaloneLanguageSwitchCommand(transcript) {
+                    claimedPressCapture?.task.cancel()
+                    let confirmation: String = (standaloneSwitch == .bengali)
+                        ? "হ্যাঁ, এখন থেকে আমি বাংলায় উত্তর দেব।"
+                        : "sure, i'll respond in english now."
+                    recordConversationExchange(user: transcript, assistant: confirmation)
+                    lastSpokenAnswer = confirmation
+                    previousTurnUsedScreen = false
+                    voiceState = .responding
+                    do {
+                        try await speechSynthesizer.speakText(confirmation)
+                    } catch is CancellationError {
+                        return
+                    } catch {
+                        print("⚠️ TTS error during language switch confirmation: \(error)")
+                    }
+                    if !Task.isCancelled {
+                        presentBengaliVoiceFallbackTextIfNeeded(
+                            spokenText: confirmation,
+                            responseLanguage: standaloneSwitch
+                        )
+                    }
+                    if fromLiveCompanion {
+                        await drainLiveCompanionSpeechIfNeeded()
+                        liveCompanionEchoGate.recordSpeechEnded()
+                    }
+                    settleAfterAction()
+                    return
+                }
 
                 // A follow-up answer to a drive run's question continues (or cancels) that run.
                 if pendingDriveFollowUp != nil {
@@ -3040,7 +3084,11 @@ final class CompanionManager: ObservableObject {
                     stageMessages.append(.assistant(exchange.assistantResponse))
                 }
             }
-            stageMessages.append(.user(transcript))
+            let stageUserMessage = SpokenLanguageDetector.appendingUserTurnLanguageReminder(
+                to: transcript,
+                for: responseLanguage
+            )
+            stageMessages.append(.user(stageUserMessage))
 
             let earlySpeechFlag = OneShotFlag()
             let live3DStreamState = Live3DStreamState(minScanInterval: 0.12)
@@ -3243,7 +3291,11 @@ final class CompanionManager: ObservableObject {
         let startedAt = Date()
         var turnBackend = roleBackend(for: .chat)
         var turnModelId = selectedIdentifier(for: .chat, backend: turnBackend) ?? turnBackend.shortName
-        let userMessage = selectedText.map { "\(transcript)\n\n\(SelectionContext.promptBlock(for: $0))" } ?? transcript
+        let baseUserMessage = selectedText.map { "\(transcript)\n\n\(SelectionContext.promptBlock(for: $0))" } ?? transcript
+        let userMessage = SpokenLanguageDetector.appendingUserTurnLanguageReminder(
+            to: baseUserMessage,
+            for: responseLanguage
+        )
         let systemPrompt = SpokenLanguageDetector.appendingResponseLanguageInstruction(
             to: LocalPrompts.conciseText,
             for: responseLanguage
@@ -3645,7 +3697,7 @@ final class CompanionManager: ObservableObject {
         let responseLanguage = effectiveResponseLanguage(for: transcript)
         var systemPrompt: String
         let turnLabel: String
-        let userMessage: String
+        var userMessage: String
         let hasWebResults = results.map { !$0.isEmpty } ?? false
         if let browserPage {
             let pageBlock = BrowserPageContext.promptBlock(
@@ -3678,6 +3730,10 @@ final class CompanionManager: ObservableObject {
         }
         systemPrompt = SpokenLanguageDetector.appendingResponseLanguageInstruction(
             to: systemPrompt,
+            for: responseLanguage
+        )
+        userMessage = SpokenLanguageDetector.appendingUserTurnLanguageReminder(
+            to: userMessage,
             for: responseLanguage
         )
         do {
@@ -4420,8 +4476,19 @@ final class CompanionManager: ObservableObject {
 
             let transcript = rawTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
             if LiveCompanionPolicy.wantsStopLiveCompanion(transcript) {
+                let stopResponseLanguage: SpokenLanguage =
+                    (self.spokenLanguageMode == .bengali || SpokenLanguageDetector.containsBengaliScript(transcript))
+                    ? .bengali
+                    : .english
+                let stopMessage = (stopResponseLanguage == .bengali)
+                    ? "লাইভ মোড থামানো হলো।"
+                    : "live mode paused."
                 self.stopLiveCompanionMode()
-                await self.speakOnly("live mode paused.")
+                await self.speakOnly(stopMessage)
+                self.presentBengaliVoiceFallbackTextIfNeeded(
+                    spokenText: stopMessage,
+                    responseLanguage: stopResponseLanguage
+                )
                 if !self.buddyDictationManager.isDictationInProgress {
                     self.voiceState = .idle
                 }

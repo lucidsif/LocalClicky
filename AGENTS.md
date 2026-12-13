@@ -68,9 +68,31 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   app/browser launcher can't hijack it; it skips the VLM when the screen isn't needed.
 - **Multilingual Voice (English + Bengali বাংলা) & Configurable Local Voice Stack**:
   `SpokenLanguageMode` (`Auto (EN + বাংলা)`, `English`, `বাংলা`) and `SpokenLanguageDetector`
-  detect Bengali script (`U+0980..U+09FF`) and explicit language switches; `SpokenTextSanitizer`
-  preserves Bengali Unicode, conjunct joiners (`U+200C`/`U+200D`), and dari (`।`), and
+  detect Bengali script (`U+0980..U+09FF`), Romanized Bengali ("Banglish"), 3-turn sticky
+  Bengali context, and natural voice switch phrases (`"respond to me in Bangla"`,
+  `"reply/answer/speak to me in Bengali"`, `"বাংলায় কথা বলো"`, plus verb-bound Whisper phonetic
+  slips) while keeping one-off translation queries (`"translate this to Bengali"`) separate.
+  `CompanionManager` persists explicit conversation-language switches into `spokenLanguageMode`
+  (locking Whisper to `"bn"` on `.bengali`, returning to `.auto` on English), confirms standalone
+  switches immediately in the target language (`"হ্যাঁ, এখন থেকে আমি বাংলায় উত্তর দেব।"` /
+  `"sure, i'll respond in english now."`), and enforces strict Bengali Unicode script replies (no
+  English or Romanized Banglish) at both the system prompt and user-turn boundary
+  (`appendingUserTurnLanguageReminder`) across Studio Broker, T3 Pi, and T3 Maple (chat,
+  screen/OCR, web/page, show-text, visual stage narration) while leaving English and pinned
+  `inkDescribe` prompts byte-for-byte unchanged. `SpokenTextSanitizer` preserves Bengali Unicode,
+  conjunct joiners (`U+200C`/`U+200D`), and dari (`।`), and `prepareForBengaliVITS` +
+  `PiperSpeechSynthesisClient` normalize Bengali digits `৭`/`৯` (absent from
+  `vits-coqui-bn-custom_female`'s `tokens.txt`), ASCII digits `0–9`, and unsupported ASCII
+  punctuation (`:`, `;`, `(`, `)`, `/`, `%`, `'`) so numbers and punctuation are spoken cleanly;
   `SpokenTextSegmenter` streams speech sentence‑by‑sentence on `।` as well as Latin punctuation.
+  For `sherpa-onnx` v1.13.3 on-device Whisper STT, `WhisperTokenUTF8Bridge` +
+  `SherpaWhisperTranscriptionProvider` escape raw non-UTF-8 byte-level BPE tokens in `tokens.txt`
+  into a cached PUA shadow file (`U+E100..U+E1FF`) and reassemble valid UTF-8 Bengali after
+  decoding (bypassing `RemoveInvalidUtf8Sequences`), pad trailing silence on non-English/auto
+  buffers (`paddedSampleCountForWhisper`) against `sherpa-onnx`'s `6 tok/s` truncation cap,
+  switch Whisper language in-place via `SherpaOnnxOfflineRecognizerSetConfig`, and auto-retry
+  once with `language="bn"` in `Auto` mode if Whisper misdetects a 3rd language (Hindi/Devanagari,
+  Gujarati, Urdu, Armenian) or returns empty Bengali.
   Explicit `VoiceSTTPreference` and `VoiceTTSPreference` pickers (`Auto`, `Studio Speech Server
   127.0.0.1:8301`, `On-Device CPU`, `Apple Built-In`) route between loopback‑only
   `LocalSpeechServerClient` (matching `~/code/inkling-eval/voice_stack/speech_server.py`:
@@ -95,20 +117,22 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   on-demand screen/Safari watching (`0` idle LLM calls — screen/page context is captured only
   after the user speaks) with a floating `LiveCompanionOverlayWindow`. See
   `docs/SHORTCUTS-AND-CAPABILITIES.md`.
-- **Silent Real-Time Conversational Advocate**: decoupled start/stop toggle shortcut (default
-  `option + shift + space`, configurable via `ModelPreferences.advocateShortcut`), pre‑briefed
-  context/goal + presets (`Medical / Practitioner`, `Negotiation / Sales`, `Technical / Review`,
-  `Custom`; `AdvocateBrief`), continuous VAD audio tap (`AdvocateAudioListener`, `750 ms` silence
-  hang, `11 s` max flush), zero‑LLM EN/BN backchannel noise gate (`AdvocateNoiseGate`), **3.5 s
-  turn coalescing** (batching rapid utterances into a single evaluation), 12‑turn rolling window +
-  24‑item Claims Ledger (`AdvocateSessionState`), locked JSON evaluation contract
-  (`AdvocatePromptBuilder` / `AdvocateResponseParser`, `5 s` cooldown bypassed for `high` /
-  `contradiction`, max 3 active callouts), **stealth failover notices** (routing Maple failover
-  status strictly to `advocateOverlayModel.statusMessage` inside the hidden HUD with zero audio
-  or cursor flashes), and a 100% silent (`tts_enabled = false`) hand‑drawn visual coaching overlay
-  (`AdvocateOverlayWindow`, non‑activating, `sharingType = .none` so it stays invisible on screen
-  shares) with full 3‑backend parity (Studio Broker, T3 Pi, T3 Maple, plus explicit
-  `ModelPreferences.advocateBackendOverride`).
+- **Silent Real-Time Conversational Advocate**: works in **both English and Bengali (`বাংলা`)**
+  (plus bilingual `Auto`) via the same fixed Whisper STT pipeline, EN/BN `AdvocateNoiseGate`, and
+  the `Auto` / `EN` / `বাংলা` callout language selector; decoupled start/stop toggle shortcut
+  (default `option + shift + space`, configurable via `ModelPreferences.advocateShortcut`),
+  pre‑briefed context/goal + presets (`Medical / Practitioner`, `Negotiation / Sales`,
+  `Technical / Review`, `Custom`; `AdvocateBrief`), continuous VAD audio tap
+  (`AdvocateAudioListener`, `750 ms` silence hang, `11 s` max flush), zero‑LLM EN/BN backchannel
+  noise gate (`AdvocateNoiseGate`), **3.5 s turn coalescing** (batching rapid utterances into a
+  single evaluation), 12‑turn rolling window + 24‑item Claims Ledger (`AdvocateSessionState`),
+  locked JSON evaluation contract (`AdvocatePromptBuilder` / `AdvocateResponseParser`, `5 s`
+  cooldown bypassed for `high` / `contradiction`, max 3 active callouts), **stealth failover
+  notices** (routing Maple failover status strictly to `advocateOverlayModel.statusMessage` inside
+  the hidden HUD with zero audio or cursor flashes), and a 100% silent (`tts_enabled = false`)
+  hand‑drawn visual coaching overlay (`AdvocateOverlayWindow`, non‑activating, `sharingType =
+  .none` so it stays invisible on screen shares) with full 3‑backend parity (Studio Broker, T3 Pi,
+  T3 Maple, plus explicit `ModelPreferences.advocateBackendOverride`).
 - **Self-Introspection**: `SelfIntrospectionIntent` detects questions about LocalClicky itself
   (shortcuts, modes, active engine/voice stack, capabilities, or why T3 Maple behaves differently
   on vision vs pointing) and `LocalClickySelfGuide` injects a live runtime snapshot of configured
@@ -342,12 +366,12 @@ See `docs/ARCHITECTURE.md` for the full pipeline.
 | `Sources/LocalClickyActions/{ActionBackend,AccessibilityActions}.swift` | `ActionBackend` protocol (`WebPageDocument`, `readWebPage`), `ActionBackends.current()`, and `AXBackend` (zero-scroll full-page `AXWebArea` reading with `AXSecureTextField` exclusion, Chrome links/buttons + background `AXPress`, and `interactiveElements(pid:budget:)` reading-ordered interactive AX harvest). |
 | `Sources/LocalClicky/Agent/*` | `MediaAgentRun` (the app's `MediaRunWorld`: Chrome, consent, interlocks), `DraftAgentRun` and `DraftRunPanel` (the app's `DraftRunWorld` and its card), `DriveAgentRun` and `DriveRunPanel` (the app's `AgentWorld` and step/consent card for drive mode), `YouTubeDirectSearch` (the search-page fetch), `AgentRunPanel` (step card, consent question), `GhostPointerWindow` (faint click‑through arrow). |
 | `Sources/LocalClicky/Actions/ClickActionExecutor.swift`, `DriveInputExecutor.swift` | Posts tagged foreground clicks (`ClickActionExecutor`) and tagged foreground typing, key combos, and scroll (`DriveInputExecutor`). |
-| `Sources/LocalBrainKit/SpokenLanguage.swift` | Bilingual EN + Bengali (বাংলা) mode (`SpokenLanguageMode`), explicit STT/TTS engine preferences (`VoiceSTTPreference`, `VoiceTTSPreference`) with Maple‑mode `.onDeviceCPU` `Auto` resolution, script/switch detection (`SpokenLanguageDetector`), and Bengali response prompt directive. |
+| `Sources/LocalBrainKit/SpokenLanguage.swift` | Bilingual EN + Bengali (বাংলা) mode (`SpokenLanguageMode`), explicit STT/TTS engine preferences (`VoiceSTTPreference`, `VoiceTTSPreference`) with Maple‑mode `.onDeviceCPU` `Auto` resolution, script/Banglish/switch detection (`SpokenLanguageDetector`, 3-turn sticky context, one-off translation separation), and dual-boundary Bengali Unicode prompt enforcement (`responseLanguageInstruction` + `appendingUserTurnLanguageReminder`). |
 | `Sources/LocalBrainKit/LocalSpeechServerClient.swift` | Loopback‑only HTTP client (`127.0.0.1:8301` default, blocking T3 ports `3773`/`3774`) for the shared Mac Studio speech sidecar (`GET /health`, `POST /v1/audio/transcriptions`, `POST /v1/audio/speech`). |
 | `Sources/LocalBrainKit/ConversationalAdvocate.swift` | Pure 4‑stage Silent Real‑Time Conversational Advocate core: `AdvocatePreset`/`AdvocateBrief`, EN/BN backchannel `AdvocateNoiseGate`, bounded 12‑turn / 24‑claim `AdvocateSessionState` with 5 s cooldown & pinning, 0‑image `AdvocatePromptBuilder`, and lenient JSON `AdvocateResponseParser`. |
 | `Sources/LocalBrainKit/LiveCompanion.swift` | Pure Tap-to-Toggle dictation (`DictationTriggerMode`) and Continuous Live Companion core: `LiveCompanionEchoGate` (`0.55 s` post-speech guard) and `LiveCompanionPolicy` (EN/BN stop-command detection, filler gating, and on-demand screen-watching hint). |
 | `Sources/LocalBrainKit/LocalClickySelfGuide.swift` | Pure self-introspection detector (`SelfIntrospectionIntent`) and live runtime capability/shortcut/limitation prompt builder (`LocalClickySelfGuide`, `LocalClickyRuntimeCapabilities`) across all 3 engines. |
-| `Sources/LocalBrainKit/SpokenTextSegmenter.swift` | Splits a streaming answer into speakable sentences on `.`/`!`/`?` and Bengali dari (`।`), skipping `[POINT]` tags (`SpokenTextSanitizer` preserves `U+0980..U+09FF` and conjunct joiners). |
+| `Sources/LocalBrainKit/SpokenTextSegmenter.swift` | Splits a streaming answer into speakable sentences on `.`/`!`/`?` and Bengali dari (`।`), skipping `[POINT]` tags (`SpokenTextSanitizer` preserves `U+0980..U+09FF` and conjunct joiners, and `prepareForBengaliVITS` normalizes Bengali `৭`/`৯`, ASCII `0–9`, and unsupported ASCII punctuation for `vits-coqui-bn-custom_female`). |
 | `Sources/LocalBrainKit/BrowserCommandPlanner.swift`, `CustomSites.swift` | Maps a spoken command → concrete browser URLs (known‑site table, Gmail compose, plus the user's own `ModelPreferences.customSites` name → address table, empty by default, tried first). |
 | `Sources/LocalBrainKit/AppCommandPlanner.swift` | Pure NL → app‑name extraction + deterministic install‑name matching (used by the launcher and unit‑tested). |
 | `Sources/LocalBrainKit/LocalModels.swift` | Default backend (`.studioBroker`), `ModelRole`, per‑role context windows, `isLikelyGroundingCapable`. |

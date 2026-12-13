@@ -12,8 +12,8 @@
       "sh",
       "mjs"
     ],
-    "analyzedAt": "2026-12-13T04:01:20.392Z",
-    "gitCommitHash": "8563e5a"
+    "analyzedAt": "2026-12-13T04:32:43.291Z",
+    "gitCommitHash": "8883ff3"
   },
   "nodes": [
     {
@@ -37,9 +37,9 @@
       "name": "AGENTS.md",
       "filePath": "AGENTS.md",
       "layer": "config-docs",
-      "lines": 410,
+      "lines": 430,
       "exports": [],
-      "summary": "AGENTS.md (410 lines)",
+      "summary": "AGENTS.md (430 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -52,9 +52,9 @@
       "name": "README.md",
       "filePath": "README.md",
       "layer": "config-docs",
-      "lines": 598,
+      "lines": 561,
       "exports": [],
-      "summary": "README.md (598 lines)",
+      "summary": "README.md (561 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -67,9 +67,9 @@
       "name": "ARCHITECTURE.md",
       "filePath": "docs/ARCHITECTURE.md",
       "layer": "config-docs",
-      "lines": 960,
+      "lines": 937,
       "exports": [],
-      "summary": "docs/ARCHITECTURE.md (960 lines)",
+      "summary": "docs/ARCHITECTURE.md (937 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -1648,12 +1648,13 @@
       "name": "SpokenLanguage.swift",
       "filePath": "Sources/LocalBrainKit/SpokenLanguage.swift",
       "layer": "routing-inference",
-      "lines": 395,
+      "lines": 849,
       "exports": [
         "SpokenLanguage",
         "SpokenLanguageMode",
         "VoiceSTTPreference",
         "VoiceTTSPreference",
+        "WhisperTokenUTF8Bridge",
         "SpokenLanguageDetector"
       ],
       "summary": "SpokenLanguage.swift  LocalBrainKit   Pure language detection, user preference modes, and response-language  prompt instructions for bilingual English + Bengali (বাংলা) support.",
@@ -1669,7 +1670,7 @@
       "name": "SpokenTextSanitizer.swift",
       "filePath": "Sources/LocalBrainKit/SpokenTextSanitizer.swift",
       "layer": "routing-inference",
-      "lines": 358,
+      "lines": 410,
       "exports": [
         "SpokenTextSanitizer"
       ],
@@ -1791,7 +1792,7 @@
       "name": "TurnExecutionPlanner.swift",
       "filePath": "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
       "layer": "routing-inference",
-      "lines": 648,
+      "lines": 655,
       "exports": [
         "PlannedRoleTarget",
         "MapleNoVisionDecision",
@@ -2196,7 +2197,7 @@
       "name": "CompanionManager.swift",
       "filePath": "Sources/LocalClicky/App/CompanionManager.swift",
       "layer": "app-shell-voice",
-      "lines": 5753,
+      "lines": 5820,
       "exports": [
         "CompanionVoiceState",
         "RecentTurnSummary",
@@ -2473,7 +2474,7 @@
       "name": "PiperSpeechSynthesisClient.swift",
       "filePath": "Sources/LocalClicky/Local/PiperSpeechSynthesisClient.swift",
       "layer": "app-shell-voice",
-      "lines": 372,
+      "lines": 382,
       "exports": [
         "PiperSpeechSynthesisClient",
         "PiperError"
@@ -2887,7 +2888,7 @@
       "name": "BuddyDictationManager.swift",
       "filePath": "Sources/LocalClicky/Voice/BuddyDictationManager.swift",
       "layer": "app-shell-voice",
-      "lines": 1038,
+      "lines": 1031,
       "exports": [
         "BuddyPushToTalkShortcut",
         "ShortcutOption",
@@ -2963,7 +2964,7 @@
       "name": "SherpaWhisperTranscriptionProvider.swift",
       "filePath": "Sources/LocalClicky/Voice/SherpaWhisperTranscriptionProvider.swift",
       "layer": "app-shell-voice",
-      "lines": 455,
+      "lines": 608,
       "exports": [
         "SherpaWhisperTranscriptionError",
         "SherpaWhisperTranscriptionProvider",
@@ -3291,7 +3292,7 @@
       "name": "BengaliLanguageTests.swift",
       "filePath": "Tests/LocalBrainKitTests/BengaliLanguageTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 444,
+      "lines": 934,
       "exports": [
         "BengaliLanguageTests"
       ],
@@ -4459,7 +4460,7 @@
       "name": "SpokenTextSanitizerTests.swift",
       "filePath": "Tests/LocalBrainKitTests/SpokenTextSanitizerTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 115,
+      "lines": 159,
       "exports": [
         "SpokenTextSanitizerTests"
       ],
@@ -7216,15 +7217,15 @@
     },
     {
       "source": "Sources/LocalClicky/Voice/SherpaWhisperTranscriptionProvider.swift",
-      "target": "Sources/LocalClicky/Voice/BuddyTranscriptionProvider.swift",
+      "target": "Sources/LocalBrainKit/SpokenLanguage.swift",
       "type": "dependency",
-      "description": "references BuddyTranscriptionProvider, BuddyStreamingTranscriptionSession"
+      "description": "references WhisperTokenUTF8Bridge, SpokenLanguageDetector"
     },
     {
       "source": "Sources/LocalClicky/Voice/SherpaWhisperTranscriptionProvider.swift",
-      "target": "Sources/LocalBrainKit/SpokenLanguage.swift",
+      "target": "Sources/LocalClicky/Voice/BuddyTranscriptionProvider.swift",
       "type": "dependency",
-      "description": "references SpokenLanguageDetector"
+      "description": "references BuddyTranscriptionProvider, BuddyStreamingTranscriptionSession"
     },
     {
       "source": "Sources/LocalClicky/Voice/SherpaWhisperTranscriptionProvider.swift",

@@ -12,24 +12,34 @@ Choose your language mode in the menu-bar panel (`ModelPreferences.spokenLanguag
 
 | Mode | Short Label | Whisper Hint | Behavior |
 |---|---|---|---|
-| **Auto (EN + বাংলা)** *(default)* | `Auto` | `""` (auto-detect) | Detects English or Bengali per turn; stays sticky in Bengali after a Bengali turn until you switch back |
+| **Auto (EN + বাংলা)** *(default)* | `Auto` | `""` (auto-detect) | Detects English, Bengali script, or Romanized Bengali ("Banglish") per turn; preserves a 3-turn sticky Bengali context until you switch back, and auto-retries once with `language="bn"` if Whisper misdetects a 3rd language |
 | **English** | `EN` | `"en"` | Prefers English STT/responses unless you explicitly ask for Bengali |
-| **বাংলা (Bengali)** | `বাংলা` | `"bn"` | Biases Whisper toward Bengali and instructs the model to reply in natural spoken Bengali |
+| **বাংলা (Bengali)** | `বাংলা` | `"bn"` | Locks Whisper to Bengali (`"bn"`) and enforces replies in natural spoken Bengali Unicode script |
 
-You can switch languages mid-conversation by voice (`SpokenLanguageDetector.requestedResponseLanguage`):
+You can switch languages mid-conversation by voice (`SpokenLanguageDetector.requestedResponseLanguage` + `CompanionManager`):
 
-- **Switch to Bengali:** *"respond in Bengali"*, *"speak in Bangla"*, *"বাংলায় বলো"*, *"বাংলায় উত্তর দাও"*
-- **Switch back to English:** *"switch to English"*, *"back to English"*, *"ইংরেজিতে বলো"*
+- **Switch to Bengali:** *"respond to me in Bangla"*, *"reply/answer/speak to me in Bengali"*, *"বাংলায় কথা বলো"*, *"বাংলায় উত্তর দাও"* (plus verb-bound Whisper phonetic slips).
+- **Switch back to English:** *"switch to English"*, *"back to English"*, *"ইংরেজিতে বলো"*.
+- **Automatic persistence & instant confirmation:** Explicit conversation-language switches automatically update `spokenLanguageMode` (switching to `.bengali` locks Whisper to `"bn"` so follow-up turns stay in Bengali; switching back to English returns to `.auto`). Standalone switch directives confirm immediately in the target language (*"হ্যাঁ, এখন থেকে আমি বাংলায় উত্তর দেব।"* / *"sure, i'll respond in english now."*). One-off translation queries (such as *"translate this to Bengali"*) are kept separate and do not flip your persistent mode.
 
-When `effectiveResponseLanguage(...)` resolves to `.bengali`, LocalClicky appends `SpokenLanguageDetector.responseLanguageInstruction(for: .bengali)`, instructing the LLM to reply in concise, conversational Bengali script ending sentences with Bengali dari (`।`) without markdown or Latin transliteration.
+When `effectiveResponseLanguage(...)` resolves to `.bengali` (including via Romanized Banglish detection or 3-turn sticky Bengali context), LocalClicky enforces strict Bengali Unicode script replies (no English or Romanized Banglish, ending sentences with Bengali dari `।` without markdown) at **both** the system prompt (`SpokenLanguageDetector.responseLanguageInstruction(for: .bengali)`) and the user-turn boundary (`appendingUserTurnLanguageReminder`) across **Studio Broker**, **T3 Pi**, and **T3 Maple** (covering chat, screen/OCR, web/page, show-text, and visual stage narration), while keeping English and pinned `inkDescribe` prompts byte-for-byte unchanged.
 
-### Bengali Script Sanitization & Streaming Segmentation
+### On-Device Whisper Bengali Reliability (`sherpa-onnx` v1.13.3)
 
-Neural TTS models (Piper / VITS / Kokoro) have strict phoneme/character vocabularies and can glitch on markdown, code fences, or raw `<think>` tags. Two pure helpers in `LocalBrainKit` keep both English and Bengali speech clean and low-latency:
+`WhisperTokenUTF8Bridge` and `SherpaWhisperTranscriptionProvider` resolve three `sherpa-onnx` v1.13.3 quirks for on-device Bengali Whisper STT:
+
+- **Byte-level BPE UTF-8 bridge (`WhisperTokenUTF8Bridge`):** Escapes raw non-UTF-8 byte-level BPE tokens in Whisper `tokens.txt` into a cached UTF-8-safe PUA shadow file (`U+E100..U+E1FF`) and reassembles decoded tokens back into valid UTF-8 Bengali—bypassing `sherpa-onnx` v1.13.3's per-token `RemoveInvalidUtf8Sequences` wipeout.
+- **Trailing-silence padding (`paddedSampleCountForWhisper`):** Pads trailing silence onto non-English/`Auto` audio buffers so `sherpa-onnx`'s `6 tok/s` output cap never truncates multi-token Bengali sentences mid-word.
+- **In-place language switch & 3rd-language retry:** Updates Whisper's language in-place via `SherpaOnnxOfflineRecognizerSetConfig` (honored by `sherpa-onnx` v1.13.3) and automatically retries once with `language="bn"` in `Auto (EN + বাংলা)` mode if Whisper misdetects a 3rd language (e.g., Hindi/Devanagari, Gujarati, Urdu, Armenian) or returns empty Bengali.
+
+### Bengali Script Sanitization, VITS Normalization & Streaming Segmentation
+
+Neural TTS models (Piper / VITS / Kokoro) have strict phoneme/character vocabularies and can glitch on markdown, code fences, unsupported digits/punctuation, or raw `<think>` tags. Pure helpers in `LocalBrainKit` plus `PiperSpeechSynthesisClient` keep both English and Bengali speech clean and low-latency:
 
 - **`SpokenTextSanitizer`** (`Sources/LocalBrainKit/SpokenTextSanitizer.swift`):
   - Strips complete, stray, and unclosed `<think>` / `<thought>` blocks, fenced code blocks, URLs, and markdown markers.
   - Preserves ASCII text alongside the full **Bengali Unicode block (`U+0980..U+09FF`)**, **Bengali dari (`।`, `U+0964`)** (normalizing double dari `॥` → `।`), and **conjunct joiners (`ZWNJ U+200C` / `ZWJ U+200D`)** when Bengali script is present.
+  - **Bengali VITS normalization (`prepareForBengaliVITS` + `PiperSpeechSynthesisClient`):** Normalizes Bengali digits `৭`/`৯` (absent from `vits-coqui-bn-custom_female`'s `tokens.txt`), ASCII digits `0–9`, and unsupported ASCII punctuation (`:`, `;`, `(`, `)`, `/`, `%`, `'`) so numbers and punctuation are spoken cleanly instead of silently skipped.
   - Splits long replies into synthesis-safe chunks (`defaultMaxChunkCharacters = 220`) and guards against VITS stochastic duration runaway (`maxPlausibleAudioDurationSeconds`).
 - **`SpokenTextSegmenter`** (`Sources/LocalBrainKit/SpokenTextSegmenter.swift`):
   - Streams speech **sentence-by-sentence while the LLM is still generating**, skipping complete `[POINT:...]`, `[SHAPE:...]`, and `[HIGHLIGHT:...]` tags and holding back unclosed tags or `<think` prefixes.
@@ -104,7 +114,7 @@ The Mac Studio oMLX server behind Studio Broker (`127.0.0.1:8895`) runs with `ma
 
 ## 3. Silent Real-Time Conversational Advocate Mode
 
-Conversational Advocate listens passively to live conversations (calls, medical visits, vendor negotiations, technical reviews) and gives you **glanceable, silent visual coaching callouts** without ever speaking out loud or appearing on screen shares.
+Conversational Advocate listens passively to live conversations (calls, medical visits, vendor negotiations, technical reviews) in **both English and Bengali (`বাংলা`)** (as well as bilingual `Auto`) and gives you **glanceable, silent visual coaching callouts** without ever speaking out loud or appearing on screen shares. It runs on the same fixed `sherpa-onnx` Whisper STT pipeline (`WhisperTokenUTF8Bridge` + trailing-silence padding + in-place language switching / `bn` auto-retry), pairs it with the deterministic EN/BN `AdvocateNoiseGate`, and lets you choose callout output via the `Auto` / `EN` / `বাংলা` callout language selector.
 
 ### Universal Toggle Shortcut & Decoupled Shortcuts
 

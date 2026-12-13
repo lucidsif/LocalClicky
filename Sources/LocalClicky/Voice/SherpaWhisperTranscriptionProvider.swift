@@ -197,6 +197,10 @@ private actor WhisperEngine {
     }
 
     private var handle: RecognizerHandle?
+    private var modelFiles: SherpaWhisperTranscriptionProvider.ModelFiles?
+    private var resolvedTokensPath: String?
+    private var currentConfigLanguage: String = ""
+    private var currentConfigTailPaddings: Int32 = -1
 
     deinit {
         if let handle {
@@ -214,6 +218,72 @@ private actor WhisperEngine {
         languageHint: String
     ) throws -> String {
         let recognizer = try ensureRecognizer()
+        let trimmedLanguage = languageHint.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
+        let targetCount = WhisperTokenUTF8Bridge.paddedSampleCountForWhisper(
+            sampleCount: samples.count,
+            sampleRate: Int(sampleRate),
+            languageHint: trimmedLanguage
+        )
+        let paddedSamples: [Float]
+        let tailPaddings: Int32
+        if targetCount > samples.count {
+            var buffer = [Float](repeating: 0, count: targetCount)
+            buffer.replaceSubrange(0..<samples.count, with: samples)
+            paddedSamples = buffer
+            tailPaddings = 100
+        } else {
+            paddedSamples = samples
+            tailPaddings = -1
+        }
+
+        let pass1 = try decodePass(
+            recognizer: recognizer,
+            samples: paddedSamples,
+            sampleRate: sampleRate,
+            language: trimmedLanguage,
+            tailPaddings: tailPaddings
+        )
+        let cleanedPass1 = Self.cleanTranscript(pass1.decoded)
+
+        if trimmedLanguage.isEmpty,
+           WhisperTokenUTF8Bridge.shouldRetryAutoWhisperAsBengali(
+               detectedLanguage: pass1.detectedLanguage,
+               transcript: pass1.decoded
+           ) {
+            let retry = try decodePass(
+                recognizer: recognizer,
+                samples: paddedSamples,
+                sampleRate: sampleRate,
+                language: "bn",
+                tailPaddings: tailPaddings
+            )
+            let cleanedRetry = Self.cleanTranscript(retry.decoded)
+            if !cleanedRetry.isEmpty {
+                let retryHasBengali = SpokenLanguageDetector.containsBengaliScript(cleanedRetry)
+                let normalizedDetected = pass1.detectedLanguage
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                    .lowercased()
+                let pass1NeedsReplacement = cleanedPass1.isEmpty
+                    || SpokenLanguageDetector.containsDevanagariScript(cleanedPass1)
+                    || normalizedDetected != "en"
+                if retryHasBengali || pass1NeedsReplacement {
+                    return cleanedRetry
+                }
+            }
+        }
+
+        return cleanedPass1
+    }
+
+    private func decodePass(
+        recognizer: RecognizerHandle,
+        samples: [Float],
+        sampleRate: Int32,
+        language: String,
+        tailPaddings: Int32
+    ) throws -> (decoded: String, detectedLanguage: String) {
+        applyWhisperConfig(handle: recognizer, language: language, tailPaddings: tailPaddings)
 
         guard let stream = SherpaOnnxCreateOfflineStream(recognizer.pointer) else {
             throw SherpaWhisperTranscriptionError.streamCreationFailed
@@ -226,10 +296,9 @@ private actor WhisperEngine {
             }
         }
 
-        let trimmedLanguage = languageHint.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if !trimmedLanguage.isEmpty {
+        if !language.isEmpty {
             "language".withCString { cKey in
-                trimmedLanguage.withCString { cLang in
+                language.withCString { cLang in
                     SherpaOnnxOfflineStreamSetOption(stream, cKey, cLang)
                 }
             }
@@ -243,15 +312,42 @@ private actor WhisperEngine {
         SherpaOnnxDecodeOfflineStream(recognizer.pointer, stream)
 
         guard let resultPtr = SherpaOnnxGetOfflineStreamResult(stream) else {
-            return ""
+            return ("", "")
         }
         defer { SherpaOnnxDestroyOfflineRecognizerResult(resultPtr) }
 
+        let detectedLang = resultPtr.pointee.lang.map { String(cString: $0) } ?? ""
         guard let textPtr = resultPtr.pointee.text else {
-            return ""
+            return ("", detectedLang)
         }
 
-        return Self.cleanTranscript(String(cString: textPtr))
+        let rawText = String(cString: textPtr)
+        let decoded = WhisperTokenUTF8Bridge.decodeEscapedBytes(rawText)
+        return (decoded, detectedLang)
+    }
+
+    private func applyWhisperConfig(
+        handle: RecognizerHandle,
+        language: String,
+        tailPaddings: Int32
+    ) {
+        guard language != currentConfigLanguage || tailPaddings != currentConfigTailPaddings else {
+            return
+        }
+        guard let files = modelFiles, let tokensPath = resolvedTokensPath else {
+            return
+        }
+
+        withWhisperConfig(
+            files: files,
+            tokensPath: tokensPath,
+            language: language,
+            tailPaddings: tailPaddings
+        ) { configPtr in
+            SherpaOnnxOfflineRecognizerSetConfig(handle.pointer, configPtr)
+        }
+        currentConfigLanguage = language
+        currentConfigTailPaddings = tailPaddings
     }
 
     private func ensureRecognizer() throws -> RecognizerHandle {
@@ -263,13 +359,44 @@ private actor WhisperEngine {
             throw SherpaWhisperTranscriptionError.modelNotInstalled
         }
 
-        // strdup so C strings remain valid across the create call; sherpa-onnx copies
-        // them internally, so we free immediately afterward.
+        let utf8SafeTokensURL = Self.prepareUTF8SafeTokensFile(from: files.tokens)
+        let tokensPath = utf8SafeTokensURL.path
+
+        guard let recognizerPtr = withWhisperConfig(
+            files: files,
+            tokensPath: tokensPath,
+            language: "",
+            tailPaddings: -1,
+            { SherpaOnnxCreateOfflineRecognizer($0) }
+        ) else {
+            print("⚠️ SherpaWhisper: failed to create offline recognizer from \(files.directory.path)")
+            throw SherpaWhisperTranscriptionError.recognizerInitializationFailed
+        }
+
+        let created = RecognizerHandle(pointer: recognizerPtr)
+        self.handle = created
+        self.modelFiles = files
+        self.resolvedTokensPath = tokensPath
+        self.currentConfigLanguage = ""
+        self.currentConfigTailPaddings = -1
+        print("🎙️ SherpaWhisper: loaded on-device model from \(files.directory.path)")
+        return created
+    }
+
+    private func withWhisperConfig<T>(
+        files: SherpaWhisperTranscriptionProvider.ModelFiles,
+        tokensPath: String,
+        language: String,
+        tailPaddings: Int32,
+        _ body: (UnsafePointer<SherpaOnnxOfflineRecognizerConfig>) -> T
+    ) -> T {
+        // strdup so C strings remain valid across the create/set-config call;
+        // sherpa-onnx copies them internally, so we free immediately afterward.
         let cEncoder = strdup(files.encoder.path)
         let cDecoder = strdup(files.decoder.path)
-        let cLanguage = strdup("")
+        let cLanguage = strdup(language)
         let cTask = strdup("transcribe")
-        let cTokens = strdup(files.tokens.path)
+        let cTokens = strdup(tokensPath)
         let cProvider = strdup("cpu")
         let cDecodingMethod = strdup("greedy_search")
         defer {
@@ -289,21 +416,47 @@ private actor WhisperEngine {
         config.model_config.whisper.decoder = UnsafePointer(cDecoder)
         config.model_config.whisper.language = UnsafePointer(cLanguage)
         config.model_config.whisper.task = UnsafePointer(cTask)
-        config.model_config.whisper.tail_paddings = -1
+        config.model_config.whisper.tail_paddings = tailPaddings
         config.model_config.tokens = UnsafePointer(cTokens)
         config.model_config.num_threads = 4
         config.model_config.provider = UnsafePointer(cProvider)
         config.decoding_method = UnsafePointer(cDecodingMethod)
 
-        guard let recognizerPtr = withUnsafePointer(to: &config, { SherpaOnnxCreateOfflineRecognizer($0) }) else {
-            print("⚠️ SherpaWhisper: failed to create offline recognizer from \(files.directory.path)")
-            throw SherpaWhisperTranscriptionError.recognizerInitializationFailed
+        return withUnsafePointer(to: &config, body)
+    }
+
+    private static func prepareUTF8SafeTokensFile(from tokensURL: URL) -> URL {
+        let fm = FileManager.default
+        let resourceValues = try? tokensURL.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+        let fileSize = resourceValues?.fileSize ?? 0
+        let modMillis = Int64(((resourceValues?.contentModificationDate?.timeIntervalSince1970 ?? 0) * 1000.0).rounded())
+        let rawStem = tokensURL.deletingPathExtension().lastPathComponent
+        let safeStem = String(rawStem.unicodeScalars.map { scalar -> Character in
+            let v = scalar.value
+            let isSafe = (v >= 0x30 && v <= 0x39)
+                || (v >= 0x41 && v <= 0x5A)
+                || (v >= 0x61 && v <= 0x7A)
+                || scalar == "-" || scalar == "_"
+            return isSafe ? Character(scalar) : "_"
+        })
+        let cacheKey = "\(safeStem)-\(fileSize)-\(modMillis)"
+        let cachedURL = fm.temporaryDirectory
+            .appendingPathComponent("localclicky-whisper-tokens-\(cacheKey).txt")
+
+        if let existingSize = (try? cachedURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize,
+           existingSize > 0 {
+            return cachedURL
         }
 
-        let created = RecognizerHandle(pointer: recognizerPtr)
-        self.handle = created
-        print("🎙️ SherpaWhisper: loaded on-device model from \(files.directory.path)")
-        return created
+        do {
+            let rawTokens = try String(contentsOf: tokensURL, encoding: .utf8)
+            let escaped = WhisperTokenUTF8Bridge.escapeInvalidUTF8TokensTable(rawTokens)
+            try escaped.write(to: cachedURL, atomically: true, encoding: .utf8)
+            return cachedURL
+        } catch {
+            print("⚠️ SherpaWhisper: failed to cache UTF-8-safe tokens (\(error)); falling back to \(tokensURL.lastPathComponent)")
+            return tokensURL
+        }
     }
 
     private static func cleanTranscript(_ raw: String) -> String {
@@ -314,7 +467,7 @@ private actor WhisperEngine {
 // MARK: - Push-to-Talk Offline Decoding Session
 
 private final class SherpaWhisperTranscriptionSession: BuddyStreamingTranscriptionSession {
-    let finalTranscriptFallbackDelaySeconds: TimeInterval = 8.0
+    let finalTranscriptFallbackDelaySeconds: TimeInterval = 12.0
 
     private static let targetSampleRate: Double = 16_000
     private static let minimumSampleCount = 1_600      // ~0.1 s at 16 kHz
