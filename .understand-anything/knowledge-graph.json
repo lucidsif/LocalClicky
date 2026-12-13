@@ -12,8 +12,8 @@
       "sh",
       "mjs"
     ],
-    "analyzedAt": "2026-12-13T07:00:42.593Z",
-    "gitCommitHash": "360ab20"
+    "analyzedAt": "2026-12-13T18:34:12.496Z",
+    "gitCommitHash": "7bb348d"
   },
   "nodes": [
     {
@@ -37,9 +37,9 @@
       "name": "AGENTS.md",
       "filePath": "AGENTS.md",
       "layer": "config-docs",
-      "lines": 540,
+      "lines": 570,
       "exports": [],
-      "summary": "AGENTS.md (540 lines)",
+      "summary": "AGENTS.md (570 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -52,9 +52,9 @@
       "name": "README.md",
       "filePath": "README.md",
       "layer": "config-docs",
-      "lines": 575,
+      "lines": 600,
       "exports": [],
-      "summary": "README.md (575 lines)",
+      "summary": "README.md (600 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -67,9 +67,9 @@
       "name": "ARCHITECTURE.md",
       "filePath": "docs/ARCHITECTURE.md",
       "layer": "config-docs",
-      "lines": 937,
+      "lines": 1079,
       "exports": [],
-      "summary": "docs/ARCHITECTURE.md (937 lines)",
+      "summary": "docs/ARCHITECTURE.md (1079 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -396,6 +396,24 @@
         "BrowserPageContext"
       ],
       "summary": "BrowserPageContext.swift  LocalBrainKit   Pure browser webpage snapshot model, intent detection, relevance-based  excerpt selection for long off-screen pages, prompt formatting, and  grounded web-search query shaping shared across Studio Br",
+      "tags": [
+        "routing-inference",
+        "swift"
+      ],
+      "complexity": "high"
+    },
+    {
+      "id": "Sources/LocalBrainKit/ChatHistory.swift",
+      "type": "file",
+      "name": "ChatHistory.swift",
+      "filePath": "Sources/LocalBrainKit/ChatHistory.swift",
+      "layer": "routing-inference",
+      "lines": 311,
+      "exports": [
+        "ChatHistoryEntry",
+        "ChatHistoryStore"
+      ],
+      "summary": "ChatHistory.swift  LocalBrainKit   Pure, UI-independent conversation history store backing both the top-center  Chat History notch (up to 50 visible turns) and bounded LLM prompt context  (last 10 completed exchanges). Foundation only, no A",
       "tags": [
         "routing-inference",
         "swift"
@@ -1013,7 +1031,7 @@
       "name": "LocalClickySelfGuide.swift",
       "filePath": "Sources/LocalBrainKit/LocalClickySelfGuide.swift",
       "layer": "routing-inference",
-      "lines": 558,
+      "lines": 561,
       "exports": [
         "LocalClickyRuntimeCapabilities",
         "SelfIntrospectionIntent",
@@ -1221,7 +1239,7 @@
       "name": "PiHarnessClient.swift",
       "filePath": "Sources/LocalBrainKit/PiHarnessClient.swift",
       "layer": "routing-inference",
-      "lines": 1582,
+      "lines": 1640,
       "exports": [
         "PiLaunchMode",
         "PiSecurityPolicy",
@@ -2245,7 +2263,7 @@
       "name": "CompanionManager.swift",
       "filePath": "Sources/LocalClicky/App/CompanionManager.swift",
       "layer": "app-shell-voice",
-      "lines": 6625,
+      "lines": 7008,
       "exports": [
         "CompanionVoiceState",
         "RecentTurnSummary",
@@ -2489,7 +2507,7 @@
       "name": "ModelPreferences.swift",
       "filePath": "Sources/LocalClicky/Local/ModelPreferences.swift",
       "layer": "app-shell-voice",
-      "lines": 516,
+      "lines": 528,
       "exports": [
         "ModelPreferences"
       ],
@@ -2650,6 +2668,27 @@
       "complexity": "high"
     },
     {
+      "id": "Sources/LocalClicky/Overlay/ChatHistoryNotchWindow.swift",
+      "type": "file",
+      "name": "ChatHistoryNotchWindow.swift",
+      "filePath": "Sources/LocalClicky/Overlay/ChatHistoryNotchWindow.swift",
+      "layer": "vision-overlays-ui",
+      "lines": 1064,
+      "exports": [
+        "ChatHistoryNotchModel",
+        "StatusTone",
+        "ChatHistoryNotchView",
+        "ChatHistoryNotchPanel",
+        "ChatHistoryNotchWindowController"
+      ],
+      "summary": "ChatHistoryNotchWindow.swift  LocalClicky   Hey Clicky-style slim top-center Chat History notch HUD.  Rests flush against the top-center below the macOS menu bar (`visibleFrame.maxY`),  expands smoothly on hover into a scrollable conversati",
+      "tags": [
+        "vision-overlays-ui",
+        "swift"
+      ],
+      "complexity": "high"
+    },
+    {
       "id": "Sources/LocalClicky/Overlay/CompanionResponseOverlay.swift",
       "type": "file",
       "name": "CompanionResponseOverlay.swift",
@@ -2793,7 +2832,7 @@
       "name": "CompanionPanelView.swift",
       "filePath": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
       "layer": "vision-overlays-ui",
-      "lines": 3495,
+      "lines": 3513,
       "exports": [
         "PanelLayoutMetrics",
         "CompanionPanelView"
@@ -3405,6 +3444,23 @@
       "complexity": "high"
     },
     {
+      "id": "Tests/LocalBrainKitTests/ChatHistoryTests.swift",
+      "type": "file",
+      "name": "ChatHistoryTests.swift",
+      "filePath": "Tests/LocalBrainKitTests/ChatHistoryTests.swift",
+      "layer": "tests-harness-scripts",
+      "lines": 203,
+      "exports": [
+        "ChatHistoryTests"
+      ],
+      "summary": "Exports: ChatHistoryTests",
+      "tags": [
+        "tests-harness-scripts",
+        "swift"
+      ],
+      "complexity": "medium"
+    },
+    {
       "id": "Tests/LocalBrainKitTests/ChatTurnHeaderTests.swift",
       "type": "file",
       "name": "ChatTurnHeaderTests.swift",
@@ -3961,7 +4017,7 @@
       "name": "LocalClickySelfGuideTests.swift",
       "filePath": "Tests/LocalBrainKitTests/LocalClickySelfGuideTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 286,
+      "lines": 309,
       "exports": [
         "LocalClickySelfGuideTests"
       ],
@@ -4131,7 +4187,7 @@
       "name": "PiHarnessClientTests.swift",
       "filePath": "Tests/LocalBrainKitTests/PiHarnessClientTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 1440,
+      "lines": 1714,
       "exports": [
         "SpawnCall",
         "PiHarnessClientTests"
@@ -5214,6 +5270,24 @@
       "target": "Sources/LocalBrainKit/StrictURLEncoder.swift",
       "type": "dependency",
       "description": "references StrictURLEncoder"
+    },
+    {
+      "source": "Sources/LocalBrainKit/ChatHistory.swift",
+      "target": "Sources/LocalBrainKit/PointingTag.swift",
+      "type": "dependency",
+      "description": "references PointingTagParser"
+    },
+    {
+      "source": "Sources/LocalBrainKit/ChatHistory.swift",
+      "target": "Sources/LocalBrainKit/SpokenTextSanitizer.swift",
+      "type": "dependency",
+      "description": "references SpokenTextSanitizer"
+    },
+    {
+      "source": "Sources/LocalBrainKit/ChatHistory.swift",
+      "target": "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
+      "type": "dependency",
+      "description": "references TurnHistoryExchange"
     },
     {
       "source": "Sources/LocalBrainKit/ComposeTarget.swift",
@@ -7040,6 +7114,18 @@
       "description": "references MarkLabel"
     },
     {
+      "source": "Sources/LocalClicky/Overlay/ChatHistoryNotchWindow.swift",
+      "target": "Sources/LocalBrainKit/ChatHistory.swift",
+      "type": "dependency",
+      "description": "references ChatHistoryEntry"
+    },
+    {
+      "source": "Sources/LocalClicky/Overlay/ChatHistoryNotchWindow.swift",
+      "target": "Sources/LocalClicky/Design/DesignSystem.swift",
+      "type": "dependency",
+      "description": "references Colors"
+    },
+    {
       "source": "Sources/LocalClicky/Overlay/CompanionResponseOverlay.swift",
       "target": "Sources/LocalClicky/Design/DesignSystem.swift",
       "type": "dependency",
@@ -7920,6 +8006,12 @@
       "target": "Sources/LocalBrainKit/TurnActivityStatus.swift",
       "type": "dependency",
       "description": "references TurnActivityStatus"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/ChatHistoryTests.swift",
+      "target": "Sources/LocalBrainKit/ChatHistory.swift",
+      "type": "dependency",
+      "description": "references ChatHistoryStore, ChatHistoryEntry"
     },
     {
       "source": "Tests/LocalBrainKitTests/ChatTurnHeaderTests.swift",
@@ -9353,6 +9445,7 @@
         "Sources/LocalBrainKit/AppCommandPlanner.swift",
         "Sources/LocalBrainKit/BrowserCommandPlanner.swift",
         "Sources/LocalBrainKit/BrowserPageContext.swift",
+        "Sources/LocalBrainKit/ChatHistory.swift",
         "Sources/LocalBrainKit/ComputerActionPlanner.swift",
         "Sources/LocalBrainKit/ComputerUseRefIndex.swift",
         "Sources/LocalBrainKit/ComputerUseRouting.swift",
@@ -9427,6 +9520,7 @@
         "Sources/LocalClicky/Overlay/AdvocateOverlayWindow.swift",
         "Sources/LocalClicky/Overlay/AssistantMarksLayer.swift",
         "Sources/LocalClicky/Overlay/AssistantMarksModel.swift",
+        "Sources/LocalClicky/Overlay/ChatHistoryNotchWindow.swift",
         "Sources/LocalClicky/Overlay/CompanionResponseOverlay.swift",
         "Sources/LocalClicky/Overlay/InkTrailModel.swift",
         "Sources/LocalClicky/Overlay/KeptSketchWindows.swift",
@@ -9516,6 +9610,7 @@
         "Tests/LocalBrainKitTests/BearNotePlannerTests.swift",
         "Tests/LocalBrainKitTests/BengaliLanguageTests.swift",
         "Tests/LocalBrainKitTests/BrowserPageContextTests.swift",
+        "Tests/LocalBrainKitTests/ChatHistoryTests.swift",
         "Tests/LocalBrainKitTests/ChatTurnHeaderTests.swift",
         "Tests/LocalBrainKitTests/ClickGateTests.swift",
         "Tests/LocalBrainKitTests/ComposeTargetTests.swift",

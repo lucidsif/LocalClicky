@@ -677,6 +677,8 @@ public actor PiHarnessClient: InferenceProvider {
     private var cachedModels: [InferenceModelDescriptor] = []
     private var cachedVersion: String?
     private var lastCrashAt: Date?
+    private var activeSessionModelKey: String?
+    private var activeSessionThinkingLevel: ThinkingLevel?
 
     private var turnInFlight = false
     private var turnWaiters: [CheckedContinuation<Void, Never>] = []
@@ -750,6 +752,38 @@ public actor PiHarnessClient: InferenceProvider {
                 ready: false,
                 reason: "Working directory is not permitted by Maple security policy"
             )
+        }
+
+        // Fast path: when the warm worker is already alive and we already have a cached version,
+        // skip spawning a redundant `--version` subprocess on every status refresh.
+        if let warmSession,
+           await warmSession.isAlive,
+           (state == .ready || state == .busy),
+           let existingVersion = cachedVersion {
+            if state == .busy, !cachedModels.isEmpty {
+                return ProviderStatus(
+                    backend: backend,
+                    ready: true,
+                    models: cachedModels,
+                    defaultModel: cachedModels.first?.id,
+                    version: existingVersion
+                )
+            }
+            if state == .ready {
+                do {
+                    let models = try await queryAvailableModelsOnWarmSession(warmSession)
+                    cachedModels = models
+                    return ProviderStatus(
+                        backend: backend,
+                        ready: true,
+                        models: models,
+                        defaultModel: models.first?.id,
+                        version: existingVersion
+                    )
+                } catch {
+                    // Fall through to full version probe + offline discovery if warm query failed.
+                }
+            }
         }
 
         let versionResult = await transport.probeVersion(executablePath: execPath, timeoutSeconds: 5.0)
@@ -878,21 +912,26 @@ public actor PiHarnessClient: InferenceProvider {
 
             let resolvedModel = cachedModels.first(where: { $0.id == request.modelId })
             let resolvedProvider = request.provider ?? resolvedModel?.provider
-            let setModelResponse = try await sendCommandAndAwaitResponse(
-                .setModel(id: nextCommandId(), provider: resolvedProvider, modelId: request.modelId),
-                on: session,
-                timeoutSeconds: commandTimeoutSeconds
-            )
-            if case .response(_, _, let success, let error, _) = setModelResponse, !success {
-                let message = error ?? "Failed to select model \(request.modelId)"
-                if message.lowercased().contains("not found") || message.lowercased().contains("unknown model") {
-                    throw InferenceError.modelNotFound(backend, request.modelId)
+            let targetModelKey = "\(resolvedProvider ?? "")::\(request.modelId)"
+            if activeSessionModelKey != targetModelKey {
+                let setModelResponse = try await sendCommandAndAwaitResponse(
+                    .setModel(id: nextCommandId(), provider: resolvedProvider, modelId: request.modelId),
+                    on: session,
+                    timeoutSeconds: commandTimeoutSeconds
+                )
+                if case .response(_, _, let success, let error, _) = setModelResponse, !success {
+                    let message = error ?? "Failed to select model \(request.modelId)"
+                    if message.lowercased().contains("not found") || message.lowercased().contains("unknown model") {
+                        throw InferenceError.modelNotFound(backend, request.modelId)
+                    }
+                    throw InferenceError.transportFailure(message)
                 }
-                throw InferenceError.transportFailure(message)
+                activeSessionModelKey = targetModelKey
+                activeSessionThinkingLevel = nil
             }
 
             let shouldSkipThinkingLevel = resolvedModel?.supportsReasoning == false && request.thinkingLevel == .off
-            if !shouldSkipThinkingLevel {
+            if !shouldSkipThinkingLevel && activeSessionThinkingLevel != request.thinkingLevel {
                 let thinkingResponse = try await sendCommandAndAwaitResponse(
                     .setThinkingLevel(id: nextCommandId(), level: request.thinkingLevel),
                     on: session,
@@ -904,6 +943,7 @@ public actor PiHarnessClient: InferenceProvider {
                         throw InferenceError.transportFailure(message)
                     }
                 }
+                activeSessionThinkingLevel = request.thinkingLevel
             }
 
             let (promptText, imageAttachments) = Self.formatPromptPayload(from: request.messages)
@@ -1047,7 +1087,21 @@ public actor PiHarnessClient: InferenceProvider {
     }
 
     /// Pre-spawns the persistent warm worker session so the first turn avoids cold-start latency.
-    public func prewarm() async throws {
+    /// No-op if already ready, starting, busy, unsupported, or outside Maple security policy.
+    public func prewarm() async {
+        guard backend == .piT3 || backend == .piMaple else { return }
+        guard state == .cold || state == .crashed || state == .stopped else { return }
+        guard PiSecurityPolicy.executablePath(for: backend, homeDirectory: homeDirectory) != nil else { return }
+        if backend == .piMaple,
+           !PiSecurityPolicy.isAllowedMapleWorkingDirectory(workingDirectory, homeDirectory: homeDirectory) {
+            return
+        }
+        _ = try? await ensureWarmSession()
+    }
+
+    /// Shuts down any active worker session and starts a fresh warm session.
+    public func restart() async throws {
+        await shutdown()
         guard backend == .piT3 || backend == .piMaple else {
             throw InferenceError.securityViolation("Invalid backend \(backend.rawValue) for PiHarnessClient")
         }
@@ -1056,12 +1110,6 @@ public actor PiHarnessClient: InferenceProvider {
             throw InferenceError.securityViolation("Maple working directory is outside allowed paths: \(workingDirectory)")
         }
         _ = try await ensureWarmSession()
-    }
-
-    /// Shuts down any active worker session and starts a fresh warm session.
-    public func restart() async throws {
-        await shutdown()
-        try await prewarm()
     }
 
     public func abortActiveRequest() async {
@@ -1094,6 +1142,8 @@ public actor PiHarnessClient: InferenceProvider {
         readerTask?.cancel()
         readerTask = nil
         warmSessionID = nil
+        activeSessionModelKey = nil
+        activeSessionThinkingLevel = nil
         if let session = warmSession {
             warmSession = nil
             await session.terminate()
@@ -1126,6 +1176,8 @@ public actor PiHarnessClient: InferenceProvider {
         }
 
         state = .starting
+        activeSessionModelKey = nil
+        activeSessionThinkingLevel = nil
         let args = PiSecurityPolicy.launchArguments(mode: .worker)
         let env = PiSecurityPolicy.sanitizedEnvironment(from: environmentProvider())
 
@@ -1139,10 +1191,14 @@ public actor PiHarnessClient: InferenceProvider {
             let sessionID = UUID()
             warmSession = session
             warmSessionID = sessionID
+            activeSessionModelKey = nil
+            activeSessionThinkingLevel = nil
             state = .ready
             startReaderLoop(for: session, sessionID: sessionID)
             return session
         } catch {
+            activeSessionModelKey = nil
+            activeSessionThinkingLevel = nil
             state = .crashed
             lastCrashAt = Date()
             throw InferenceError.providerNotReady(backend, error.localizedDescription)
@@ -1198,6 +1254,8 @@ public actor PiHarnessClient: InferenceProvider {
         guard warmSessionID == sessionID, warmSession != nil else { return }
         warmSession = nil
         warmSessionID = nil
+        activeSessionModelKey = nil
+        activeSessionThinkingLevel = nil
         if state != .stopped {
             state = .crashed
             lastCrashAt = Date()

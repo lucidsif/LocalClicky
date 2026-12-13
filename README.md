@@ -69,6 +69,7 @@ Key feature references:
 | Animated sketches & visual stage | — | **smooth hand-drawn 120 FPS sketches + 100% offline 2D/3D interactive SVG/WebGL1/Canvas2D stage (`window.LCInk` & `window.LC3D`)** |
 | Text-to-speech | ElevenLabs (cloud) | **configurable local TTS: Studio Speech Server (`svara-tts`), on-device CPU neural (`Kokoro-82M` / Piper / `vits-coqui-bn-custom_female`), or Apple Voice (`Auto` defaults to on-device CPU in Maple mode)** |
 | Silent Advocate & Answer Cue | — | **toggleable (`Option + Shift + Space`) 3-mode silent overlay (`Coach` \| `Answer Cue` \| `Both`): Claims Ledger coaching, live-streaming talking points with 6 tactical moves (`ANSWER`, `STAY SILENT`, `PAUSE`, `SLOW DOWN`, `ASK BACK`, `REFRAME`), local Personal Facts, 100% silent & screen-share-invisible across all 3 backends** |
+| Top-center Chat History notch | — | **slim dark-glass pull-down notch (`176 × 24` pt) flush below the menu bar that expands on hover into a scrollable 50-turn live-streaming transcript with `Copy`, `Copy All`, `Pin`, and `Clear` (non-activating & screen-share-invisible)** |
 | Per-role routing & profiles | — | **mix engines per role (`chat`, `vision`, `grounding`, `drive`) + custom `ModelProfile`s** |
 | Open apps / browser / clipboard | — | **deterministic, on-device actions** |
 | Computer use & Drive mode | none | **unified `Vision + AX` (Studio Broker / T3 Pi) & text-only `AX-only` (`pi-maple`, 0 screenshots) built directly into Talk & Live Companion on natural voice triggers** |
@@ -252,6 +253,15 @@ scripts/release.sh            # build + DMG + publish the GitHub Release (mainta
   `Reading circled area…`, or `Searching the web…` — with distinct **LOCAL** (blue)
   vs **WEB** (amber) badges so you always know what it is doing and whether a step
   is on-device or online.
+- **Top-center Chat History notch:** a slim dark-glass pill (`176 × 24` pt) sits flush
+  directly below the macOS menu bar / MacBook notch and expands smoothly on hover into
+  a `468 pt`-wide scrollable conversation dropdown showing what you said and
+  LocalClicky's live-streaming replies (up to 50 turns, stripped of internal thinking and
+  control tags, with engine/route/latency/timestamp badges, per-message **Copy**,
+  **Copy All**, **Pin**, and **Clear**). It never steals focus (`canBecomeKey = false`),
+  stays invisible to screen shares (`sharingType = .none`), and can be toggled anytime
+  via **Top-center chat history notch** in **Overlay & Drawing** (default **ON** — or
+  ask *"how do I see my chat history?"*).
 - **Ask anything else** (no screenshot needed): *"what's 12 times 8?"*, *"write me
   a haiku about tabs"*, follow-ups like *"now add two to that."*
 - **Mark the screen and ask** (hold the keys and draw a circle, a line or a scribble
@@ -494,9 +504,13 @@ and model (or custom `ModelProfile`) to each role from the menu-bar panel's
 
 - **Studio Broker** (default, `http://127.0.0.1:8895/v1`) — loopback OpenAI-compatible
   server discovered automatically via `/v1/models`.
-- **T3 Pi** (`~/.local/bin/pi-t3`) — warm JSON-RPC worker.
+- **T3 Pi** (`~/.local/bin/pi-t3`) — warm JSON-RPC worker (proactively pre-warmed when
+  actively configured and caches warm-session model/thinking state across turns to avoid
+  Turn-1 spawn lag and redundant RPC round-trips).
 - **T3 Maple** (`~/.local/bin/pi-maple`) — warm JSON-RPC worker scoped to your
-  configured project directory.
+  configured project directory (proactively pre-warmed only when actively configured,
+  with the same warm-session RPC caching and full English/Bengali parity including
+  opt-in web search).
 
 Per-role pickers:
 

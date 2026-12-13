@@ -1,0 +1,1063 @@
+//
+//  ChatHistoryNotchWindow.swift
+//  LocalClicky
+//
+//  Hey Clicky-style slim top-center Chat History notch HUD.
+//  Rests flush against the top-center below the macOS menu bar (`visibleFrame.maxY`),
+//  expands smoothly on hover into a scrollable conversation drawer with 1-click
+//  copy, Copy All, Pin, and Clear controls, and stays non-activating (`canBecomeKey = false`)
+//  and invisible to screen shares (`sharingType = .none`).
+//
+
+import AppKit
+import Combine
+import LocalBrainKit
+import SwiftUI
+
+// MARK: - Observable State Model
+
+@MainActor
+final class ChatHistoryNotchModel: ObservableObject {
+    enum StatusTone: Equatable {
+        case idle
+        case listening
+        case thinking
+        case speaking
+        case live
+    }
+
+    @Published var entries: [ChatHistoryEntry] = []
+    @Published var isExpanded: Bool = false
+    @Published var isPinned: Bool = false
+    @Published var isHovering: Bool = false
+    @Published var activeStatusText: String? = nil
+    @Published var statusTone: StatusTone = .idle
+    @Published var activeBackendLabel: String = ""
+    @Published var copiedEntryID: UUID? = nil
+    @Published var copiedUserEntryID: UUID? = nil
+    @Published var copiedAllRecently: Bool = false
+
+    var onCopyEntry: (@MainActor (ChatHistoryEntry) -> Void)?
+    var onCopyUserText: (@MainActor (ChatHistoryEntry) -> Void)?
+    var onCopyAll: (@MainActor () -> Void)?
+    var onClearHistory: (@MainActor () -> Void)?
+    var onHoverChanged: (@MainActor (Bool) -> Void)?
+    var onTogglePin: (@MainActor () -> Void)?
+
+    init(
+        entries: [ChatHistoryEntry] = [],
+        isExpanded: Bool = false,
+        isPinned: Bool = false,
+        activeStatusText: String? = nil,
+        statusTone: StatusTone = .idle,
+        activeBackendLabel: String = ""
+    ) {
+        self.entries = entries
+        self.isExpanded = isExpanded
+        self.isPinned = isPinned
+        self.activeStatusText = activeStatusText
+        self.statusTone = statusTone
+        self.activeBackendLabel = activeBackendLabel
+    }
+}
+
+// MARK: - Palette & Formatting
+
+private enum ChatHistoryNotchPalette {
+    static let emerald = Color(hex: "#34D399")
+    static let violet = Color(hex: "#A78BFA")
+    static let sky = Color(hex: "#38BDF8")
+    static let idleSlateBlue = Color(hex: "#7DA6D8")
+    static let glassFill = Color(red: 13.0 / 255.0, green: 18.0 / 255.0, blue: 28.0 / 255.0)
+    static let assistantCardFill = Color(red: 22.0 / 255.0, green: 29.0 / 255.0, blue: 43.0 / 255.0)
+    static let userCardFill = DS.Colors.blue700.opacity(0.30)
+
+    static func dotColor(for tone: ChatHistoryNotchModel.StatusTone) -> Color {
+        switch tone {
+        case .idle:
+            return idleSlateBlue
+        case .listening:
+            return emerald
+        case .thinking:
+            return violet
+        case .speaking:
+            return sky
+        case .live:
+            return DS.Colors.blue400
+        }
+    }
+
+    static let timeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm"
+        return formatter
+    }()
+}
+
+// MARK: - SwiftUI Notch View
+
+struct ChatHistoryNotchView: View {
+    @ObservedObject var model: ChatHistoryNotchModel
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    static let collapsedWidth: CGFloat = 176
+    static let collapsedHeight: CGFloat = 24
+    static let expandedWidth: CGFloat = 468
+    static let minExpandedHeight: CGFloat = 190
+    static let maxExpandedHeight: CGFloat = 440
+
+    private static let bottomAnchorID = "chat-history-notch-bottom-anchor"
+
+    private var toneColor: Color {
+        ChatHistoryNotchPalette.dotColor(for: model.statusTone)
+    }
+
+    private var collapsedStatusLabel: String {
+        if let active = model.activeStatusText?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !active.isEmpty {
+            return active
+        }
+        return "Chat"
+    }
+
+    private var isActiveTone: Bool {
+        model.statusTone != .idle
+    }
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            if model.isExpanded {
+                expandedDrawer
+                    .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
+            } else {
+                collapsedPill
+                    .transition(.opacity)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: model.isExpanded)
+        .onHover { hovering in
+            model.onHoverChanged?(hovering)
+        }
+        .environment(\.colorScheme, .dark)
+    }
+
+    // MARK: - Collapsed Top-Center Pill
+
+    private var collapsedPill: some View {
+        let fillOpacity: Double = (model.isHovering || isActiveTone) ? 0.95 : 0.86
+        let pillShape = UnevenRoundedRectangle(
+            topLeadingRadius: 0,
+            bottomLeadingRadius: 11,
+            bottomTrailingRadius: 11,
+            topTrailingRadius: 0,
+            style: .continuous
+        )
+
+        return HStack(spacing: 6) {
+            Circle()
+                .fill(toneColor)
+                .frame(width: 6.5, height: 6.5)
+                .shadow(
+                    color: isActiveTone ? toneColor.opacity(0.75) : .clear,
+                    radius: isActiveTone ? 3.5 : 0
+                )
+
+            Text(collapsedStatusLabel)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundColor(
+                    isActiveTone ? DS.Colors.textPrimary : DS.Colors.textSecondary
+                )
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            Spacer(minLength: 2)
+
+            if !model.entries.isEmpty {
+                Text("\(model.entries.count)")
+                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                    .foregroundColor(DS.Colors.blue300)
+                    .padding(.horizontal, 5.5)
+                    .padding(.vertical, 1)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(DS.Colors.blue500.opacity(0.20))
+                    )
+            }
+
+            Image(systemName: model.isPinned ? "pin.fill" : "chevron.down")
+                .font(.system(size: 8.5, weight: .semibold))
+                .foregroundColor(model.isPinned ? DS.Colors.blue400 : DS.Colors.textTertiary)
+        }
+        .padding(.horizontal, 11)
+        .frame(width: Self.collapsedWidth, height: Self.collapsedHeight)
+        .background(
+            pillShape
+                .fill(ChatHistoryNotchPalette.glassFill.opacity(fillOpacity))
+                .overlay(
+                    pillShape
+                        .stroke(
+                            contrast == .increased
+                                ? DS.Colors.borderStrong
+                                : (isActiveTone ? toneColor.opacity(0.36) : Color.white.opacity(0.12)),
+                            lineWidth: contrast == .increased ? 1.4 : 0.85
+                        )
+                )
+        )
+        .contentShape(pillShape)
+        .onTapGesture {
+            model.onTogglePin?()
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Chat history notch, \(collapsedStatusLabel)")
+        .accessibilityValue(
+            model.entries.isEmpty
+                ? "No messages"
+                : "\(model.entries.count) \(model.entries.count == 1 ? "message" : "messages")"
+        )
+    }
+
+    // MARK: - Expanded Dropdown Drawer
+
+    private var expandedDrawer: some View {
+        let drawerShape = UnevenRoundedRectangle(
+            topLeadingRadius: 0,
+            bottomLeadingRadius: 14,
+            bottomTrailingRadius: 14,
+            topTrailingRadius: 0,
+            style: .continuous
+        )
+
+        return VStack(alignment: .leading, spacing: 0) {
+            drawerHeader
+
+            Rectangle()
+                .fill(Color.white.opacity(0.08))
+                .frame(height: 0.75)
+
+            if model.entries.isEmpty {
+                emptyStateView
+            } else {
+                messagesScrollView
+            }
+        }
+        .frame(width: Self.expandedWidth)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(
+            drawerShape
+                .fill(ChatHistoryNotchPalette.glassFill.opacity(0.95))
+                .overlay(
+                    drawerShape
+                        .stroke(
+                            contrast == .increased
+                                ? DS.Colors.borderStrong
+                                : Color.white.opacity(0.13),
+                            lineWidth: contrast == .increased ? 1.5 : 0.9
+                        )
+                )
+        )
+        .clipShape(drawerShape)
+        .contentShape(drawerShape)
+    }
+
+    private var drawerHeader: some View {
+        let backendLabel = model.activeBackendLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        return HStack(spacing: 7) {
+            Circle()
+                .fill(toneColor)
+                .frame(width: 7, height: 7)
+                .shadow(
+                    color: isActiveTone ? toneColor.opacity(0.75) : .clear,
+                    radius: isActiveTone ? 3.5 : 0
+                )
+
+            Text("Chat History")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(DS.Colors.textPrimary)
+
+            if !backendLabel.isEmpty {
+                Text(backendLabel)
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundColor(DS.Colors.blue300)
+                    .padding(.horizontal, 6.5)
+                    .padding(.vertical, 2)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(DS.Colors.blue500.opacity(0.18))
+                            .overlay(
+                                Capsule(style: .continuous)
+                                    .stroke(DS.Colors.blue400.opacity(0.32), lineWidth: 0.6)
+                            )
+                    )
+            }
+
+            if let active = model.activeStatusText?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !active.isEmpty {
+                Text(active)
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundColor(toneColor)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+
+            Spacer(minLength: 4)
+
+            // Pin toggle button
+            Button {
+                model.onTogglePin?()
+            } label: {
+                Image(systemName: model.isPinned ? "pin.fill" : "pin")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(model.isPinned ? DS.Colors.blue400 : DS.Colors.textSecondary)
+                    .frame(width: 24, height: 22)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(
+                                model.isPinned
+                                    ? DS.Colors.blue500.opacity(0.22)
+                                    : Color.white.opacity(0.06)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .stroke(
+                                        model.isPinned
+                                            ? DS.Colors.blue400.opacity(0.42)
+                                            : Color.white.opacity(0.08),
+                                        lineWidth: 0.6
+                                    )
+                            )
+                    )
+            }
+            .buttonStyle(.plain)
+            .help(model.isPinned ? "Unpin drawer (collapse on mouse exit)" : "Pin drawer open")
+            .accessibilityLabel(model.isPinned ? "Unpin chat history" : "Pin chat history")
+
+            // Copy All button
+            Button {
+                model.onCopyAll?()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: model.copiedAllRecently ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 9.5, weight: .semibold))
+                    Text(model.copiedAllRecently ? "Copied" : "Copy All")
+                        .font(.system(size: 10, weight: .semibold))
+                }
+                .foregroundColor(
+                    model.copiedAllRecently
+                        ? ChatHistoryNotchPalette.emerald
+                        : (model.entries.isEmpty ? DS.Colors.textTertiary : DS.Colors.textSecondary)
+                )
+                .padding(.horizontal, 7.5)
+                .padding(.vertical, 4)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(
+                            model.copiedAllRecently
+                                ? ChatHistoryNotchPalette.emerald.opacity(0.16)
+                                : Color.white.opacity(0.06)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke(
+                                    model.copiedAllRecently
+                                        ? ChatHistoryNotchPalette.emerald.opacity(0.40)
+                                        : Color.white.opacity(0.08),
+                                    lineWidth: 0.6
+                                )
+                        )
+                )
+            }
+            .buttonStyle(.plain)
+            .disabled(model.entries.isEmpty)
+            .help("Copy entire chat history to clipboard")
+            .accessibilityLabel("Copy all chat history")
+
+            // Clear button
+            Button {
+                model.onClearHistory?()
+            } label: {
+                Image(systemName: "trash")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(
+                        model.entries.isEmpty ? DS.Colors.textTertiary : DS.Colors.textSecondary
+                    )
+                    .frame(width: 24, height: 22)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Color.white.opacity(0.06))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .stroke(Color.white.opacity(0.08), lineWidth: 0.6)
+                            )
+                    )
+            }
+            .buttonStyle(.plain)
+            .disabled(model.entries.isEmpty)
+            .help("Clear session chat history")
+            .accessibilityLabel("Clear chat history")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+    }
+
+    private var emptyStateView: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "bubble.left.and.bubble.right")
+                .font(.system(size: 20, weight: .medium))
+                .foregroundColor(DS.Colors.textTertiary)
+
+            Text("No messages yet — hold Ctrl+Option or start Live Companion to talk.")
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundColor(DS.Colors.textSecondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 28)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.vertical, 24)
+    }
+
+    private var messagesScrollView: some View {
+        let lastEntryTextCount = model.entries.last?.assistantText.count ?? 0
+        let lastEntryID = model.entries.last?.id
+
+        return ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(alignment: .leading, spacing: 11) {
+                    ForEach(model.entries) { entry in
+                        turnView(for: entry)
+                            .id(entry.id)
+                    }
+
+                    Color.clear
+                        .frame(height: 1)
+                        .id(Self.bottomAnchorID)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+            }
+            .onAppear {
+                scrollToBottom(proxy: proxy, animated: false)
+            }
+            .onChange(of: model.isExpanded) { _, expanded in
+                if expanded {
+                    scrollToBottom(proxy: proxy, animated: false)
+                }
+            }
+            .onChange(of: model.entries.count) { _, _ in
+                scrollToBottom(proxy: proxy, animated: !reduceMotion)
+            }
+            .onChange(of: lastEntryID) { _, _ in
+                scrollToBottom(proxy: proxy, animated: !reduceMotion)
+            }
+            .onChange(of: lastEntryTextCount) { _, _ in
+                scrollToBottom(proxy: proxy, animated: false)
+            }
+        }
+    }
+
+    private func scrollToBottom(proxy: ScrollViewProxy, animated: Bool) {
+        DispatchQueue.main.async {
+            if animated {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    proxy.scrollTo(Self.bottomAnchorID, anchor: .bottom)
+                }
+            } else {
+                proxy.scrollTo(Self.bottomAnchorID, anchor: .bottom)
+            }
+        }
+    }
+
+    // MARK: - Turn Row (User + Assistant Bubbles)
+
+    private func turnView(for entry: ChatHistoryEntry) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            userBubble(for: entry)
+            assistantBubble(for: entry)
+        }
+    }
+
+    private func userBubble(for entry: ChatHistoryEntry) -> some View {
+        let isCopied = model.copiedUserEntryID == entry.id
+
+        return HStack(spacing: 0) {
+            Spacer(minLength: 48)
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(entry.isLiveCompanion ? "You · Live" : "You")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundColor(DS.Colors.blue300)
+
+                    Spacer(minLength: 6)
+
+                    Button {
+                        if let onCopyUserText = model.onCopyUserText {
+                            onCopyUserText(entry)
+                        } else {
+                            let pasteboard = NSPasteboard.general
+                            pasteboard.clearContents()
+                            pasteboard.setString(entry.userText, forType: .string)
+                        }
+                    } label: {
+                        Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundColor(
+                                isCopied ? ChatHistoryNotchPalette.emerald : DS.Colors.blue300.opacity(0.75)
+                            )
+                            .frame(width: 18, height: 16)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Copy your message")
+                    .accessibilityLabel("Copy your message")
+                }
+
+                Text(entry.userText)
+                    .font(.system(size: 11.5, weight: .regular))
+                    .foregroundColor(DS.Colors.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(ChatHistoryNotchPalette.userCardFill)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(DS.Colors.blue400.opacity(0.28), lineWidth: 0.7)
+                    )
+            )
+        }
+    }
+
+    private func assistantBubble(for entry: ChatHistoryEntry) -> some View {
+        let isCopied = model.copiedEntryID == entry.id
+        let badgeText = routeAndBackendBadge(for: entry)
+        let formattedTime = ChatHistoryNotchPalette.timeFormatter.string(from: entry.timestamp)
+        let hasReplyText = !entry.assistantText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+        return HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 5) {
+                    Text("LocalClicky")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundColor(DS.Colors.textSecondary)
+
+                    if !badgeText.isEmpty {
+                        Text(badgeText)
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundColor(DS.Colors.blue300)
+                            .lineLimit(1)
+                            .padding(.horizontal, 5.5)
+                            .padding(.vertical, 1.5)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(DS.Colors.blue500.opacity(0.15))
+                            )
+                    }
+
+                    if let latencyMs = entry.latencyMs, latencyMs > 0 {
+                        Text("\(latencyMs) ms")
+                            .font(.system(size: 9, weight: .medium, design: .monospaced))
+                            .foregroundColor(DS.Colors.textTertiary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(Color.white.opacity(0.06))
+                            )
+                    }
+
+                    Text(formattedTime)
+                        .font(.system(size: 9, weight: .regular, design: .monospaced))
+                        .foregroundColor(DS.Colors.textTertiary)
+
+                    Spacer(minLength: 4)
+
+                    if hasReplyText {
+                        Button {
+                            model.onCopyEntry?(entry)
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
+                                    .font(.system(size: 9, weight: .semibold))
+                                if isCopied {
+                                    Text("Copied")
+                                        .font(.system(size: 9, weight: .semibold))
+                                }
+                            }
+                            .foregroundColor(
+                                isCopied
+                                    ? ChatHistoryNotchPalette.emerald
+                                    : DS.Colors.textTertiary
+                            )
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .fill(
+                                        isCopied
+                                            ? ChatHistoryNotchPalette.emerald.opacity(0.14)
+                                            : Color.white.opacity(0.05)
+                                    )
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .help("Copy reply")
+                        .accessibilityLabel("Copy reply")
+                    }
+                }
+
+                if hasReplyText {
+                    Text(entry.assistantText)
+                        .font(.system(size: 12, weight: .regular))
+                        .foregroundColor(DS.Colors.textPrimary)
+                        .lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                }
+
+                if entry.isStreaming {
+                    HStack(spacing: 6) {
+                        if !hasReplyText {
+                            Text("Thinking")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundColor(ChatHistoryNotchPalette.violet)
+                        }
+                        StreamingPulseDots(color: ChatHistoryNotchPalette.violet, reduceMotion: reduceMotion)
+                    }
+                    .padding(.top, hasReplyText ? 2 : 0)
+                }
+            }
+            .padding(.horizontal, 10.5)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(ChatHistoryNotchPalette.assistantCardFill)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(
+                                entry.isStreaming
+                                    ? ChatHistoryNotchPalette.violet.opacity(0.36)
+                                    : Color.white.opacity(0.09),
+                                lineWidth: 0.75
+                            )
+                    )
+            )
+
+            Spacer(minLength: 20)
+        }
+    }
+
+    private func routeAndBackendBadge(for entry: ChatHistoryEntry) -> String {
+        let backend = entry.backendShortName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let route = entry.routeLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch (backend.isEmpty, route.isEmpty) {
+        case (false, false):
+            return "\(backend) · \(route)"
+        case (false, true):
+            return backend
+        case (true, false):
+            return route
+        case (true, true):
+            return ""
+        }
+    }
+}
+
+// MARK: - Streaming Pulse Dots
+
+private struct StreamingPulseDots: View {
+    let color: Color
+    let reduceMotion: Bool
+
+    @State private var phase: Int = 0
+    private let timer = Timer.publish(every: 0.32, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        HStack(spacing: 3.5) {
+            ForEach(0..<3, id: \.self) { index in
+                Circle()
+                    .fill(color)
+                    .frame(width: 4.5, height: 4.5)
+                    .opacity(reduceMotion ? 0.8 : (phase == index ? 1.0 : 0.30))
+                    .scaleEffect(reduceMotion ? 1.0 : (phase == index ? 1.18 : 0.88))
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: phase)
+            }
+        }
+        .onReceive(timer) { _ in
+            guard !reduceMotion else { return }
+            phase = (phase + 1) % 3
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Non-Activating Borderless NSPanel + ActiveAlways Hover Container
+
+final class ChatHistoryNotchPanel: NSPanel {
+    init(contentRect: CGRect) {
+        super.init(
+            contentRect: contentRect,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        isFloatingPanel = true
+        level = .statusBar
+        hidesOnDeactivate = false
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        sharingType = .none
+        hasShadow = true
+        backgroundColor = .clear
+        isOpaque = false
+        ignoresMouseEvents = false
+        isMovableByWindowBackground = false
+        isExcludedFromWindowsMenu = true
+        isReleasedWhenClosed = false
+    }
+
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+private final class NotchHoverContainerView: NSView {
+    var onHoverChanged: ((Bool) -> Void)?
+    private var trackingArea: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingArea {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        onHoverChanged?(true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        onHoverChanged?(false)
+    }
+}
+
+// MARK: - Window Controller
+
+@MainActor
+final class ChatHistoryNotchWindowController {
+    private static let collapsedWindowHeight: CGFloat = 28
+    private static let hoverOpenDelayNanoseconds: UInt64 = 70_000_000
+    private static let hoverCloseGraceNanoseconds: UInt64 = 340_000_000
+
+    private var panel: ChatHistoryNotchPanel?
+    private var containerView: NotchHoverContainerView?
+    private var hostingView: NSHostingView<ChatHistoryNotchView>?
+    private weak var observedModel: ChatHistoryNotchModel?
+    private weak var anchoredScreen: NSScreen?
+
+    private var entriesCountCancellable: AnyCancellable?
+    private var expandedCancellable: AnyCancellable?
+    private var screenObserver: NSObjectProtocol?
+
+    private var hoverOpenTask: Task<Void, Never>?
+    private var hoverCloseTask: Task<Void, Never>?
+    private var isPointerHovering: Bool = false
+
+    var isVisible: Bool {
+        panel?.isVisible == true
+    }
+
+    deinit {
+        if let observer = screenObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    func show(model: ChatHistoryNotchModel) {
+        bindCallbacks(on: model)
+        let rootView = ChatHistoryNotchView(model: model)
+
+        if let panel, let hostingView {
+            hostingView.rootView = rootView
+            observeModelIfNeeded(model)
+            positionPanel()
+            panel.orderFrontRegardless()
+            return
+        }
+
+        let initialScreen = resolveTargetScreen(for: model)
+        anchoredScreen = initialScreen
+        let initialFrame = computedPanelFrame(for: model, on: initialScreen)
+
+        let newPanel = ChatHistoryNotchPanel(contentRect: initialFrame)
+        let container = NotchHoverContainerView(frame: CGRect(origin: .zero, size: initialFrame.size))
+        container.autoresizingMask = [.width, .height]
+        container.onHoverChanged = { [weak self] hovering in
+            Task { @MainActor [weak self] in
+                self?.handleHoverChanged(hovering)
+            }
+        }
+
+        let hosting = NSHostingView(rootView: rootView)
+        hosting.frame = container.bounds
+        hosting.autoresizingMask = [.width, .height]
+        container.addSubview(hosting)
+
+        newPanel.contentView = container
+        newPanel.setFrame(initialFrame, display: true)
+
+        self.panel = newPanel
+        self.containerView = container
+        self.hostingView = hosting
+        observeModelIfNeeded(model)
+        installScreenChangeObserverIfNeeded()
+        newPanel.orderFrontRegardless()
+    }
+
+    func hide() {
+        hoverOpenTask?.cancel()
+        hoverOpenTask = nil
+        hoverCloseTask?.cancel()
+        hoverCloseTask = nil
+        isPointerHovering = false
+
+        entriesCountCancellable?.cancel()
+        entriesCountCancellable = nil
+        expandedCancellable?.cancel()
+        expandedCancellable = nil
+
+        if let observer = screenObserver {
+            NotificationCenter.default.removeObserver(observer)
+            screenObserver = nil
+        }
+
+        observedModel?.isHovering = false
+        observedModel?.isExpanded = false
+        observedModel = nil
+        anchoredScreen = nil
+
+        panel?.orderOut(nil)
+        panel?.contentView = nil
+        panel = nil
+        containerView = nil
+        hostingView = nil
+    }
+
+    func refreshLayout() {
+        positionPanel()
+    }
+
+    // MARK: - Hover & Pin State Machine
+
+    private func bindCallbacks(on model: ChatHistoryNotchModel) {
+        model.onHoverChanged = { [weak self] hovering in
+            self?.handleHoverChanged(hovering)
+        }
+        model.onTogglePin = { [weak self] in
+            self?.togglePin()
+        }
+    }
+
+    private func observeModelIfNeeded(_ model: ChatHistoryNotchModel) {
+        guard observedModel !== model else { return }
+        observedModel = model
+        entriesCountCancellable?.cancel()
+        expandedCancellable?.cancel()
+
+        entriesCountCancellable = model.$entries
+            .map(\.count)
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.positionPanel()
+            }
+
+        expandedCancellable = model.$isExpanded
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.positionPanel()
+            }
+    }
+
+    private func installScreenChangeObserverIfNeeded() {
+        guard screenObserver == nil else { return }
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.refreshLayout()
+            }
+        }
+    }
+
+    private func handleHoverChanged(_ hovering: Bool) {
+        guard let model = observedModel else { return }
+
+        if hovering {
+            isPointerHovering = true
+            if !model.isHovering {
+                model.isHovering = true
+            }
+            hoverCloseTask?.cancel()
+            hoverCloseTask = nil
+
+            guard !model.isExpanded, hoverOpenTask == nil else { return }
+            hoverOpenTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: Self.hoverOpenDelayNanoseconds)
+                guard let self, !Task.isCancelled else { return }
+                self.hoverOpenTask = nil
+                guard self.isPointerHovering, let model = self.observedModel else { return }
+                if !model.isExpanded {
+                    self.anchoredScreen = self.resolveTargetScreen(for: model)
+                    model.isExpanded = true
+                    self.positionPanel()
+                }
+            }
+        } else {
+            // During a top-center expand/collapse frame resize, AppKit can emit a transient
+            // mouseExited even while the cursor remains inside the panel bounds.
+            if isMouseInsidePanel() {
+                return
+            }
+            isPointerHovering = false
+            if model.isHovering {
+                model.isHovering = false
+            }
+            hoverOpenTask?.cancel()
+            hoverOpenTask = nil
+
+            guard model.isExpanded, !model.isPinned else { return }
+            scheduleGraceClose()
+        }
+    }
+
+    private func togglePin() {
+        guard let model = observedModel else { return }
+        model.isPinned.toggle()
+        if model.isPinned {
+            hoverCloseTask?.cancel()
+            hoverCloseTask = nil
+            hoverOpenTask?.cancel()
+            hoverOpenTask = nil
+            if !model.isExpanded {
+                anchoredScreen = resolveTargetScreen(for: model)
+                model.isExpanded = true
+            }
+            positionPanel()
+        } else if !isMouseInsidePanel() {
+            scheduleGraceClose()
+        }
+    }
+
+    private func scheduleGraceClose() {
+        hoverCloseTask?.cancel()
+        hoverCloseTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: Self.hoverCloseGraceNanoseconds)
+            guard let self, !Task.isCancelled else { return }
+            self.hoverCloseTask = nil
+            guard let model = self.observedModel, !model.isPinned else { return }
+            if self.isMouseInsidePanel() {
+                self.isPointerHovering = true
+                if !model.isHovering { model.isHovering = true }
+                return
+            }
+            if model.isExpanded {
+                model.isExpanded = false
+                self.positionPanel()
+            }
+        }
+    }
+
+    private func isMouseInsidePanel() -> Bool {
+        guard let panel, panel.isVisible else { return false }
+        return NSMouseInRect(NSEvent.mouseLocation, panel.frame, false)
+    }
+
+    // MARK: - Flush Top-Center Positioning
+
+    private func positionPanel() {
+        guard let panel, let model = observedModel else { return }
+        let screen = resolveTargetScreen(for: model)
+        anchoredScreen = screen
+        let targetFrame = computedPanelFrame(for: model, on: screen)
+
+        let currentFrame = panel.frame
+        let changed =
+            abs(currentFrame.origin.x - targetFrame.origin.x) > 0.5
+            || abs(currentFrame.origin.y - targetFrame.origin.y) > 0.5
+            || abs(currentFrame.size.width - targetFrame.size.width) > 0.5
+            || abs(currentFrame.size.height - targetFrame.size.height) > 0.5
+        guard changed else { return }
+
+        panel.setFrame(targetFrame, display: true)
+        containerView?.frame = CGRect(origin: .zero, size: targetFrame.size)
+        hostingView?.frame = CGRect(origin: .zero, size: targetFrame.size)
+    }
+
+    private func resolveTargetScreen(for model: ChatHistoryNotchModel) -> NSScreen? {
+        // Keep the anchored monitor locked while expanded or pinned so the drawer never jumps mid-read.
+        if (model.isExpanded || model.isPinned),
+           let anchored = anchoredScreen,
+           NSScreen.screens.contains(where: { $0 == anchored }) {
+            return anchored
+        }
+        let mouseLocation = NSEvent.mouseLocation
+        return NSScreen.screens.first(where: { NSMouseInRect(mouseLocation, $0.frame, false) })
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+    }
+
+    private func computedPanelFrame(for model: ChatHistoryNotchModel, on screen: NSScreen?) -> CGRect {
+        guard let screen else {
+            let width = model.isExpanded ? ChatHistoryNotchView.expandedWidth : ChatHistoryNotchView.collapsedWidth
+            let height = model.isExpanded ? ChatHistoryNotchView.minExpandedHeight : Self.collapsedWindowHeight
+            return CGRect(x: 0, y: 0, width: width, height: height)
+        }
+        let visible = screen.visibleFrame
+        let width = model.isExpanded ? ChatHistoryNotchView.expandedWidth : ChatHistoryNotchView.collapsedWidth
+        let height = computedHeight(for: model, maxAvailableHeight: visible.height)
+        let x = round(visible.midX - width / 2.0)
+        let y = round(visible.maxY - height)
+        return CGRect(x: x, y: y, width: width, height: height)
+    }
+
+    private func computedHeight(for model: ChatHistoryNotchModel, maxAvailableHeight: CGFloat) -> CGFloat {
+        guard model.isExpanded else {
+            return Self.collapsedWindowHeight
+        }
+        let upperCap = max(
+            ChatHistoryNotchView.minExpandedHeight,
+            min(ChatHistoryNotchView.maxExpandedHeight, floor(maxAvailableHeight - 24))
+        )
+        let desired: CGFloat
+        switch model.entries.count {
+        case 0:
+            desired = 190
+        case 1:
+            desired = 248
+        case 2:
+            desired = 340
+        default:
+            desired = ChatHistoryNotchView.maxExpandedHeight
+        }
+        return min(upperCap, max(ChatHistoryNotchView.minExpandedHeight, desired))
+    }
+}

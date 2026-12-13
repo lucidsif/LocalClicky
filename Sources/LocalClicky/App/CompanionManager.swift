@@ -107,13 +107,18 @@ final class CompanionManager: ObservableObject {
             if voiceState != .processing && liveActivityStatus != nil {
                 liveActivityStatus = nil
             }
+            syncChatHistoryNotchStatus()
         }
     }
     /// Live turn activity status shown beside the spinning blue cursor and in
     /// the menu-bar panel header during `.processing` (page read, screen read,
     /// web search, thinking, sketching, visual stage). Cleared automatically
     /// when speech/responding begins or the turn returns to listening/idle.
-    @Published private(set) var liveActivityStatus: TurnActivityStatus?
+    @Published private(set) var liveActivityStatus: TurnActivityStatus? {
+        didSet {
+            syncChatHistoryNotchStatus()
+        }
+    }
     @Published private(set) var lastTranscript: String?
     @Published private(set) var currentAudioPowerLevel: CGFloat = 0
     @Published private(set) var hasAccessibilityPermission = false
@@ -175,7 +180,11 @@ final class CompanionManager: ObservableObject {
 
     @Published var liveCompanionShortcut: BuddyPushToTalkShortcut.ShortcutOption = ModelPreferences.liveCompanionShortcut
     @Published var liveCompanionWatchScreen: Bool = ModelPreferences.liveCompanionWatchScreen
-    @Published private(set) var isLiveCompanionActive: Bool = false
+    @Published private(set) var isLiveCompanionActive: Bool = false {
+        didSet {
+            syncChatHistoryNotchStatus()
+        }
+    }
     @Published private(set) var liveCompanionCallsUsed: Int = 0
     let liveCompanionOverlayModel = LiveCompanionOverlayModel()
     private let liveCompanionOverlayController = LiveCompanionOverlayWindowController()
@@ -184,6 +193,21 @@ final class CompanionManager: ObservableObject {
     private var liveCompanionTurnTask: Task<Void, Never>?
     private var liveCompanionLevelCancellable: AnyCancellable?
     private var liveCompanionSpeechDrainTask: Task<Void, Never>?
+
+    // MARK: - Top-Center Chat History Notch HUD
+
+    @Published var showChatHistoryNotch: Bool = ModelPreferences.showChatHistoryNotch {
+        didSet {
+            guard showChatHistoryNotch != oldValue else { return }
+            ModelPreferences.showChatHistoryNotch = showChatHistoryNotch
+            updateChatHistoryNotchVisibility()
+        }
+    }
+    let chatHistoryNotchModel = ChatHistoryNotchModel()
+    private let chatHistoryNotchController = ChatHistoryNotchWindowController()
+    private var chatHistoryCopyResetTask: Task<Void, Never>?
+    private var chatHistoryCopyUserResetTask: Task<Void, Never>?
+    private var chatHistoryCopyAllResetTask: Task<Void, Never>?
 
     // MARK: - Silent Real-Time Conversational Advocate
 
@@ -259,7 +283,11 @@ final class CompanionManager: ObservableObject {
     private var hasLoggedMissingBengaliVoiceHint = false
 
     /// Active inference backend and multi-backend catalog/diagnostics.
-    @Published private(set) var activeBackend: InferenceBackend = ModelPreferences.activeBackend
+    @Published private(set) var activeBackend: InferenceBackend = ModelPreferences.activeBackend {
+        didSet {
+            syncChatHistoryNotchStatus()
+        }
+    }
     @Published private(set) var providerCatalog: ProviderCatalog = ProviderCatalog()
     @Published private(set) var customProfiles: [ModelProfile] = []
     @Published private(set) var selectionRevision: Int = 0
@@ -351,8 +379,14 @@ final class CompanionManager: ObservableObject {
     static let visionModeID = "local-vision"
     static let textModeID = "local-text"
 
+    /// Full session chat history backing both the top-center Chat History notch HUD
+    /// (up to 50 rich turns) and the LLM prompt window (latest 10 exchanges).
+    private var chatHistoryStore = ChatHistoryStore()
+
     /// Conversation history so the model remembers prior exchanges this session.
-    private var conversationHistory: [(userTranscript: String, assistantResponse: String)] = []
+    private var conversationHistory: [TurnHistoryExchange] {
+        chatHistoryStore.promptExchanges()
+    }
 
     /// Whether the immediately-preceding answered turn actually used the screen.
     /// The router reads this so a pronoun like "that" in "add two to that" is
@@ -374,7 +408,11 @@ final class CompanionManager: ObservableObject {
     private var pendingDraftRequest: EmailDraftRequest?
     private var currentResponseIdentifier: UUID?
 
-    @Published private(set) var isDriving = false
+    @Published private(set) var isDriving = false {
+        didSet {
+            syncChatHistoryNotchStatus()
+        }
+    }
 
     /// Stage timing for the turn in progress, from key down to the cursor
     /// landing. Timings only, never the question or the answer (see TurnTimer).
@@ -531,6 +569,139 @@ final class CompanionManager: ObservableObject {
         configureMissingVoiceFallback()
         configureAdvocateOverlayCallbacks()
         configureLiveCompanionOverlayCallbacks()
+        configureChatHistoryNotchCallbacks()
+        syncChatHistoryNotchStatus()
+    }
+
+    func setShowChatHistoryNotch(_ enabled: Bool) {
+        guard enabled != showChatHistoryNotch else { return }
+        showChatHistoryNotch = enabled
+    }
+
+    private func updateChatHistoryNotchVisibility() {
+        if showChatHistoryNotch {
+            syncChatHistoryNotchStatus()
+            syncChatHistoryNotchEntries()
+            chatHistoryNotchController.show(model: chatHistoryNotchModel)
+        } else {
+            chatHistoryNotchController.hide()
+        }
+    }
+
+    private func configureChatHistoryNotchCallbacks() {
+        chatHistoryNotchModel.onCopyEntry = { [weak self] entry in
+            guard let self else { return }
+            let trimmedAssistant = entry.assistantText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let payload = trimmedAssistant.isEmpty ? entry.userText : entry.assistantText
+            guard !payload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            let pasteboard = NSPasteboard.general
+            pasteboard.clearContents()
+            pasteboard.setString(payload, forType: .string)
+            self.chatHistoryNotchModel.copiedEntryID = entry.id
+            self.chatHistoryCopyResetTask?.cancel()
+            self.chatHistoryCopyResetTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 1_600_000_000)
+                guard let self, !Task.isCancelled else { return }
+                if self.chatHistoryNotchModel.copiedEntryID == entry.id {
+                    self.chatHistoryNotchModel.copiedEntryID = nil
+                }
+            }
+        }
+
+        chatHistoryNotchModel.onCopyUserText = { [weak self] entry in
+            guard let self else { return }
+            let trimmed = entry.userText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            let pasteboard = NSPasteboard.general
+            pasteboard.clearContents()
+            pasteboard.setString(entry.userText, forType: .string)
+            self.chatHistoryNotchModel.copiedUserEntryID = entry.id
+            self.chatHistoryCopyUserResetTask?.cancel()
+            self.chatHistoryCopyUserResetTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 1_600_000_000)
+                guard let self, !Task.isCancelled else { return }
+                if self.chatHistoryNotchModel.copiedUserEntryID == entry.id {
+                    self.chatHistoryNotchModel.copiedUserEntryID = nil
+                }
+            }
+        }
+
+        chatHistoryNotchModel.onCopyAll = { [weak self] in
+            guard let self else { return }
+            let transcript = self.chatHistoryStore.formattedTranscriptForClipboard()
+            guard !transcript.isEmpty else { return }
+            let pasteboard = NSPasteboard.general
+            pasteboard.clearContents()
+            pasteboard.setString(transcript, forType: .string)
+            self.chatHistoryNotchModel.copiedAllRecently = true
+            self.chatHistoryCopyAllResetTask?.cancel()
+            self.chatHistoryCopyAllResetTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 1_600_000_000)
+                guard let self, !Task.isCancelled else { return }
+                self.chatHistoryNotchModel.copiedAllRecently = false
+            }
+        }
+
+        chatHistoryNotchModel.onClearHistory = { [weak self] in
+            guard let self else { return }
+            self.chatHistoryStore.clear()
+            self.lastSpokenAnswer = nil
+            self.chatHistoryNotchModel.copiedEntryID = nil
+            self.chatHistoryNotchModel.copiedUserEntryID = nil
+            self.chatHistoryNotchModel.copiedAllRecently = false
+            self.syncChatHistoryNotchEntries()
+        }
+    }
+
+    private func syncChatHistoryNotchEntries() {
+        chatHistoryNotchModel.entries = chatHistoryStore.entries
+    }
+
+    private func syncChatHistoryNotchStatus() {
+        let backendLabel = roleBackend(for: .chat).shortName
+        if chatHistoryNotchModel.activeBackendLabel != backendLabel {
+            chatHistoryNotchModel.activeBackendLabel = backendLabel
+        }
+
+        let desiredText: String?
+        let desiredTone: ChatHistoryNotchModel.StatusTone
+        switch voiceState {
+        case .listening:
+            desiredText = "Listening…"
+            desiredTone = .listening
+        case .processing:
+            desiredText = liveActivityStatus?.shortText ?? "Thinking…"
+            desiredTone = .thinking
+        case .responding:
+            desiredText = "Speaking…"
+            desiredTone = .speaking
+        case .idle:
+            if isLiveCompanionActive {
+                if liveCompanionOverlayModel.isSpeaking {
+                    desiredText = "Speaking…"
+                    desiredTone = .speaking
+                } else if liveCompanionOverlayModel.isThinking {
+                    desiredText = liveActivityStatus?.shortText ?? "Thinking…"
+                    desiredTone = .thinking
+                } else {
+                    desiredText = "Live"
+                    desiredTone = .live
+                }
+            } else if isDriving {
+                desiredText = "Driving…"
+                desiredTone = .thinking
+            } else {
+                desiredText = nil
+                desiredTone = .idle
+            }
+        }
+
+        if chatHistoryNotchModel.activeStatusText != desiredText {
+            chatHistoryNotchModel.activeStatusText = desiredText
+        }
+        if chatHistoryNotchModel.statusTone != desiredTone {
+            chatHistoryNotchModel.statusTone = desiredTone
+        }
     }
 
     private func configureMissingVoiceFallback() {
@@ -642,13 +813,10 @@ final class CompanionManager: ObservableObject {
     }
 
     private func effectiveResponseLanguage(for transcript: String) -> SpokenLanguage {
-        let historyForLanguage = conversationHistory.map {
-            TurnHistoryExchange(userTranscript: $0.userTranscript, assistantResponse: $0.assistantResponse)
-        }
         return SpokenLanguageDetector.effectiveResponseLanguage(
             mode: spokenLanguageMode,
             transcript: transcript,
-            conversationHistory: historyForLanguage
+            conversationHistory: conversationHistory
         )
     }
 
@@ -675,6 +843,12 @@ final class CompanionManager: ObservableObject {
         // the intro + screen-aware joke in the blue side-text beside the cursor).
         if allPermissionsGranted && isClickyCursorEnabled {
             presentOverlayAndIntroIfNeeded()
+        }
+
+        syncChatHistoryNotchStatus()
+        syncChatHistoryNotchEntries()
+        if showChatHistoryNotch {
+            chatHistoryNotchController.show(model: chatHistoryNotchModel)
         }
     }
 
@@ -722,18 +896,22 @@ final class CompanionManager: ObservableObject {
     func setRoleBackend(_ backend: InferenceBackend?, for role: ModelRole) {
         ModelPreferences.setBackend(backend, for: role)
         selectionRevision &+= 1
+        syncChatHistoryNotchStatus()
         let effective = ModelPreferences.backend(for: role)
         if providerCatalog.status(for: effective) == nil {
             refreshProviders()
         }
+        prewarmActiveHarnesses()
     }
 
     func clearRoleBackendOverrides() {
         ModelPreferences.clearAllRoleBackendOverrides()
         selectionRevision &+= 1
+        syncChatHistoryNotchStatus()
         if providerCatalog.status(for: activeBackend) == nil {
             refreshProviders()
         }
+        prewarmActiveHarnesses()
     }
 
     func setActiveBackend(_ backend: InferenceBackend) {
@@ -751,6 +929,7 @@ final class CompanionManager: ObservableObject {
         selectionRevision &+= 1
         refreshVoiceEngines()
         refreshProviders()
+        prewarmActiveHarnesses()
     }
 
     func setStudioBrokerURL(_ urlString: String) {
@@ -843,12 +1022,14 @@ final class CompanionManager: ObservableObject {
         ModelPreferences.setSelectedDriveProfileID(nil, backend: backend)
         ModelPreferences.setSelectedDriveModel(driveId, for: backend)
         selectionRevision &+= 1
+        syncChatHistoryNotchStatus()
         if backendChanged {
             refreshVoiceEngines()
         }
         if providerCatalog.status(for: backend)?.ready != true {
             refreshProviders()
         }
+        prewarmActiveHarnesses()
     }
 
     func selectedIdentifier(for role: ModelRole, backend: InferenceBackend? = nil) -> String? {
@@ -937,6 +1118,39 @@ final class CompanionManager: ObservableObject {
                     self.piMapleWorkerState = states.piMaple
                 }
                 self.isProbingProviders = false
+                self.prewarmActiveHarnesses()
+            }
+        }
+    }
+
+    /// Warms up only the persistent Pi RPC workers (`pi-t3` / `pi-maple`) that are
+    /// currently configured/active across the default engine, per-role overrides,
+    /// Drive, or Advocate. Never spawns a Pi worker that is not active/configured.
+    func prewarmActiveHarnesses() {
+        var inUse: Set<InferenceBackend> = [activeBackend, ModelPreferences.driveBackend]
+        for role in ModelRole.allCases {
+            inUse.insert(roleBackend(for: role))
+        }
+        if let adv = advocateBackendOverride {
+            inUse.insert(adv)
+        }
+
+        if inUse.contains(.piT3),
+           providerCatalog.status(for: .piT3)?.ready != false {
+            let piT3 = piHarnessRuntime.piT3Client
+            Task.detached(priority: .utility) { [weak self] in
+                await piT3.prewarm()
+                await self?.refreshWorkerStates()
+            }
+        }
+
+        if inUse.contains(.piMaple),
+           providerCatalog.status(for: .piMaple)?.ready != false {
+            piHarnessRuntime.syncMapleWorkingDirectoryIfNeeded()
+            let piMaple = piHarnessRuntime.piMapleClient
+            Task.detached(priority: .utility) { [weak self] in
+                await piMaple.prewarm()
+                await self?.refreshWorkerStates()
             }
         }
     }
@@ -1066,6 +1280,7 @@ final class CompanionManager: ObservableObject {
         ModelPreferences.resetToDefaults()
         advocateBackendOverride = nil
         selectionRevision &+= 1
+        syncChatHistoryNotchStatus()
         refreshProviders()
     }
 
@@ -1161,6 +1376,13 @@ final class CompanionManager: ObservableObject {
     func stop() {
         stopAdvocateMode()
         stopLiveCompanionMode()
+        chatHistoryCopyResetTask?.cancel()
+        chatHistoryCopyResetTask = nil
+        chatHistoryCopyUserResetTask?.cancel()
+        chatHistoryCopyUserResetTask = nil
+        chatHistoryCopyAllResetTask?.cancel()
+        chatHistoryCopyAllResetTask = nil
+        chatHistoryNotchController.hide()
         voiceSessionController.stopAll()
         overlaySceneCoordinator.stopAll()
         pendingKeepFromPill = false
@@ -1798,7 +2020,13 @@ final class CompanionManager: ObservableObject {
             var inferenceTurnModelId = selectedIdentifier(for: .chat, backend: inferenceTurnBackend)
                 ?? inferenceTurnBackend.shortName
             var inferenceTurnLabel = "Chat"
+            var activeStreamingHistoryID: UUID? = nil
             defer {
+                if let orphanedID = activeStreamingHistoryID {
+                    chatHistoryStore.cancelStreamingTurn(id: orphanedID)
+                    activeStreamingHistoryID = nil
+                    syncChatHistoryNotchEntries()
+                }
                 // Marks the turn drew clear 1.5 s after the speech ends.
                 if !Task.isCancelled { scheduleMarksClearAfterSpeech() }
                 if let timer { finishTurnTimer(timer, outcome: Task.isCancelled ? "interrupted" : turnOutcome) }
@@ -1813,6 +2041,7 @@ final class CompanionManager: ObservableObject {
                     } else {
                         liveCompanionOverlayModel.isThinking = false
                         liveCompanionOverlayModel.isSpeaking = false
+                        syncChatHistoryNotchStatus()
                     }
                 }
             }
@@ -1872,7 +2101,12 @@ final class CompanionManager: ObservableObject {
                     let confirmation: String = (standaloneSwitch == .bengali)
                         ? "হ্যাঁ, এখন থেকে আমি বাংলায় উত্তর দেব।"
                         : "sure, i'll respond in english now."
-                    recordConversationExchange(user: transcript, assistant: confirmation)
+                    recordConversationExchange(
+                        user: transcript,
+                        assistant: confirmation,
+                        routeLabel: "Language",
+                        isLiveCompanion: fromLiveCompanion
+                    )
                     lastSpokenAnswer = confirmation
                     previousTurnUsedScreen = false
                     voiceState = .responding
@@ -1957,7 +2191,8 @@ final class CompanionManager: ObservableObject {
                         transcript: transcript,
                         selectedText: selectedText,
                         inkPackage: inkPackage,
-                        browserPage: browserPage
+                        browserPage: browserPage,
+                        responseLanguage: responseLanguage
                     )
                     settleAfterAction()
                     return
@@ -2114,7 +2349,8 @@ final class CompanionManager: ObservableObject {
                         transcript: transcript,
                         selectedText: selectedText,
                         inkPackage: nil,
-                        browserPage: browserPage
+                        browserPage: browserPage,
+                        responseLanguage: responseLanguage
                     )
                     settleAfterAction()
                     return
@@ -2384,9 +2620,7 @@ final class CompanionManager: ObservableObject {
                         mapleTextOnlyFallbackFromScreen: mapleTextOnlyFallbackFromScreen,
                         environmentContext: turnEnvironmentContext,
                         customSystemPrompt: resolvedTarget.profile?.systemPrompt,
-                        conversationHistory: conversationHistory.map {
-                            TurnHistoryExchange(userTranscript: $0.userTranscript, assistantResponse: $0.assistantResponse)
-                        },
+                        conversationHistory: conversationHistory,
                         keptSketchGroups: sketchCanvas.groups.map(\.tags),
                         baseTurnLabel: inferenceTurnLabel,
                         screenOCRText: fallbackScreenOCR,
@@ -2435,6 +2669,7 @@ final class CompanionManager: ObservableObject {
                         if fromLiveCompanion && self.isLiveCompanionActive {
                             self.liveCompanionOverlayModel.isThinking = false
                             self.liveCompanionOverlayModel.isSpeaking = true
+                            self.syncChatHistoryNotchStatus()
                         }
                         do {
                             try await self.speechSynthesizer.speakText(sentence.text, clipID: sentence.clipID)
@@ -2553,6 +2788,17 @@ final class CompanionManager: ObservableObject {
                 let turnThinkingLevel: ThinkingLevel = isVisualStructuredTurn ? .off : (resolvedTarget.profile?.thinkingLevel ?? .off)
                 let shouldResetSession = isVisualStructuredTurn || mapleTextOnlyFallbackFromScreen || plannedPrompt.messages.count > 2
                 let useExactPixelPointingCoordinates = mapleTextOnlyFallbackFromScreen
+                let historyTurnID = chatHistoryStore.beginStreamingTurn(
+                    userText: transcript,
+                    routeLabel: inferenceTurnLabel,
+                    backendShortName: resolvedTarget.backend.shortName,
+                    modelName: resolvedTarget.modelId,
+                    isLiveCompanion: fromLiveCompanion
+                )
+                activeStreamingHistoryID = historyTurnID
+                syncChatHistoryNotchEntries()
+                let notchStreamThrottle = NotchStreamThrottle(minInterval: 0.08)
+                let streamRouteLabel = inferenceTurnLabel
                 let (responseText, turnMetrics) = try await streamInferenceTurn(
                     target: resolvedTarget,
                     role: roleForTurn,
@@ -2564,6 +2810,19 @@ final class CompanionManager: ObservableObject {
                     turnHeader: inkPlan?.turnHeader,
                     onAccumulated: { accumulated in
                         timer?.mark(.firstToken)
+                        if notchStreamThrottle.shouldEmit() {
+                            let partialSnapshot = accumulated
+                            Task { @MainActor [weak self] in
+                                guard let self,
+                                      self.currentResponseIdentifier == responseIdentifier else { return }
+                                self.chatHistoryStore.updateStreamingReply(
+                                    id: historyTurnID,
+                                    partialRawText: partialSnapshot,
+                                    routeLabel: streamRouteLabel
+                                )
+                                self.syncChatHistoryNotchEntries()
+                            }
+                        }
                         // Tags first, then sentences: a tag-first beat line
                         // delivered in one chunk must close its mark before its
                         // sentence is queued, so the mark binds to that sentence.
@@ -2815,7 +3074,16 @@ final class CompanionManager: ObservableObject {
                     ? SketchHistory.note(for: SketchIntent.figure(transcript) ?? .freeform("something"),
                                          drew: (scheduler?.closedCount ?? 0) > 0)
                     : spokenText
-                recordConversationExchange(user: transcript, assistant: historyText)
+                chatHistoryStore.finishStreamingTurn(
+                    id: historyTurnID,
+                    finalText: historyText,
+                    routeLabel: inferenceTurnLabel,
+                    backendShortName: turnMetrics.backend.shortName,
+                    modelName: turnMetrics.modelId,
+                    latencyMs: Int(turnMetrics.totalMs.rounded())
+                )
+                activeStreamingHistoryID = nil
+                syncChatHistoryNotchEntries()
                 // Remember the answer so "copy your answer" can put it on the
                 // clipboard (only real answers — not browser/app confirmations).
                 let trimmedSpoken = spokenText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2854,11 +3122,21 @@ final class CompanionManager: ObservableObject {
                 }
             } catch InferenceError.cancelled, is CancellationError {
                 // User spoke again — response was interrupted.
+                if let streamingID = activeStreamingHistoryID {
+                    chatHistoryStore.cancelStreamingTurn(id: streamingID)
+                    activeStreamingHistoryID = nil
+                    syncChatHistoryNotchEntries()
+                }
                 if !buddyDictationManager.isDictationInProgress {
                     voiceState = .idle
                     scheduleTransientHideIfNeeded()
                 }
             } catch let error as InferenceError {
+                if let streamingID = activeStreamingHistoryID {
+                    chatHistoryStore.cancelStreamingTurn(id: streamingID)
+                    activeStreamingHistoryID = nil
+                    syncChatHistoryNotchEntries()
+                }
                 turnOutcome = "error"
                 recordFailedTurn(
                     label: inferenceTurnLabel,
@@ -2872,6 +3150,11 @@ final class CompanionManager: ObservableObject {
                 streamSideText(reason, holdSeconds: 6, autoDismiss: true)
                 speakErrorFallback(reason: reason, backend: inferenceTurnBackend)
             } catch {
+                if let streamingID = activeStreamingHistoryID {
+                    chatHistoryStore.cancelStreamingTurn(id: streamingID)
+                    activeStreamingHistoryID = nil
+                    syncChatHistoryNotchEntries()
+                }
                 turnOutcome = "error"
                 recordFailedTurn(
                     label: inferenceTurnLabel,
@@ -2901,7 +3184,11 @@ final class CompanionManager: ObservableObject {
             print("🌐 Browser: opened \(opened)/\(plan.actions.count) — \(plan.actions.map { $0.label }.joined(separator: ", "))")
         }
 
-        recordConversationExchange(user: transcript, assistant: plan.spokenSummary)
+        recordConversationExchange(
+            user: transcript,
+            assistant: plan.spokenSummary,
+            routeLabel: "Browser"
+        )
         previousTurnUsedScreen = false
 
         voiceState = .responding
@@ -2956,7 +3243,7 @@ final class CompanionManager: ObservableObject {
         // The history holds a neutral note, not the sentence: a later chat turn recites a sentence it finds there
         // for a drawing that is gone. lastSpokenAnswer keeps the real sentence for "copy your answer".
         let note = plan.drawings.isEmpty ? "(could not draw that)" : SketchHistory.note(for: request?.figure ?? .freeform("something"))
-        recordConversationExchange(user: transcript, assistant: note)
+        recordConversationExchange(user: transcript, assistant: note, routeLabel: "Sketch")
         lastSpokenAnswer = plan.spokenSentence
         previousTurnUsedScreen = false
 
@@ -3296,7 +3583,17 @@ final class CompanionManager: ObservableObject {
                 if earlySpeechFlag.trip(), !parsed.narration.isEmpty {
                     speechContinuation.yield(parsed.narration)
                 }
-                recordConversationExchange(user: transcript, assistant: "(showed interactive visual: \(stageTitle))")
+                let stageHistoryText = parsed.narration.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? "(showed interactive visual: \(stageTitle))"
+                    : parsed.narration
+                recordConversationExchange(
+                    user: transcript,
+                    assistant: stageHistoryText,
+                    routeLabel: stageLabel,
+                    backendShortName: turnMetrics.backend.shortName,
+                    modelName: turnMetrics.modelId,
+                    latencyMs: Int(turnMetrics.totalMs.rounded())
+                )
                 if !parsed.narration.isEmpty {
                     lastSpokenAnswer = parsed.narration
                 }
@@ -3400,7 +3697,7 @@ final class CompanionManager: ObservableObject {
             }
         }
 
-        recordConversationExchange(user: transcript, assistant: summary)
+        recordConversationExchange(user: transcript, assistant: summary, routeLabel: "App")
         previousTurnUsedScreen = false
 
         voiceState = .responding
@@ -3443,6 +3740,7 @@ final class CompanionManager: ObservableObject {
         let startedAt = Date()
         var turnBackend = roleBackend(for: .chat)
         var turnModelId = selectedIdentifier(for: .chat, backend: turnBackend) ?? turnBackend.shortName
+        var turnLatencyMs: Int?
         let baseUserMessage = selectedText.map { "\(transcript)\n\n\(SelectionContext.promptBlock(for: $0))" } ?? transcript
         let userMessage = SpokenLanguageDetector.appendingUserTurnLanguageReminder(
             to: baseUserMessage,
@@ -3473,6 +3771,9 @@ final class CompanionManager: ObservableObject {
                 turnHeader: nil,
                 onAccumulated: { _ in }
             )
+            turnBackend = metrics.backend
+            turnModelId = metrics.modelId
+            turnLatencyMs = Int(metrics.totalMs.rounded())
             recordRecentTurn(label: "Text", metrics: metrics, succeeded: true)
             answer = SpokenTextSanitizer.stripThinkingBlocks(text).trimmingCharacters(in: .whitespacesAndNewlines)
         } catch InferenceError.cancelled, is CancellationError {
@@ -3494,7 +3795,14 @@ final class CompanionManager: ObservableObject {
             streamSideText(failureMessage ?? "hmm, i couldn't get that one. try asking again.", holdSeconds: 5, autoDismiss: true)
             return
         }
-        recordConversationExchange(user: transcript, assistant: answer)
+        recordConversationExchange(
+            user: transcript,
+            assistant: answer,
+            routeLabel: "Text",
+            backendShortName: turnBackend.shortName,
+            modelName: turnModelId,
+            latencyMs: turnLatencyMs
+        )
         lastSpokenAnswer = answer
         // The user explicitly asked for the answer *in text*, so this turn is
         // text-only: render it in the blue side-text and do NOT speak it. (Every
@@ -3517,11 +3825,25 @@ final class CompanionManager: ObservableObject {
         liveActivityStatus = status
     }
 
-    private func recordConversationExchange(user: String, assistant: String) {
-        conversationHistory.append((userTranscript: user, assistantResponse: assistant))
-        if conversationHistory.count > 10 {
-            conversationHistory.removeFirst(conversationHistory.count - 10)
-        }
+    private func recordConversationExchange(
+        user: String,
+        assistant: String,
+        routeLabel: String = "Chat",
+        backendShortName: String? = nil,
+        modelName: String? = nil,
+        latencyMs: Int? = nil,
+        isLiveCompanion: Bool = false
+    ) {
+        _ = chatHistoryStore.appendCompletedTurn(
+            userText: user,
+            assistantText: assistant,
+            routeLabel: routeLabel,
+            backendShortName: backendShortName,
+            modelName: modelName,
+            latencyMs: latencyMs,
+            isLiveCompanion: isLiveCompanion
+        )
+        syncChatHistoryNotchEntries()
     }
 
     private func resolveTargetBrowserApplication(
@@ -3709,7 +4031,8 @@ final class CompanionManager: ObservableObject {
         transcript: String,
         selectedText: SelectedTextSnapshot? = nil,
         inkPackage: InkTurnPackage? = nil,
-        browserPage: BrowserPageSnapshot? = nil
+        browserPage: BrowserPageSnapshot? = nil,
+        responseLanguage: SpokenLanguage? = nil
     ) async {
         voiceState = .processing
 
@@ -3719,7 +4042,11 @@ final class CompanionManager: ObservableObject {
             setActivityStatus(.checkingWeather())
             if let report = await WebReachTool.weatherReport(forQuery: transcript) {
                 guard !Task.isCancelled else { setActivityStatus(nil); dismissSideText(); return }
-                await synthesizeAndSpeakWebAnswer(transcript: transcript, results: report)
+                await synthesizeAndSpeakWebAnswer(
+                    transcript: transcript,
+                    results: report,
+                    responseLanguage: responseLanguage
+                )
                 return
             }
             // Fall through to a normal web search if the weather source failed.
@@ -3809,7 +4136,8 @@ final class CompanionManager: ObservableObject {
                     transcript: transcript,
                     results: nil,
                     extraContext: extraContext,
-                    browserPage: browserPage
+                    browserPage: browserPage,
+                    responseLanguage: responseLanguage
                 )
                 return
             }
@@ -3827,7 +4155,8 @@ final class CompanionManager: ObservableObject {
             transcript: transcript,
             results: trimmedResults,
             extraContext: extraContext,
-            browserPage: browserPage
+            browserPage: browserPage,
+            responseLanguage: responseLanguage
         )
     }
 
@@ -3838,7 +4167,8 @@ final class CompanionManager: ObservableObject {
         transcript: String,
         results: String?,
         extraContext: String? = nil,
-        browserPage: BrowserPageSnapshot? = nil
+        browserPage: BrowserPageSnapshot? = nil,
+        responseLanguage: SpokenLanguage? = nil
     ) async {
         defer { setActivityStatus(nil) }
         var answer = ""
@@ -3846,7 +4176,8 @@ final class CompanionManager: ObservableObject {
         let startedAt = Date()
         var turnBackend = roleBackend(for: .chat)
         var turnModelId = selectedIdentifier(for: .chat, backend: turnBackend) ?? turnBackend.shortName
-        let responseLanguage = effectiveResponseLanguage(for: transcript)
+        var turnLatencyMs: Int?
+        let responseLanguage = responseLanguage ?? effectiveResponseLanguage(for: transcript)
         var systemPrompt: String
         let turnLabel: String
         var userMessage: String
@@ -3912,6 +4243,9 @@ final class CompanionManager: ObservableObject {
                 turnHeader: nil,
                 onAccumulated: { _ in }
             )
+            turnBackend = metrics.backend
+            turnModelId = metrics.modelId
+            turnLatencyMs = Int(metrics.totalMs.rounded())
             recordRecentTurn(label: turnLabel, metrics: metrics, succeeded: true)
             answer = SpokenTextSanitizer.stripThinkingBlocks(text).trimmingCharacters(in: .whitespacesAndNewlines)
         } catch InferenceError.cancelled, is CancellationError {
@@ -3942,7 +4276,14 @@ final class CompanionManager: ObservableObject {
             catch { print("⚠️ TTS error during web-reach: \(error)") }
             return
         }
-        recordConversationExchange(user: transcript, assistant: answer)
+        recordConversationExchange(
+            user: transcript,
+            assistant: answer,
+            routeLabel: turnLabel,
+            backendShortName: turnBackend.shortName,
+            modelName: turnModelId,
+            latencyMs: turnLatencyMs
+        )
         lastSpokenAnswer = answer
         voiceState = .responding
         do { try await speechSynthesizer.speakText(answer) }
@@ -3970,7 +4311,7 @@ final class CompanionManager: ObservableObject {
         timerService.startTimer(seconds: request.seconds, spokenDuration: request.spokenDuration)
         print("⏲️ Timer: set for \(request.seconds)s (\(request.spokenDuration))")
         let message = "okay, timer set for \(request.spokenDuration). i'll let you know when it's done."
-        recordConversationExchange(user: transcript, assistant: message)
+        recordConversationExchange(user: transcript, assistant: message, routeLabel: "Timer")
         voiceState = .responding
         do { try await speechSynthesizer.speakText(message) }
         catch { print("⚠️ TTS error during timer: \(error)") }
@@ -3984,7 +4325,7 @@ final class CompanionManager: ObservableObject {
         switch intent {
         case .needsQuery:
             let message = AgentNarration.needsQueryLine
-            recordConversationExchange(user: transcript, assistant: message)
+            recordConversationExchange(user: transcript, assistant: message, routeLabel: "Media")
             voiceState = .responding
             do { try await speechSynthesizer.speakText(message) }
             catch { print("⚠️ TTS error during play-media: \(error)") }
@@ -4002,7 +4343,7 @@ final class CompanionManager: ObservableObject {
             run.start { [weak self] finalState in
                 guard let self else { return }
                 let line = AgentNarration.line(for: finalState, query: request.query)
-                self.recordConversationExchange(user: transcript, assistant: line)
+                self.recordConversationExchange(user: transcript, assistant: line, routeLabel: "Media")
                 self.lastSpokenAnswer = line
             }
         }
@@ -4064,7 +4405,13 @@ final class CompanionManager: ObservableObject {
         run.start { [weak self] finalState in
             guard let self else { return }
             let line = DraftNarration.line(for: finalState)
-            self.recordConversationExchange(user: transcript, assistant: line)
+            self.recordConversationExchange(
+                user: transcript,
+                assistant: line,
+                routeLabel: "Draft",
+                backendShortName: draftBackend.shortName,
+                modelName: draftModelId.isEmpty ? nil : draftModelId
+            )
             self.lastSpokenAnswer = line
             if draftBackend == .piT3 || draftBackend == .piMaple {
                 self.refreshWorkerStates()
@@ -4498,6 +4845,7 @@ final class CompanionManager: ObservableObject {
         if let backend, providerCatalog.status(for: backend)?.ready != true {
             refreshProviders()
         }
+        prewarmActiveHarnesses()
     }
 
     func setAdvocateShortcut(_ option: BuddyPushToTalkShortcut.ShortcutOption) {
@@ -4551,6 +4899,7 @@ final class CompanionManager: ObservableObject {
         if SherpaSpeakerEmbeddingProvider.isModelInstalled {
             SherpaSpeakerEmbeddingProvider.shared.warmUp()
         }
+        prewarmActiveHarnesses()
 
         advocateSystemAudioStartTask?.cancel()
         advocateSystemAudioStartTask = nil
@@ -5181,6 +5530,7 @@ final class CompanionManager: ObservableObject {
         liveCompanionOverlayModel.backendLabel = chatBackend.shortName
 
         liveCompanionOverlayController.show(model: liveCompanionOverlayModel)
+        prewarmActiveHarnesses()
 
         liveCompanionLevelCancellable?.cancel()
         liveCompanionLevelCancellable = advocateAudioListener.$currentLevel
@@ -5307,6 +5657,7 @@ final class CompanionManager: ObservableObject {
             self.liveCompanionOverlayModel.callsUsed = self.liveCompanionCallsUsed
             self.liveCompanionOverlayModel.isThinking = true
             self.liveCompanionOverlayModel.isSpeaking = false
+            self.syncChatHistoryNotchStatus()
             self.sendTranscriptToLocalModel(transcript: transcript, fromLiveCompanion: true)
         }
     }
@@ -5316,6 +5667,7 @@ final class CompanionManager: ObservableObject {
         liveCompanionOverlayModel.isThinking = false
         if speechSynthesizer.isPlaying {
             liveCompanionOverlayModel.isSpeaking = true
+            syncChatHistoryNotchStatus()
             let deadline = Date().addingTimeInterval(45)
             while speechSynthesizer.isPlaying && isLiveCompanionActive && !Task.isCancelled && Date() < deadline {
                 try? await Task.sleep(nanoseconds: 60_000_000)
@@ -5323,6 +5675,7 @@ final class CompanionManager: ObservableObject {
             liveCompanionEchoGate.recordSpeechEnded()
         }
         liveCompanionOverlayModel.isSpeaking = false
+        syncChatHistoryNotchStatus()
     }
 
     private func scheduleLiveCompanionSpeechDrain() {
@@ -5695,7 +6048,15 @@ final class CompanionManager: ObservableObject {
                 self.pendingDriveFollowUp = nil
             }
             let endBody = DriveNarration.endCard(end, driveKey: BuddyPushToTalkShortcut.currentShortcutOption.displayText).body
-            self.recordConversationExchange(user: originalTranscript, assistant: endBody)
+            self.recordConversationExchange(
+                user: originalTranscript,
+                assistant: endBody,
+                routeLabel: "Drive",
+                backendShortName: driveBackend.shortName,
+                modelName: model,
+                latencyMs: Int((Date().timeIntervalSince(driveStartedAt) * 1000).rounded()),
+                isLiveCompanion: fromLiveCompanion
+            )
             self.lastSpokenAnswer = endBody
             self.refreshWorkerStates()
             if fromLiveCompanion || self.isLiveCompanionActive {
@@ -5744,7 +6105,7 @@ final class CompanionManager: ObservableObject {
             }
         }
         print("🎵 Spotify: \(action) → \(outcome)")
-        recordConversationExchange(user: transcript, assistant: message)
+        recordConversationExchange(user: transcript, assistant: message, routeLabel: "Spotify")
         voiceState = .responding
         do { try await speechSynthesizer.speakText(message) }
         catch { print("⚠️ TTS error during spotify: \(error)") }
@@ -6620,5 +6981,27 @@ private final class Live3DStreamState: @unchecked Sendable {
         let newSlice = Array(extracted[dispatched...])
         dispatched = extracted.count
         return newSlice
+    }
+}
+
+/// Thread-safe interval throttle for live token-to-HUD updates in the Chat History notch.
+private final class NotchStreamThrottle: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lastEmitUptime: TimeInterval = 0
+    private let minInterval: TimeInterval
+
+    init(minInterval: TimeInterval = 0.08) {
+        self.minInterval = minInterval
+    }
+
+    func shouldEmit() -> Bool {
+        let now = ProcessInfo.processInfo.systemUptime
+        lock.lock()
+        defer { lock.unlock() }
+        if lastEmitUptime > 0, (now - lastEmitUptime) < minInterval {
+            return false
+        }
+        lastEmitUptime = now
+        return true
     }
 }

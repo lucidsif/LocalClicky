@@ -282,4 +282,27 @@ final class LocalClickySelfGuideTests: XCTestCase {
         XCTAssertTrue(emptyBlock.contains("built directly into Talk"))
         XCTAssertTrue(emptyBlock.contains("no separate shortcut needed"))
     }
+
+    func testChatHistoryNotchSelfIntrospectionAndPromptBlock() {
+        let queries = [
+            "how do i see my chat history?",
+            "where do i find my conversation history?",
+            "how do i use the history notch?",
+            "how does the top notch work?"
+        ]
+        for query in queries {
+            XCTAssertTrue(
+                SelfIntrospectionIntent.isAskingAboutLocalClicky(query),
+                "Expected self-introspection = true for: \(query)"
+            )
+        }
+
+        // Normal sentence with "top notch" outside a how-to / shortcut query must stay false.
+        XCTAssertFalse(SelfIntrospectionIntent.isAskingAboutLocalClicky("that coffee shop is top notch"))
+
+        let block = LocalClickySelfGuide.promptBlock(for: LocalClickyRuntimeCapabilities())
+        XCTAssertTrue(block.contains("Chat history notch"))
+        XCTAssertTrue(block.contains("top-center notch"))
+        XCTAssertTrue(block.contains("Pin, Copy, Clear"))
+    }
 }

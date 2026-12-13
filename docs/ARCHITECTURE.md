@@ -959,9 +959,63 @@ memorizing documentation (see [`docs/SHORTCUTS-AND-CAPABILITIES.md`](SHORTCUTS-A
   turns so normal turns incur zero prompt token overhead.
 - **`LocalClickySelfGuide`** formats a compact, grounded system block from a live
   `LocalClickyRuntimeCapabilities` snapshot (current remapped shortcuts, Talk trigger mode,
-  per-role backends, STT/TTS preferences, Bengali install availability, and drawing/web toggles)
-  and injects it across all three engines (**Studio Broker**, **T3 Pi**, and **T3 Maple**, `0`
-  images).
+  per-role backends, STT/TTS preferences, Bengali install availability, Chat History notch state,
+  and drawing/web toggles) and injects it across all three engines (**Studio Broker**, **T3 Pi**,
+  and **T3 Maple**, `0` images).
+
+## Cross-Harness Worker Pre-Warming, RPC Caching & Language Parity
+
+`PiHarnessClient` (`Sources/LocalBrainKit/PiHarnessClient.swift`) and `CompanionManager` keep
+**T3 Pi** (`pi-t3`) and **T3 Maple** (`pi-maple`) responsive and consistent with **Studio Broker**
+across turns:
+
+- **Proactive selective pre-warming (`PiHarnessClient.prewarm()`,
+  `CompanionManager.prewarmActiveHarnesses()`):** warms only actively configured `pi-t3` /
+  `pi-maple` workers on launch (after `refreshProviders()`), when switching engines/roles, and
+  when starting Silent Advocate or Continuous Live Companion. This eliminates the cold subprocess
+  spawn penalty on Turn 1 while guaranteeing unconfigured workers are never spawned.
+- **Warm-session RPC & version caching:** `PiHarnessClient` tracks the active warm worker's
+  configured `(provider, modelId)` and `thinkingLevel`, skipping redundant `set_model` and
+  `set_thinking_level` JSON-RPC round-trips across back-to-back turns with the same model and
+  thinking level (re-applying cleanly whenever the requested model/thinking level changes or the
+  worker restarts). Similarly, `probe()` reuses `cachedVersion` when a warm worker is already
+  alive instead of spawning a redundant `--version` subprocess.
+- **Web-reach language parity:** `handleWebReachCommand` and `synthesizeAndSpeakWebAnswer`
+  propagate `responseLanguage` (English / Bengali) cleanly across Studio Broker, T3 Pi, and T3
+  Maple, matching normal turns and Show Text.
+
+## Top-Center Chat History Notch HUD
+
+LocalClicky provides a Hey Clicky–style slim top-center pull-down conversation drawer split cleanly
+between pure `LocalBrainKit` state and an AppKit/SwiftUI overlay:
+
+- **Pure bounded history core (`Sources/LocalBrainKit/ChatHistory.swift`):**
+  - `ChatHistoryEntry` captures each turn's user utterance, live-updating assistant reply, route
+    label, backend/model badge metadata, latency in milliseconds, timestamp, streaming state, and
+    Live Companion flag.
+  - `ChatHistoryStore` retains up to **`50`** display turns (`maxDisplayEntries`) for the notch UI
+    and clipboard export while slicing only the last **`10`** completed exchanges
+    (`maxPromptContextExchanges`) for LLM prompt history via `promptExchanges()`.
+  - `ChatHistoryStore.sanitizeDisplayText(_:)` strips `<think>` / `<thought>` blocks,
+    `[POINT]`, `[SHAPE]`, `[HIGHLIGHT]`, `[MOTION]`, and `[STEP]` control tags (including partial
+    trailing tags mid-stream) and collapses excess blank lines while preserving English and Bengali
+    Unicode.
+- **Non-activating top-center notch overlay (`Sources/LocalClicky/Overlay/ChatHistoryNotchWindow.swift`):**
+  - `ChatHistoryNotchPanel` (`.nonactivatingPanel`, `canBecomeKey = false`, `sharingType = .none`
+    so it never steals focus and stays invisible to screen shares/screenshots) is managed by
+    `ChatHistoryNotchWindowController` and renders `ChatHistoryNotchView` driven by
+    `ChatHistoryNotchModel`.
+  - Rests as a slim **`176 × 24` pt** dark-glass pill with a flat top edge flush with
+    `screen.visibleFrame.maxY` directly below the macOS menu bar / MacBook hardware notch.
+  - Expands smoothly on hover (**`70 ms`** open intent, **`340 ms`** grace close) into a
+    **`468 pt`-wide** scrollable dark-glass dropdown with live-streaming reply bubbles, distinct
+    `You` / `LocalClicky` cards, engine/route/latency/timestamp badges, per-message **`Copy`**,
+    **`Copy All`**, **`Pin`**, and **`Clear`**. Multi-monitor positioning locks onto
+    `anchoredScreen` while expanded or pinned so moving the pointer across displays does not jump
+    the drawer.
+- **Configuration & self-introspection:** toggled via `ModelPreferences.showChatHistoryNotch`
+  (**"Top-center chat history notch"** in **Overlay & Drawing**, default **ON**) and surfaced by
+  `LocalClickySelfGuide` (*"how do I see my chat history?"*).
 
 ## Measured on this dev machine (M2, 16 GB)
 

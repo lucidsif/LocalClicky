@@ -43,6 +43,15 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
     JSON‑RPC worker constrained to an allowed project `cwd`
     (`~/code/*` except `~/code/agent-guards`, `~/maple-projects/*`, `~/wiki/*`,
     `~/mirat/*`, never `/tmp`).
+  - **Cross-harness pre-warming & RPC caching**: `PiHarnessClient.prewarm()` +
+    `CompanionManager.prewarmActiveHarnesses()` proactively warm only actively configured
+    `pi-t3` / `pi-maple` workers on launch (after `refreshProviders()`), engine switches,
+    and Advocate / Live Companion start — eliminating Turn-1 cold spawn latency without ever
+    spawning unconfigured workers. `PiHarnessClient` caches the active warm-session
+    `(provider, modelId)` and `thinkingLevel` so back-to-back turns with the same model and
+    thinking level skip redundant `set_model` / `set_thinking_level` RPC round-trips
+    (re-applying cleanly on model change or worker restart), and skips redundant `--version`
+    subprocess spawns in `probe()` when a warm worker and `cachedVersion` are already alive.
 - **Security boundaries (multi‑backend)**: LocalClicky never reads `~/.pi*`,
   `~/.pi-maple`, or `~/.t3/userdata`, never connects to T3 Code control‑plane ports
   `3773` / `3774`, spawns Pi workers with a stripped allowlist environment
@@ -86,7 +95,8 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   `"sure, i'll respond in english now."`), and enforces strict Bengali Unicode script replies (no
   English or Romanized Banglish) at both the system prompt and user-turn boundary
   (`appendingUserTurnLanguageReminder`) across Studio Broker, T3 Pi, and T3 Maple (chat,
-  screen/OCR, web/page, show-text, visual stage narration) while leaving English and pinned
+  screen/OCR, web/page including `handleWebReachCommand` / `synthesizeAndSpeakWebAnswer`,
+  show-text, visual stage narration) while leaving English and pinned
   `inkDescribe` prompts byte-for-byte unchanged. `SpokenTextSanitizer` preserves Bengali Unicode,
   conjunct joiners (`U+200C`/`U+200D`), and dari (`।`), expands email addresses
   (`bob.smith@gmail.com` → `"bob dot smith at gmail dot com"`) and standalone domains cleanly
@@ -303,6 +313,24 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   status pill beside the blue cursor spinner in `BlueCursorView` and in
   `CompanionPanelView`'s header + live activity strip, with distinct local
   (`LOCAL`, blue) vs online (`WEB`, amber) styling.
+- **Top-center Chat History notch**: `ChatHistoryStore` / `ChatHistoryEntry`
+  (`Sources/LocalBrainKit/ChatHistory.swift`) retain up to `50` display turns
+  (`maxDisplayEntries`) with live streaming updates stripped of `<think>` /
+  `[POINT]` / `[SHAPE]` / `[HIGHLIGHT]` / `[MOTION]` / `[STEP]` tags via
+  `sanitizeDisplayText`, route/backend/model/latency metadata, and clipboard export,
+  while slicing the last `10` completed exchanges for LLM prompt history
+  (`promptExchanges()`). `ChatHistoryNotchWindow.swift` (`ChatHistoryNotchModel`,
+  `ChatHistoryNotchView`, `ChatHistoryNotchPanel`, `ChatHistoryNotchWindowController`)
+  renders a slim `176 × 24` pt dark-glass pill with a flat top edge flush with
+  `screen.visibleFrame.maxY` directly below the menu bar / MacBook hardware notch;
+  hovering (`70 ms` open intent, `340 ms` grace close) smoothly expands it into a
+  `468 pt`-wide scrollable dropdown (`NSPanel`, `.nonactivatingPanel`,
+  `canBecomeKey = false`, `sharingType = .none` screen-share invisible, multi-monitor
+  aware with anchored screen lock while open/pinned) with live streaming reply
+  bubbles, `You` / `LocalClicky` bubbles, engine/route/latency/timestamp badges,
+  per-message `Copy`, `Copy All`, `Pin`, and `Clear`. Toggleable via
+  `ModelPreferences.showChatHistoryNotch` (`"Top-center chat history notch"` in
+  **Overlay & Drawing**, default `true`) and surfaced by `LocalClickySelfGuide`.
 - **Sketches**: with drawing on, `DrawingRouting` sends "draw tic tac toe on the screen"
   to `.screenSketch` (and "clear that" to `.clearMarks`) before the mark patterns.
   `SketchIntent.parse` reads the figure, placement (nine regions), size and tic tac toe
@@ -449,7 +477,7 @@ See `docs/ARCHITECTURE.md` for the full pipeline.
 | File | Purpose |
 |---|---|
 | `Sources/LocalBrainKit/InferenceProvider.swift` | Shared `InferenceProvider` protocol, `InferenceBackend` enum, `ProviderCatalog`, `ModelProfile`, and `ModelProfileStore`. |
-| `Sources/LocalBrainKit/PiHarnessClient.swift` | JSON‑RPC client (`PiJSONLFramer`, `PiSecurityPolicy`) for warm `pi-t3` and `pi-maple` subprocesses. |
+| `Sources/LocalBrainKit/PiHarnessClient.swift` | JSON‑RPC client (`PiJSONLFramer`, `PiSecurityPolicy`) for warm `pi-t3` and `pi-maple` subprocesses, with proactive `prewarm()`, warm-session `(provider, modelId)` / `thinkingLevel` RPC caching, and live-worker `cachedVersion` reuse in `probe()`. |
 | `Sources/LocalBrainKit/OpenAICompatClient.swift` | Loopback OpenAI‑compatible streaming client for Studio Broker (`127.0.0.1:8895/v1`) with `/v1/models` filtering and `chat_template_kwargs` (`enable_thinking`) forwarding from `thinkingLevel`. |
 | `Sources/LocalClicky/Local/PiProcessTransport.swift` | App-layer lifecycle manager (`PiHarnessRuntime`) for warm `pi-t3` / `pi-maple` workers and quit-time shutdown. |
 | `Sources/LocalClicky/Panel/ModelCreatorSheet.swift` | UI sheet for creating and managing local `ModelProfile` entries across Studio Broker, T3 Pi, and T3 Maple. |
@@ -462,6 +490,7 @@ See `docs/ARCHITECTURE.md` for the full pipeline.
 | `Sources/LocalBrainKit/ConversationRouter.swift` | Per‑turn routing: clipboard / app‑launch / browser command vs screen vs text (with page-first routing for open browser pages). |
 | `Sources/LocalBrainKit/BrowserPageContext.swift` | Pure full-page browser Q&A core: `BrowserPageSnapshot`, `BrowserPageIntent` (explicit page reference, named browser matching, ambient check filter, supplemental web search, live-gap enrichment cues), `BrowserPageContext` (supported browser detection, ambient overlap check `hasRelevantOverlap`, 12,000-char relevance excerpter, injection-safe untrusted-data `promptBlock`, page/page+web system prompts, and grounded `webSearchQuery`). |
 | `Sources/LocalBrainKit/TurnActivityStatus.swift` | Pure live turn activity model and formatting helpers (`TurnActivityKind`, `TurnActivityStatus`) rendered beside the blue cursor spinner in `BlueCursorView` and in `CompanionPanelView`'s header + activity strip (`LOCAL` vs online `WEB` styling). |
+| `Sources/LocalBrainKit/ChatHistory.swift` | Pure bounded conversation history store (`ChatHistoryEntry`, `ChatHistoryStore`): up to `50` display turns with live streaming updates, `sanitizeDisplayText` stripping `<think>`/`[POINT]`/`[SHAPE]`/`[HIGHLIGHT]`/`[MOTION]`/`[STEP]` tags, route/backend/model/latency metadata, clipboard export, and `promptExchanges()` slicing the last `10` completed exchanges for LLM context. |
 | `Sources/LocalBrainKit/Ink*.swift`, `ScreenMapping.swift`, `GestureSummary.swift`, `AccessibilitySummary.swift` | Ink in, all pure and unit‑tested: `InkPalette` (presets and the resolved three‑pass style, timings, cursor outline), `InkStroke` (jiggle, dwells reported at 0.35 s, marks split at 0.6 s), `AccessibilityTreeWalk` (bounded window walk + link address lookup), `InkTurn` (analyse + composite + close‑up), `InkRouting` (ink forces a screen turn), `InkAccessibilityGrid` (AX probe points), `ScreenMapping` (pixel / display / global / CG spaces). Ink out: `SpeechMarkScheduler` times each mark to the clip that speaks its sentence (`SpeechSynthesizing.onClipStart`). |
 | `Sources/LocalBrainKit/PointingFollowUp.swift`, `PointSnap.swift` | Pure and unit-tested: the follow-up object of a pointing turn, and the snap decisions (title bar of a window, label match of a control) in Core Graphics points. The window and Accessibility reads are `Sources/LocalClicky/Capture/PointSnapper.swift`. |
 | `Sources/LocalBrainKit/InkTurnPolicy.swift`, `PointingTarget.swift`, `Sketch.swift` | Pure and unit‑tested: naming vs explain for an ink turn (`InkQuestion`), whether a pointing request names a window, and the sketch turn (`SketchIntent`, `ClearMarksIntent`, `SketchTemplate`, `SketchLimits`, `SketchTiming`), the step sketch and its record (`SketchPrompts.swift`, `SketchSteps.swift`, `SketchLabel.swift`, `SketchCanvas.swift`; a new file because `LocalPrompts.swift` is pinned). The prompts `inkExplain`, `windowTargetLine` and `screenSketchResponse` are pinned by sha256 in the tests; clicky-eval pins the same strings. |
@@ -496,6 +525,7 @@ See `docs/ARCHITECTURE.md` for the full pipeline.
 | `Sources/LocalClicky/Browser/BrowserActionExecutor.swift` | Opens planned URLs in the default browser (navigation only). |
 | `Sources/LocalClicky/Voice/*` | Push‑to‑talk + Apple Speech / Whisper STT pipeline, `AdvocateAudioListener` (`AudioSegmentVADPipeline` mic VAD), `SystemAudioListener` (macOS 14+ `ScreenCaptureKit` 16 kHz mono call audio capture), and `SherpaSpeakerEmbeddingProvider` (on-device `sherpa-onnx` neural speaker embedding extractor). |
 | `Sources/LocalClicky/Overlay/OverlayWindow.swift` | Blue cursor overlay (the signature feature), with the cursor outline. |
+| `Sources/LocalClicky/Overlay/ChatHistoryNotchWindow.swift` | Slim top-center dark-glass Chat History notch HUD (`ChatHistoryNotchModel`, `ChatHistoryNotchView`, `ChatHistoryNotchPanel`, `ChatHistoryNotchWindowController`): `176 × 24` pt pill flush with `screen.visibleFrame.maxY`, `70 ms` hover-open / `340 ms` grace-close expansion into a `468 pt` scrollable drawer (`.nonactivatingPanel`, `canBecomeKey = false`, `sharingType = .none`, multi-monitor screen lock while open/pinned, live streaming replies, `Copy`, `Copy All`, `Pin`, `Clear`). |
 | `Sources/LocalClicky/Overlay/InkTrailModel.swift` | Live ink: samples the overlay's 16 ms poll while the keys are held (no event tap), draws per screen, holds 1.5 s then fades the group. |
 | `Sources/LocalClicky/Panel/*` | Menu‑bar panel UI. |
 | `Sources/LocalClicky/Capture/CompanionScreenCaptureUtility.swift` | ScreenCaptureKit screenshots. |

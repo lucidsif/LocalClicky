@@ -40,6 +40,7 @@ enum ModelPreferences {
     static let dictationTriggerModeKey = "localClicky.dictationTriggerMode"
     static let liveCompanionShortcutKey = "localClicky.liveCompanionShortcut"
     static let liveCompanionWatchScreenKey = "localClicky.liveCompanionWatchScreen"
+    static let showChatHistoryNotchKey = "localClicky.showChatHistoryNotch"
     static let defaultMapleWorkingDirectory = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
         .appendingPathComponent("code/LocalClicky", isDirectory: true).path
     static let defaultMaxScreenshotEdge = 1440
@@ -357,6 +358,17 @@ enum ModelPreferences {
                 : UserDefaults.standard.bool(forKey: liveCompanionWatchScreenKey)
         }
         set { UserDefaults.standard.set(newValue, forKey: liveCompanionWatchScreenKey) }
+    }
+
+    /// Whether the slim top-center Chat History notch HUD is displayed below the menu bar.
+    /// Defaults to `true`.
+    static var showChatHistoryNotch: Bool {
+        get {
+            UserDefaults.standard.object(forKey: showChatHistoryNotchKey) == nil
+                ? true
+                : UserDefaults.standard.bool(forKey: showChatHistoryNotchKey)
+        }
+        set { UserDefaults.standard.set(newValue, forKey: showChatHistoryNotchKey) }
     }
 
     static var driveBackend: InferenceBackend {

@@ -1064,7 +1064,7 @@ final class PiHarnessClientTests: XCTestCase {
         let initialState = await client.state
         XCTAssertEqual(initialState, .cold)
 
-        try await client.prewarm()
+        await client.prewarm()
         let readyState = await client.state
         XCTAssertEqual(readyState, .ready)
         XCTAssertEqual(transport.spawnCalls.count, 1)
@@ -1434,6 +1434,280 @@ final class PiHarnessClientTests: XCTestCase {
         XCTAssertEqual(SelectionContext.preferredModel(for: .vision, in: status.models, backend: .piMaple)?.id, "gemma4-31b")
         XCTAssertEqual(SelectionContext.preferredModel(for: .grounding, in: status.models, backend: .piMaple)?.id, "gemma4-31b")
         XCTAssertEqual(SelectionContext.preferredModel(for: .chat, in: status.models, backend: .piMaple)?.id, "kimi-k3-1-pro")
+        await client.shutdown()
+    }
+
+    // MARK: - TASK-62 Performance & Prewarm Tests
+
+    func testPrewarmBootsWarmSessionAndIsIdempotent() async {
+        let warmSession = MockPiRPCSession()
+        let transport = MockPiRPCTransport { _ in warmSession }
+        let client = PiHarnessClient(
+            backend: .piT3,
+            transport: transport,
+            workingDirectory: "/Users/tester/code/LocalClicky",
+            homeDirectory: "/Users/tester"
+        )
+
+        let coldState = await client.state
+        XCTAssertEqual(coldState, .cold)
+
+        await client.prewarm()
+        let readyAfterFirst = await client.state
+        XCTAssertEqual(readyAfterFirst, .ready)
+        XCTAssertEqual(transport.spawnCalls.count, 1)
+
+        // Second prewarm while already ready must be a no-op.
+        await client.prewarm()
+        let readyAfterSecond = await client.state
+        XCTAssertEqual(readyAfterSecond, .ready)
+        XCTAssertEqual(transport.spawnCalls.count, 1)
+
+        await client.shutdown()
+
+        // Maple client with disallowed cwd must safely no-op without spawning.
+        let mapleTransport = MockPiRPCTransport { _ in MockPiRPCSession() }
+        let disallowedMaple = PiHarnessClient(
+            backend: .piMaple,
+            transport: mapleTransport,
+            workingDirectory: "/tmp/not-allowed",
+            homeDirectory: "/Users/tester"
+        )
+        await disallowedMaple.prewarm()
+        let mapleState = await disallowedMaple.state
+        XCTAssertEqual(mapleState, .cold)
+        XCTAssertEqual(mapleTransport.spawnCalls.count, 0)
+
+        // Unsupported backend (.studioBroker) must safely no-op without spawning.
+        let studioTransport = MockPiRPCTransport { _ in MockPiRPCSession() }
+        let studioPi = PiHarnessClient(
+            backend: .studioBroker,
+            transport: studioTransport,
+            workingDirectory: "/Users/tester/code/LocalClicky",
+            homeDirectory: "/Users/tester"
+        )
+        await studioPi.prewarm()
+        let studioState = await studioPi.state
+        XCTAssertEqual(studioState, .cold)
+        XCTAssertEqual(studioTransport.spawnCalls.count, 0)
+    }
+
+    func testWarmSessionSkipsRedundantSetModelAndThinkingLevelAcrossSameModelTurnsAndReappliesOnModelChange() async throws {
+        func makeSession() -> MockPiRPCSession {
+            MockPiRPCSession { cmd, session in
+                let type = cmd["type"] as? String
+                let id = cmd["id"] as? String
+                switch type {
+                case "new_session", "set_model", "set_thinking_level":
+                    session.emitJSON(["type": "response", "id": id as Any, "command": type as Any, "success": true])
+                case "prompt":
+                    let message = cmd["message"] as? String ?? ""
+                    session.emitJSON(["type": "response", "id": id as Any, "command": "prompt", "success": true])
+                    session.emitJSON([
+                        "type": "message_end",
+                        "message": ["role": "assistant", "content": "ok:\(message)", "stopReason": "stop"],
+                    ])
+                    session.emitJSON(["type": "agent_settled"])
+                default:
+                    break
+                }
+            }
+        }
+
+        let session1 = makeSession()
+        let session2 = makeSession()
+        let lock = NSLock()
+        var sessions = [session1, session2]
+        let transport = MockPiRPCTransport { _ in
+            lock.lock(); defer { lock.unlock() }
+            return sessions.removeFirst()
+        }
+
+        let client = PiHarnessClient(
+            backend: .piT3,
+            transport: transport,
+            workingDirectory: "/Users/tester/code/LocalClicky",
+            homeDirectory: "/Users/tester"
+        )
+
+        // Turn 1: initial model + thinking -> sends set_model and set_thinking_level.
+        _ = try await client.streamChat(
+            InferenceChatRequest(
+                backend: .piT3,
+                provider: "anthropic",
+                modelId: "claude-sonnet-4",
+                messages: [.user("t1")],
+                thinkingLevel: .off,
+                resetSession: true
+            )
+        ) { _ in }
+        XCTAssertEqual(
+            session1.sentObjects.compactMap { $0["type"] as? String },
+            ["new_session", "set_model", "set_thinking_level", "prompt"]
+        )
+
+        // Turn 2: identical provider, model, thinking -> skips BOTH set_model and set_thinking_level.
+        let countBeforeTurn2 = session1.sentObjects.count
+        _ = try await client.streamChat(
+            InferenceChatRequest(
+                backend: .piT3,
+                provider: "anthropic",
+                modelId: "claude-sonnet-4",
+                messages: [.user("t2")],
+                thinkingLevel: .off,
+                resetSession: true
+            )
+        ) { _ in }
+        XCTAssertEqual(
+            Array(session1.sentObjects.dropFirst(countBeforeTurn2)).compactMap { $0["type"] as? String },
+            ["new_session", "prompt"]
+        )
+
+        // Turn 3: same model, different thinking -> skips set_model, sends set_thinking_level.
+        let countBeforeTurn3 = session1.sentObjects.count
+        _ = try await client.streamChat(
+            InferenceChatRequest(
+                backend: .piT3,
+                provider: "anthropic",
+                modelId: "claude-sonnet-4",
+                messages: [.user("t3")],
+                thinkingLevel: .medium,
+                resetSession: true
+            )
+        ) { _ in }
+        XCTAssertEqual(
+            Array(session1.sentObjects.dropFirst(countBeforeTurn3)).compactMap { $0["type"] as? String },
+            ["new_session", "set_thinking_level", "prompt"]
+        )
+
+        // Turn 4: model changes, same thinking (.medium) -> sends BOTH set_model and set_thinking_level.
+        let countBeforeTurn4 = session1.sentObjects.count
+        _ = try await client.streamChat(
+            InferenceChatRequest(
+                backend: .piT3,
+                provider: "anthropic",
+                modelId: "claude-opus-4",
+                messages: [.user("t4")],
+                thinkingLevel: .medium,
+                resetSession: true
+            )
+        ) { _ in }
+        XCTAssertEqual(
+            Array(session1.sentObjects.dropFirst(countBeforeTurn4)).compactMap { $0["type"] as? String },
+            ["new_session", "set_model", "set_thinking_level", "prompt"]
+        )
+
+        // Turn 5: same new model + same thinking -> skips BOTH again.
+        let countBeforeTurn5 = session1.sentObjects.count
+        _ = try await client.streamChat(
+            InferenceChatRequest(
+                backend: .piT3,
+                provider: "anthropic",
+                modelId: "claude-opus-4",
+                messages: [.user("t5")],
+                thinkingLevel: .medium,
+                resetSession: true
+            )
+        ) { _ in }
+        XCTAssertEqual(
+            Array(session1.sentObjects.dropFirst(countBeforeTurn5)).compactMap { $0["type"] as? String },
+            ["new_session", "prompt"]
+        )
+
+        // Restart resets cached warm-session model/thinking state so fresh worker receives both.
+        try await client.restart()
+        _ = try await client.streamChat(
+            InferenceChatRequest(
+                backend: .piT3,
+                provider: "anthropic",
+                modelId: "claude-opus-4",
+                messages: [.user("t6")],
+                thinkingLevel: .medium,
+                resetSession: true
+            )
+        ) { _ in }
+        XCTAssertEqual(
+            session2.sentObjects.compactMap { $0["type"] as? String },
+            ["new_session", "set_model", "set_thinking_level", "prompt"]
+        )
+
+        await client.shutdown()
+    }
+
+    func testProbeSkipsVersionSubprocessWhenWarmSessionAndCachedVersionExist() async {
+        let offlineDiscoverySession = MockPiRPCSession { cmd, session in
+            guard (cmd["type"] as? String) == "get_available_models",
+                  let id = cmd["id"] as? String else { return }
+            session.emitJSON([
+                "type": "response",
+                "id": id,
+                "command": "get_available_models",
+                "success": true,
+                "data": [
+                    "models": [
+                        ["provider": "anthropic", "id": "claude-sonnet-4", "input": ["text", "image"]],
+                    ],
+                ],
+            ])
+        }
+
+        let warmSession = MockPiRPCSession { cmd, session in
+            guard (cmd["type"] as? String) == "get_available_models",
+                  let id = cmd["id"] as? String else { return }
+            session.emitJSON([
+                "type": "response",
+                "id": id,
+                "command": "get_available_models",
+                "success": true,
+                "data": [
+                    "models": [
+                        ["provider": "anthropic", "id": "claude-sonnet-4", "input": ["text", "image"]],
+                        ["provider": "anthropic", "id": "claude-opus-4", "input": ["text", "image"]],
+                    ],
+                ],
+            ])
+        }
+
+        let transport = MockPiRPCTransport(versionResult: .success("pi-t3 2.5.0")) { call in
+            if call.arguments.contains("--offline") {
+                return offlineDiscoverySession
+            }
+            return warmSession
+        }
+
+        let client = PiHarnessClient(
+            backend: .piT3,
+            transport: transport,
+            workingDirectory: "/Users/tester/code/LocalClicky",
+            homeDirectory: "/Users/tester"
+        )
+
+        // Initial probe caches CLI version and models via offline discovery.
+        let firstStatus = await client.probe()
+        XCTAssertTrue(firstStatus.ready)
+        XCTAssertEqual(firstStatus.version, "pi-t3 2.5.0")
+        XCTAssertEqual(firstStatus.models.map(\.id), ["claude-sonnet-4"])
+        XCTAssertEqual(transport.probeVersionCalls.count, 1)
+
+        // Prewarm starts the persistent warm worker.
+        await client.prewarm()
+        XCTAssertEqual(transport.spawnCalls.count, 2)
+
+        // Subsequent probe with alive warm session + cachedVersion must skip `--version` subprocess.
+        let secondStatus = await client.probe()
+        XCTAssertTrue(secondStatus.ready)
+        XCTAssertEqual(secondStatus.version, "pi-t3 2.5.0")
+        XCTAssertEqual(secondStatus.models.map(\.id), ["claude-sonnet-4", "claude-opus-4"])
+        XCTAssertEqual(
+            transport.probeVersionCalls.count,
+            1,
+            "probe() must not spawn a redundant --version subprocess when warm session and cachedVersion exist"
+        )
+        XCTAssertEqual(
+            warmSession.sentObjects.filter { ($0["type"] as? String) == "get_available_models" }.count,
+            1
+        )
+
         await client.shutdown()
     }
 }

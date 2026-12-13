@@ -1095,14 +1095,32 @@ struct CompanionPanelView: View {
         }
     }
 
-    // MARK: - Drawing (ink style and shapes)
+    // MARK: - Overlay & Drawing (chat history notch, ink style, and shapes)
 
     private var drawingSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("DRAWING")
+            Text("OVERLAY & DRAWING")
                 .font(.system(size: 10, weight: .semibold, design: .rounded))
                 .foregroundColor(DS.Colors.textTertiary)
                 .accessibilityAddTraits(.isHeader)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Toggle(isOn: Binding(
+                    get: { companionManager.showChatHistoryNotch },
+                    set: { companionManager.setShowChatHistoryNotch($0) }
+                )) {
+                    Text("Top-center chat history notch")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(DS.Colors.textSecondary)
+                }
+                .toggleStyle(.switch)
+                .tint(DS.Colors.accent)
+
+                Text("Hover top-center below the menu bar to browse and copy recent replies.")
+                    .font(.system(size: 10, weight: .regular))
+                    .foregroundColor(DS.Colors.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             InkStyleRow(inkTrail: companionManager.inkTrail)
 

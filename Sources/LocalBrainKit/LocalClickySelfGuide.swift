@@ -153,7 +153,8 @@ public enum SelfIntrospectionIntent {
         "dictation", "dictation mode",
         "push to talk", "tap to talk", "hold to talk", "press to start",
         "talking to you", "talk to you", "speak to you",
-        "clear marks", "clear sketch"
+        "clear marks", "clear sketch",
+        "chat history", "conversation history", "see my history", "top notch", "history notch"
     ]
 
     private static let howToPrefixes: [String] = [
@@ -172,7 +173,8 @@ public enum SelfIntrospectionIntent {
         "drive mode", "computer use",
         "maple mode", "pi maple", "t3 maple", "studio broker", "t3 pi", "pi t3",
         "localclicky", "local clicky",
-        "draw in 3d", "sketch in 3d", "3d stage", "3d mode", "2d sketch", "keep a sketch"
+        "draw in 3d", "sketch in 3d", "3d stage", "3d mode", "2d sketch", "keep a sketch",
+        "chat history", "conversation history", "see my history", "top notch", "history notch"
     ]
 
     private static let directRuntimeAndCapabilityPhrases: [String] = [
@@ -500,7 +502,7 @@ public enum LocalClickySelfGuide {
 
         return """
         LOCALCLICKY SELF-GUIDE (LIVE STATE — ANSWER FACTUALLY):
-        Identity: 100% local macOS menu-bar companion (no cloud except opt-in web lookup "checking the web..." and one-shot YouTube play search).
+        Identity: 100% local macOS menu-bar companion (no cloud except opt-in web lookup and one-shot YouTube search).
 
         Live Shortcuts Right Now:
         - Talk / Dictation: \(state.talkShortcut) (\(state.dictationTriggerModeName); Hold to talk or Press to start / stop in Voice & Language)
@@ -517,17 +519,18 @@ public enum LocalClickySelfGuide {
         - Bengali: STT installed \(bnSTT), TTS available \(bnTTS)\(bengaliHint)
 
         Capabilities & Triggers:
-        - Screen, ink & pointing/clicking ([POINT:x,y]): all 3 engines (Vision, or OCR + Browser AX + Accessibility coordinate grounding on text-only models).
+        - Screen, ink & pointing ([POINT:x,y]): all 3 engines (Vision, or OCR + Browser AX + Accessibility coordinate grounding on text-only).
         - Browser pages: full Safari/Chrome/Arc/Brave/Edge/Firefox/Orion/Dia AX text (no scroll); opt-in web.
         - 2D sketch: "sketch ..." / "draw ..." (force 2D: "in 2D" / "flat diagram").
         - 3D WebGL stage: offline streaming 3D ("in 3D" / "3D model of ..."; auto for mechanical/anatomical/geometric).
         - Drive / Computer Use: multi-step (Vision+AX on Studio/Pi; AX-only on Maple); SendGuard blocks Send/Delete.
-        - Silent Advocate: audio-only, 0 audio, screen-share-invisible HUD (sharingType=.none); modes: Coach (brief + Claims Ledger), Answer Cue (live streaming talking points + local Personal Facts), Both.
+        - Silent Advocate: audio-only, screen-share-invisible HUD (sharingType=.none); Coach (Claims Ledger), Answer Cue (streaming talking points + Personal Facts), Both.
         - Live Companion: hands-free voice + screen watching with echo gating.
+        - Chat history notch: hover the slim top-center notch below the menu bar for live & past chat history (Pin, Copy, Clear).
         - Docs: docs/SHORTCUTS-AND-CAPABILITIES.md, docs/VOICE-AND-ADVOCATE.md.
 
         Honest Limitations:
-        - Freehand [SHAPE] marks on non-text graphics work best with Vision; AX+OCR pointing/clicking covers controls & text on text-only models.
+        - Freehand [SHAPE] on non-text graphics works best with Vision; AX+OCR pointing covers controls & text on text-only.
         - Bengali STT needs on-device Whisper (./scripts/fetch-bengali-voice.sh) or local Speech Server (127.0.0.1:8301); Apple Speech has no Bengali locale.
         - Never sends emails or clicks Send/Delete (SendGuard).
         """
