@@ -698,6 +698,56 @@ public struct EnrolledUserVoiceprint: Codable, Equatable, Sendable {
         self.enrolledAt = enrolledAt
         self.version = version
     }
+
+    public func toAllyVoiceprint(name: String = "Me", isPrimaryUser: Bool = true) -> EnrolledAllyVoiceprint {
+        EnrolledAllyVoiceprint(
+            name: name,
+            profile: profile,
+            sampleCount: sampleCount,
+            enrolledAt: enrolledAt,
+            version: version,
+            isPrimaryUser: isPrimaryUser
+        )
+    }
+}
+
+/// Persisted multi-sample voiceprint for one member on "Our Side"
+/// (primary user or a trusted ally such as a spouse/partner/teammate).
+public struct EnrolledAllyVoiceprint: Codable, Equatable, Identifiable, Sendable {
+    public let id: UUID
+    public var name: String
+    public let profile: SpeakerVoiceProfile
+    public let sampleCount: Int
+    public let enrolledAt: Date
+    public let version: Int
+    public var isPrimaryUser: Bool
+
+    public var promptLabel: String {
+        isPrimaryUser ? "You" : "Our Side · \(name)"
+    }
+
+    public var shortDisplayLabel: String {
+        isPrimaryUser ? "You" : name
+    }
+
+    public init(
+        id: UUID = UUID(),
+        name: String,
+        profile: SpeakerVoiceProfile,
+        sampleCount: Int,
+        enrolledAt: Date = Date(),
+        version: Int = 1,
+        isPrimaryUser: Bool = false
+    ) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.id = id
+        self.name = trimmed.isEmpty ? (isPrimaryUser ? "Me" : "Partner") : trimmed
+        self.profile = profile
+        self.sampleCount = sampleCount
+        self.enrolledAt = enrolledAt
+        self.version = version
+        self.isPrimaryUser = isPrimaryUser
+    }
 }
 
 /// Output of classifying one incoming speech segment against enrolled speaker voices.
@@ -708,6 +758,10 @@ public struct SpeakerClassificationResult: Equatable, Sendable {
     public let distanceToUser: Float?
     public let distanceToCounterparty: Float?
     public let clusterLabel: String?
+    public let matchedAllyID: UUID?
+    public let matchedAllyName: String?
+    public let matchedAllyPromptLabel: String?
+    public let matchedAllyShortLabel: String?
 
     public init(
         role: SpeakerRole,
@@ -715,7 +769,11 @@ public struct SpeakerClassificationResult: Equatable, Sendable {
         justEnrolledCounterparty: Bool = false,
         distanceToUser: Float? = nil,
         distanceToCounterparty: Float? = nil,
-        clusterLabel: String? = nil
+        clusterLabel: String? = nil,
+        matchedAllyID: UUID? = nil,
+        matchedAllyName: String? = nil,
+        matchedAllyPromptLabel: String? = nil,
+        matchedAllyShortLabel: String? = nil
     ) {
         self.role = role
         self.justEnrolledUser = justEnrolledUser
@@ -723,6 +781,10 @@ public struct SpeakerClassificationResult: Equatable, Sendable {
         self.distanceToUser = distanceToUser
         self.distanceToCounterparty = distanceToCounterparty
         self.clusterLabel = clusterLabel
+        self.matchedAllyID = matchedAllyID
+        self.matchedAllyName = matchedAllyName
+        self.matchedAllyPromptLabel = matchedAllyPromptLabel
+        self.matchedAllyShortLabel = matchedAllyShortLabel
     }
 }
 
@@ -730,18 +792,34 @@ public struct SpeakerClassificationResult: Equatable, Sendable {
 ///
 /// - **Virtual calls (`isSystemAudioActive == true`)**: Hardware channel separation guarantees
 ///   `.systemAudio` is always `.counterparty` (clustering multiple remote callers up to 4) and
-///   `.microphone` is `.user` unless a trained user voiceprint clearly identifies a different
+///   `.microphone` is `.user` unless enrolled "Our Side" voiceprint(s) clearly identify a different
 ///   person physically speaking in the room.
-/// - **Real-world room (`isSystemAudioActive == false`)**: Verifies speakers against the user's
-///   trained voiceprint (neural embedding cosine distance, falling back to DSP timbre/pitch) and
-///   clusters distinct counterparties up to 4. Never applies a blind "1st = You" heuristic lock
-///   when untrained; returns `.unknown` so the User-Only Loyalty Rule stays safe.
+/// - **Real-world room (`isSystemAudioActive == false`)**: Verifies speakers against all enrolled
+///   "Our Side" voiceprints (primary user + trusted allies, via neural embedding cosine distance
+///   falling back to DSP timbre/pitch) and clusters distinct counterparties up to 4. Never applies
+///   a blind "1st = You" heuristic lock when untrained; returns `.unknown` so the User-Only Loyalty
+///   Rule stays safe.
 public struct SpeakerVoiceTracker: Equatable, Sendable {
+    public static let maxEnrolledAllies = 6
+
     public static let enrollmentPrompts: [String] = [
         "Hi, I'm training LocalClicky to recognize my voice in meetings.",
         "When someone makes a claim or asks me a question, stay on my side.",
         "That's all you need — ready for real-time coaching and answer cues."
     ]
+
+    public static func enrollmentPrompts(for allyName: String, isPrimaryUser: Bool) -> [String] {
+        if isPrimaryUser {
+            return Self.enrollmentPrompts
+        }
+        let cleaned = allyName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayName = cleaned.isEmpty ? "your partner" : cleaned
+        return [
+            "Hi, I'm \(displayName), training LocalClicky to recognize my voice on our side.",
+            "When we talk with a doctor, agent, or rep, stay on our side together.",
+            "All set — LocalClicky will now recognize both our voices automatically."
+        ]
+    }
 
     private static let emaAlpha: Float = 0.18
     private static let maxCounterpartyClusters = 4
@@ -760,6 +838,7 @@ public struct SpeakerVoiceTracker: Equatable, Sendable {
 
     public var mode: SpeakerAttributionMode
     public var isSystemAudioActive: Bool = false
+    public private(set) var enrolledAllies: [EnrolledAllyVoiceprint] = []
     public private(set) var savedUserVoiceprint: EnrolledUserVoiceprint?
     public private(set) var userProfile: SpeakerVoiceProfile?
     public private(set) var counterpartyProfile: SpeakerVoiceProfile?
@@ -776,9 +855,11 @@ public struct SpeakerVoiceTracker: Equatable, Sendable {
         self.isSystemAudioActive = isSystemAudioActive
         self.savedUserVoiceprint = savedUserVoiceprint
         if let saved = savedUserVoiceprint {
+            self.enrolledAllies = [saved.toAllyVoiceprint()]
             self.userProfile = saved.profile
             self.userSampleCount = max(1, saved.sampleCount)
         } else {
+            self.enrolledAllies = []
             self.userProfile = nil
             self.userSampleCount = 0
         }
@@ -787,31 +868,65 @@ public struct SpeakerVoiceTracker: Equatable, Sendable {
         self.counterpartySampleCount = 0
     }
 
-    public var isUsingSavedVoiceprint: Bool { savedUserVoiceprint != nil }
-    public var hasTrainedNeuralVoiceprint: Bool { savedUserVoiceprint?.profile.hasNeuralEmbedding == true }
-    public var hasEnrolledUserVoice: Bool { userProfile != nil }
+    public init(
+        mode: SpeakerAttributionMode = .autoFirstIsUser,
+        enrolledAllies: [EnrolledAllyVoiceprint],
+        isSystemAudioActive: Bool = false
+    ) {
+        self.mode = mode
+        self.isSystemAudioActive = isSystemAudioActive
+        self.enrolledAllies = []
+        self.savedUserVoiceprint = nil
+        self.userProfile = nil
+        self.counterpartyProfile = nil
+        self.counterpartyClusters = []
+        self.userSampleCount = 0
+        self.counterpartySampleCount = 0
+        self.loadEnrolledAllies(enrolledAllies)
+    }
+
+    public var enrolledAllyCount: Int { enrolledAllies.count }
+    public var isUsingSavedVoiceprint: Bool { !enrolledAllies.isEmpty || savedUserVoiceprint != nil }
+    public var hasTrainedNeuralVoiceprint: Bool {
+        enrolledAllies.contains(where: { $0.profile.hasNeuralEmbedding })
+            || savedUserVoiceprint?.profile.hasNeuralEmbedding == true
+    }
+    public var hasEnrolledUserVoice: Bool { !enrolledAllies.isEmpty || userProfile != nil }
     public var hasEnrolledCounterpartyVoice: Bool { counterpartyProfile != nil || !counterpartyClusters.isEmpty }
     public var canSwapSpeakers: Bool { userProfile != nil || counterpartyProfile != nil || !counterpartyClusters.isEmpty }
 
-    /// Loads or clears a persistent user voiceprint.
-    /// When a voiceprint is loaded, any active counterparty cluster/profile that collides
-    /// acoustically with the user is cleared; when cleared to `nil`, all profiles, clusters,
-    /// and counts are reset.
-    public mutating func loadSavedVoiceprint(_ voiceprint: EnrolledUserVoiceprint?) {
-        savedUserVoiceprint = voiceprint
-        if let voiceprint {
-            userProfile = voiceprint.profile
-            userSampleCount = max(1, voiceprint.sampleCount)
+    /// Loads or replaces all enrolled "Our Side" voiceprints (capped at `maxEnrolledAllies`).
+    /// Syncs primary user profile/counts and prunes any active counterparty clusters/profile
+    /// that acoustically collide with ANY enrolled ally.
+    public mutating func loadEnrolledAllies(_ allies: [EnrolledAllyVoiceprint]) {
+        let capped = Array(allies.prefix(Self.maxEnrolledAllies))
+        enrolledAllies = capped
+
+        if let primary = capped.first(where: { $0.isPrimaryUser }) ?? capped.first {
+            savedUserVoiceprint = EnrolledUserVoiceprint(
+                profile: primary.profile,
+                sampleCount: primary.sampleCount,
+                enrolledAt: primary.enrolledAt,
+                version: primary.version
+            )
+            userProfile = primary.profile
+            userSampleCount = max(1, primary.sampleCount)
+
             counterpartyClusters.removeAll { cluster in
-                let usingNeural = cluster.hasNeuralEmbedding && voiceprint.profile.hasNeuralEmbedding
-                let collisionThreshold = usingNeural ? Self.neuralUserMaxDistance : Self.dspUserMaxDistance
-                return SpeakerVoiceProfile.distance(cluster, voiceprint.profile) < collisionThreshold
+                capped.contains { ally in
+                    let usingNeural = cluster.hasNeuralEmbedding && ally.profile.hasNeuralEmbedding
+                    let collisionThreshold = usingNeural ? Self.neuralUserMaxDistance : Self.dspUserMaxDistance
+                    return SpeakerVoiceProfile.distance(cluster, ally.profile) < collisionThreshold
+                }
             }
             if counterpartyClusters.isEmpty {
                 if let other = counterpartyProfile {
-                    let usingNeural = other.hasNeuralEmbedding && voiceprint.profile.hasNeuralEmbedding
-                    let collisionThreshold = usingNeural ? Self.neuralUserMaxDistance : Self.dspUserMaxDistance
-                    if SpeakerVoiceProfile.distance(other, voiceprint.profile) < collisionThreshold {
+                    let collides = capped.contains { ally in
+                        let usingNeural = other.hasNeuralEmbedding && ally.profile.hasNeuralEmbedding
+                        let collisionThreshold = usingNeural ? Self.neuralUserMaxDistance : Self.dspUserMaxDistance
+                        return SpeakerVoiceProfile.distance(other, ally.profile) < collisionThreshold
+                    }
+                    if collides {
                         counterpartyProfile = nil
                         counterpartySampleCount = 0
                     }
@@ -822,12 +937,18 @@ public struct SpeakerVoiceTracker: Equatable, Sendable {
                 counterpartyProfile = counterpartyClusters.first
             }
         } else {
+            savedUserVoiceprint = nil
             userProfile = nil
             userSampleCount = 0
             counterpartyProfile = nil
             counterpartyClusters = []
             counterpartySampleCount = 0
         }
+    }
+
+    /// Loads or clears a persistent single-user voiceprint (delegates to `loadEnrolledAllies`).
+    public mutating func loadSavedVoiceprint(_ voiceprint: EnrolledUserVoiceprint?) {
+        loadEnrolledAllies(voiceprint.map { [$0.toAllyVoiceprint()] } ?? [])
     }
 
     /// Classifies an incoming speech buffer from `source`, optionally carrying a neural speaker embedding.
@@ -877,7 +998,8 @@ public struct SpeakerVoiceTracker: Equatable, Sendable {
         // 2. Virtual call remote audio is 100% hardware-guaranteed .counterparty.
         if source == .systemAudio {
             if let profile {
-                let dUser = userProfile.map { SpeakerVoiceProfile.distance(profile, $0) }
+                let dUser = bestMatchingAlly(for: profile)?.distance
+                    ?? userProfile.map { SpeakerVoiceProfile.distance(profile, $0) }
                 let cluster = assignToCounterpartyCluster(profile)
                 return SpeakerClassificationResult(
                     role: .counterparty,
@@ -899,8 +1021,53 @@ public struct SpeakerVoiceTracker: Equatable, Sendable {
         }
 
         // 3. Microphone while system call audio is active: hardware channel separation makes
-        //    mic = .user unless a trained voiceprint clearly identifies a different room speaker.
+        //    mic = .user unless enrolled "Our Side" voiceprint(s) clearly identify a different room speaker.
         if isSystemAudioActive {
+            if !enrolledAllies.isEmpty {
+                if let profile, let best = bestMatchingAlly(for: profile) {
+                    let roomOtherThreshold = best.usingNeural
+                        ? Self.neuralCallMicOtherMinDistance
+                        : Self.dspCallMicOtherMinDistance
+
+                    if best.distance >= roomOtherThreshold {
+                        let cluster = assignToCounterpartyCluster(profile)
+                        return SpeakerClassificationResult(
+                            role: .counterparty,
+                            justEnrolledUser: false,
+                            justEnrolledCounterparty: cluster.isNewCluster,
+                            distanceToUser: best.distance,
+                            distanceToCounterparty: cluster.distanceToCluster,
+                            clusterLabel: cluster.clusterLabel
+                        )
+                    }
+
+                    userSampleCount += 1
+                    return SpeakerClassificationResult(
+                        role: .user,
+                        justEnrolledUser: false,
+                        justEnrolledCounterparty: false,
+                        distanceToUser: best.distance,
+                        distanceToCounterparty: nil,
+                        clusterLabel: nil,
+                        matchedAllyID: best.ally.id,
+                        matchedAllyName: best.ally.name,
+                        matchedAllyPromptLabel: best.ally.promptLabel,
+                        matchedAllyShortLabel: best.ally.shortDisplayLabel
+                    )
+                }
+
+                return SpeakerClassificationResult(
+                    role: .user,
+                    justEnrolledUser: false,
+                    justEnrolledCounterparty: false,
+                    distanceToUser: nil,
+                    distanceToCounterparty: nil,
+                    clusterLabel: nil,
+                    matchedAllyPromptLabel: "You",
+                    matchedAllyShortLabel: "You"
+                )
+            }
+
             if let userProf = userProfile, let profile {
                 let dUser = SpeakerVoiceProfile.distance(profile, userProf)
                 let usingNeural = userProf.hasNeuralEmbedding && profile.hasNeuralEmbedding
@@ -930,7 +1097,9 @@ public struct SpeakerVoiceTracker: Equatable, Sendable {
                     justEnrolledCounterparty: false,
                     distanceToUser: dUser,
                     distanceToCounterparty: nil,
-                    clusterLabel: nil
+                    clusterLabel: nil,
+                    matchedAllyPromptLabel: "You",
+                    matchedAllyShortLabel: "You"
                 )
             }
 
@@ -940,12 +1109,65 @@ public struct SpeakerVoiceTracker: Equatable, Sendable {
                 justEnrolledCounterparty: false,
                 distanceToUser: nil,
                 distanceToCounterparty: nil,
-                clusterLabel: nil
+                clusterLabel: nil,
+                matchedAllyPromptLabel: "You",
+                matchedAllyShortLabel: "You"
             )
         }
 
-        // 4. Real-world room (microphone only): verify strictly against user voiceprint;
+        // 4. Real-world room (microphone only): verify strictly against enrolled "Our Side" voiceprint(s);
         //    never apply a blind "1st = You" auto-lock when untrained.
+        if !enrolledAllies.isEmpty {
+            guard let profile, let best = bestMatchingAlly(for: profile) else {
+                return SpeakerClassificationResult(
+                    role: .unknown,
+                    justEnrolledUser: false,
+                    justEnrolledCounterparty: false,
+                    distanceToUser: nil,
+                    distanceToCounterparty: nil,
+                    clusterLabel: nil
+                )
+            }
+
+            let userMax = best.usingNeural ? Self.neuralUserMaxDistance : Self.dspUserMaxDistance
+            let otherMin = best.usingNeural ? Self.neuralOtherMinDistance : Self.dspOtherMinDistance
+
+            if best.distance <= userMax {
+                userSampleCount += 1
+                return SpeakerClassificationResult(
+                    role: .user,
+                    justEnrolledUser: false,
+                    justEnrolledCounterparty: false,
+                    distanceToUser: best.distance,
+                    distanceToCounterparty: nil,
+                    clusterLabel: nil,
+                    matchedAllyID: best.ally.id,
+                    matchedAllyName: best.ally.name,
+                    matchedAllyPromptLabel: best.ally.promptLabel,
+                    matchedAllyShortLabel: best.ally.shortDisplayLabel
+                )
+            } else if best.distance >= otherMin {
+                let cluster = assignToCounterpartyCluster(profile)
+                return SpeakerClassificationResult(
+                    role: .counterparty,
+                    justEnrolledUser: false,
+                    justEnrolledCounterparty: cluster.isNewCluster,
+                    distanceToUser: best.distance,
+                    distanceToCounterparty: cluster.distanceToCluster,
+                    clusterLabel: cluster.clusterLabel
+                )
+            } else {
+                return SpeakerClassificationResult(
+                    role: .unknown,
+                    justEnrolledUser: false,
+                    justEnrolledCounterparty: false,
+                    distanceToUser: best.distance,
+                    distanceToCounterparty: nil,
+                    clusterLabel: nil
+                )
+            }
+        }
+
         guard let userProf = userProfile else {
             return SpeakerClassificationResult(
                 role: .unknown,
@@ -984,7 +1206,9 @@ public struct SpeakerVoiceTracker: Equatable, Sendable {
                 justEnrolledCounterparty: false,
                 distanceToUser: dUser,
                 distanceToCounterparty: nil,
-                clusterLabel: nil
+                clusterLabel: nil,
+                matchedAllyPromptLabel: "You",
+                matchedAllyShortLabel: "You"
             )
         } else if dUser >= otherMin {
             let cluster = assignToCounterpartyCluster(profile)
@@ -1034,14 +1258,23 @@ public struct SpeakerVoiceTracker: Equatable, Sendable {
         }
     }
 
-    /// Clears session counterparty clusters/state and restores any saved user voiceprint
-    /// (or clears user state when no saved voiceprint is loaded), preserving `mode` and
-    /// `isSystemAudioActive`.
+    /// Clears session counterparty clusters/state and restores enrolled "Our Side"
+    /// voiceprint(s) (or clears user state when none are loaded), preserving `mode`
+    /// and `isSystemAudioActive`.
     public mutating func reset() {
         counterpartyClusters = []
         counterpartyProfile = nil
         counterpartySampleCount = 0
-        if let saved = savedUserVoiceprint {
+        if let primary = enrolledAllies.first(where: { $0.isPrimaryUser }) ?? enrolledAllies.first {
+            userProfile = primary.profile
+            userSampleCount = max(1, primary.sampleCount)
+            savedUserVoiceprint = EnrolledUserVoiceprint(
+                profile: primary.profile,
+                sampleCount: primary.sampleCount,
+                enrolledAt: primary.enrolledAt,
+                version: primary.version
+            )
+        } else if let saved = savedUserVoiceprint {
             userProfile = saved.profile
             userSampleCount = max(1, saved.sampleCount)
         } else {
@@ -1051,6 +1284,41 @@ public struct SpeakerVoiceTracker: Equatable, Sendable {
     }
 
     // MARK: - Private clustering helpers
+
+    private func bestMatchingAlly(
+        for profile: SpeakerVoiceProfile
+    ) -> (ally: EnrolledAllyVoiceprint, distance: Float, usingNeural: Bool)? {
+        guard !enrolledAllies.isEmpty else { return nil }
+        var best: (ally: EnrolledAllyVoiceprint, distance: Float, usingNeural: Bool, normalizedRatio: Float)? = nil
+
+        for ally in enrolledAllies {
+            let d = SpeakerVoiceProfile.distance(profile, ally.profile)
+            let usingNeural = ally.profile.hasNeuralEmbedding && profile.hasNeuralEmbedding
+            let threshold = usingNeural ? Self.neuralUserMaxDistance : Self.dspUserMaxDistance
+            let ratio = d / max(threshold, 1e-4)
+
+            if let currentBest = best {
+                let preferCandidate: Bool
+                if usingNeural == currentBest.usingNeural {
+                    preferCandidate = d < currentBest.distance
+                } else if usingNeural && d <= Self.neuralUserMaxDistance {
+                    preferCandidate = true
+                } else if currentBest.usingNeural && currentBest.distance <= Self.neuralUserMaxDistance {
+                    preferCandidate = false
+                } else {
+                    preferCandidate = ratio < currentBest.normalizedRatio
+                }
+                if preferCandidate {
+                    best = (ally, d, usingNeural, ratio)
+                }
+            } else {
+                best = (ally, d, usingNeural, ratio)
+            }
+        }
+
+        guard let best else { return nil }
+        return (best.ally, best.distance, best.usingNeural)
+    }
 
     private mutating func assignToCounterpartyCluster(
         _ profile: SpeakerVoiceProfile

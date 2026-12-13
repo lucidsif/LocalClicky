@@ -66,10 +66,10 @@ final class AdvocateAudioListener: ObservableObject {
     private static let minimumNonSilenceRMS: Float = 0.003
 
     private static let preRollDurationSeconds: TimeInterval = 0.25
-    private static let minSpeechDurationSeconds: TimeInterval = 0.45
-    private static let silenceHangDurationSeconds: TimeInterval = 1.10
-    private static let maxUtteranceDurationSeconds: TimeInterval = 14.0
-    private static let minClipDurationSeconds: TimeInterval = 0.40
+    private static let minSpeechDurationSeconds: TimeInterval = 0.35
+    private static let silenceHangDurationSeconds: TimeInterval = 0.65
+    private static let maxUtteranceDurationSeconds: TimeInterval = 9.0
+    private static let minClipDurationSeconds: TimeInterval = 0.32
 
     private let engineController = EngineController()
     private var activeRunID = UUID()
@@ -383,10 +383,10 @@ internal final class AudioSegmentVADPipeline: @unchecked Sendable {
         speechContinueRMSThreshold: Float = 0.010,
         minimumNonSilenceRMS: Float = 0.003,
         preRollDurationSeconds: TimeInterval = 0.25,
-        minSpeechDurationSeconds: TimeInterval = 0.45,
-        silenceHangDurationSeconds: TimeInterval = 1.10,
-        maxUtteranceDurationSeconds: TimeInterval = 14.0,
-        minClipDurationSeconds: TimeInterval = 0.40,
+        minSpeechDurationSeconds: TimeInterval = 0.35,
+        silenceHangDurationSeconds: TimeInterval = 0.65,
+        maxUtteranceDurationSeconds: TimeInterval = 9.0,
+        minClipDurationSeconds: TimeInterval = 0.32,
         onLevelUpdate: @escaping @Sendable (CGFloat) -> Void,
         onSegmentReady: @escaping @Sendable (AdvocateAudioSegment) -> Void
     ) {
@@ -509,7 +509,7 @@ internal final class AudioSegmentVADPipeline: @unchecked Sendable {
                 }
                 resetActiveUtteranceLocked()
             } else if trailingSilenceSampleCount >= silenceHangSamples {
-                // Utterance ended after silence hang; emit only if real speech lasted >= 0.45 s.
+                // Utterance ended after silence hang; emit only if real speech lasted >= 0.35 s.
                 if speechSampleCount >= minSpeechSamples && totalSamples >= minClipSamples {
                     finalizedPCMData = activeUtterancePCMData
                 }

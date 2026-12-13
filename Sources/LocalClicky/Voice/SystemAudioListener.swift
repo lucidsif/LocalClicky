@@ -85,8 +85,10 @@ final class SystemAudioListener: ObservableObject {
                 source: .systemAudio,
                 targetSampleRate: Self.targetSampleRate,
                 targetSampleRateInt: Self.targetSampleRateInt,
-                silenceHangDurationSeconds: 1.10,
-                maxUtteranceDurationSeconds: 14.0,
+                minSpeechDurationSeconds: 0.35,
+                silenceHangDurationSeconds: 0.65,
+                maxUtteranceDurationSeconds: 9.0,
+                minClipDurationSeconds: 0.32,
                 onLevelUpdate: { [weak self] boostedLevel in
                     Task { @MainActor [weak self] in
                         guard let self, self.isCapturing, self.activeRunID == runID else { return }

@@ -12,8 +12,8 @@
       "sh",
       "mjs"
     ],
-    "analyzedAt": "2026-12-13T05:42:17.755Z",
-    "gitCommitHash": "b38c37f"
+    "analyzedAt": "2026-12-13T07:00:42.593Z",
+    "gitCommitHash": "360ab20"
   },
   "nodes": [
     {
@@ -37,9 +37,9 @@
       "name": "AGENTS.md",
       "filePath": "AGENTS.md",
       "layer": "config-docs",
-      "lines": 523,
+      "lines": 540,
       "exports": [],
-      "summary": "AGENTS.md (523 lines)",
+      "summary": "AGENTS.md (540 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -534,7 +534,7 @@
       "name": "ConversationalAdvocate.swift",
       "filePath": "Sources/LocalBrainKit/ConversationalAdvocate.swift",
       "layer": "routing-inference",
-      "lines": 1559,
+      "lines": 2043,
       "exports": [
         "AdvocatePreset",
         "AdvocateMode",
@@ -1615,13 +1615,14 @@
       "name": "SpeakerVoiceTracker.swift",
       "filePath": "Sources/LocalBrainKit/SpeakerVoiceTracker.swift",
       "layer": "routing-inference",
-      "lines": 1225,
+      "lines": 1493,
       "exports": [
         "AudioCaptureSource",
         "SpeakerRole",
         "SpeakerAttributionMode",
         "SpeakerVoiceProfile",
         "EnrolledUserVoiceprint",
+        "EnrolledAllyVoiceprint",
         "SpeakerClassificationResult",
         "SpeakerVoiceTracker",
         "CallEchoDeduplicator"
@@ -2244,7 +2245,7 @@
       "name": "CompanionManager.swift",
       "filePath": "Sources/LocalClicky/App/CompanionManager.swift",
       "layer": "app-shell-voice",
-      "lines": 6486,
+      "lines": 6625,
       "exports": [
         "CompanionVoiceState",
         "RecentTurnSummary",
@@ -2488,7 +2489,7 @@
       "name": "ModelPreferences.swift",
       "filePath": "Sources/LocalClicky/Local/ModelPreferences.swift",
       "layer": "app-shell-voice",
-      "lines": 477,
+      "lines": 516,
       "exports": [
         "ModelPreferences"
       ],
@@ -2595,7 +2596,7 @@
       "name": "AdvocateOverlayWindow.swift",
       "filePath": "Sources/LocalClicky/Overlay/AdvocateOverlayWindow.swift",
       "layer": "vision-overlays-ui",
-      "lines": 1736,
+      "lines": 2008,
       "exports": [
         "AdvocateOverlayModel",
         "AdvocateHandDrawnGlyph",
@@ -2792,7 +2793,7 @@
       "name": "CompanionPanelView.swift",
       "filePath": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
       "layer": "vision-overlays-ui",
-      "lines": 3311,
+      "lines": 3495,
       "exports": [
         "PanelLayoutMetrics",
         "CompanionPanelView"
@@ -3048,7 +3049,7 @@
       "name": "SystemAudioListener.swift",
       "filePath": "Sources/LocalClicky/Voice/SystemAudioListener.swift",
       "layer": "app-shell-voice",
-      "lines": 442,
+      "lines": 444,
       "exports": [
         "SystemAudioListener",
         "StreamController"
@@ -3494,7 +3495,7 @@
       "name": "ConversationalAdvocateTests.swift",
       "filePath": "Tests/LocalBrainKitTests/ConversationalAdvocateTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 1556,
+      "lines": 1816,
       "exports": [
         "ConversationalAdvocateTests"
       ],
@@ -4509,7 +4510,7 @@
       "name": "SpeakerVoiceTrackerTests.swift",
       "filePath": "Tests/LocalBrainKitTests/SpeakerVoiceTrackerTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 783,
+      "lines": 1050,
       "exports": [
         "SpeakerVoiceTrackerTests"
       ],
@@ -6518,15 +6519,15 @@
     },
     {
       "source": "Sources/LocalClicky/App/CompanionManager.swift",
-      "target": "Sources/LocalBrainKit/Sketch.swift",
+      "target": "Sources/LocalBrainKit/SpeakerVoiceTracker.swift",
       "type": "dependency",
-      "description": "references SketchIntent, SketchLimits, SketchTiming"
+      "description": "references EnrolledAllyVoiceprint, EnrolledUserVoiceprint, CallEchoDeduplicator"
     },
     {
       "source": "Sources/LocalClicky/App/CompanionManager.swift",
-      "target": "Sources/LocalBrainKit/SpeakerVoiceTracker.swift",
+      "target": "Sources/LocalBrainKit/Sketch.swift",
       "type": "dependency",
-      "description": "references EnrolledUserVoiceprint, CallEchoDeduplicator, SpeakerVoiceProfile"
+      "description": "references SketchIntent, SketchLimits, SketchTiming"
     },
     {
       "source": "Sources/LocalClicky/App/CompanionManager.swift",
@@ -6794,6 +6795,12 @@
     },
     {
       "source": "Sources/LocalClicky/Local/ModelPreferences.swift",
+      "target": "Sources/LocalBrainKit/SpeakerVoiceTracker.swift",
+      "type": "dependency",
+      "description": "references EnrolledUserVoiceprint, EnrolledAllyVoiceprint"
+    },
+    {
+      "source": "Sources/LocalClicky/Local/ModelPreferences.swift",
       "target": "Sources/LocalClicky/Voice/BuddyDictationManager.swift",
       "type": "dependency",
       "description": "references BuddyPushToTalkShortcut, ShortcutOption"
@@ -6833,12 +6840,6 @@
       "target": "Sources/LocalBrainKit/LocalModels.swift",
       "type": "dependency",
       "description": "references ModelRole"
-    },
-    {
-      "source": "Sources/LocalClicky/Local/ModelPreferences.swift",
-      "target": "Sources/LocalBrainKit/LocalSpeechServerClient.swift",
-      "type": "dependency",
-      "description": "references LocalSpeechServerClient"
     },
     {
       "source": "Sources/LocalClicky/Local/PiProcessTransport.swift",
@@ -6952,7 +6953,7 @@
       "source": "Sources/LocalClicky/Overlay/AdvocateOverlayWindow.swift",
       "target": "Sources/LocalBrainKit/ConversationalAdvocate.swift",
       "type": "dependency",
-      "description": "references AdvocateMode, StreamingAnswerCue, AdvocateCallout"
+      "description": "references AdvocateMode, StreamingAnswerCue, StreamingCoachCallout"
     },
     {
       "source": "Sources/LocalClicky/Overlay/AdvocateOverlayWindow.swift",

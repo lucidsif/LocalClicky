@@ -28,12 +28,15 @@ final class AdvocateOverlayModel: ObservableObject {
     @Published var speakerMode: SpeakerAttributionMode = .autoFirstIsUser
     @Published var hasEnrolledUserVoice: Bool = false
     @Published var hasSavedVoiceprint: Bool = false
+    @Published var enrolledAllyCount: Int = 0
+    @Published var enrolledAllyNames: [String] = []
     @Published var isSystemAudioActive: Bool = false
     @Published var hasNeuralVoiceprint: Bool = false
     @Published var statusMessage: String? = nil
     @Published var claimsTrackedCount: Int = 0
     @Published var callsUsed: Int = 0
     @Published var streamingAnswerCue: StreamingAnswerCue? = nil
+    @Published var streamingCoachCallout: StreamingCoachCallout? = nil
     @Published var callouts: [AdvocateCallout] = []
     @Published var maxPanelHeight: CGFloat = 720
 
@@ -53,12 +56,15 @@ final class AdvocateOverlayModel: ObservableObject {
         speakerMode: SpeakerAttributionMode = .autoFirstIsUser,
         hasEnrolledUserVoice: Bool = false,
         hasSavedVoiceprint: Bool = false,
+        enrolledAllyCount: Int = 0,
+        enrolledAllyNames: [String] = [],
         isSystemAudioActive: Bool = false,
         hasNeuralVoiceprint: Bool = false,
         statusMessage: String? = nil,
         claimsTrackedCount: Int = 0,
         callsUsed: Int = 0,
         streamingAnswerCue: StreamingAnswerCue? = nil,
+        streamingCoachCallout: StreamingCoachCallout? = nil,
         callouts: [AdvocateCallout] = [],
         onStopRequested: (@MainActor () -> Void)? = nil,
         onDismissCallout: (@MainActor (UUID) -> Void)? = nil,
@@ -74,12 +80,15 @@ final class AdvocateOverlayModel: ObservableObject {
         self.speakerMode = speakerMode
         self.hasEnrolledUserVoice = hasEnrolledUserVoice
         self.hasSavedVoiceprint = hasSavedVoiceprint
+        self.enrolledAllyCount = enrolledAllyCount
+        self.enrolledAllyNames = enrolledAllyNames
         self.isSystemAudioActive = isSystemAudioActive
         self.hasNeuralVoiceprint = hasNeuralVoiceprint
         self.statusMessage = statusMessage
         self.claimsTrackedCount = claimsTrackedCount
         self.callsUsed = callsUsed
         self.streamingAnswerCue = streamingAnswerCue
+        self.streamingCoachCallout = streamingCoachCallout
         self.callouts = callouts
         self.onStopRequested = onStopRequested
         self.onDismissCallout = onDismissCallout
@@ -628,8 +637,12 @@ struct AdvocateOverlayView: View {
         model.streamingAnswerCue?.hasRenderableContent == true
     }
 
+    private var hasStreamingCoach: Bool {
+        model.streamingCoachCallout?.hasRenderableContent == true
+    }
+
     private var hasAnyCards: Bool {
-        hasStreamingCue || !visibleCallouts.isEmpty
+        hasStreamingCue || hasStreamingCoach || !visibleCallouts.isEmpty
     }
 
     private var maxScrollCardsHeight: CGFloat {
@@ -694,7 +707,7 @@ struct AdvocateOverlayView: View {
             cardsContentHeight = measured
             model.onLayoutMetricsChanged?()
         }
-        .onChange(of: hasAnyCards) { hasCards in
+        .onChange(of: hasAnyCards) { _, hasCards in
             if !hasCards {
                 cardsContentHeight = 0
             }
@@ -707,6 +720,19 @@ struct AdvocateOverlayView: View {
             if let streaming = model.streamingAnswerCue, streaming.hasRenderableContent {
                 AdvocateStreamingAnswerCardView(
                     cue: streaming,
+                    highContrast: contrast == .increased
+                )
+                .transition(
+                    .asymmetric(
+                        insertion: .move(edge: .trailing).combined(with: .opacity),
+                        removal: .opacity
+                    )
+                )
+            }
+
+            if let streamingCoach = model.streamingCoachCallout, streamingCoach.hasRenderableContent {
+                StreamingCoachCardView(
+                    callout: streamingCoach,
                     highContrast: contrast == .increased
                 )
                 .transition(
@@ -768,6 +794,9 @@ struct AdvocateOverlayView: View {
             if let streaming = model.streamingAnswerCue {
                 return AdvocatePalette.moveAccent(for: streaming.move)
             }
+            if let streamingCoach = model.streamingCoachCallout, streamingCoach.hasRenderableContent {
+                return AdvocatePalette.accent(for: streamingCoach.action)
+            }
             if model.isEvaluating {
                 return model.mode == .answerCue
                     ? AdvocatePalette.violet
@@ -785,7 +814,9 @@ struct AdvocateOverlayView: View {
         let stateText: String = {
             var parts: [String] = [
                 model.isEvaluating
-                    ? (model.mode == .answerCue || model.streamingAnswerCue != nil ? "Answering…" : "Evaluating…")
+                    ? (model.mode == .answerCue || model.streamingAnswerCue != nil
+                        ? "Answering…"
+                        : (model.streamingCoachCallout != nil ? "Coaching…" : "Evaluating…"))
                     : (model.isListening ? "Listening" : "Paused")
             ]
             if model.claimsTrackedCount > 0 {
@@ -976,23 +1007,40 @@ struct AdvocateOverlayView: View {
     private var speakerIdStrip: some View {
         let isSoloTest = model.speakerMode == .alwaysCounterparty
         let nextMode: SpeakerAttributionMode = isSoloTest ? .autoFirstIsUser : .alwaysCounterparty
+        let allyCount = model.enrolledAllyCount
         let (pillText, pillAccent, iconName): (String, Color, String) = {
             if isSoloTest {
                 return ("Solo Test (All = Them)", AdvocatePalette.amber, "person.2.fill")
             }
-            if model.isSystemAudioActive && model.hasNeuralVoiceprint {
-                return ("Mic + Call · Neural ID", AdvocatePalette.emerald, "headphones")
-            }
             if model.isSystemAudioActive {
+                if allyCount > 1 {
+                    return ("Mic + Call · \(allyCount) Voices", AdvocatePalette.emerald, "headphones")
+                }
+                if model.hasNeuralVoiceprint {
+                    return ("Mic + Call · Neural ID", AdvocatePalette.emerald, "headphones")
+                }
                 return ("Mic + Call · Diarized", AdvocatePalette.emerald, "headphones")
             }
             if model.hasNeuralVoiceprint {
+                if allyCount > 1 {
+                    return ("Neural ID · \(allyCount) Voices", AdvocatePalette.emerald, "person.2.wave.2.fill")
+                }
                 return ("Neural Voice ID", AdvocatePalette.emerald, "person.wave.2.fill")
             }
             if model.hasSavedVoiceprint {
+                if allyCount > 1 {
+                    return ("Voice ID · \(allyCount) Voices", AdvocatePalette.emerald, "person.2.wave.2.fill")
+                }
                 return ("Voice ID · Trained", AdvocatePalette.emerald, "person.wave.2.fill")
             }
             return ("Mic Only · Train Voice", AdvocatePalette.amber, "person.wave.2.fill")
+        }()
+        let tooltipText: String = {
+            if !model.enrolledAllyNames.isEmpty {
+                let names = model.enrolledAllyNames.joined(separator: ", ")
+                return "Our Side: \(names) · Click to toggle Solo Test (All = Them)"
+            }
+            return "Click to toggle between automatic speaker separation and Solo Test (All = Them)"
         }()
 
         return HStack(spacing: 6) {
@@ -1022,7 +1070,7 @@ struct AdvocateOverlayView: View {
                 .contentShape(Capsule(style: .continuous))
             }
             .buttonStyle(.plain)
-            .help("Click to toggle between automatic speaker separation and Solo Test (All = Them)")
+            .help(tooltipText)
             .accessibilityLabel("Speaker diarization: \(pillText). Click to toggle Solo Test mode.")
 
             Spacer(minLength: 4)
@@ -1204,6 +1252,230 @@ private struct AdvocateStreamingAnswerCardView: View {
                             accentColor.opacity(highContrast ? 0.95 : 0.65),
                             lineWidth: highContrast ? 2.0 : 1.25
                         )
+                )
+        )
+        .shadow(color: accentColor.opacity(0.26), radius: 13, x: 0, y: 4)
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 0.75).repeatForever(autoreverses: true)) {
+                pulseLiveDot = true
+            }
+        }
+    }
+}
+
+// MARK: - Live Streaming Coach Callout Card
+
+private struct StreamingCoachCardView: View {
+    let callout: StreamingCoachCallout
+    let highContrast: Bool
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pulseLiveDot: Bool = false
+
+    private var action: AdvocateAction { callout.action }
+
+    private var accentColor: Color {
+        AdvocatePalette.accent(for: action)
+    }
+
+    private var trimmedBadge: String {
+        let raw = callout.verdictBadge.trimmingCharacters(in: .whitespacesAndNewlines)
+        return raw.isEmpty ? AdvocatePalette.fallbackBadge(for: action) : raw
+    }
+
+    private var trimmedClaimSummary: String? {
+        let raw = callout.claimSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+        return raw.isEmpty ? nil : raw
+    }
+
+    private var trimmedReasoning: String? {
+        guard let raw = callout.reasoning?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return nil
+        }
+        return raw
+    }
+
+    private var trimmedAskPrompt: String? {
+        guard let raw = callout.askPrompt?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return nil
+        }
+        return raw
+    }
+
+    private var reasoningHeaderLabel: String {
+        switch action {
+        case .support:
+            return "FOR YOU · WHY IT LOOKS OK"
+        case .verify:
+            return "FOR YOU · WHY TO CHECK"
+        case .caution, .contradiction, .answer, .noop:
+            return "FOR YOU · WHY IT'S A FLAG"
+        }
+    }
+
+    private var showsHandDrawnUnderline: Bool {
+        switch action {
+        case .caution, .contradiction, .verify:
+            return true
+        case .answer, .support, .noop:
+            return false
+        }
+    }
+
+    private var borderStrokeWidth: CGFloat {
+        if highContrast { return 2.0 }
+        switch action {
+        case .contradiction:
+            return 1.55
+        case .caution:
+            return 1.35
+        case .verify, .support, .answer, .noop:
+            return 1.2
+        }
+    }
+
+    private var borderColor: Color {
+        switch action {
+        case .contradiction:
+            return AdvocatePalette.crimson.opacity(highContrast ? 0.95 : 0.78)
+        case .caution:
+            return AdvocatePalette.coral.opacity(highContrast ? 0.92 : 0.64)
+        case .verify:
+            return AdvocatePalette.amber.opacity(highContrast ? 0.88 : 0.56)
+        case .support:
+            return AdvocatePalette.emerald.opacity(highContrast ? 0.88 : 0.52)
+        case .answer:
+            return AdvocatePalette.violet.opacity(highContrast ? 0.92 : 0.60)
+        case .noop:
+            return DS.Colors.borderSubtle
+        }
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            AdvocateHandDrawnGlyph(
+                mark: callout.visualMark,
+                action: action
+            )
+            .padding(.top, 1)
+
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 6) {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(accentColor)
+                            .frame(width: 6, height: 6)
+                            .scaleEffect(reduceMotion ? 1.0 : (pulseLiveDot ? 1.3 : 0.85))
+                            .opacity(reduceMotion ? 1.0 : (pulseLiveDot ? 1.0 : 0.55))
+
+                        Text(action == .contradiction ? trimmedBadge.uppercased() : trimmedBadge)
+                            .font(.system(size: 9.5, weight: .heavy))
+                            .tracking(0.45)
+                            .foregroundColor(accentColor)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(accentColor.opacity(action == .contradiction ? 0.22 : 0.16))
+                            .overlay(
+                                Capsule(style: .continuous)
+                                    .stroke(accentColor.opacity(0.42), lineWidth: 0.8)
+                            )
+                    )
+
+                    Text("LIVE")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .tracking(0.5)
+                        .foregroundColor(accentColor.opacity(0.88))
+
+                    Spacer(minLength: 4)
+                }
+
+                if let claimSummary = trimmedClaimSummary {
+                    Text(claimSummary)
+                        .font(.system(size: 11, weight: .regular))
+                        .foregroundColor(DS.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                // Section 1 — FOR YOU (why this matters / red flag explanation)
+                if let reasoning = trimmedReasoning {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(reasoningHeaderLabel)
+                            .font(.system(size: 9, weight: .semibold))
+                            .tracking(0.5)
+                            .foregroundColor(accentColor)
+
+                        Text(reasoning)
+                            .font(.system(size: 11.5, weight: .regular))
+                            .foregroundColor(Color.white.opacity(0.90))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 7)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.white.opacity(0.05))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .stroke(accentColor.opacity(0.24), lineWidth: 0.75)
+                            )
+                    )
+                    .padding(.top, 2)
+                }
+
+                // Section 2 — SAY TO THEM (suggested question / pushback)
+                if let askPrompt = trimmedAskPrompt {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("SAY TO THEM")
+                            .font(.system(size: 9, weight: .bold))
+                            .tracking(0.5)
+                            .foregroundColor(accentColor.opacity(0.95))
+
+                        Text(askPrompt)
+                            .font(.system(size: 12.5, weight: .bold))
+                            .foregroundColor(.white)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        if showsHandDrawnUnderline {
+                            AdvocateHandDrawnUnderline(
+                                color: AdvocatePalette.underlineAccent(for: action),
+                                emphasize: action == .contradiction || action == .caution
+                            )
+                        }
+                    }
+                    .padding(.top, 3)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            accentColor.opacity(action == .contradiction ? 0.16 : 0.12),
+                            AdvocatePalette.cardFill.opacity(0.95),
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(AdvocatePalette.cardFill.opacity(0.94))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(borderColor, lineWidth: borderStrokeWidth)
                 )
         )
         .shadow(color: accentColor.opacity(0.26), radius: 13, x: 0, y: 4)

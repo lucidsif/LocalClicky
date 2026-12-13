@@ -36,6 +36,7 @@ enum ModelPreferences {
     static let advocateBriefKey = "localClicky.advocateBrief"
     static let personalQuickFactsKey = "localClicky.personalQuickFacts"
     static let enrolledUserVoiceprintKey = "localClicky.enrolledUserVoiceprint"
+    static let enrolledAllyVoiceprintsKey = "localClicky.enrolledAllyVoiceprints"
     static let dictationTriggerModeKey = "localClicky.dictationTriggerMode"
     static let liveCompanionShortcutKey = "localClicky.liveCompanionShortcut"
     static let liveCompanionWatchScreenKey = "localClicky.liveCompanionWatchScreen"
@@ -286,6 +287,44 @@ enum ModelPreferences {
                 UserDefaults.standard.set(encoded, forKey: enrolledUserVoiceprintKey)
             } else {
                 UserDefaults.standard.removeObject(forKey: enrolledUserVoiceprintKey)
+            }
+        }
+    }
+
+    /// Persistent on-device "Our Side" voiceprints (primary user + wife / allies, up to 6).
+    /// Automatically migrates a legacy `enrolledUserVoiceprint` on first read and keeps
+    /// the legacy key synced to the primary user for backward compatibility.
+    static var enrolledAllyVoiceprints: [EnrolledAllyVoiceprint] {
+        get {
+            if let data = UserDefaults.standard.data(forKey: enrolledAllyVoiceprintsKey),
+               let decoded = try? JSONDecoder().decode([EnrolledAllyVoiceprint].self, from: data) {
+                return decoded
+            }
+            if UserDefaults.standard.object(forKey: enrolledAllyVoiceprintsKey) == nil,
+               let legacy = enrolledUserVoiceprint {
+                let migrated = [legacy.toAllyVoiceprint(name: "Me", isPrimaryUser: true)]
+                if let encoded = try? JSONEncoder().encode(migrated) {
+                    UserDefaults.standard.set(encoded, forKey: enrolledAllyVoiceprintsKey)
+                }
+                return migrated
+            }
+            return []
+        }
+        set {
+            if let encoded = try? JSONEncoder().encode(newValue) {
+                UserDefaults.standard.set(encoded, forKey: enrolledAllyVoiceprintsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: enrolledAllyVoiceprintsKey)
+            }
+            if let primary = newValue.first(where: \.isPrimaryUser) {
+                enrolledUserVoiceprint = EnrolledUserVoiceprint(
+                    profile: primary.profile,
+                    sampleCount: primary.sampleCount,
+                    enrolledAt: primary.enrolledAt,
+                    version: primary.version
+                )
+            } else {
+                enrolledUserVoiceprint = nil
             }
         }
     }

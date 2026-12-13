@@ -66,6 +66,10 @@ struct CompanionPanelView: View {
     @State private var mapleWorkingDirInput: String = ModelPreferences.mapleWorkingDirectory
     @State private var speechServerURLInput: String = ModelPreferences.speechServerURL
 
+    /// Inline custom ally voice enrollment input (Advocate "Our Side Voices").
+    @State private var isAddingCustomAllyVoice: Bool = false
+    @State private var customAllyVoiceName: String = ""
+
     // Computer Use (Drive) settings, bound directly to UserDefaults via ModelPreferences keys
     // so pickers and toggles reflect changes immediately.
     @AppStorage(ModelPreferences.driveBackendKey) private var driveBackendRaw: String = InferenceBackend.defaultBackend.rawValue
@@ -2089,11 +2093,21 @@ struct CompanionPanelView: View {
 
     @ViewBuilder
     private func userVoiceProfileCard(emerald: Color, coral: Color) -> some View {
-        let prompts = SpeakerVoiceTracker.enrollmentPrompts
-        let total = max(1, prompts.count)
+        let allies = companionManager.enrolledAllyVoiceprints
+        let hasPrimary = allies.contains(where: \.isPrimaryUser)
+        let hasWife = allies.contains(where: {
+            $0.name.compare("Wife", options: .caseInsensitive) == .orderedSame
+        })
+        let canAddMore = allies.count < SpeakerVoiceTracker.maxEnrolledAllies
 
         VStack(alignment: .leading, spacing: 6) {
             if companionManager.isEnrollingUserVoice {
+                let enrollingName = companionManager.enrollingVoiceName
+                let prompts = SpeakerVoiceTracker.enrollmentPrompts(
+                    for: enrollingName,
+                    isPrimaryUser: companionManager.enrollingIsPrimaryUser
+                )
+                let total = max(1, prompts.count)
                 let step = companionManager.voiceEnrollmentStep
                 let currentIndex = min(max(0, step), max(0, prompts.count - 1))
                 let promptText = prompts.isEmpty ? "" : prompts[currentIndex]
@@ -2105,9 +2119,10 @@ struct CompanionPanelView: View {
                         .frame(width: 6.5, height: 6.5)
                         .shadow(color: emerald.opacity(0.65), radius: 3)
 
-                    Text("Training Your Voice · Phrase \(min(step + 1, total)) of \(total)")
+                    Text("Training \(enrollingName) · Phrase \(min(step + 1, total)) of \(total)")
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundColor(DS.Colors.textPrimary)
+                        .lineLimit(1)
 
                     Spacer()
 
@@ -2159,106 +2174,275 @@ struct CompanionPanelView: View {
                         .foregroundColor(DS.Colors.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-            } else if let saved = companionManager.enrolledUserVoiceprint {
-                let neuralActive = saved.profile.hasNeuralEmbedding
-                let engineTag = neuralActive
-                    ? (saved.profile.neuralModelName ?? companionManager.neuralSpeakerIDModelName ?? "CAM++ Neural")
-                    : "Acoustic"
-
+            } else {
+                // Header
                 HStack(spacing: 6) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 11, weight: .semibold))
+                    Image(systemName: "person.2.wave.2")
+                        .font(.system(size: 10, weight: .semibold))
                         .foregroundColor(emerald)
 
-                    Text("My voice trained (\(saved.sampleCount) samples · \(engineTag))")
-                        .font(.system(size: 10.5, weight: .medium))
+                    Text("Our Side Voices (You + Wife / Allies)")
+                        .font(.system(size: 10.5, weight: .semibold))
                         .foregroundColor(DS.Colors.textPrimary)
                         .lineLimit(1)
 
                     Spacer(minLength: 4)
 
-                    Button("Retrain") {
-                        companionManager.startUserVoiceEnrollment()
-                    }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundColor(DS.Colors.blue400)
-                    .pointerCursor()
-                    .accessibilityLabel("Retrain my voice")
-
-                    Button("Clear") {
-                        companionManager.clearEnrolledUserVoiceprint()
-                    }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundColor(DS.Colors.textTertiary)
-                    .pointerCursor()
-                    .accessibilityLabel("Clear trained voice")
-                }
-
-                if neuralActive {
-                    Text("Neural Speaker ID (\(engineTag)) active · 100% on-device.")
-                        .font(.system(size: 9.5, weight: .regular))
-                        .foregroundColor(DS.Colors.textTertiary)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else if companionManager.isNeuralSpeakerIDInstalled {
-                    Text("Neural Speaker ID (\(companionManager.neuralSpeakerIDModelName ?? "CAM++ Neural")) is installed — tap Retrain to upgrade.")
-                        .font(.system(size: 9.5, weight: .regular))
-                        .foregroundColor(DS.Colors.textTertiary)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    Text("Acoustic fallback active. Install neural ID: ./scripts/fetch-bengali-voice.sh --speaker-id-only")
-                        .font(.system(size: 9.5, weight: .regular))
-                        .foregroundColor(DS.Colors.textTertiary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            } else {
-                Button(action: { companionManager.startUserVoiceEnrollment() }) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "person.wave.2")
-                            .font(.system(size: 10.5, weight: .semibold))
+                    if !allies.isEmpty {
+                        Text("\(allies.count)/\(SpeakerVoiceTracker.maxEnrolledAllies)")
+                            .font(.system(size: 9, weight: .semibold))
                             .foregroundColor(emerald)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(emerald.opacity(0.14))
+                            )
+                    } else if let modelName = companionManager.neuralSpeakerIDModelName {
+                        Text(modelName)
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundColor(emerald)
+                    }
+                }
 
-                        Text("Train My Voice (3 phrases)")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(DS.Colors.textPrimary)
+                // Compact rows for each enrolled Our Side voice
+                if !allies.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(allies) { ally in
+                            let engineTag = ally.profile.hasNeuralEmbedding ? "Neural" : "Acoustic"
+                            HStack(spacing: 6) {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundColor(emerald)
 
-                        Spacer()
+                                Text(ally.name)
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundColor(DS.Colors.textPrimary)
+                                    .lineLimit(1)
 
-                        if let modelName = companionManager.neuralSpeakerIDModelName {
-                            Text(modelName)
-                                .font(.system(size: 9, weight: .semibold))
+                                Text(engineTag)
+                                    .font(.system(size: 8.5, weight: .semibold))
+                                    .foregroundColor(ally.profile.hasNeuralEmbedding ? emerald : DS.Colors.textTertiary)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(
+                                        Capsule(style: .continuous)
+                                            .fill(ally.profile.hasNeuralEmbedding ? emerald.opacity(0.14) : DS.Colors.surface2)
+                                    )
+
+                                Spacer(minLength: 4)
+
+                                Button("Retrain") {
+                                    isAddingCustomAllyVoice = false
+                                    companionManager.startAllyVoiceEnrollment(
+                                        name: ally.name,
+                                        isPrimaryUser: ally.isPrimaryUser,
+                                        replacingID: ally.id
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundColor(DS.Colors.blue400)
+                                .pointerCursor()
+                                .accessibilityLabel("Retrain \(ally.name) voice")
+
+                                Button {
+                                    companionManager.removeEnrolledAllyVoiceprint(id: ally.id)
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 8.5, weight: .bold))
+                                        .foregroundColor(DS.Colors.textTertiary)
+                                        .frame(width: 16, height: 16)
+                                        .background(Circle().fill(DS.Colors.surface2))
+                                        .contentShape(Circle())
+                                }
+                                .buttonStyle(.plain)
+                                .pointerCursor()
+                                .help("Remove \(ally.name) voice")
+                                .accessibilityLabel("Remove \(ally.name) voice")
+                            }
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 4.5)
+                            .background(
+                                RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
+                                    .fill(DS.Colors.surface2.opacity(0.75))
+                            )
+                        }
+                    }
+                }
+
+                // Prominent primary enrollment button when "Me" is not enrolled yet
+                if !hasPrimary {
+                    Button(action: {
+                        isAddingCustomAllyVoice = false
+                        companionManager.startUserVoiceEnrollment()
+                    }) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "person.wave.2")
+                                .font(.system(size: 10.5, weight: .semibold))
                                 .foregroundColor(emerald)
+
+                            Text("Train My Voice (3 phrases)")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(DS.Colors.textPrimary)
+
+                            Spacer()
+
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundColor(DS.Colors.textTertiary)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .frame(maxWidth: .infinity)
+                        .background(
+                            RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
+                                .fill(DS.Colors.surface2)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
+                                .stroke(emerald.opacity(0.32), lineWidth: 0.7)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .pointerCursor()
+                    .accessibilityLabel("Train my voice with 3 short phrases")
+                }
+
+                // Quick ally enrollment row ("+ Train Wife" / "+ Add Other" / "+ Add Ally Voice")
+                if canAddMore {
+                    HStack(spacing: 6) {
+                        if !hasWife {
+                            Button {
+                                isAddingCustomAllyVoice = false
+                                companionManager.startAllyVoiceEnrollment(
+                                    name: "Wife",
+                                    isPrimaryUser: false
+                                )
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "plus")
+                                        .font(.system(size: 9, weight: .bold))
+                                    Text("Train Wife")
+                                        .font(.system(size: 10, weight: .semibold))
+                                }
+                                .foregroundColor(emerald)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4.5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
+                                        .fill(emerald.opacity(0.12))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
+                                                .stroke(emerald.opacity(0.32), lineWidth: 0.7)
+                                        )
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .pointerCursor()
+                            .accessibilityLabel("Train Wife voice with 3 short phrases")
                         }
 
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundColor(DS.Colors.textTertiary)
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .frame(maxWidth: .infinity)
-                    .background(
-                        RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
-                            .fill(DS.Colors.surface2)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
-                            .stroke(emerald.opacity(0.30), lineWidth: 0.7)
-                    )
-                }
-                .buttonStyle(.plain)
-                .pointerCursor()
-                .accessibilityLabel("Train my voice with 3 short phrases")
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.14)) {
+                                isAddingCustomAllyVoice.toggle()
+                                if !isAddingCustomAllyVoice {
+                                    customAllyVoiceName = ""
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: isAddingCustomAllyVoice ? "chevron.up" : "plus")
+                                    .font(.system(size: 9, weight: .semibold))
+                                Text(!hasWife ? "Add Other" : "Add Ally Voice")
+                                    .font(.system(size: 10, weight: .semibold))
+                            }
+                            .foregroundColor(DS.Colors.textSecondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4.5)
+                            .background(
+                                RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
+                                    .fill(DS.Colors.surface2)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
+                                            .stroke(DS.Colors.borderSubtle, lineWidth: 0.6)
+                                    )
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .pointerCursor()
+                        .accessibilityLabel(!hasWife ? "Add another ally voice" : "Add ally voice")
 
-                if let modelName = companionManager.neuralSpeakerIDModelName {
-                    Text("Neural Speaker ID (\(modelName)) ready — recognizes you immediately in rooms & calls (100% local).")
-                        .font(.system(size: 9.5, weight: .regular))
+                        Spacer(minLength: 0)
+                    }
+
+                    if isAddingCustomAllyVoice {
+                        let trimmedCustom = customAllyVoiceName.trimmingCharacters(in: .whitespacesAndNewlines)
+                        HStack(spacing: 6) {
+                            TextField("Name, e.g. Partner", text: $customAllyVoiceName)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 10.5))
+                                .foregroundColor(DS.Colors.textPrimary)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 4.5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
+                                        .fill(DS.Colors.surface2)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
+                                        .stroke(emerald.opacity(0.32), lineWidth: 0.7)
+                                )
+                                .onSubmit {
+                                    guard !trimmedCustom.isEmpty else { return }
+                                    let targetName = trimmedCustom
+                                    customAllyVoiceName = ""
+                                    isAddingCustomAllyVoice = false
+                                    companionManager.startAllyVoiceEnrollment(
+                                        name: targetName,
+                                        isPrimaryUser: false
+                                    )
+                                }
+
+                            Button("Train") {
+                                guard !trimmedCustom.isEmpty else { return }
+                                let targetName = trimmedCustom
+                                customAllyVoiceName = ""
+                                isAddingCustomAllyVoice = false
+                                companionManager.startAllyVoiceEnrollment(
+                                    name: targetName,
+                                    isPrimaryUser: false
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundColor(trimmedCustom.isEmpty ? DS.Colors.textTertiary : .white)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4.5)
+                            .background(
+                                RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
+                                    .fill(trimmedCustom.isEmpty ? DS.Colors.surface2 : emerald.opacity(0.85))
+                            )
+                            .disabled(trimmedCustom.isEmpty)
+                            .pointerCursor()
+                            .accessibilityLabel("Start training custom ally voice")
+                        }
+                    }
+                }
+
+                Text("All trained voices are protected as Our Side (0 LLM calls) in rooms & Zoom/Meet calls.")
+                    .font(.system(size: 9.5, weight: .regular))
+                    .foregroundColor(DS.Colors.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if !companionManager.isNeuralSpeakerIDInstalled {
+                    Text("Acoustic fallback mode · For neural ID: ./scripts/fetch-bengali-voice.sh --speaker-id-only")
+                        .font(.system(size: 9.2, weight: .regular))
                         .foregroundColor(DS.Colors.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    Text("Acoustic fallback mode. For neural speaker ID, run: ./scripts/fetch-bengali-voice.sh --speaker-id-only")
-                        .font(.system(size: 9.5, weight: .regular))
+                } else if !allies.isEmpty && !companionManager.hasTrainedNeuralVoiceprint {
+                    Text("Neural Speaker ID (\(companionManager.neuralSpeakerIDModelName ?? "CAM++ Neural")) is installed — tap Retrain to upgrade.")
+                        .font(.system(size: 9.2, weight: .regular))
                         .foregroundColor(DS.Colors.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -2266,7 +2450,7 @@ struct CompanionPanelView: View {
                 if let status = companionManager.voiceEnrollmentStatus, !status.isEmpty {
                     Text(status)
                         .font(.system(size: 9.5, weight: .regular))
-                        .foregroundColor(DS.Colors.warningText)
+                        .foregroundColor(DS.Colors.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }

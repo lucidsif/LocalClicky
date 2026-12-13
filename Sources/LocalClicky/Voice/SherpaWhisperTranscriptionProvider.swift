@@ -418,7 +418,7 @@ private actor WhisperEngine {
         config.model_config.whisper.task = UnsafePointer(cTask)
         config.model_config.whisper.tail_paddings = tailPaddings
         config.model_config.tokens = UnsafePointer(cTokens)
-        config.model_config.num_threads = 4
+        config.model_config.num_threads = Int32(min(max(4, ProcessInfo.processInfo.activeProcessorCount / 2), 8))
         config.model_config.provider = UnsafePointer(cProvider)
         config.decoding_method = UnsafePointer(cDecodingMethod)
 

@@ -194,8 +194,11 @@ final class CompanionManager: ObservableObject {
     @Published private(set) var isAdvocateActive: Bool = false
     @Published private(set) var isAdvocateSystemAudioActive: Bool = false
     @Published private(set) var advocateClaimsLedger: [String] = []
+    @Published private(set) var enrolledAllyVoiceprints: [EnrolledAllyVoiceprint] = ModelPreferences.enrolledAllyVoiceprints
     @Published private(set) var enrolledUserVoiceprint: EnrolledUserVoiceprint? = ModelPreferences.enrolledUserVoiceprint
     @Published private(set) var isEnrollingUserVoice: Bool = false
+    @Published private(set) var enrollingVoiceName: String = "Me"
+    @Published private(set) var enrollingIsPrimaryUser: Bool = true
     @Published private(set) var voiceEnrollmentStep: Int = 0
     @Published private(set) var voiceEnrollmentStatus: String? = nil
     @Published private(set) var voiceEnrollmentAudioLevel: CGFloat = 0
@@ -213,19 +216,21 @@ final class CompanionManager: ObservableObject {
     private var voiceEnrollmentSamples: [SpeakerVoiceProfile] = []
     private var voiceEnrollmentLevelCancellable: AnyCancellable?
     private var voiceEnrollmentGeneration: Int = 0
+    private var enrollingTargetAllyID: UUID? = nil
     private var advocateLastEvaluationAt: Date?
     private var advocatePendingCoalescedText: String?
     private var advocateCoalesceFlushTask: Task<Void, Never>?
     private var advocateAnswerCueStreamGeneration: Int = 0
-    private var advocateSpeakerTracker = SpeakerVoiceTracker(savedUserVoiceprint: ModelPreferences.enrolledUserVoiceprint)
+    private var advocateCoachStreamGeneration: Int = 0
+    private var advocateSpeakerTracker = SpeakerVoiceTracker(enrolledAllies: ModelPreferences.enrolledAllyVoiceprints)
     private var lastAdvocateEvaluatedSpeaker: SpeakerRole = .counterparty
     private var lastAdvocateEvaluatedSpeakerLabel: String = SpeakerRole.counterparty.promptTag
-    private static let advocateMinEvaluationIntervalSeconds: TimeInterval = 3.5
-    private static let advocateFastCueIntervalSeconds: TimeInterval = 0.6
+    private static let advocateMinEvaluationIntervalSeconds: TimeInterval = 1.2
+    private static let advocateFastCueIntervalSeconds: TimeInterval = 0.25
 
     var isNeuralSpeakerIDInstalled: Bool { SherpaSpeakerEmbeddingProvider.isModelInstalled }
     var neuralSpeakerIDModelName: String? { SherpaSpeakerEmbeddingProvider.modelDisplayName }
-    var hasTrainedNeuralVoiceprint: Bool { enrolledUserVoiceprint?.profile.hasNeuralEmbedding == true }
+    var hasTrainedNeuralVoiceprint: Bool { enrolledAllyVoiceprints.contains(where: { $0.profile.hasNeuralEmbedding }) }
 
     var isBengaliSTTInstalled: Bool { SherpaWhisperTranscriptionProvider.isModelInstalled }
     var isBengaliTTSAvailable: Bool { speechSynthesizer.hasBengaliVoice }
@@ -4092,7 +4097,9 @@ final class CompanionManager: ObservableObject {
     private func syncAdvocateSpeakerOverlayState() {
         advocateOverlayModel.speakerMode = advocateBrief.speakerMode
         advocateOverlayModel.hasEnrolledUserVoice = advocateSpeakerTracker.hasEnrolledUserVoice
-        advocateOverlayModel.hasSavedVoiceprint = (enrolledUserVoiceprint != nil)
+        advocateOverlayModel.hasSavedVoiceprint = !enrolledAllyVoiceprints.isEmpty
+        advocateOverlayModel.enrolledAllyCount = enrolledAllyVoiceprints.count
+        advocateOverlayModel.enrolledAllyNames = enrolledAllyVoiceprints.map(\.name)
         advocateOverlayModel.isSystemAudioActive = isAdvocateSystemAudioActive
         advocateOverlayModel.hasNeuralVoiceprint = hasTrainedNeuralVoiceprint
     }
@@ -4185,6 +4192,9 @@ final class CompanionManager: ObservableObject {
         if mode == .coach {
             advocateAnswerCueStreamGeneration &+= 1
             advocateOverlayModel.streamingAnswerCue = nil
+        } else if mode == .answerCue {
+            advocateCoachStreamGeneration &+= 1
+            advocateOverlayModel.streamingCoachCallout = nil
         }
     }
 
@@ -4201,18 +4211,48 @@ final class CompanionManager: ObservableObject {
             } else if isAdvocateSystemAudioActive {
                 advocateOverlayModel.statusMessage = "Speaker ID: Mic (You) + Call Audio (Them)"
             } else if hasTrainedNeuralVoiceprint {
-                advocateOverlayModel.statusMessage = "Speaker ID: Neural voice recognition active"
-            } else if enrolledUserVoiceprint != nil {
-                advocateOverlayModel.statusMessage = "Speaker ID: Recognizing your trained voice"
+                let count = enrolledAllyVoiceprints.count
+                advocateOverlayModel.statusMessage = count > 1
+                    ? "Speaker ID: Neural voice recognition (\(count) Our Side voices)"
+                    : "Speaker ID: Neural voice recognition active"
+            } else if !enrolledAllyVoiceprints.isEmpty {
+                let count = enrolledAllyVoiceprints.count
+                advocateOverlayModel.statusMessage = count > 1
+                    ? "Speaker ID: Recognizing \(count) Our Side voices"
+                    : "Speaker ID: Recognizing your trained voice"
             } else {
                 advocateOverlayModel.statusMessage = "Speaker ID: Automatic speaker separation"
             }
         }
     }
 
-    // MARK: - User Voice Enrollment (100% Local)
+    // MARK: - User & Ally Voice Enrollment (100% Local)
 
     func startUserVoiceEnrollment() {
+        startAllyVoiceEnrollment(
+            name: "Me",
+            isPrimaryUser: true,
+            replacingID: enrolledAllyVoiceprints.first(where: \.isPrimaryUser)?.id
+        )
+    }
+
+    func startAllyVoiceEnrollment(
+        name: String,
+        isPrimaryUser: Bool = false,
+        replacingID: UUID? = nil
+    ) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanedName = trimmed.isEmpty ? (isPrimaryUser ? "Me" : "Ally") : trimmed
+
+        let matchesExisting = replacingID != nil
+            || (isPrimaryUser && enrolledAllyVoiceprints.contains(where: \.isPrimaryUser))
+            || enrolledAllyVoiceprints.contains(where: { $0.name.compare(cleanedName, options: .caseInsensitive) == .orderedSame })
+
+        if !matchesExisting && enrolledAllyVoiceprints.count >= SpeakerVoiceTracker.maxEnrolledAllies {
+            voiceEnrollmentStatus = "Maximum of \(SpeakerVoiceTracker.maxEnrolledAllies) saved voices reached — remove one first."
+            return
+        }
+
         // Mutual exclusion: all three share `advocateAudioListener`.
         if isAdvocateActive {
             stopAdvocateMode()
@@ -4229,11 +4269,17 @@ final class CompanionManager: ObservableObject {
         }
 
         voiceEnrollmentGeneration &+= 1
-        let total = max(1, SpeakerVoiceTracker.enrollmentPrompts.count)
+        enrollingVoiceName = cleanedName
+        enrollingIsPrimaryUser = isPrimaryUser
+        enrollingTargetAllyID = replacingID
+        let prompts = SpeakerVoiceTracker.enrollmentPrompts(for: cleanedName, isPrimaryUser: isPrimaryUser)
+        let total = max(1, prompts.count)
         voiceEnrollmentSamples = []
         voiceEnrollmentStep = 0
         voiceEnrollmentAudioLevel = 0
-        voiceEnrollmentStatus = "Read phrase 1 of \(total) out loud."
+        voiceEnrollmentStatus = isPrimaryUser
+            ? "Read phrase 1 of \(total) out loud."
+            : "Have \(cleanedName) read phrase 1 of \(total) out loud."
 
         voiceEnrollmentLevelCancellable?.cancel()
         voiceEnrollmentLevelCancellable = advocateAudioListener.$currentLevel
@@ -4253,6 +4299,7 @@ final class CompanionManager: ObservableObject {
                     self.voiceEnrollmentLevelCancellable?.cancel()
                     self.voiceEnrollmentLevelCancellable = nil
                     self.voiceEnrollmentSamples.removeAll()
+                    self.enrollingTargetAllyID = nil
                     self.isEnrollingUserVoice = false
                     self.voiceEnrollmentStep = 0
                     self.voiceEnrollmentAudioLevel = 0
@@ -4265,6 +4312,7 @@ final class CompanionManager: ObservableObject {
             voiceEnrollmentLevelCancellable?.cancel()
             voiceEnrollmentLevelCancellable = nil
             voiceEnrollmentSamples.removeAll()
+            enrollingTargetAllyID = nil
             isEnrollingUserVoice = false
             voiceEnrollmentStep = 0
             voiceEnrollmentAudioLevel = 0
@@ -4304,7 +4352,11 @@ final class CompanionManager: ObservableObject {
             self.voiceEnrollmentSamples.append(profile)
             self.voiceEnrollmentStep = self.voiceEnrollmentSamples.count
 
-            let total = SpeakerVoiceTracker.enrollmentPrompts.count
+            let prompts = SpeakerVoiceTracker.enrollmentPrompts(
+                for: self.enrollingVoiceName,
+                isPrimaryUser: self.enrollingIsPrimaryUser
+            )
+            let total = max(1, prompts.count)
             if self.voiceEnrollmentSamples.count < total {
                 self.voiceEnrollmentStatus = "Got phrase \(self.voiceEnrollmentSamples.count) of \(total). Now read phrase \(self.voiceEnrollmentSamples.count + 1)."
                 return
@@ -4315,6 +4367,7 @@ final class CompanionManager: ObservableObject {
                 self.voiceEnrollmentLevelCancellable?.cancel()
                 self.voiceEnrollmentLevelCancellable = nil
                 self.voiceEnrollmentSamples.removeAll()
+                self.enrollingTargetAllyID = nil
                 self.isEnrollingUserVoice = false
                 self.voiceEnrollmentStep = 0
                 self.voiceEnrollmentAudioLevel = 0
@@ -4322,23 +4375,51 @@ final class CompanionManager: ObservableObject {
                 return
             }
 
-            let voiceprint = EnrolledUserVoiceprint(
+            let targetID = self.enrollingTargetAllyID
+            let cleanedName = self.enrollingVoiceName
+            let isPrimary = self.enrollingIsPrimaryUser
+            let ally = EnrolledAllyVoiceprint(
+                id: targetID ?? UUID(),
+                name: cleanedName,
                 profile: merged,
-                sampleCount: self.voiceEnrollmentSamples.count
+                sampleCount: self.voiceEnrollmentSamples.count,
+                enrolledAt: Date(),
+                version: 1,
+                isPrimaryUser: isPrimary
             )
-            ModelPreferences.enrolledUserVoiceprint = voiceprint
-            self.enrolledUserVoiceprint = voiceprint
-            self.advocateSpeakerTracker.loadSavedVoiceprint(voiceprint)
+
+            var updated = self.enrolledAllyVoiceprints
+            if let targetID, let existingIdx = updated.firstIndex(where: { $0.id == targetID }) {
+                updated[existingIdx] = ally
+            } else if isPrimary, let primaryIdx = updated.firstIndex(where: \.isPrimaryUser) {
+                updated[primaryIdx] = ally
+            } else if let nameIdx = updated.firstIndex(where: {
+                $0.name.compare(cleanedName, options: .caseInsensitive) == .orderedSame
+            }) {
+                updated[nameIdx] = ally
+            } else if updated.count < SpeakerVoiceTracker.maxEnrolledAllies {
+                if isPrimary {
+                    updated.insert(ally, at: 0)
+                } else {
+                    updated.append(ally)
+                }
+            }
+
+            ModelPreferences.enrolledAllyVoiceprints = updated
+            self.enrolledAllyVoiceprints = updated
+            self.enrolledUserVoiceprint = ModelPreferences.enrolledUserVoiceprint
+            self.advocateSpeakerTracker.loadEnrolledAllies(updated)
             self.syncAdvocateSpeakerOverlayState()
 
             self.advocateAudioListener.stop()
             self.voiceEnrollmentLevelCancellable?.cancel()
             self.voiceEnrollmentLevelCancellable = nil
             self.voiceEnrollmentSamples.removeAll()
+            self.enrollingTargetAllyID = nil
             self.isEnrollingUserVoice = false
             self.voiceEnrollmentAudioLevel = 0
             let modeLabel = merged.hasNeuralEmbedding ? "Neural" : "Acoustic"
-            self.voiceEnrollmentStatus = "Voice trained (\(voiceprint.sampleCount) samples · \(modeLabel))"
+            self.voiceEnrollmentStatus = "\(cleanedName) voice trained (\(ally.sampleCount) samples · \(modeLabel))"
         }
     }
 
@@ -4351,19 +4432,35 @@ final class CompanionManager: ObservableObject {
         voiceEnrollmentLevelCancellable?.cancel()
         voiceEnrollmentLevelCancellable = nil
         voiceEnrollmentSamples.removeAll()
+        enrollingTargetAllyID = nil
         isEnrollingUserVoice = false
         voiceEnrollmentStep = 0
         voiceEnrollmentAudioLevel = 0
         voiceEnrollmentStatus = nil
     }
 
+    func removeEnrolledAllyVoiceprint(id: UUID) {
+        if isEnrollingUserVoice && enrollingTargetAllyID == id {
+            cancelUserVoiceEnrollment()
+        }
+        var updated = enrolledAllyVoiceprints
+        updated.removeAll { $0.id == id }
+        ModelPreferences.enrolledAllyVoiceprints = updated
+        enrolledAllyVoiceprints = updated
+        enrolledUserVoiceprint = ModelPreferences.enrolledUserVoiceprint
+        advocateSpeakerTracker.loadEnrolledAllies(updated)
+        voiceEnrollmentStatus = nil
+        syncAdvocateSpeakerOverlayState()
+    }
+
     func clearEnrolledUserVoiceprint() {
         if isEnrollingUserVoice {
             cancelUserVoiceEnrollment()
         }
-        ModelPreferences.enrolledUserVoiceprint = nil
+        ModelPreferences.enrolledAllyVoiceprints = []
+        enrolledAllyVoiceprints = []
         enrolledUserVoiceprint = nil
-        advocateSpeakerTracker.loadSavedVoiceprint(nil)
+        advocateSpeakerTracker.loadEnrolledAllies([])
         voiceEnrollmentStatus = nil
         syncAdvocateSpeakerOverlayState()
     }
@@ -4448,6 +4545,9 @@ final class CompanionManager: ObservableObject {
         advocateLastEvaluationAt = nil
         advocatePendingSegments.removeAll()
 
+        if SherpaWhisperTranscriptionProvider.isModelInstalled {
+            SherpaWhisperTranscriptionProvider.shared.warmUp()
+        }
         if SherpaSpeakerEmbeddingProvider.isModelInstalled {
             SherpaSpeakerEmbeddingProvider.shared.warmUp()
         }
@@ -4461,19 +4561,21 @@ final class CompanionManager: ObservableObject {
         advocateState = AdvocateSessionState(brief: advocateBrief)
         advocateClaimsLedger = []
         advocateSpeakerTracker.mode = advocateBrief.speakerMode
-        advocateSpeakerTracker.loadSavedVoiceprint(enrolledUserVoiceprint)
+        advocateSpeakerTracker.loadEnrolledAllies(enrolledAllyVoiceprints)
         advocateSpeakerTracker.reset()
         advocateSpeakerTracker.isSystemAudioActive = false
         lastAdvocateEvaluatedSpeaker = .counterparty
         lastAdvocateEvaluatedSpeakerLabel = SpeakerRole.counterparty.promptTag
 
         advocateAnswerCueStreamGeneration &+= 1
+        advocateCoachStreamGeneration &+= 1
         advocateOverlayModel.isListening = true
         advocateOverlayModel.isEvaluating = false
         advocateOverlayModel.audioLevel = 0
         advocateOverlayModel.mode = advocateBrief.mode
         advocateOverlayModel.briefTitle = formattedAdvocateBriefTitle(for: advocateBrief)
         advocateOverlayModel.streamingAnswerCue = nil
+        advocateOverlayModel.streamingCoachCallout = nil
         advocateOverlayModel.callouts = []
         advocateOverlayModel.claimsTrackedCount = 0
         advocateOverlayModel.callsUsed = 0
@@ -4519,8 +4621,12 @@ final class CompanionManager: ObservableObject {
                 onError: { [weak self] message in
                     guard let self else { return }
                     self.stopAdvocateSystemAudioCapture()
+                    self.advocateAnswerCueStreamGeneration &+= 1
+                    self.advocateCoachStreamGeneration &+= 1
                     self.advocateOverlayModel.isListening = false
                     self.advocateOverlayModel.isEvaluating = false
+                    self.advocateOverlayModel.streamingAnswerCue = nil
+                    self.advocateOverlayModel.streamingCoachCallout = nil
                     self.advocateOverlayModel.statusMessage = message
                     self.advocateExpiryTimer?.invalidate()
                     self.advocateExpiryTimer = nil
@@ -4574,6 +4680,7 @@ final class CompanionManager: ObservableObject {
         advocateLevelCancellable?.cancel()
         advocateLevelCancellable = nil
         advocateAnswerCueStreamGeneration &+= 1
+        advocateCoachStreamGeneration &+= 1
         advocateSpeakerTracker.reset()
         advocateSpeakerTracker.isSystemAudioActive = false
         lastAdvocateEvaluatedSpeaker = .counterparty
@@ -4583,6 +4690,7 @@ final class CompanionManager: ObservableObject {
         advocateOverlayModel.isEvaluating = false
         advocateOverlayModel.audioLevel = 0
         advocateOverlayModel.streamingAnswerCue = nil
+        advocateOverlayModel.streamingCoachCallout = nil
         syncAdvocateSpeakerOverlayState()
         isAdvocateActive = false
     }
@@ -4593,8 +4701,9 @@ final class CompanionManager: ObservableObject {
         advocatePendingCoalescedText = nil
         callEchoDeduplicator.reset()
         advocateAnswerCueStreamGeneration &+= 1
+        advocateCoachStreamGeneration &+= 1
         advocateSpeakerTracker.mode = advocateBrief.speakerMode
-        advocateSpeakerTracker.loadSavedVoiceprint(enrolledUserVoiceprint)
+        advocateSpeakerTracker.loadEnrolledAllies(enrolledAllyVoiceprints)
         advocateSpeakerTracker.reset()
         advocateSpeakerTracker.isSystemAudioActive = isAdvocateSystemAudioActive
         lastAdvocateEvaluatedSpeaker = .counterparty
@@ -4602,6 +4711,7 @@ final class CompanionManager: ObservableObject {
         advocateState = AdvocateSessionState(brief: advocateBrief)
         advocateClaimsLedger = []
         advocateOverlayModel.streamingAnswerCue = nil
+        advocateOverlayModel.streamingCoachCallout = nil
         advocateOverlayModel.callouts = []
         advocateOverlayModel.claimsTrackedCount = 0
         advocateOverlayModel.callsUsed = 0
@@ -4690,12 +4800,28 @@ final class CompanionManager: ObservableObject {
             if !calloutHint.isEmpty { return calloutHint }
             return spokenLanguageMode.whisperLanguageHint
         }()
-        guard let rawTranscript = await transcribeAudioSegment(
+
+        // Run Whisper transcription and CAM++ neural speaker embedding in parallel
+        // so speaker verification adds zero sequential latency to the live path.
+        let shouldExtractNeural = SherpaSpeakerEmbeddingProvider.isModelInstalled
+            && advocateBrief.speakerMode != .alwaysCounterparty
+        let samplesForEmbedding = segment.floatSamples
+
+        async let transcriptTask = transcribeAudioSegment(
             segment,
             effectiveBackend: advocateBackend,
             languageHint: languageHint
-        ) else { return }
+        )
+        async let neuralTask: (embedding: [Float], modelName: String)? = shouldExtractNeural
+            ? SherpaSpeakerEmbeddingProvider.shared.extractEmbedding(
+                from: samplesForEmbedding,
+                sampleRate: 16_000
+            )
+            : nil
+
+        let (rawTranscript, neuralResult) = await (transcriptTask, neuralTask)
         guard isAdvocateActive, !Task.isCancelled else { return }
+        guard let rawTranscript else { return }
 
         let transcript = rawTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !transcript.isEmpty else { return }
@@ -4707,18 +4833,6 @@ final class CompanionManager: ObservableObject {
             if callEchoDeduplicator.isLikelySystemAudioEcho(transcript, at: segment.capturedAt) {
                 return
             }
-        }
-
-        // Extract on-device neural speaker embedding when installed (unless Solo Test mode).
-        let neuralResult: (embedding: [Float], modelName: String)?
-        if SherpaSpeakerEmbeddingProvider.isModelInstalled && advocateBrief.speakerMode != .alwaysCounterparty {
-            neuralResult = await SherpaSpeakerEmbeddingProvider.shared.extractEmbedding(
-                from: segment.floatSamples,
-                sampleRate: 16_000
-            )
-            guard isAdvocateActive, !Task.isCancelled else { return }
-        } else {
-            neuralResult = nil
         }
 
         // Dual-world speaker attribution: hardware-separates Mic vs Call Audio
@@ -4733,14 +4847,16 @@ final class CompanionManager: ObservableObject {
         syncAdvocateSpeakerOverlayState()
 
         if speakerResult.role == .user {
+            let allyPromptLabel = speakerResult.matchedAllyPromptLabel ?? SpeakerRole.user.promptTag
+            let allyShortLabel = speakerResult.matchedAllyShortLabel ?? SpeakerRole.user.shortDisplayLabel
             advocateState.appendTurn(
                 AdvocateTranscriptTurn(
-                    speakerLabel: SpeakerRole.user.promptTag,
+                    speakerLabel: allyPromptLabel,
                     text: transcript,
                     speakerRole: .user
                 )
             )
-            advocateOverlayModel.statusMessage = "You: \(String(transcript.prefix(110)))"
+            advocateOverlayModel.statusMessage = "\(allyShortLabel): \(String(transcript.prefix(110)))"
             return
         }
 
@@ -4767,8 +4883,8 @@ final class CompanionManager: ObservableObject {
             ? Self.advocateFastCueIntervalSeconds
             : Self.advocateMinEvaluationIntervalSeconds
 
-        // Quota-saving turn coalescing: enforce a 0.6 s fast floor for Answer Cue
-        // questions and a 3.5 s coalesce window for Coach claims.
+        // Low-latency turn coalescing: enforce a 0.25 s fast floor for Answer Cue
+        // questions and a 1.2 s coalesce window for Coach claims.
         let combined: String
         if let existing = advocatePendingCoalescedText, !existing.isEmpty {
             combined = "\(existing) \(transcript)"
@@ -4861,12 +4977,15 @@ final class CompanionManager: ObservableObject {
 
         guard isAdvocateActive, !Task.isCancelled else { return }
 
+        let resolvedSpeakerLabel = speakerLabel ?? speakerRole.promptTag
+
         if answerCueTurn {
             let messages = AdvocatePromptBuilder.buildAnswerCueMessages(
                 state: advocateState,
                 latestUtterance: transcript,
                 personalFacts: personalQuickFacts,
-                latestSpeaker: speakerRole
+                latestSpeaker: speakerRole,
+                latestSpeakerLabel: resolvedSpeakerLabel
             )
 
             advocateOverlayModel.callsUsed += 1
@@ -4884,7 +5003,7 @@ final class CompanionManager: ObservableObject {
                     role: .chat,
                     messages: messages,
                     temperature: 0.2,
-                    maxTokens: 340,
+                    maxTokens: 240,
                     thinkingLevel: .off,
                     resetSession: true,
                     turnHeader: "answer-cue",
@@ -4933,10 +5052,18 @@ final class CompanionManager: ObservableObject {
             state: advocateState,
             latestUtterance: transcript,
             personalFacts: personalQuickFacts,
-            latestSpeaker: speakerRole
+            latestSpeaker: speakerRole,
+            latestSpeakerLabel: resolvedSpeakerLabel
         )
 
         advocateOverlayModel.callsUsed += 1
+        advocateCoachStreamGeneration &+= 1
+        let coachStreamGen = advocateCoachStreamGeneration
+        advocateOverlayModel.streamingCoachCallout = nil
+        defer {
+            advocateCoachStreamGeneration &+= 1
+            advocateOverlayModel.streamingCoachCallout = nil
+        }
 
         do {
             let (rawReply, metrics) = try await streamInferenceTurn(
@@ -4944,16 +5071,28 @@ final class CompanionManager: ObservableObject {
                 role: .chat,
                 messages: messages,
                 temperature: 0.2,
-                maxTokens: 420,
+                maxTokens: 300,
                 thinkingLevel: .off,
                 resetSession: true,
                 turnHeader: "advocate-eval",
                 onFailoverNotice: { [weak self] notice in
                     self?.advocateOverlayModel.statusMessage = notice
                 },
-                onAccumulated: { _ in }
+                onAccumulated: { [weak self] accumulated in
+                    let parsed = AdvocateCoachStreamParser.parsePartial(accumulated)
+                    Task { @MainActor [weak self] in
+                        guard let self,
+                              self.isAdvocateActive,
+                              self.advocateCoachStreamGeneration == coachStreamGen else { return }
+                        if let parsed {
+                            self.advocateOverlayModel.streamingCoachCallout = parsed.isNoop ? nil : parsed
+                        }
+                    }
+                }
             )
             guard isAdvocateActive, !Task.isCancelled else { return }
+            advocateCoachStreamGeneration &+= 1
+            advocateOverlayModel.streamingCoachCallout = nil
             recordRecentTurn(label: "Advocate", metrics: metrics, succeeded: true)
 
             if let evaluation = AdvocateResponseParser.parse(rawReply) {

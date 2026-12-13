@@ -275,6 +275,10 @@ final class ConversationalAdvocateTests: XCTestCase {
     }
 
     func testSessionStateCooldownSuppressesLowMediumAndBypassesForHighOrContradiction() {
+        XCTAssertEqual(AdvocateSessionState.visualCooldownSeconds, 2.0)
+        XCTAssertEqual(AdvocateSessionState.promptRollingTurnsLimit, 8)
+        XCTAssertEqual(AdvocateSessionState.promptClaimsLedgerLimit, 16)
+
         var state = AdvocateSessionState()
         let t0 = Date(timeIntervalSince1970: 1_700_000_000)
 
@@ -290,7 +294,7 @@ final class ConversationalAdvocateTests: XCTestCase {
         XCTAssertNotNil(state.apply(first, now: t0))
         XCTAssertEqual(state.activeCallouts.count, 1)
 
-        // 2 seconds later: low-severity support is suppressed, but its claim is still recorded!
+        // 1 second later (inside 2.0s cooldown): low-severity support is suppressed, but its claim is still recorded!
         let suppressed = AdvocateEvaluation(
             action: .support,
             severity: .low,
@@ -299,11 +303,11 @@ final class ConversationalAdvocateTests: XCTestCase {
             visualMark: .checkmark,
             claimToRecord: "Asked about prior allergies"
         )
-        XCTAssertNil(state.apply(suppressed, now: t0.addingTimeInterval(2.0)))
+        XCTAssertNil(state.apply(suppressed, now: t0.addingTimeInterval(1.0)))
         XCTAssertEqual(state.activeCallouts.count, 1)
         XCTAssertTrue(state.claimsLedger.contains("Asked about prior allergies"))
 
-        // 3 seconds later: high-severity caution bypasses cooldown
+        // 1.5 seconds later (inside 2.0s cooldown): high-severity caution bypasses cooldown
         let highCaution = AdvocateEvaluation(
             action: .caution,
             severity: .high,
@@ -313,12 +317,12 @@ final class ConversationalAdvocateTests: XCTestCase {
             visualMark: .warningBox,
             claimToRecord: "Recommended blood leech therapy before diagnosis"
         )
-        let highCallout = state.apply(highCaution, now: t0.addingTimeInterval(3.0))
+        let highCallout = state.apply(highCaution, now: t0.addingTimeInterval(1.5))
         XCTAssertNotNil(highCallout)
         XCTAssertTrue(highCallout?.pinned == true)
         XCTAssertNil(highCallout?.expiresAt)
 
-        // 4 seconds later (1s after highCaution): contradiction also bypasses cooldown even at medium severity
+        // 2.5 seconds later (1s after highCaution, inside 2.0s cooldown): contradiction also bypasses cooldown even at medium severity
         let contradiction = AdvocateEvaluation(
             action: .contradiction,
             severity: .medium,
@@ -327,12 +331,12 @@ final class ConversationalAdvocateTests: XCTestCase {
             askPrompt: "Pause & ask: Earlier you mentioned bleeding risk—which is accurate?",
             visualMark: .warningBox
         )
-        let contradictionCallout = state.apply(contradiction, now: t0.addingTimeInterval(4.0))
+        let contradictionCallout = state.apply(contradiction, now: t0.addingTimeInterval(2.5))
         XCTAssertNotNil(contradictionCallout)
         XCTAssertTrue(contradictionCallout?.pinned == true)
         XCTAssertEqual(state.activeCallouts.count, 3)
 
-        // At t0 + 9.5s (> 5s after t0+4s): normal callout is allowed again
+        // At t0 + 5.0s (> 2.0s after t0+2.5s): normal callout is allowed again
         let resumed = AdvocateEvaluation(
             action: .support,
             severity: .low,
@@ -340,7 +344,7 @@ final class ConversationalAdvocateTests: XCTestCase {
             verdictBadge: "Good step",
             visualMark: .checkmark
         )
-        XCTAssertNotNil(state.apply(resumed, now: t0.addingTimeInterval(9.5)))
+        XCTAssertNotNil(state.apply(resumed, now: t0.addingTimeInterval(5.0)))
     }
 
     func testSessionStateMaxCalloutsPreservesPinnedHighExpiryAndDismissal() throws {
@@ -1425,10 +1429,13 @@ final class ConversationalAdvocateTests: XCTestCase {
 
         XCTAssertTrue(enSystem.contains("FOR THE USER THEMSELVES"))
         XCTAssertTrue(enSystem.contains("WHAT TO SAY OUT LOUD TO THE COUNTERPARTY"))
-        XCTAssertTrue(enSystem.contains("\"reasoning\":"))
+        XCTAssertTrue(enSystem.contains("ACTION:"))
+        XCTAssertTrue(enSystem.contains("WHY:"))
+        XCTAssertTrue(enSystem.contains("ASK:"))
+        XCTAssertTrue(enSystem.contains("NOOP"))
         XCTAssertTrue(enSystem.contains("oxycodone"))
         XCTAssertTrue(enSystem.contains("penicillin"))
-        XCTAssertTrue(enSystem.contains("`claim_summary`, `verdict_badge`, `reasoning`, and `ask_prompt`"))
+        XCTAssertTrue(enSystem.contains("`SUMMARY:`, `BADGE:`, `WHY:`, and `ASK:`"))
         XCTAssertTrue(enSystem.contains("plain English"))
 
         let bnBrief = AdvocateBrief(
@@ -1444,8 +1451,9 @@ final class ConversationalAdvocateTests: XCTestCase {
 
         XCTAssertTrue(bnSystem.contains("FOR THE USER THEMSELVES"))
         XCTAssertTrue(bnSystem.contains("WHAT TO SAY OUT LOUD TO THE COUNTERPARTY"))
-        XCTAssertTrue(bnSystem.contains("\"reasoning\":"))
-        XCTAssertTrue(bnSystem.contains("`claim_summary`, `verdict_badge`, `reasoning`, and `ask_prompt`"))
+        XCTAssertTrue(bnSystem.contains("ACTION:"))
+        XCTAssertTrue(bnSystem.contains("WHY:"))
+        XCTAssertTrue(bnSystem.contains("ASK:"))
         XCTAssertTrue(bnSystem.contains("Bengali (বাংলা)"))
     }
 
@@ -1551,5 +1559,257 @@ final class ConversationalAdvocateTests: XCTestCase {
         let roundTripped = try JSONDecoder().decode(AdvocateBrief.self, from: encoded)
         XCTAssertEqual(roundTripped, micOnlyBrief)
         XCTAssertFalse(roundTripped.captureSystemAudio)
+    }
+
+    // MARK: - TASK-61: Streaming Coach Parser, Dual-Format Response Parsing & Lean Prompts
+
+    func testCoachStreamParserProgressiveHoldbackStreamingAndNoopClaimPreservation() throws {
+        // Hold back empty, thinking, JSON, and ambiguous short prefixes
+        let holdbacks = [
+            "",
+            "   \n  ",
+            "<th",
+            "<think>checking clinical safety",
+            "`",
+            "``",
+            "N",
+            "NO",
+            "NOO",
+            "AC",
+            "ACT",
+            "ACTI",
+            "ACTIO",
+            "ACTION",
+            "ACTION:",
+            "{",
+            #"{"action":"caution""#,
+            "ACTION: caution\nSEVERITY: high"
+        ]
+        for prefix in holdbacks {
+            XCTAssertNil(
+                AdvocateCoachStreamParser.parsePartial(prefix),
+                "Expected partial holdback for '\(prefix)'"
+            )
+        }
+
+        // 1-token NOOP and NOOP + silent CLAIM preservation
+        let noopOnly = try XCTUnwrap(AdvocateCoachStreamParser.parsePartial("NOOP"))
+        XCTAssertTrue(noopOnly.isNoop)
+        XCTAssertFalse(noopOnly.hasRenderableContent)
+        XCTAssertEqual(noopOnly.action, .noop)
+        XCTAssertNil(noopOnly.claimToRecord)
+
+        let noopWithClaimRaw = """
+        <think>routine price mention, no flag</think>
+        NOOP
+        CLAIM: Quoted $200 consultation fee
+        """
+        let noopPartial = try XCTUnwrap(AdvocateCoachStreamParser.parsePartial(noopWithClaimRaw))
+        XCTAssertTrue(noopPartial.isNoop)
+        XCTAssertFalse(noopPartial.hasRenderableContent)
+        XCTAssertEqual(noopPartial.claimToRecord, "Quoted $200 consultation fee")
+
+        let noopFinal = try XCTUnwrap(AdvocateCoachStreamParser.finalize(noopWithClaimRaw))
+        XCTAssertEqual(noopFinal.action, .noop)
+        XCTAssertEqual(noopFinal.visualMark, .none)
+        XCTAssertEqual(noopFinal.claimToRecord, "Quoted $200 consultation fee")
+
+        // ACTION: noop also preserves CLAIM
+        let actionNoopFinal = try XCTUnwrap(
+            AdvocateCoachStreamParser.finalize("ACTION: noop\nCLAIM: Follow-up scheduled in two weeks")
+        )
+        XCTAssertEqual(actionNoopFinal.action, .noop)
+        XCTAssertEqual(actionNoopFinal.claimToRecord, "Follow-up scheduled in two weeks")
+
+        // Progressive streaming: SUMMARY renders immediately, then BADGE, WHY, ASK stream in live
+        let step1 = try XCTUnwrap(
+            AdvocateCoachStreamParser.parsePartial(
+                """
+                ACTION: caution
+                SEVERITY: high
+                SUMMARY: Blood leech therapy before diagnosis
+                """
+            )
+        )
+        XCTAssertFalse(step1.isNoop)
+        XCTAssertTrue(step1.isPartial)
+        XCTAssertTrue(step1.hasRenderableContent)
+        XCTAssertEqual(step1.action, .caution)
+        XCTAssertEqual(step1.severity, .high)
+        XCTAssertEqual(step1.visualMark, .warningBox)
+        XCTAssertEqual(step1.claimSummary, "Blood leech therapy before diagnosis")
+        XCTAssertNil(step1.reasoning)
+        XCTAssertNil(step1.askPrompt)
+
+        let step2Raw = """
+        <think>high risk clinical recommendation</think>
+        ACTION: caution
+        SEVERITY: high
+        SUMMARY: Blood leech therapy before diagnosis
+        BADGE: No diagnosis yet
+        WHY: Blood leech therapy carries infection and bleeding risks and is only used in narrow venous-congestion cases.
+        ASK: Pause & ask: Why recommend this before diagnosing what we're treating?
+        CLAIM: Recommended blood leech therapy prior to exam
+        """
+        let step2 = try XCTUnwrap(AdvocateCoachStreamParser.parsePartial(step2Raw))
+        XCTAssertEqual(step2.verdictBadge, "No diagnosis yet")
+        XCTAssertEqual(
+            step2.reasoning,
+            "Blood leech therapy carries infection and bleeding risks and is only used in narrow venous-congestion cases."
+        )
+        XCTAssertEqual(step2.askPrompt, "Pause & ask: Why recommend this before diagnosing what we're treating?")
+        XCTAssertEqual(step2.claimToRecord, "Recommended blood leech therapy prior to exam")
+
+        let finalized = try XCTUnwrap(AdvocateCoachStreamParser.finalize(step2Raw))
+        XCTAssertEqual(finalized.action, .caution)
+        XCTAssertEqual(finalized.severity, .high)
+        XCTAssertEqual(finalized.claimSummary, "Blood leech therapy before diagnosis")
+        XCTAssertEqual(finalized.verdictBadge, "No diagnosis yet")
+        XCTAssertEqual(finalized.reasoning, step2.reasoning)
+        XCTAssertEqual(finalized.askPrompt, step2.askPrompt)
+        XCTAssertEqual(finalized.claimToRecord, "Recommended blood leech therapy prior to exam")
+        XCTAssertEqual(finalized.visualMark, .warningBox)
+
+        // Alias keys & placeholder suppression (none / null / - / n/a)
+        let aliasRaw = """
+        ACTION: verify
+        TITLE: Unsourced 95% claim
+        VERDICT: Verify source
+        REASONING: No study or sample size was cited for this recovery claim.
+        SAY: none
+        RECORD: -
+        MARK: underline
+        """
+        let aliasFinal = try XCTUnwrap(AdvocateCoachStreamParser.finalize(aliasRaw))
+        XCTAssertEqual(aliasFinal.action, .verify)
+        XCTAssertEqual(aliasFinal.severity, .low)
+        XCTAssertEqual(aliasFinal.claimSummary, "Unsourced 95% claim")
+        XCTAssertEqual(aliasFinal.verdictBadge, "Verify source")
+        XCTAssertEqual(aliasFinal.reasoning, "No study or sample size was cited for this recovery claim.")
+        XCTAssertNil(aliasFinal.askPrompt)
+        XCTAssertNil(aliasFinal.claimToRecord)
+        XCTAssertEqual(aliasFinal.visualMark, .underline)
+
+        // JSON fallback inside AdvocateCoachStreamParser.finalize
+        let jsonFallback = try XCTUnwrap(
+            AdvocateCoachStreamParser.finalize(
+                #"{"action":"contradiction","severity":"high","claim_summary":"Quote jumped $4k","verdict_badge":"Price conflict","reasoning":"Earlier total was $8k, now $12k."}"#
+            )
+        )
+        XCTAssertEqual(jsonFallback.action, .contradiction)
+        XCTAssertEqual(jsonFallback.severity, .high)
+        XCTAssertEqual(jsonFallback.claimSummary, "Quote jumped $4k")
+        XCTAssertEqual(jsonFallback.reasoning, "Earlier total was $8k, now $12k.")
+    }
+
+    func testResponseParserSupportsBothLegacyJSONAndStreamingKeyedCoachFormatEnglishAndBengali() throws {
+        // Keyed English via AdvocateResponseParser.parse
+        let enKeyed = """
+        ACTION: caution
+        SEVERITY: high
+        SUMMARY: Prescribed oxycodone without exam
+        BADGE: Clinical red flag
+        WHY: Oxycodone carries dependence and overdose risk and should not be prescribed without history and diagnosis.
+        ASK: Pause & ask: Why prescribe an opioid before examining me?
+        CLAIM: Suggested oxycodone without exam
+        """
+        let enParsed = try XCTUnwrap(AdvocateResponseParser.parse(enKeyed))
+        XCTAssertEqual(enParsed.action, .caution)
+        XCTAssertEqual(enParsed.severity, .high)
+        XCTAssertEqual(enParsed.visualMark, .warningBox)
+        XCTAssertEqual(enParsed.claimSummary, "Prescribed oxycodone without exam")
+        XCTAssertEqual(enParsed.verdictBadge, "Clinical red flag")
+        XCTAssertEqual(
+            enParsed.reasoning,
+            "Oxycodone carries dependence and overdose risk and should not be prescribed without history and diagnosis."
+        )
+        XCTAssertEqual(enParsed.askPrompt, "Pause & ask: Why prescribe an opioid before examining me?")
+        XCTAssertEqual(enParsed.claimToRecord, "Suggested oxycodone without exam")
+
+        // Keyed Bengali via AdvocateResponseParser.parse
+        let bnKeyed = """
+        ACTION: caution
+        SEVERITY: high
+        SUMMARY: পরীক্ষা ছাড়া রক্ত জোঁক থেরাপি
+        BADGE: পরীক্ষা হয়নি
+        WHY: কোনো পরীক্ষা বা রোগ নির্ণয় ছাড়া জোঁক থেরাপিতে সংক্রমণ ও রক্তপাতের ঝুঁকি থাকে।
+        ASK: একটু থেমে জিজ্ঞাসা করুন: কোনো পরীক্ষা ছাড়া এই চিকিৎসা কেন বলছেন?
+        CLAIM: পরীক্ষা ছাড়া জোঁক থেরাপির পরামর্শ
+        """
+        let bnParsed = try XCTUnwrap(AdvocateResponseParser.parse(bnKeyed))
+        XCTAssertEqual(bnParsed.action, .caution)
+        XCTAssertEqual(bnParsed.severity, .high)
+        XCTAssertEqual(bnParsed.claimSummary, "পরীক্ষা ছাড়া রক্ত জোঁক থেরাপি")
+        XCTAssertEqual(bnParsed.verdictBadge, "পরীক্ষা হয়নি")
+        XCTAssertEqual(bnParsed.reasoning, "কোনো পরীক্ষা বা রোগ নির্ণয় ছাড়া জোঁক থেরাপিতে সংক্রমণ ও রক্তপাতের ঝুঁকি থাকে।")
+        XCTAssertEqual(bnParsed.askPrompt, "একটু থেমে জিজ্ঞাসা করুন: কোনো পরীক্ষা ছাড়া এই চিকিৎসা কেন বলছেন?")
+        XCTAssertEqual(bnParsed.claimToRecord, "পরীক্ষা ছাড়া জোঁক থেরাপির পরামর্শ")
+
+        // Legacy JSON still works identically
+        let legacyJSON = #"{"action":"support","severity":"low","claim_summary":"Checked allergies first","verdict_badge":"Good step"}"#
+        let legacyParsed = try XCTUnwrap(AdvocateResponseParser.parse(legacyJSON))
+        XCTAssertEqual(legacyParsed.action, .support)
+        XCTAssertEqual(legacyParsed.visualMark, .checkmark)
+    }
+
+    func testPromptBuildersOurSideAlliesLoyaltyCustomSpeakerLabelsAndLeanWindow() {
+        var state = AdvocateSessionState(
+            brief: AdvocateBrief(counterparty: "Insurance adjuster", goal: "Protect our claim", mode: .hybrid)
+        )
+        let baseDate = Date(timeIntervalSince1970: 1_750_000_000)
+
+        // Populate 12 rolling turns and 24 claims in state; verify prompt slices to lean 8 / 16 limits!
+        for i in 1...12 {
+            state.appendTurn(
+                AdvocateTranscriptTurn(
+                    timestamp: baseDate.addingTimeInterval(Double(i)),
+                    speakerLabel: i % 2 == 0 ? "Our Side · Wife" : "Counterparty",
+                    text: "Conversation turn #\(i) with enough detail",
+                    speakerRole: i % 2 == 0 ? .user : .counterparty
+                )
+            )
+        }
+        for i in 1...24 {
+            _ = state.apply(
+                AdvocateEvaluation(
+                    action: .noop,
+                    severity: .low,
+                    claimSummary: "",
+                    verdictBadge: "",
+                    claimToRecord: "Ledger fact #\(i)"
+                ),
+                now: baseDate.addingTimeInterval(Double(i))
+            )
+        }
+        XCTAssertEqual(state.rollingTurns.count, 12)
+        XCTAssertEqual(state.claimsLedger.count, 24)
+
+        let coachMessages = AdvocatePromptBuilder.buildMessages(
+            state: state,
+            latestUtterance: "You have to sign the release today or lose coverage.",
+            latestSpeaker: .counterparty,
+            latestSpeakerLabel: "Counterparty 2"
+        )
+        XCTAssertTrue(coachMessages[0].content.contains("EXCLUSIVELY for [You] and any [Our Side · ...] allies, NEVER for [Counterparty]"))
+        XCTAssertTrue(coachMessages[0].content.contains("NEVER critique, push back on, or suggest questions against [You] or [Our Side · ...]"))
+        XCTAssertTrue(coachMessages[1].content.contains("LATEST UTTERANCE [Counterparty 2]:"))
+        // Lean window checks: turn #4 dropped, turn #5..#12 kept; fact #8 dropped, fact #9..#24 kept
+        XCTAssertFalse(coachMessages[1].content.contains("Conversation turn #4 "))
+        XCTAssertTrue(coachMessages[1].content.contains("Conversation turn #5 "))
+        XCTAssertTrue(coachMessages[1].content.contains("Conversation turn #12 "))
+        XCTAssertFalse(coachMessages[1].content.contains("Ledger fact #8\n"))
+        XCTAssertTrue(coachMessages[1].content.contains("Ledger fact #9"))
+        XCTAssertTrue(coachMessages[1].content.contains("Ledger fact #24"))
+
+        let cueMessages = AdvocatePromptBuilder.buildAnswerCueMessages(
+            state: state,
+            latestUtterance: "We already sent the photos yesterday.",
+            latestSpeaker: .user,
+            latestSpeakerLabel: "Our Side · Wife"
+        )
+        XCTAssertTrue(cueMessages[0].content.contains("EXCLUSIVELY for [You] and any [Our Side · ...] allies, NEVER for [Counterparty]"))
+        XCTAssertTrue(cueMessages[1].content.contains("LATEST UTTERANCE [Our Side · Wife]:"))
+        XCTAssertFalse(cueMessages[1].content.contains("Conversation turn #4 "))
+        XCTAssertTrue(cueMessages[1].content.contains("Conversation turn #5 "))
     }
 }

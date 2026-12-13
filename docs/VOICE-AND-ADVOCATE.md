@@ -127,9 +127,9 @@ All three modes share the same audio-only pipeline (`AdvocateAudioListener` mic 
 
 | Mode (`AdvocateMode`) | Pill Label | Purpose |
 |---|---|---|
-| **Coach** (`.coach`) | `Coach` | Classic Advocate: batches rapid speech (`3.5 s` coalescing) and watches for questionable claims, pressure tactics, and contradictions against the 24-item Claims Ledger. |
-| **Answer Cue** (`.answerCue`) | `Answer` | Snappy live meeting/conversation prompter: detects incoming EN/BN questions via `AdvocateNoiseGate.looksLikeQuestion`, skips the `3.5 s` Coach coalesce wait (`0.6 s` guard), and streams crisp 2–4 bullet talking points live token-by-token (`AnswerCueStreamParser` / `StreamingAnswerCue`) directly into the HUD card (emitting `NOOP` on small talk). |
-| **Both** (`.hybrid`) | `Both` | Hybrid mode: fast-tracks incoming questions through streaming **Answer Cue** while running **Coach** claim/contradiction checks on statements. |
+| **Coach** (`.coach`) | `Coach` | Classic Advocate: batches rapid speech (`1.2 s` coalescing), watches for questionable claims, pressure tactics, and contradictions against the 24-item Claims Ledger, and streams Coach cards (`FOR YOU` + `SAY TO THEM`) live word-by-word (`StreamingCoachCallout` / `AdvocateCoachStreamParser` / `StreamingCoachCardView`) with 1-token `NOOP` on idle turns. |
+| **Answer Cue** (`.answerCue`) | `Answer` | Snappy live meeting/conversation prompter: detects incoming EN/BN questions via `AdvocateNoiseGate.looksLikeQuestion`, skips the `1.2 s` Coach coalesce wait (`0.25 s` fast floor), and streams crisp 2–4 bullet talking points live token-by-token (`AnswerCueStreamParser` / `StreamingAnswerCue`) directly into the HUD card (emitting `NOOP` on small talk). |
+| **Both** (`.hybrid`) | `Both` | Hybrid mode: fast-tracks incoming questions through streaming **Answer Cue** while running live streaming **Coach** claim/contradiction checks on statements. |
 
 ### Universal Toggle Shortcut & Decoupled Shortcuts
 
@@ -157,7 +157,7 @@ Before (or while) toggling the overlay on, configure an `AdvocateBrief` in the m
 
 ### Live Answer Cue Streaming & Tactical Conversational Moves (`AnswerCueMove`)
 
-Not every question in a high-stakes meeting deserves an immediate direct answer. On an incoming question (`AdvocateNoiseGate.looksLikeQuestion`, EN + বাংলা), **Answer Cue** (and **Both**) bypasses the `3.5 s` Coach coalesce wait (using a `0.6 s` guard) and streams a structured cue card token-by-token (`AnswerCueStreamParser` → `StreamingAnswerCue`) directly into `AdvocateOverlayWindow`. Small talk emits `NOOP` so the HUD stays quiet.
+Not every question in a high-stakes meeting deserves an immediate direct answer. On an incoming question (`AdvocateNoiseGate.looksLikeQuestion`, EN + বাংলা), **Answer Cue** (and **Both**) bypasses the `1.2 s` Coach coalesce wait (using a `0.25 s` fast floor) and streams a structured cue card token-by-token (`AnswerCueStreamParser` → `StreamingAnswerCue`) directly into `AdvocateOverlayWindow`. Small talk emits `NOOP` so the HUD stays quiet.
 
 Every live Answer Cue picks the smartest tactical conversational move first and immediately color-codes the HUD card badge:
 
@@ -170,42 +170,48 @@ Every live Answer Cue picks the smartest tactical conversational move first and 
 | `ASK_BACK` (`.askBack`) | `ASK BACK` | Sky | Flip a clarifying question back before answering |
 | `REFRAME` (`.reframe`) | `REFRAME / DEFER` | Sky | Reframe a trap premise or defer cleanly without getting boxed in |
 
-### Dual-World Automatic Speaker Diarization, Neural Voiceprints & User-Only Loyalty Guard
+### Dual-World Automatic Speaker Diarization, Multi-Member "Our Side" Voiceprints & Our-Side Loyalty Guard
 
-To ensure the silent overlay only critiques or answers the **other person**—never your own voice—across both remote calls and in-person rooms, LocalClicky runs **Dual-World Automatic Speaker Diarization** (`SystemAudioListener`, `SherpaSpeakerEmbeddingProvider`, `SpeakerVoiceTracker`, and `CallEchoDeduplicator`), completely replacing the earlier manual `"1st = You"` lock and `"Swap You ↔ Them"` button:
+To ensure the silent overlay only critiques or answers the **other side**—never you, your spouse/partner, or teammates on your side—across both remote calls and in-person rooms, LocalClicky runs **Dual-World Automatic Speaker Diarization** (`SystemAudioListener`, `SherpaSpeakerEmbeddingProvider`, multi-ally `SpeakerVoiceTracker`, and `CallEchoDeduplicator`), completely replacing the earlier manual `"1st = You"` lock and `"Swap You ↔ Them"` button:
 
 #### 1. Virtual World (Zoom, Google Meet, Teams, FaceTime, Browser Calls) — `SystemAudioListener` (`ScreenCaptureKit`)
 
-- **Dual-channel capture:** Alongside the microphone (`AdvocateAudioListener`), `SystemAudioListener` (`Sources/LocalClicky/Voice/SystemAudioListener.swift`) captures remote call audio via macOS 14+ **`ScreenCaptureKit`** (`capturesAudio = true`, `excludesCurrentProcessAudio = true`, `16 kHz` mono) through the shared **`AudioSegmentVADPipeline`** (`1.10 s` silence hang, `14 s` max utterance). Toggleable via **`Capture call audio (Zoom / Meet)`** (`AdvocateBrief.captureSystemAudio`, default `true`).
-- **Hardware-exact separation:** `System Audio` (`.systemAudio`) is classified directly as **`[Counterparty]`** (even when wearing headphones where the mic never hears the remote side), while `Mic` (`.microphone`) is classified as **`[You]`** (unless a trained voiceprint detects a distinct second physical room speaker on the mic).
-- **Speakerphone echo deduplication (`CallEchoDeduplicator`):** When you aren't wearing headphones and remote call audio bleeds out of your laptop speakers into the mic, `CallEchoDeduplicator` (`3.0 s` EN + বাংলা token-overlap filter) automatically drops the duplicate mic bleed before it can pollute `[You]` turns or trigger double evaluations.
+- **Dual-channel capture:** Alongside the microphone (`AdvocateAudioListener`), `SystemAudioListener` (`Sources/LocalClicky/Voice/SystemAudioListener.swift`) captures remote call audio via macOS 14+ **`ScreenCaptureKit`** (`capturesAudio = true`, `excludesCurrentProcessAudio = true`, `16 kHz` mono) through the shared **`AudioSegmentVADPipeline`** (`0.65 s` silence hang, `9 s` max utterance, `0.35 s` min speech / `0.32 s` min clip). Toggleable via **`Capture call audio (Zoom / Meet)`** (`AdvocateBrief.captureSystemAudio`, default `true`).
+- **Hardware-exact separation (including shared-laptop allies):** `System Audio` (`.systemAudio`) is classified directly as **`[Counterparty]`** (even when wearing headphones where the mic never hears the remote side), while `Mic` (`.microphone`) matches enrolled allies as **`[You]`** or **`[Our Side · Wife]`** (e.g., you + your wife sitting at the same laptop on a Zoom/Meet call against an external agent)—or flags a distinct unrecognized physical room speaker on the mic as `[Counterparty]`.
+- **Speakerphone echo deduplication (`CallEchoDeduplicator`):** When you aren't wearing headphones and remote call audio bleeds out of your laptop speakers into the mic, `CallEchoDeduplicator` (`3.0 s` EN + বাংলা token-overlap filter) automatically drops the duplicate mic bleed before it can pollute our-side turns or trigger double evaluations.
 
-#### 2. Real World (In-Person Room / Device Microphone) — `SherpaSpeakerEmbeddingProvider` + `SpeakerVoiceTracker`
+#### 2. Real World (In-Person Room / Device Microphone) — Multi-Member "Our Side" Voice Profiles (`EnrolledAllyVoiceprint`)
 
 - **On-device neural speaker embeddings (`SherpaSpeakerEmbeddingProvider`):** Wraps `sherpa-onnx`'s built-in `SherpaOnnxSpeakerEmbeddingExtractor` (`3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx` / `wespeaker_*.onnx`, ~29 MB CPU, `< 15 ms`, language-agnostic EN + বাংলা). Installed into `sherpa/speaker-id/` by `./scripts/fetch-bengali-voice.sh` (or `./scripts/fetch-bengali-voice.sh --speaker-id-only`) and bundled automatically by `scripts/build-app.sh`.
-- **Persistent 3-Phrase Voice Enrollment (`EnrolledUserVoiceprint`, `SpeakerVoiceProfile.merge`):** Run the guided 3-phrase voice calibration inside the Silent Advocate panel (**`Train My Voice (3 phrases)`**, with a live mic level meter plus 1-click **`Retrain`** and **`Clear`**). The merged enrollment saves **both** the L2-normalized neural speaker embedding and the zero-dependency `< 2 ms` 12-band Goertzel formant + F0 pitch DSP fallback 100% locally in `UserDefaults` (`ModelPreferences.enrolledUserVoiceprint` / `localClicky.enrolledUserVoiceprint`)—never sent to any cloud.
-- **Multi-speaker room clustering:** Automatically clusters multiple distinct physical room counterparties (**`[Counterparty]`**, **`[Counterparty 2]`**, … up to **4** speakers) while logging your matched voice as `[You]` into `rollingTurns` with **0 LLM calls**.
+- **Multi-Member "Our Side" Enrollment (`EnrolledAllyVoiceprint`, up to `maxEnrolledAllies = 6`):** Inside the Silent Advocate panel's **"Our Side Voices (You + Wife / Allies)"** section, enroll up to **6** voices on your side (`"Me"`, `"Wife"` / `"Partner"`, or teammates) via the guided 3-phrase neural `CAM++` + DSP calibration (`SpeakerVoiceTracker.enrollmentPrompts(for:isPrimaryUser:)`) with a live mic level meter:
+  - **`Train My Voice (3 phrases)`** for your primary voice (`"Me"`), 1-click **`+ Train Wife`**, and **`+ Add Other`** / **`+ Add Ally Voice`** for any custom ally name.
+  - Each enrolled voice row displays its `Neural` or `Acoustic` badge alongside 1-click **`Retrain`** and **`×`** remove controls.
+  - Merged enrollments (`SpeakerVoiceProfile.merge`) save **both** the L2-normalized neural embedding and the `< 2 ms` 12-band Goertzel formant + F0 pitch DSP fallback 100% locally in `UserDefaults` (`ModelPreferences.enrolledAllyVoiceprints` / `localClicky.enrolledAllyVoiceprints`, with automatic one-time migration from legacy `localClicky.enrolledUserVoiceprint`)—never sent to any cloud.
+- **Zero-LLM our-side logging & multi-speaker room clustering:** Any matched enrolled voice logs cleanly into `rollingTurns` as **`[You]`** or **`[Our Side · Wife]`** (etc.) with **0 LLM calls**, while unrecognized room speakers cluster automatically as **`[Counterparty]`**, **`[Counterparty 2]`**, … (up to **4** counterparties).
 
-#### 3. Automatic Diarization Modes, HUD Pill & User-Only Loyalty Rule
+#### 3. Automatic Diarization Modes, HUD Pill & Our-Side Loyalty Rule
 
 - **Two attribution modes (`SpeakerAttributionMode`, switchable in both `CompanionPanelView` and the floating `AdvocateOverlayWindow` status pill):**
-  - **`Automatic Diarization`** *(default)*: Combines `ScreenCaptureKit` call-channel separation with your trained neural/DSP voiceprint—with **no blind `"1st = You"` lock and no `"Swap You ↔ Them"` button**. Matched `[You]` utterances log context with **0 LLM calls**; distinct voices classify as `[Counterparty]` / `[Counterparty 2]`…. If you haven't trained your voice yet and are on mic-only audio, speech stays tagged **`[Speaker (unverified)]`** under the strict User-Only Loyalty Rule rather than mistakenly locking a counterparty as `You`.
+  - **`Automatic Diarization`** *(default)*: Combines `ScreenCaptureKit` call-channel separation with your enrolled neural/DSP "Our Side" voiceprints—with **no blind `"1st = You"` lock and no `"Swap You ↔ Them"` button**. Matched `[You]` and `[Our Side · ...]` utterances log context with **0 LLM calls**; distinct unrecognized voices classify as `[Counterparty]` / `[Counterparty 2]`…. If no voiceprint is enrolled yet on mic-only audio, speech stays tagged **`[Speaker (unverified)]`** under the strict Our-Side Loyalty Rule rather than mistakenly locking a counterparty as `You`.
   - **`Solo Test (All = Them)`**: Treats all incoming speech as the counterparty for desk role-play testing or noisy single-speaker environments.
-- **Live diarization status pill:** Automatically reflects the active hardware and voiceprint state—**`Mic + Call · Neural ID`**, **`Mic + Call · Diarized`**, **`Neural Voice ID`**, **`Voice ID · Trained`**, **`Mic Only · Train Voice`**, or **`Solo Test (All = Them)`**.
-- **User-Only Loyalty Rule (`AdvocatePromptBuilder`):** Both Coach and Answer Cue prompts explicitly label turns `[You]` / `[Counterparty]` (`[Counterparty 2]`…) / `[Speaker (unverified)]` and enforce strict loyalty to `[You]`—advocating exclusively for `[You]`, never arguing for or coaching the counterparty, and emitting `noop` / `NOOP` on `[You]` utterances.
+- **Live diarization status pill:** Automatically reflects active hardware, voiceprint engine, and enrolled ally count—**`Mic + Call · 2 Voices`** (or `N Voices`), **`Mic + Call · Neural ID`**, **`Mic + Call · Diarized`**, **`Neural ID · 2 Voices`**, **`Neural Voice ID`**, **`Voice ID · 2 Voices`**, **`Voice ID · Trained`**, **`Mic Only · Train Voice`**, or **`Solo Test (All = Them)`**.
+- **Our-Side Loyalty Rule (`AdvocatePromptBuilder`):** Both Coach and Answer Cue prompts explicitly tag turns **`[You]`** / **`[Our Side · Wife]`** (etc.) / **`[Counterparty]`** (`[Counterparty 2]`…) / **`[Speaker (unverified)]`** and enforce strict loyalty to our side—advocating exclusively for `[You]` and enrolled `[Our Side · ...]` allies, never critiquing or arguing against them, and emitting `NOOP` on our-side utterances.
 
-### 4-Stage Real-Time Pipeline
+### 4-Stage Low-Latency Real-Time Pipeline
+
+On session start, `startAdvocateMode()` **pre-warms** both `SherpaWhisperTranscriptionProvider` (with dynamic `num_threads` scaling `4–8` based on CPU cores) and `SherpaSpeakerEmbeddingProvider` so the first spoken turn incurs no cold-load spike. On each flushed speech clip, `processAdvocateAudioSegment` executes Whisper STT and CAM++ neural speaker embedding **in parallel via `async let`**:
 
 ```
 Live Mic (16 kHz mono, AdvocateAudioListener)
   + Optional System Call Audio (16 kHz mono, SystemAudioListener / ScreenCaptureKit)
   │
-  ▼  Stage 1: Shared VAD + Dual-World Speaker Diarization + Local STT
-     (AudioSegmentVADPipeline + SherpaSpeakerEmbeddingProvider + SpeakerVoiceTracker)
+  ▼  Stage 1: Shared VAD + Parallel Local STT & Dual-World Speaker Diarization
+     (AudioSegmentVADPipeline + async let Whisper STT [4–8 threads] || CAM++ Speaker ID)
      RMS hysteresis (start 0.018 / continue 0.010), 250 ms pre-roll,
-     450 ms min speech, 1.10 s silence hang, 14 s max forced flush;
-     Hardware channel (.systemAudio = [Counterparty], .microphone = [You]) +
-     < 15 ms CAM++ neural embeddings (DSP fallback) cluster up to 4 room speakers;
+     350 ms min speech (320 ms min clip), 0.65 s silence hang, 9 s max forced flush;
+     Hardware channel (.systemAudio = [Counterparty], .microphone = Our Side / room) +
+     < 15 ms CAM++ neural embeddings (DSP fallback) match up to 6 Our Side voices
+     ([You], [Our Side · Wife], …) & cluster up to 4 room counterparties;
      CallEchoDeduplicator (3.0 s EN + বাংলা token-overlap) drops speakerphone echo bleed
   │
   ▼  Stage 2: Deterministic EN/BN Noise Gate & Question Detector (AdvocateNoiseGate)
@@ -214,42 +220,47 @@ Live Mic (16 kHz mono, AdvocateAudioListener)
      questions via looksLikeQuestion for Answer Cue / Both fast-track
   │
   ▼  Stage 3: Bounded Session State & Claims Ledger (AdvocateSessionState)
-     12-turn speaker-labeled rolling window + 24-item deduplicated Claims Ledger
-     ([You] utterances log context with 0 LLM calls; records concrete facts even on noop/cooldown)
+     Retains 12 speaker-labeled rolling turns + 24 deduplicated Claims Ledger items
+     (slices prompt context to latest 8 turns + 16 claims for low TTFT; [You] and
+     [Our Side · ...] turns log context with 0 LLM calls; logs CLAIM: even on NOOP)
   │
-  ▼  Stage 4: Dual-Path Evaluator (0 images, EN + বাংলা, User-Only Loyalty, 3-backend parity)
-     ├─ Answer Cue / Both (question, 340 max tokens): skips 3.5 s wait
-     │  (0.6 s guard), streams AnswerCueMove + 2–4 bullets token-by-token
-     │  (AnswerCueStreamParser / StreamingAnswerCue) or NOOP on small talk / [You]
-     └─ Coach / Both (statement, 420 max tokens): 3.5 s coalescing → locked
-        JSON evaluator (AdvocatePromptBuilder / AdvocateResponseParser, ~75%
-        noop silence bias, 5 s cooldown bypassed for high/contradiction,
-        max 5 cards)
+  ▼  Stage 4: Dual-Path Streaming Evaluator (0 images, EN + বাংলা, Our-Side Loyalty, 3-backend parity)
+     ├─ Answer Cue / Both (question, 240 max tokens): skips 1.2 s wait
+     │  (0.25 s fast floor), streams AnswerCueMove + 2–4 bullets token-by-token
+     │  (AnswerCueStreamParser / StreamingAnswerCue) or NOOP on small talk / Our Side
+     └─ Coach / Both (statement, 300 max tokens): 1.2 s coalescing → stream-first
+        keyed-line evaluator (AdvocatePromptBuilder / AdvocateCoachStreamParser /
+        StreamingCoachCallout / StreamingCoachCardView; 1-token NOOP, JSON-compatible
+        fallback in AdvocateResponseParser, ~75% NOOP silence bias, 2 s cooldown
+        bypassed for high/contradiction, max 5 cards)
 ```
 
-#### Locked JSON Evaluation Contract & Dual-Section Coach Cards
+#### Stream-First Keyed Coach Format & Live Dual-Section Coach Cards
 
-Every substantive utterance is evaluated with a compact single-object JSON contract (`AdvocateEvaluation`, `420`-token Coach budget / `340`-token Answer Cue budget so detailed EN/BN reasoning never truncates mid-JSON), parsed leniently (`AdvocateResponseParser.parse`) even if a model emits `<think>` blocks or markdown code fences:
+To cut time-to-first-visible-card without sacrificing detailed EN/BN reasoning, Coach mode uses a **stream-first keyed-line format** (lean **`300`-token** Coach budget / **`240`-token** Answer Cue budget, slicing prompt context to **`8` recent turns** and **`16` claims** while retaining `12` / `24` in `AdvocateSessionState`). Idle turns finish in **1 token (`NOOP`)** while still allowing an optional `CLAIM:` line to silently record facts into the Claims Ledger:
 
-```json
-{
-  "action": "noop | support | verify | caution | contradiction",
-  "severity": "low | medium | high",
-  "claim_summary": "short glanceable summary",
-  "reasoning": "concrete safety/clinical/financial/logical explanation for the user",
-  "verdict_badge": "2-4 word badge",
-  "ask_prompt": "Pause & ask: ... or null",
-  "visual_mark": "none | checkmark | underline | warning_box | question_callout",
-  "claim_to_record": "short factual note for Claims Ledger or null"
-}
+```text
+# Idle turn (1 token, optional silent ledger note):
+NOOP
+CLAIM: <1-line factual note, optional>
+
+# Flag turn (streams live word-by-word into StreamingCoachCardView):
+ACTION: support|verify|caution|contradiction
+SEVERITY: low|medium|high
+SUMMARY: <short glanceable summary>
+BADGE: <2-4 word verdict badge>
+WHY: <1-3 concrete sentences for you>
+ASK: <Pause & ask: ... or none>
+CLAIM: <1-line factual note for Claims Ledger, or none>
 ```
 
-- **Dual-section Coach card (`FOR YOU` vs. `SAY TO THEM`):** `AdvocateEvaluation.reasoning` (accepting JSON keys `reasoning`, `explanation`, `why_it_matters`, or `user_explanation`) renders in a dedicated boxed **`FOR YOU · WHY IT'S A FLAG`** (or **`WHY TO CHECK`** / **`WHY IT LOOKS OK`**) section explaining the concrete safety, clinical, financial, or logical risk directly to you—clearly separated from the **`SAY TO THEM`** (`ask_prompt`) line telling you what to say out loud.
+- **Live word-by-word Coach streaming (`AdvocateCoachStreamParser` → `StreamingCoachCallout` → `StreamingCoachCardView`):** As tokens arrive, the floating HUD immediately opens and updates a live Coach card separating the boxed **`FOR YOU · WHY IT'S A FLAG`** (or **`WHY TO CHECK`** / **`WHY IT LOOKS OK`**) `WHY:` explanation from the **`SAY TO THEM`** (`ASK:`) line.
+- **100% JSON backward compatibility (`AdvocateResponseParser.parse`):** If any model responds with legacy JSON (including `<think>` blocks, markdown fences, or `reasoning` / `explanation` / `why_it_matters` / `user_explanation` keys), `AdvocateResponseParser.parse` parses it cleanly into the exact same `AdvocateEvaluation`.
 
 #### Anti-Spam Throttling, Persistence, Pinning & Eviction (`AdvocateSessionState`)
 
-- **Silence bias:** Prompt targets ~75% `noop` on routine conversation so cards only appear when genuinely useful.
-- **Visual cooldown:** `5.0 s` (`visualCooldownSeconds`) between non-urgent callouts; **`high` severity** and **`contradiction`** immediately bypass cooldown.
+- **Silence bias:** Prompt targets ~75% `NOOP` on routine conversation so cards only appear when genuinely useful.
+- **Visual cooldown:** `2.0 s` (`visualCooldownSeconds`) between non-urgent callouts; **`high` severity** and **`contradiction`** immediately bypass cooldown.
 - **Pinning vs. expiry:** **`caution`**, **`contradiction`**, **`high`**, **medium/high `verify`**, and **`answer`** cards stay **pinned** until manually dismissed; lower-severity ephemeral cards (`support` / low `verify`) auto-expire after **`60.0 s`** (`ephemeralCalloutLifetimeSeconds`).
 - **Max 5 cards (`maxActiveCallouts = 5`):** When a sixth card arrives, eviction drops the oldest unpinned card first, then lower-severity pinned cards, preserving urgent alerts.
 
@@ -260,7 +271,7 @@ Every substantive utterance is evaluated with a compact single-object JSON contr
 - **100% silent (`tts_enabled = false`):** Advocate never invokes TTS or plays audio—coaching is purely visual.
 - **Non-activating:** Floating panel never steals keyboard focus from Zoom, Google Meet, browsers, or notes.
 - **Invisible on screen shares:** Sets `window.sharingType = .none`, keeping the status pill and coaching cards hidden from screen sharing and screen capture tools.
-- **Hand-drawn visual grammar, wider readable stack & live pill:** Renders a compact dark-glass status pill (listening indicator, live audio level, 1-click `Coach` / `Answer` / `Both` mode switcher, automatic diarization status & Solo Test toggle pill showing `Mic + Call · Neural ID`, `Mic + Call · Diarized`, `Neural Voice ID`, `Voice ID · Trained`, `Mic Only · Train Voice`, or `Solo Test (All = Them)`, claims count, Stop/Clear controls) and up to **5** callout or streaming Answer Cue cards inside a **`388 pt`** untruncated stack that auto-scrolls when cards exceed screen height, featuring Rough/Excalidraw-style double-pass animated ink glyphs (`checkmark`, `warning_box`, `underline`, `question_callout`, `answer_card`), boxed `FOR YOU` reasoning + `SAY TO THEM` sections, tactical `AnswerCueMove` color badges, and wavy ask-prompt underlines (`Respects Reduce Motion`).
+- **Hand-drawn visual grammar, wider readable stack & live pill:** Renders a compact dark-glass status pill (listening indicator, live audio level, 1-click `Coach` / `Answer` / `Both` mode switcher, automatic diarization status & Solo Test toggle pill showing `Mic + Call · 2 Voices`, `Mic + Call · Neural ID`, `Mic + Call · Diarized`, `Neural ID · 2 Voices`, `Neural Voice ID`, `Voice ID · 2 Voices`, `Voice ID · Trained`, `Mic Only · Train Voice`, or `Solo Test (All = Them)`, claims count, Stop/Clear controls) and up to **5** callout, live streaming Coach (`StreamingCoachCardView`), or streaming Answer Cue cards inside a **`388 pt`** untruncated stack that auto-scrolls when cards exceed screen height, featuring Rough/Excalidraw-style double-pass animated ink glyphs (`checkmark`, `warning_box`, `underline`, `question_callout`, `answer_card`), boxed `FOR YOU` reasoning + `SAY TO THEM` sections, tactical `AnswerCueMove` color badges, and wavy ask-prompt underlines (`Respects Reduce Motion`).
 
 ### Full 3-Backend Parity
 

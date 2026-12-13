@@ -624,10 +624,18 @@ final class SpeakerVoiceTrackerTests: XCTestCase {
             latestSpeaker: .counterparty
         )
         XCTAssertTrue(coachCounterparty[0].content.contains("USER-ONLY LOYALTY RULE"))
-        XCTAssertTrue(coachCounterparty[0].content.contains("EXCLUSIVELY for the USER (`[You]`)"))
-        XCTAssertTrue(coachCounterparty[0].content.contains("NEVER critique, push back on, or suggest questions against `[You]`"))
+        XCTAssertTrue(coachCounterparty[0].content.contains("EXCLUSIVELY for [You] and any [Our Side · ...] allies, NEVER for [Counterparty]"))
+        XCTAssertTrue(coachCounterparty[0].content.contains("NEVER critique, push back on, or suggest questions against [You] or [Our Side · ...]"))
         XCTAssertTrue(coachCounterparty[1].content.contains("[You] Hi, I have a mild sore throat."))
         XCTAssertTrue(coachCounterparty[1].content.contains("LATEST UTTERANCE [Counterparty]:"))
+
+        let coachCustomAlly = AdvocatePromptBuilder.buildMessages(
+            state: state,
+            latestUtterance: "We already tried rest and hydration.",
+            latestSpeaker: .user,
+            latestSpeakerLabel: "Our Side · Wife"
+        )
+        XCTAssertTrue(coachCustomAlly[1].content.contains("LATEST UTTERANCE [Our Side · Wife]:"))
 
         let coachUnknown = AdvocatePromptBuilder.buildMessages(
             state: state,
@@ -640,11 +648,12 @@ final class SpeakerVoiceTrackerTests: XCTestCase {
             state: state,
             latestUtterance: "What years were you at Acme?",
             personalFacts: "Acme Corp: 2021–2024",
-            latestSpeaker: .counterparty
+            latestSpeaker: .counterparty,
+            latestSpeakerLabel: "Counterparty 2"
         )
         XCTAssertTrue(cueCounterparty[0].content.contains("USER-ONLY LOYALTY RULE"))
-        XCTAssertTrue(cueCounterparty[0].content.contains("EXCLUSIVELY for the USER (`[You]`)"))
-        XCTAssertTrue(cueCounterparty[1].content.contains("LATEST UTTERANCE [Counterparty]:"))
+        XCTAssertTrue(cueCounterparty[0].content.contains("EXCLUSIVELY for [You] and any [Our Side · ...] allies, NEVER for [Counterparty]"))
+        XCTAssertTrue(cueCounterparty[1].content.contains("LATEST UTTERANCE [Counterparty 2]:"))
 
         let cueUser = AdvocatePromptBuilder.buildAnswerCueMessages(
             state: state,
@@ -778,5 +787,263 @@ final class SpeakerVoiceTrackerTests: XCTestCase {
         XCTAssertNil(tracker.counterpartyProfile)
         XCTAssertEqual(tracker.userSampleCount, 0)
         XCTAssertEqual(tracker.counterpartySampleCount, 0)
+    }
+
+    // MARK: - TASK-60: Multi-Member "Our Side" Voice Profiles (You + Allies)
+
+    func testEnrolledAllyVoiceprintCodableDefaultsAndMigration() throws {
+        let voice = synthesizeVoicedSpeech(f0Hz: 120, formantsHz: [500, 1500, 2500], amplitude: 0.45)
+        let profile = try XCTUnwrap(
+            SpeakerVoiceProfile.withNeuralEmbedding(
+                from: voice,
+                neuralEmbedding: [1, 0, 0, 0],
+                neuralModelName: "campplus"
+            )
+        )
+        let fixedDate = Date(timeIntervalSince1970: 1_750_000_000)
+
+        // Trim & empty defaults
+        let primaryBlank = EnrolledAllyVoiceprint(
+            name: "   ",
+            profile: profile,
+            sampleCount: 3,
+            enrolledAt: fixedDate,
+            isPrimaryUser: true
+        )
+        XCTAssertEqual(primaryBlank.name, "Me")
+        XCTAssertEqual(primaryBlank.promptLabel, "You")
+        XCTAssertEqual(primaryBlank.shortDisplayLabel, "You")
+
+        let partnerBlank = EnrolledAllyVoiceprint(
+            name: "\n\t ",
+            profile: profile,
+            sampleCount: 3,
+            enrolledAt: fixedDate,
+            isPrimaryUser: false
+        )
+        XCTAssertEqual(partnerBlank.name, "Partner")
+        XCTAssertEqual(partnerBlank.promptLabel, "Our Side · Partner")
+        XCTAssertEqual(partnerBlank.shortDisplayLabel, "Partner")
+
+        // Named ally Codable round-trip
+        let wife = EnrolledAllyVoiceprint(
+            name: "  Wife  ",
+            profile: profile,
+            sampleCount: 3,
+            enrolledAt: fixedDate,
+            version: 1,
+            isPrimaryUser: false
+        )
+        XCTAssertEqual(wife.name, "Wife")
+        XCTAssertEqual(wife.promptLabel, "Our Side · Wife")
+        XCTAssertEqual(wife.shortDisplayLabel, "Wife")
+
+        let encoded = try JSONEncoder().encode(wife)
+        let decoded = try JSONDecoder().decode(EnrolledAllyVoiceprint.self, from: encoded)
+        XCTAssertEqual(decoded, wife)
+
+        // Legacy EnrolledUserVoiceprint migration
+        let legacy = EnrolledUserVoiceprint(profile: profile, sampleCount: 4, enrolledAt: fixedDate, version: 2)
+        let migrated = legacy.toAllyVoiceprint()
+        XCTAssertEqual(migrated.name, "Me")
+        XCTAssertTrue(migrated.isPrimaryUser)
+        XCTAssertEqual(migrated.profile, profile)
+        XCTAssertEqual(migrated.sampleCount, 4)
+        XCTAssertEqual(migrated.enrolledAt, fixedDate)
+        XCTAssertEqual(migrated.version, 2)
+        XCTAssertEqual(migrated.promptLabel, "You")
+        XCTAssertEqual(migrated.shortDisplayLabel, "You")
+
+        // Enrollment prompts helper
+        XCTAssertEqual(
+            SpeakerVoiceTracker.enrollmentPrompts(for: "Me", isPrimaryUser: true),
+            SpeakerVoiceTracker.enrollmentPrompts
+        )
+        let allyPrompts = SpeakerVoiceTracker.enrollmentPrompts(for: "Wife", isPrimaryUser: false)
+        XCTAssertEqual(allyPrompts.count, 3)
+        XCTAssertTrue(allyPrompts[0].contains("Wife"))
+        XCTAssertTrue(allyPrompts[0].contains("our side"))
+    }
+
+    func testMultiAllyRoomDiarizationMeWifeAndExternalCounterparty() throws {
+        let maleVoice = synthesizeVoicedSpeech(f0Hz: 120, formantsHz: [500, 1500, 2500], amplitude: 0.45)
+        let femaleVoice = synthesizeVoicedSpeech(f0Hz: 225, formantsHz: [750, 2100, 3100], amplitude: 0.50)
+
+        let meProfile = try XCTUnwrap(
+            SpeakerVoiceProfile.withNeuralEmbedding(
+                from: maleVoice,
+                neuralEmbedding: [1, 0, 0, 0],
+                neuralModelName: "campplus"
+            )
+        )
+        let wifeProfile = try XCTUnwrap(
+            SpeakerVoiceProfile.withNeuralEmbedding(
+                from: femaleVoice,
+                neuralEmbedding: [0, 1, 0, 0],
+                neuralModelName: "campplus"
+            )
+        )
+
+        let me = EnrolledAllyVoiceprint(name: "Me", profile: meProfile, sampleCount: 3, isPrimaryUser: true)
+        let wife = EnrolledAllyVoiceprint(name: "Wife", profile: wifeProfile, sampleCount: 3, isPrimaryUser: false)
+
+        var tracker = SpeakerVoiceTracker(mode: .autoFirstIsUser, enrolledAllies: [me, wife])
+        XCTAssertEqual(tracker.enrolledAllyCount, 2)
+        XCTAssertTrue(tracker.isUsingSavedVoiceprint)
+        XCTAssertTrue(tracker.hasTrainedNeuralVoiceprint)
+        XCTAssertTrue(tracker.hasEnrolledUserVoice)
+
+        // 1. Me speaks -> .user with primary labels
+        let meTurn = tracker.classify(
+            source: .microphone,
+            samples: maleVoice,
+            neuralEmbedding: [0.96, 0.28, 0, 0],
+            neuralModelName: "campplus"
+        )
+        XCTAssertEqual(meTurn.role, .user)
+        XCTAssertEqual(meTurn.matchedAllyID, me.id)
+        XCTAssertEqual(meTurn.matchedAllyName, "Me")
+        XCTAssertEqual(meTurn.matchedAllyPromptLabel, "You")
+        XCTAssertEqual(meTurn.matchedAllyShortLabel, "You")
+        XCTAssertNil(meTurn.clusterLabel)
+
+        // 2. Wife speaks -> .user with Our Side · Wife labels!
+        let wifeTurn = tracker.classify(
+            source: .microphone,
+            samples: femaleVoice,
+            neuralEmbedding: [0.15, 0.988, 0, 0],
+            neuralModelName: "campplus"
+        )
+        XCTAssertEqual(wifeTurn.role, .user)
+        XCTAssertEqual(wifeTurn.matchedAllyID, wife.id)
+        XCTAssertEqual(wifeTurn.matchedAllyName, "Wife")
+        XCTAssertEqual(wifeTurn.matchedAllyPromptLabel, "Our Side · Wife")
+        XCTAssertEqual(wifeTurn.matchedAllyShortLabel, "Wife")
+        XCTAssertNil(wifeTurn.clusterLabel)
+
+        // 3. External agent speaks -> .counterparty ("Counterparty")
+        let agentTurn = tracker.classify(
+            source: .microphone,
+            samples: maleVoice,
+            neuralEmbedding: [0, 0, 1, 0],
+            neuralModelName: "campplus"
+        )
+        XCTAssertEqual(agentTurn.role, .counterparty)
+        XCTAssertEqual(agentTurn.clusterLabel, "Counterparty")
+        XCTAssertNil(agentTurn.matchedAllyID)
+        XCTAssertNil(agentTurn.matchedAllyName)
+        XCTAssertTrue(agentTurn.justEnrolledCounterparty)
+
+        // 4. reset() preserves enrolled allies while clearing counterparty clusters
+        tracker.reset()
+        XCTAssertEqual(tracker.enrolledAllyCount, 2)
+        XCTAssertTrue(tracker.counterpartyClusters.isEmpty)
+        XCTAssertEqual(tracker.userProfile, meProfile)
+
+        // 5. Enforces maxEnrolledAllies cap (6)
+        let manyAllies = (0..<8).map { idx in
+            EnrolledAllyVoiceprint(
+                name: "Ally \(idx + 1)",
+                profile: meProfile,
+                sampleCount: 3,
+                isPrimaryUser: idx == 0
+            )
+        }
+        tracker.loadEnrolledAllies(manyAllies)
+        XCTAssertEqual(tracker.enrolledAllyCount, SpeakerVoiceTracker.maxEnrolledAllies)
+    }
+
+    func testMultiAllyVirtualCallDiarizationSystemAudioAndMicRoomThirdParty() throws {
+        let maleVoice = synthesizeVoicedSpeech(f0Hz: 120, formantsHz: [500, 1500, 2500], amplitude: 0.45)
+        let femaleVoice = synthesizeVoicedSpeech(f0Hz: 225, formantsHz: [750, 2100, 3100], amplitude: 0.50)
+
+        let meProfile = try XCTUnwrap(
+            SpeakerVoiceProfile.withNeuralEmbedding(
+                from: maleVoice,
+                neuralEmbedding: [1, 0, 0, 0],
+                neuralModelName: "campplus"
+            )
+        )
+        let wifeProfile = try XCTUnwrap(
+            SpeakerVoiceProfile.withNeuralEmbedding(
+                from: femaleVoice,
+                neuralEmbedding: [0, 1, 0, 0],
+                neuralModelName: "campplus"
+            )
+        )
+        let me = EnrolledAllyVoiceprint(name: "Me", profile: meProfile, sampleCount: 3, isPrimaryUser: true)
+        let wife = EnrolledAllyVoiceprint(name: "Wife", profile: wifeProfile, sampleCount: 3, isPrimaryUser: false)
+
+        var tracker = SpeakerVoiceTracker(
+            mode: .autoFirstIsUser,
+            enrolledAllies: [me, wife],
+            isSystemAudioActive: true
+        )
+
+        // Mic with Wife -> .user ("Wife" / "Our Side · Wife")
+        let micWife = tracker.classify(
+            source: .microphone,
+            samples: femaleVoice,
+            neuralEmbedding: [0.1, 0.995, 0, 0],
+            neuralModelName: "campplus"
+        )
+        XCTAssertEqual(micWife.role, .user)
+        XCTAssertEqual(micWife.matchedAllyID, wife.id)
+        XCTAssertEqual(micWife.matchedAllyName, "Wife")
+        XCTAssertEqual(micWife.matchedAllyPromptLabel, "Our Side · Wife")
+        XCTAssertEqual(micWife.matchedAllyShortLabel, "Wife")
+
+        // Mic with un-enrolled 3rd person physically in the room -> .counterparty!
+        let micStranger = tracker.classify(
+            source: .microphone,
+            samples: maleVoice,
+            neuralEmbedding: [0, 0, 1, 0],
+            neuralModelName: "campplus"
+        )
+        XCTAssertEqual(micStranger.role, .counterparty)
+        XCTAssertEqual(micStranger.clusterLabel, "Counterparty")
+        XCTAssertNil(micStranger.matchedAllyID)
+
+        // System audio is ALWAYS .counterparty (even if voice resembles an enrolled ally)
+        let sysCaller = tracker.classify(
+            source: .systemAudio,
+            samples: femaleVoice,
+            neuralEmbedding: [0, 1, 0, 0],
+            neuralModelName: "campplus"
+        )
+        XCTAssertEqual(sysCaller.role, .counterparty)
+        XCTAssertNil(sysCaller.matchedAllyID)
+    }
+
+    func testLoadEnrolledAlliesPrunesCollidingCounterpartyClusters() throws {
+        let voice = synthesizeVoicedSpeech(f0Hz: 120, formantsHz: [500, 1500, 2500], amplitude: 0.45)
+        let meProfile = try XCTUnwrap(
+            SpeakerVoiceProfile.withNeuralEmbedding(from: voice, neuralEmbedding: [1, 0, 0, 0], neuralModelName: "campplus")
+        )
+        let wifeProfile = try XCTUnwrap(
+            SpeakerVoiceProfile.withNeuralEmbedding(from: voice, neuralEmbedding: [0, 1, 0, 0], neuralModelName: "campplus")
+        )
+
+        let me = EnrolledAllyVoiceprint(name: "Me", profile: meProfile, sampleCount: 3, isPrimaryUser: true)
+        let wife = EnrolledAllyVoiceprint(name: "Wife", profile: wifeProfile, sampleCount: 3, isPrimaryUser: false)
+
+        // Start with only Me enrolled; Wife and an external rep both get clustered as counterparties.
+        var tracker = SpeakerVoiceTracker(mode: .autoFirstIsUser, enrolledAllies: [me])
+        let beforeEnrollWife = tracker.classify(source: .microphone, samples: voice, neuralEmbedding: [0, 1, 0, 0])
+        let beforeEnrollRep = tracker.classify(source: .microphone, samples: voice, neuralEmbedding: [0, 0, 1, 0])
+        XCTAssertEqual(beforeEnrollWife.role, .counterparty)
+        XCTAssertEqual(beforeEnrollRep.role, .counterparty)
+        XCTAssertEqual(tracker.counterpartyClusters.count, 2)
+
+        // Now enroll Wife too -> Wife's colliding cluster is pruned while external rep's cluster survives!
+        tracker.loadEnrolledAllies([me, wife])
+        XCTAssertEqual(tracker.enrolledAllyCount, 2)
+        XCTAssertEqual(tracker.counterpartyClusters.count, 1)
+        XCTAssertNotNil(tracker.counterpartyProfile)
+
+        // Verify Wife now classifies as .user
+        let afterEnrollWife = tracker.classify(source: .microphone, samples: voice, neuralEmbedding: [0, 1, 0, 0])
+        XCTAssertEqual(afterEnrollWife.role, .user)
+        XCTAssertEqual(afterEnrollWife.matchedAllyName, "Wife")
     }
 }

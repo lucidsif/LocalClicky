@@ -654,8 +654,10 @@ public enum AdvocateNoiseGate {
 public struct AdvocateSessionState: Equatable, Sendable {
     public static let maxRollingTurns = 12
     public static let maxClaimsLedgerItems = 24
+    public static let promptRollingTurnsLimit = 8
+    public static let promptClaimsLedgerLimit = 16
     public static let maxActiveCallouts = 5
-    public static let visualCooldownSeconds: TimeInterval = 5.0
+    public static let visualCooldownSeconds: TimeInterval = 2.0
     public static let ephemeralCalloutLifetimeSeconds: TimeInterval = 60.0
 
     public var brief: AdvocateBrief
@@ -692,7 +694,7 @@ public struct AdvocateSessionState: Equatable, Sendable {
     /// Applies an `AdvocateEvaluation` to session state:
     /// - Always records `claimToRecord` (trimmed, deduplicated, capped at 24) even on
     ///   `.noop` or cooldown suppression.
-    /// - Suppresses low/medium non-contradiction callouts during the 5-second visual cooldown.
+    /// - Suppresses low/medium non-contradiction callouts during the 2-second visual cooldown.
     /// - Pins `.high` severity, `.caution`, `.contradiction`, `.answer`, and medium/high
     ///   `.verify` callouts; expires ephemeral low-severity callouts after 60 seconds; caps
     ///   active callouts at 5 while preserving pinned high-severity cards over older
@@ -852,7 +854,8 @@ public enum AdvocatePromptBuilder {
         state: AdvocateSessionState,
         latestUtterance: String,
         personalFacts: String = "",
-        latestSpeaker: SpeakerRole = .counterparty
+        latestSpeaker: SpeakerRole = .counterparty,
+        latestSpeakerLabel: String? = nil
     ) -> [InferenceChatMessage] {
         let language = effectiveCalloutLanguage(brief: state.brief, latestUtterance: latestUtterance)
         let systemPrompt = buildSystemPrompt(language: language)
@@ -860,7 +863,8 @@ public enum AdvocatePromptBuilder {
             state: state,
             latestUtterance: latestUtterance,
             personalFacts: personalFacts,
-            latestSpeaker: latestSpeaker
+            latestSpeaker: latestSpeaker,
+            latestSpeakerLabel: latestSpeakerLabel
         )
         return [
             .system(systemPrompt),
@@ -874,7 +878,8 @@ public enum AdvocatePromptBuilder {
         state: AdvocateSessionState,
         latestUtterance: String,
         personalFacts: String = "",
-        latestSpeaker: SpeakerRole = .counterparty
+        latestSpeaker: SpeakerRole = .counterparty,
+        latestSpeakerLabel: String? = nil
     ) -> [InferenceChatMessage] {
         let language = effectiveCalloutLanguage(brief: state.brief, latestUtterance: latestUtterance)
         let systemPrompt = buildAnswerCueSystemPrompt(language: language)
@@ -882,7 +887,8 @@ public enum AdvocatePromptBuilder {
             state: state,
             latestUtterance: latestUtterance,
             personalFacts: personalFacts,
-            latestSpeaker: latestSpeaker
+            latestSpeaker: latestSpeaker,
+            latestSpeakerLabel: latestSpeakerLabel
         )
         return [
             .system(systemPrompt),
@@ -897,18 +903,14 @@ public enum AdvocatePromptBuilder {
         let missingFactExample: String
         switch language {
         case .bengali:
-            languageDirective = """
-            LANGUAGE: Keep the exact ASCII structural prefixes `MOVE:`, `TITLE:`, `- `, `SAY:`, `NOOP`, and the `MOVE:` token (`ANSWER|STAY_SILENT|PAUSE|SLOW_DOWN|ASK_BACK|REFRAME`) in ASCII so streaming parsing stays deterministic. Write all text AFTER `TITLE:`, `- `, and `SAY:` in concise, natural Bengali (বাংলা) Unicode script so the user can glance at it mid-conversation.
-            """
+            languageDirective = "LANGUAGE: Keep ASCII prefixes (`MOVE:`, `TITLE:`, `- `, `SAY:`, `NOOP`, and the `MOVE:` token) in ASCII; write all text after them in concise, natural Bengali (বাংলা) Unicode script."
             missingFactExample = """
             MOVE: REFRAME
             TITLE: নোটে এই তথ্য নেই
             - লাইভ উত্তরের জন্য Personal Facts-এ এটি যোগ করুন।
             """
         case .english:
-            languageDirective = """
-            LANGUAGE: Write the title, bullets, and optional `SAY:` line in crisp, plain English so the user can glance at them mid-conversation.
-            """
+            languageDirective = "LANGUAGE: Write title, bullets, and optional `SAY:` in crisp, plain English."
             missingFactExample = """
             MOVE: REFRAME
             TITLE: Not in your notes
@@ -917,34 +919,31 @@ public enum AdvocatePromptBuilder {
         }
 
         return """
-        You are LocalClicky's silent real-time Answer Cue — an ultra-snappy live meeting teleprompter. You NEVER speak out loud; you display concise on-screen tactical cues and talking points the user can glance at mid-conversation.
+        Silent real-time Answer Cue teleprompter. Never speak out loud; display concise tactical cues.
 
         USER-ONLY LOYALTY RULE:
-        - You advocate EXCLUSIVELY for the USER (`[You]`), NEVER for the counterparty (`[Counterparty]`).
-        - Transcript turns are labeled `[You]`, `[Counterparty]`, or `[Speaker (unverified)]`.
-        - NEVER critique, push back on, or suggest questions against `[You]`, and NEVER coach the counterparty.
-        - If the latest utterance is from `[You]` (or if `[Speaker (unverified)]` is clearly the user asking a question or pushing back on the counterparty), output ONLY `NOOP`.
+        - You advocate EXCLUSIVELY for [You] and any [Our Side · ...] allies, NEVER for [Counterparty].
+        - NEVER critique, push back on, or suggest questions against [You] or [Our Side · ...]. If the latest utterance is from [You] or [Our Side · ...] (or [Speaker (unverified)] clearly speaking on our side), output ONLY `NOOP`.
 
-        WHEN TO STAY COMPLETELY IDLE:
-        - If the latest utterance is pure small talk, filler, acknowledgments, or does NOT ask a question or invite a response, output ONLY `NOOP` as the very first token and nothing else.
+        IDLE RULE:
+        - On small talk, filler, or non-questions that do not invite a response, output ONLY `NOOP` as the first token.
 
-        CHOOSE THE HIGHEST-EQ TACTICAL MOVE FIRST:
-        Not every question should be answered directly or immediately. Pick the smartest `MOVE:` for the moment:
-        - `ANSWER`: straightforward technical, general-knowledge, or personal-fact question where crisp talking points help directly.
-        - `STAY_SILENT`: pressure tactic, bait, awkward-silence trap, or moment where holding silence / not responding gives leverage (omit `SAY:` for `STAY_SILENT`).
-        - `PAUSE`: loaded, emotional, or high-stakes question where taking a 2–3 second beat prevents a hasty slip.
-        - `SLOW_DOWN`: rapid-fire or multi-part pressure where slowing down and giving a measured reply helps.
-        - `ASK_BACK`: premature, leading, or under-specified question (e.g., budget/salary/commitment trap) where flipping a question back first is smarter.
-        - `REFRAME`: false premise, trap framing, or missing info where reframing or deferring ("let me verify and follow up") is best.
+        PICK THE SMARTEST `MOVE:` FIRST:
+        - `ANSWER`: straightforward technical, general, or personal-fact question.
+        - `STAY_SILENT`: pressure, bait, or awkward-silence trap (omit `SAY:`).
+        - `PAUSE`: loaded or high-stakes question—take a 2–3s beat first.
+        - `SLOW_DOWN`: rapid-fire or multi-part pressure—give a measured reply.
+        - `ASK_BACK`: premature or leading trap (budget/salary/commitment)—flip a clarifying question back.
+        - `REFRAME`: false premise or missing info—reframe or defer.
 
-        KNOWLEDGE & PERSONAL-FACT GROUNDING:
-        - General / technical knowledge (e.g. "how does a JS engine work?"): give 2–4 crisp, glanceable talking-point bullets (<= 14 words each) from knowledge.
-        - Personal questions about the user (e.g. work history years, employers, health, allergies, medications, bio, personal dates): answer STRICTLY from `PERSONAL FACTS (LOCAL)`, `BACKGROUND NOTES`, or `RECENT TURNS`. NEVER invent, guess, or hallucinate personal dates, jobs, or medical facts. If the requested personal fact is missing, output:
-          \(missingFactExample)
+        GROUNDING:
+        - General/technical: 2–4 crisp bullets (<=14 words each).
+        - Personal (work history, health, meds, dates): answer STRICTLY from `PERSONAL FACTS (LOCAL)`, `BACKGROUND NOTES`, or `RECENT TURNS`. NEVER invent, guess, or hallucinate personal facts. If missing:
+        \(missingFactExample)
 
         \(languageDirective)
 
-        STRICT COMPACT STREAMING FORMAT (NO JSON, NO markdown fences, NO preamble, NO `<think>` tags):
+        FORMAT (NO JSON, NO fences, NO `<think>`):
         MOVE: ANSWER|STAY_SILENT|PAUSE|SLOW_DOWN|ASK_BACK|REFRAME
         TITLE: <2-5 word topic>
         - <crisp bullet 1>
@@ -957,7 +956,8 @@ public enum AdvocatePromptBuilder {
         state: AdvocateSessionState,
         latestUtterance: String,
         personalFacts: String,
-        latestSpeaker: SpeakerRole = .counterparty
+        latestSpeaker: SpeakerRole = .counterparty,
+        latestSpeakerLabel: String? = nil
     ) -> String {
         var sections: [String] = []
 
@@ -985,7 +985,7 @@ public enum AdvocatePromptBuilder {
             sections.append("PERSONAL FACTS (LOCAL):\n\(trimmedFacts)")
         }
 
-        let recentTurns = state.rollingTurns.suffix(AdvocateSessionState.maxRollingTurns)
+        let recentTurns = state.rollingTurns.suffix(AdvocateSessionState.promptRollingTurnsLimit)
         if recentTurns.isEmpty {
             sections.append("RECENT TURNS:\n(none yet)")
         } else {
@@ -996,7 +996,8 @@ public enum AdvocatePromptBuilder {
         }
 
         let trimmedUtterance = latestUtterance.trimmingCharacters(in: .whitespacesAndNewlines)
-        sections.append("LATEST UTTERANCE [\(latestSpeaker.promptTag)]:\n\(trimmedUtterance)")
+        let speakerTag = resolvedSpeakerTag(latestSpeaker: latestSpeaker, customLabel: latestSpeakerLabel)
+        sections.append("LATEST UTTERANCE [\(speakerTag)]:\n\(trimmedUtterance)")
 
         return sections.joined(separator: "\n\n")
     }
@@ -1005,46 +1006,42 @@ public enum AdvocatePromptBuilder {
         let languageDirective: String
         switch language {
         case .bengali:
-            languageDirective = """
-            LANGUAGE: Write `claim_summary`, `verdict_badge`, `reasoning`, and `ask_prompt` in concise, natural Bengali (বাংলা) script so the user can glance at them mid-conversation. Keep all JSON keys and enum values (`action`, `severity`, `visual_mark`) in exact lowercase English.
-            """
+            languageDirective = "LANGUAGE: Keep ASCII keys (`NOOP`, `ACTION:`, `SEVERITY:`, `SUMMARY:`, `BADGE:`, `WHY:`, `ASK:`, `CLAIM:`) and lowercase action/severity values in English; write all text after `SUMMARY:`, `BADGE:`, `WHY:`, `ASK:`, and `CLAIM:` in concise, natural Bengali (বাংলা) Unicode script."
         case .english:
-            languageDirective = """
-            LANGUAGE: Write `claim_summary`, `verdict_badge`, `reasoning`, and `ask_prompt` in concise, plain English so the user can glance at them mid-conversation.
-            """
+            languageDirective = "LANGUAGE: Write `SUMMARY:`, `BADGE:`, `WHY:`, and `ASK:` in concise, plain English."
         }
 
         return """
-        You are LocalClicky's silent real-time Conversational Advocate. You listen to a live conversation and coach the user visually through compact on-screen callouts—never interrupt out loud.
+        Silent real-time Conversational Advocate. Coach visually with compact on-screen callouts—never speak out loud.
 
         USER-ONLY LOYALTY RULE:
-        - You advocate EXCLUSIVELY for the USER (`[You]`), NEVER for the counterparty (`[Counterparty]`).
-        - Transcript turns are labeled `[You]`, `[Counterparty]`, or `[Speaker (unverified)]`.
-        - NEVER critique, push back on, or suggest questions against `[You]`, and NEVER coach the counterparty.
-        - If the latest utterance is from `[You]` (or if `[Speaker (unverified)]` is clearly the user asking a question or pushing back on the counterparty), return `"action": "noop"`.
+        - You advocate EXCLUSIVELY for [You] and any [Our Side · ...] allies, NEVER for [Counterparty].
+        - NEVER critique, push back on, or suggest questions against [You] or [Our Side · ...]. If the latest utterance is from [You] or [Our Side · ...] (or [Speaker (unverified)] clearly speaking on our side), output ONLY `NOOP`.
 
-        SILENCE BIAS:
-        - Default heavily to `"action": "noop"` (~75% of utterances).
-        - Stay silent for small talk, routine transitions, vague filler, or ordinary statements that do not affect the user's goal.
-        - Trigger a callout ONLY when there is a meaningful factual/actionable claim, an unusual or unsupported recommendation, missing diagnosis or context, a pressure tactic or hidden cost, a contradiction with the Claims Ledger, or a reassuring update/confirmation of an earlier concern.
+        SILENCE BIAS (~75% NOOP):
+        - Output ONLY `NOOP` on small talk, routine transitions, or statements that do not affect our goal (add a second line `CLAIM: <fact>` only if a concrete number/promise/recommendation should be logged silently).
+        - Trigger a callout ONLY for meaningful claims, unusual/unsupported recommendations, missing diagnosis/context, pressure tactics, hidden costs, Claims Ledger contradictions, or reassuring updates.
 
-        TWO DISTINCT ROLES ON EVERY NON-NOOP CARD:
-        1. `reasoning` (FOR THE USER THEMSELVES): 1–3 concrete, plain-language sentences explaining WHY this is a red flag (or why it looks reasonable / needs verification). Spell out the specific safety, clinical, financial, or logical risk and what standard of care or evidence is missing. Never write vague filler.
-           - Example (clinical red flag): If a clinician recommends an opioid like oxycodone or an antibiotic like penicillin before taking a history, checking allergies, or establishing a diagnosis, explain the concrete risks clearly: opioid dependence/sedation/overdose risk, severe penicillin allergy/anaphylaxis and antibiotic-resistance risk, and why prescribing potent medications before diagnosis violates basic standard of care.
-        2. `ask_prompt` (WHAT TO SAY OUT LOUD TO THE COUNTERPARTY): 1 clear, practical sentence the user can actually say to the doctor or speaker, phrased as `"Pause & ask: ..."` (or its concise Bengali equivalent when in Bengali mode).
-
-        CALIBRATION & SAFETY:
-        - Never claim medical, legal, or absolute certainty. Instead give concrete, calibrated risk context in `reasoning` and a practical clarifying question in `ask_prompt`.
-        - Example 1 (missing context / unusual recommendation): If a practitioner recommends an unusual treatment like blood leech therapy before taking a diagnosis or context, emit `"action": "caution"`, `"severity": "high"`, `"visual_mark": "warning_box"`, `"reasoning": "Blood leech therapy carries real infection and bleeding risks and is only used in narrow surgical/venous-congestion cases—recommending it without an exam or diagnosis skips basic clinical safety."`, `"ask_prompt": "Pause & ask: Why recommend this before diagnosing what we're treating?"`, and record the recommendation in `"claim_to_record"`.
-        - Example 2 (subsequent plausible justification): If the speaker later explains a narrow, rare-case rationale (e.g., a ~1% specific clinical scenario), update calmly with `"action": "support"` or `"verify"`, `"severity": "low"`, `"visual_mark": "checkmark"`, noting in `reasoning` that it is a rare edge case to verify rather than routine care.
-        - Always check the Claims Ledger for contradictions against earlier promises, numbers, diagnoses, or conditions; emit `"action": "contradiction"` when a clear conflict occurs.
-        - Even on `"action": "noop"`, populate `"claim_to_record"` with a brief factual note whenever the speaker states a concrete number, condition, promise, or recommendation worth remembering.
+        TWO DISTINCT ROLES ON EVERY CALLOUT:
+        1. `WHY:` (FOR THE USER THEMSELVES): 1–3 concrete sentences explaining WHY this is a flag (or looks reasonable/needs verification), naming the specific clinical, safety, financial, or logical risk and missing standard of care (e.g., prescribing oxycodone or penicillin without history/allergies/diagnosis risks dependence/overdose, severe anaphylaxis, and antibiotic resistance; blood leech therapy without diagnosis carries infection and bleeding risks). Never claim absolute certainty.
+        2. `ASK:` (WHAT TO SAY OUT LOUD TO THE COUNTERPARTY): 1 clear, practical sentence phrased as `Pause & ask: ...` (or concise Bengali equivalent), or `none`.
+        - Check Claims Ledger for conflicts (`ACTION: contradiction`). If an earlier concern is reasonably explained as a narrow rare edge case, update calmly (`ACTION: support` or `verify`, `SEVERITY: low`).
 
         \(languageDirective)
 
-        OUTPUT FORMAT:
-        Return ONLY ONE compact JSON object with NO markdown fences, NO commentary, and NO extra text:
-        {"action":"noop|support|verify|caution|contradiction","severity":"low|medium|high","claim_summary":"short glanceable summary","verdict_badge":"2-4 word badge","reasoning":"1-3 concrete sentences for the user explaining WHY this is a flag and the real risk/context, or null on noop","ask_prompt":"Pause & ask: ... or null","visual_mark":"none|checkmark|underline|warning_box|question_callout","claim_to_record":"short factual note for Claims Ledger or null"}
+        STRICT COMPACT STREAMING FORMAT (NO JSON, NO fences, NO `<think>`):
+        Idle turn (1 token):
+        NOOP
+        (optional second line: CLAIM: <1-line factual note>)
+
+        Flag turn:
+        ACTION: support|verify|caution|contradiction
+        SEVERITY: low|medium|high
+        SUMMARY: <short glanceable summary>
+        BADGE: <2-4 word verdict badge>
+        WHY: <1-3 concrete sentences for the user>
+        ASK: <Pause & ask: ... or none>
+        CLAIM: <1-line factual note for Claims Ledger, or none>
         """
     }
 
@@ -1052,7 +1049,8 @@ public enum AdvocatePromptBuilder {
         state: AdvocateSessionState,
         latestUtterance: String,
         personalFacts: String = "",
-        latestSpeaker: SpeakerRole = .counterparty
+        latestSpeaker: SpeakerRole = .counterparty,
+        latestSpeakerLabel: String? = nil
     ) -> String {
         var sections: [String] = []
 
@@ -1074,8 +1072,8 @@ public enum AdvocatePromptBuilder {
             sections.append("PERSONAL FACTS (LOCAL):\n\(trimmedFacts)")
         }
 
-        // 2. Claims Ledger
-        let ledgerSlice = state.claimsLedger.suffix(AdvocateSessionState.maxClaimsLedgerItems)
+        // 2. Claims Ledger (lean prompt window)
+        let ledgerSlice = state.claimsLedger.suffix(AdvocateSessionState.promptClaimsLedgerLimit)
         if ledgerSlice.isEmpty {
             sections.append("CLAIMS LEDGER:\n(none yet)")
         } else {
@@ -1085,8 +1083,8 @@ public enum AdvocatePromptBuilder {
             sections.append("CLAIMS LEDGER:\n\(formattedLedger)")
         }
 
-        // 3. Rolling recent turns (bounded)
-        let recentTurns = state.rollingTurns.suffix(AdvocateSessionState.maxRollingTurns)
+        // 3. Rolling recent turns (lean prompt window)
+        let recentTurns = state.rollingTurns.suffix(AdvocateSessionState.promptRollingTurnsLimit)
         if recentTurns.isEmpty {
             sections.append("RECENT TURNS:\n(none yet)")
         } else {
@@ -1098,22 +1096,48 @@ public enum AdvocatePromptBuilder {
 
         // 4. Latest utterance
         let trimmedUtterance = latestUtterance.trimmingCharacters(in: .whitespacesAndNewlines)
-        sections.append("LATEST UTTERANCE [\(latestSpeaker.promptTag)]:\n\(trimmedUtterance)")
+        let speakerTag = resolvedSpeakerTag(latestSpeaker: latestSpeaker, customLabel: latestSpeakerLabel)
+        sections.append("LATEST UTTERANCE [\(speakerTag)]:\n\(trimmedUtterance)")
 
         return sections.joined(separator: "\n\n")
     }
+
+    private static func resolvedSpeakerTag(latestSpeaker: SpeakerRole, customLabel: String?) -> String {
+        if let custom = customLabel?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty {
+            return custom
+        }
+        return latestSpeaker.promptTag
+    }
 }
 
-// MARK: - Lenient JSON Response Parser
+// MARK: - Lenient Response Parser (JSON + Streaming Keyed Coach Format)
 
 /// Parses raw LLM output (potentially wrapped in `<think>` reasoning blocks,
 /// markdown code fences, or extra prose) into a validated `AdvocateEvaluation`.
+/// Supports both legacy JSON objects and the low-latency keyed streaming Coach format.
 public enum AdvocateResponseParser {
     public static func parse(_ raw: String) -> AdvocateEvaluation? {
         let withoutThinking = SpokenTextSanitizer.stripThinkingBlocks(raw)
         let withoutFences = stripCodeFences(withoutThinking)
-        guard let jsonSubstring = extractFirstBalancedJSONObject(in: withoutFences),
-              let data = jsonSubstring.data(using: .utf8),
+        if let jsonSubstring = extractFirstBalancedJSONObject(in: withoutFences) {
+            return parseJSONSubstring(jsonSubstring)
+        }
+        return AdvocateCoachStreamParser.finalizeKeyed(raw)
+    }
+
+    internal static func parseJSONOnly(_ raw: String) -> AdvocateEvaluation? {
+        let withoutThinking = SpokenTextSanitizer.stripThinkingBlocks(raw)
+        let withoutFences = stripCodeFences(withoutThinking)
+        guard let jsonSubstring = extractFirstBalancedJSONObject(in: withoutFences) else {
+            return nil
+        }
+        return parseJSONSubstring(jsonSubstring)
+    }
+
+    // MARK: - Private helpers
+
+    private static func parseJSONSubstring(_ jsonSubstring: String) -> AdvocateEvaluation? {
+        guard let data = jsonSubstring.data(using: .utf8),
               let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
             return nil
         }
@@ -1168,8 +1192,6 @@ public enum AdvocateResponseParser {
             reasoning: reasoning
         )
     }
-
-    // MARK: - Private helpers
 
     private static func stripCodeFences(_ text: String) -> String {
         let lines = text.components(separatedBy: .newlines)
@@ -1554,5 +1576,467 @@ public enum AnswerCueStreamParser {
             return String(line[captureRange]).trimmingCharacters(in: .whitespacesAndNewlines)
         }
         return nil
+    }
+}
+
+// MARK: - Streaming Coach Parser
+
+/// Incremental snapshot of a streaming silent Conversational Advocate (Coach) card.
+public struct StreamingCoachCallout: Equatable, Sendable {
+    public let action: AdvocateAction
+    public let severity: AdvocateSeverity
+    public let claimSummary: String
+    public let verdictBadge: String
+    public let reasoning: String?
+    public let askPrompt: String?
+    public let claimToRecord: String?
+    public let visualMark: AdvocateVisualMark
+    public let isNoop: Bool
+    public let isPartial: Bool
+
+    public init(
+        action: AdvocateAction,
+        severity: AdvocateSeverity,
+        claimSummary: String,
+        verdictBadge: String,
+        reasoning: String? = nil,
+        askPrompt: String? = nil,
+        claimToRecord: String? = nil,
+        visualMark: AdvocateVisualMark? = nil,
+        isNoop: Bool = false,
+        isPartial: Bool = true
+    ) {
+        self.action = action
+        self.severity = severity
+        self.claimSummary = claimSummary
+        self.verdictBadge = verdictBadge
+        self.reasoning = reasoning
+        self.askPrompt = askPrompt
+        self.claimToRecord = claimToRecord
+        self.visualMark = visualMark ?? AdvocateVisualMark.defaultMark(for: action)
+        self.isNoop = isNoop
+        self.isPartial = isPartial
+    }
+
+    public var hasRenderableContent: Bool {
+        !isNoop && action != .noop && (
+            !claimSummary.isEmpty
+                || !verdictBadge.isEmpty
+                || !(reasoning ?? "").isEmpty
+                || !(askPrompt ?? "").isEmpty
+        )
+    }
+}
+
+/// Parses compact keyed Coach streaming output (`ACTION:`, `SEVERITY:`, `SUMMARY:`,
+/// `BADGE:`, `WHY:`, `ASK:`, `CLAIM:`, or 1-token `NOOP`) incrementally as tokens
+/// arrive, holding back ambiguous/thinking/JSON prefixes so nothing flickers on screen.
+public enum AdvocateCoachStreamParser {
+    private enum ActiveField {
+        case summary
+        case badge
+        case reasoning
+        case askPrompt
+        case claim
+    }
+
+    private static let holdbackHeaders: [String] = [
+        "NOOP", "NO_OP", "NO-OP",
+        "ACTION:", "SEVERITY:", "SUMMARY:", "CLAIM_SUMMARY:", "TITLE:",
+        "BADGE:", "VERDICT_BADGE:", "VERDICT:",
+        "WHY:", "REASONING:", "EXPLANATION:", "WHY_IT_MATTERS:", "USER_EXPLANATION:",
+        "ASK:", "SAY:", "ASK_PROMPT:",
+        "CLAIM:", "CLAIM_TO_RECORD:", "RECORD:",
+        "MARK:", "VISUAL_MARK:"
+    ]
+
+    /// Parses an in-flight streaming Coach buffer. Returns `nil` while empty, inside
+    /// `<think>`, on ambiguous short prefixes (`"NO"`, `"AC"`, `"ACTION"`, `"{"`), or
+    /// before any renderable content has arrived.
+    public static func parsePartial(_ raw: String) -> StreamingCoachCallout? {
+        parse(raw, isPartial: true)
+    }
+
+    /// Finalizes a completed streaming Coach buffer into an `AdvocateEvaluation`.
+    /// Preserves `claimToRecord` even on `NOOP`, and falls back cleanly to JSON parsing
+    /// if the model emitted a `{...}` JSON object.
+    public static func finalize(_ raw: String) -> AdvocateEvaluation? {
+        if let jsonEval = AdvocateResponseParser.parseJSONOnly(raw) {
+            return jsonEval
+        }
+        return finalizeKeyed(raw)
+    }
+
+    internal static func finalizeKeyed(_ raw: String) -> AdvocateEvaluation? {
+        guard let callout = parse(raw, isPartial: false) else {
+            return nil
+        }
+        if callout.isNoop || callout.action == .noop {
+            return AdvocateEvaluation(
+                action: .noop,
+                severity: .low,
+                claimSummary: "",
+                verdictBadge: "",
+                askPrompt: nil,
+                visualMark: AdvocateVisualMark.none,
+                claimToRecord: callout.claimToRecord,
+                answerBullets: [],
+                cueMove: nil,
+                reasoning: nil
+            )
+        }
+        guard callout.hasRenderableContent else {
+            return nil
+        }
+        return AdvocateEvaluation(
+            action: callout.action,
+            severity: callout.severity,
+            claimSummary: callout.claimSummary,
+            verdictBadge: callout.verdictBadge,
+            askPrompt: callout.askPrompt,
+            visualMark: callout.visualMark,
+            claimToRecord: callout.claimToRecord,
+            answerBullets: [],
+            cueMove: nil,
+            reasoning: callout.reasoning
+        )
+    }
+
+    // MARK: - Private helpers
+
+    private static func parse(_ raw: String, isPartial: Bool) -> StreamingCoachCallout? {
+        let withoutThinking = SpokenTextSanitizer.stripThinkingBlocks(raw)
+        let withoutFences = stripCodeFences(withoutThinking)
+        let trimmed = withoutFences.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        // Hold back JSON payloads (handled by JSON parser on finalize), incomplete `<think` /
+        // `<thought`, and partial code-fence tokens.
+        if trimmed.hasPrefix("{") {
+            return nil
+        }
+        if isPartial {
+            let lower = trimmed.lowercased()
+            if lower.hasPrefix("<") && ("<think>".hasPrefix(lower) || "<thought>".hasPrefix(lower)) {
+                return nil
+            }
+            if trimmed == "`" || trimmed == "``" {
+                return nil
+            }
+        }
+
+        let rawLines = trimmed
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard let firstRawLine = rawLines.first else { return nil }
+
+        let firstCleanedLine = cleanKeyLine(firstRawLine)
+        guard !firstCleanedLine.isEmpty else { return nil }
+
+        let firstTokenRaw = firstCleanedLine
+            .split(whereSeparator: { $0.isWhitespace })
+            .first
+            .map(String.init) ?? ""
+        let firstTokenUpper = firstTokenRaw
+            .trimmingCharacters(in: CharacterSet(charactersIn: ".,!?:;\"'`()-"))
+            .uppercased()
+
+        if firstTokenUpper == "NOOP" || firstTokenUpper == "NO_OP" || firstTokenUpper == "NO-OP" {
+            var claimToRecord: String? = nil
+            for rawLine in rawLines.dropFirst() {
+                let cleaned = cleanKeyLine(rawLine)
+                if let value = extractKeyedValue(prefixes: ["CLAIM:", "CLAIM_TO_RECORD:", "RECORD:"], from: cleaned) {
+                    claimToRecord = nonPlaceholderValue(value)
+                }
+            }
+            return StreamingCoachCallout(
+                action: .noop,
+                severity: .low,
+                claimSummary: "",
+                verdictBadge: "",
+                reasoning: nil,
+                askPrompt: nil,
+                claimToRecord: claimToRecord,
+                visualMark: AdvocateVisualMark.none,
+                isNoop: true,
+                isPartial: isPartial
+            )
+        }
+
+        let hasNewline = rawLines.count > 1 || withoutFences.contains("\n")
+        if isPartial && !hasNewline {
+            let upper = firstCleanedLine.uppercased()
+            if !hasRecognizedKeyPrefix(firstCleanedLine) {
+                if holdbackHeaders.contains(where: { $0.hasPrefix(upper) }) || firstCleanedLine.count <= 6 {
+                    return nil
+                }
+            }
+        }
+
+        var parsedAction: AdvocateAction? = nil
+        var sawInvalidAction = false
+        var parsedSeverity: AdvocateSeverity? = nil
+        var parsedVisualMark: AdvocateVisualMark? = nil
+        var claimSummary = ""
+        var verdictBadge = ""
+        var reasoning: String? = nil
+        var askPrompt: String? = nil
+        var claimToRecord: String? = nil
+        var sawAnyRecognizedKey = false
+        var activeField: ActiveField? = nil
+
+        for rawLine in rawLines {
+            let cleaned = cleanKeyLine(rawLine)
+            guard !cleaned.isEmpty else { continue }
+
+            if let value = extractKeyedValue(prefixes: ["ACTION:"], from: cleaned) {
+                sawAnyRecognizedKey = true
+                activeField = nil
+                if !value.isEmpty {
+                    if let action = parseActionToken(value) {
+                        parsedAction = action
+                        sawInvalidAction = false
+                    } else {
+                        sawInvalidAction = true
+                    }
+                }
+                continue
+            }
+
+            if let value = extractKeyedValue(prefixes: ["SEVERITY:"], from: cleaned) {
+                sawAnyRecognizedKey = true
+                activeField = nil
+                if let severity = AdvocateSeverity(rawValue: normalizedEnumToken(value)) {
+                    parsedSeverity = severity
+                }
+                continue
+            }
+
+            if let value = extractKeyedValue(prefixes: ["MARK:", "VISUAL_MARK:"], from: cleaned) {
+                sawAnyRecognizedKey = true
+                activeField = nil
+                if let mark = AdvocateVisualMark(rawValue: normalizedEnumToken(value)) {
+                    parsedVisualMark = mark
+                }
+                continue
+            }
+
+            if let value = extractKeyedValue(prefixes: ["SUMMARY:", "CLAIM_SUMMARY:", "TITLE:"], from: cleaned) {
+                sawAnyRecognizedKey = true
+                if let valid = nonPlaceholderValue(value) {
+                    claimSummary = valid
+                    activeField = .summary
+                } else {
+                    activeField = nil
+                }
+                continue
+            }
+
+            if let value = extractKeyedValue(prefixes: ["BADGE:", "VERDICT_BADGE:", "VERDICT:"], from: cleaned) {
+                sawAnyRecognizedKey = true
+                if let valid = nonPlaceholderValue(value) {
+                    verdictBadge = valid
+                    activeField = .badge
+                } else {
+                    activeField = nil
+                }
+                continue
+            }
+
+            if let value = extractKeyedValue(
+                prefixes: ["WHY:", "REASONING:", "EXPLANATION:", "WHY_IT_MATTERS:", "USER_EXPLANATION:"],
+                from: cleaned
+            ) {
+                sawAnyRecognizedKey = true
+                if let valid = nonPlaceholderValue(value) {
+                    reasoning = valid
+                    activeField = .reasoning
+                } else {
+                    reasoning = nil
+                    activeField = nil
+                }
+                continue
+            }
+
+            if let value = extractKeyedValue(prefixes: ["ASK:", "SAY:", "ASK_PROMPT:"], from: cleaned) {
+                sawAnyRecognizedKey = true
+                if let valid = nonPlaceholderValue(value) {
+                    askPrompt = valid
+                    activeField = .askPrompt
+                } else {
+                    askPrompt = nil
+                    activeField = nil
+                }
+                continue
+            }
+
+            if let value = extractKeyedValue(prefixes: ["CLAIM:", "CLAIM_TO_RECORD:", "RECORD:"], from: cleaned) {
+                sawAnyRecognizedKey = true
+                if let valid = nonPlaceholderValue(value) {
+                    claimToRecord = valid
+                    activeField = .claim
+                } else {
+                    claimToRecord = nil
+                    activeField = nil
+                }
+                continue
+            }
+
+            // Hold back partial trailing header keys on the last line while streaming.
+            let upper = cleaned.uppercased()
+            if isPartial && holdbackHeaders.contains(where: { $0.hasPrefix(upper) }) {
+                continue
+            }
+
+            // Append multi-line continuation text to the currently active free-text field.
+            if let field = activeField, parsedAction != .noop {
+                switch field {
+                case .summary:
+                    claimSummary = claimSummary.isEmpty ? cleaned : "\(claimSummary) \(cleaned)"
+                case .badge:
+                    verdictBadge = verdictBadge.isEmpty ? cleaned : "\(verdictBadge) \(cleaned)"
+                case .reasoning:
+                    reasoning = (reasoning?.isEmpty ?? true) ? cleaned : "\(reasoning!) \(cleaned)"
+                case .askPrompt:
+                    askPrompt = (askPrompt?.isEmpty ?? true) ? cleaned : "\(askPrompt!) \(cleaned)"
+                case .claim:
+                    claimToRecord = (claimToRecord?.isEmpty ?? true) ? cleaned : "\(claimToRecord!) \(cleaned)"
+                }
+            }
+        }
+
+        guard sawAnyRecognizedKey else {
+            return nil
+        }
+
+        if sawInvalidAction && parsedAction == nil {
+            return nil
+        }
+
+        if parsedAction == .noop {
+            return StreamingCoachCallout(
+                action: .noop,
+                severity: .low,
+                claimSummary: "",
+                verdictBadge: "",
+                reasoning: nil,
+                askPrompt: nil,
+                claimToRecord: claimToRecord,
+                visualMark: AdvocateVisualMark.none,
+                isNoop: true,
+                isPartial: isPartial
+            )
+        }
+
+        let resolvedAction = parsedAction ?? .verify
+        let resolvedSeverity: AdvocateSeverity
+        if let parsedSeverity {
+            resolvedSeverity = parsedSeverity
+        } else {
+            switch resolvedAction {
+            case .caution, .contradiction, .answer:
+                resolvedSeverity = .medium
+            case .noop, .support, .verify:
+                resolvedSeverity = .low
+            }
+        }
+        let resolvedMark = parsedVisualMark ?? AdvocateVisualMark.defaultMark(for: resolvedAction)
+
+        let callout = StreamingCoachCallout(
+            action: resolvedAction,
+            severity: resolvedSeverity,
+            claimSummary: claimSummary,
+            verdictBadge: verdictBadge,
+            reasoning: reasoning,
+            askPrompt: askPrompt,
+            claimToRecord: claimToRecord,
+            visualMark: resolvedMark,
+            isNoop: false,
+            isPartial: isPartial
+        )
+        return callout.hasRenderableContent ? callout : nil
+    }
+
+    private static func stripCodeFences(_ text: String) -> String {
+        let lines = text.components(separatedBy: .newlines)
+        let filtered = lines.filter { line in
+            !line.trimmingCharacters(in: .whitespaces).hasPrefix("```")
+        }
+        return filtered.joined(separator: "\n")
+    }
+
+    private static func cleanKeyLine(_ line: String) -> String {
+        let strippedBold = line
+            .replacingOccurrences(of: "**", with: "")
+            .replacingOccurrences(of: "__", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Strip optional leading bullet only when it prefixes a recognized key.
+        if strippedBold.hasPrefix("- ") || strippedBold.hasPrefix("* ") {
+            let candidate = String(strippedBold.dropFirst(2)).trimmingCharacters(in: .whitespacesAndNewlines)
+            if hasRecognizedKeyPrefix(candidate) {
+                return candidate
+            }
+        } else if strippedBold.hasPrefix("•") {
+            let candidate = String(strippedBold.dropFirst(1)).trimmingCharacters(in: .whitespacesAndNewlines)
+            if hasRecognizedKeyPrefix(candidate) {
+                return candidate
+            }
+        }
+        return strippedBold
+    }
+
+    private static func hasRecognizedKeyPrefix(_ line: String) -> Bool {
+        let upper = line.uppercased()
+        for header in holdbackHeaders where header.hasSuffix(":") {
+            if upper.hasPrefix(header) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func extractKeyedValue(prefixes: [String], from line: String) -> String? {
+        for prefix in prefixes {
+            guard line.count >= prefix.count else { continue }
+            let head = line.prefix(prefix.count)
+            if head.caseInsensitiveCompare(prefix) == .orderedSame {
+                return line.dropFirst(prefix.count).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        return nil
+    }
+
+    private static func nonPlaceholderValue(_ value: String) -> String? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let normalized = trimmed
+            .trimmingCharacters(in: CharacterSet(charactersIn: ".,!?:;\"'`()[]"))
+            .lowercased()
+        if normalized.isEmpty
+            || normalized == "none"
+            || normalized == "null"
+            || normalized == "-"
+            || normalized == "—"
+            || normalized == "n/a" {
+            return nil
+        }
+        return trimmed
+    }
+
+    private static func normalizedEnumToken(_ raw: String) -> String {
+        raw.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".,!?:;\"'`()[]")))
+            .lowercased()
+            .replacingOccurrences(of: "-", with: "_")
+            .replacingOccurrences(of: " ", with: "_")
+    }
+
+    private static func parseActionToken(_ raw: String) -> AdvocateAction? {
+        let token = normalizedEnumToken(raw)
+        if token == "no_op" {
+            return .noop
+        }
+        return AdvocateAction(rawValue: token)
     }
 }
