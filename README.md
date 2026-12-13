@@ -189,7 +189,8 @@ scripts/release.sh            # build + DMG + publish the GitHub Release (mainta
   Unicode replies across all three engines (with Banglish detection, on-device Whisper UTF-8/retry
   hardening, and Bengali VITS digit/punctuation normalization). Run
   `./scripts/fetch-bengali-voice.sh` once to install on-device CPU `whisper-large-v3-turbo`
-  STT and `vits-coqui-bn-custom_female` Bengali neural TTS (add `--kokoro` for optional
+  STT, `vits-coqui-bn-custom_female` Bengali neural TTS, and CAM++ neural speaker ID
+  (pass `--speaker-id-only` to fetch speaker ID alone, or `--kokoro` for optional
   Kokoro English neural TTS). Separate **STT** and **TTS** pickers let you choose **Auto**,
   **Studio Speech Server (`127.0.0.1:8301`)**, **On-Device CPU**, or **Apple Built-In**.
   When **T3 Maple** is your active backend, **Auto** automatically resolves STT and TTS to
@@ -203,16 +204,26 @@ scripts/release.sh            # build + DMG + publish the GitHub Release (mainta
   backend override). Switch among **3 silent modes** in 1 click in either the panel or the
   floating HUD status pill:
   - **Coach** — pre-brief + presets (**Medical / Practitioner**, **Negotiation / Sales**,
-    **Technical / Review**, **Custom**), EN/BN noise gate, and a 24-item Claims Ledger that
-    flags questionable claims, pressure tactics, and contradictions.
+    **Technical / Review**, **Custom**), EN/BN noise gate, `1.2 s` turn coalescing, a 24-item
+    Claims Ledger, and live word-by-word streaming Coach cards separating boxed
+    `FOR YOU · WHY IT'S A FLAG` explanations from `SAY TO THEM` ask prompts (1-token `NOOP`
+    on idle turns, `2.0 s` cooldown bypassed for urgent flags, `60 s` card persistence, up to
+    5 active cards).
   - **Answer Cue** — snappy live meeting prompter: detects incoming EN/BN questions, skips the
-    `3.5 s` Coach wait (`0.6 s` guard), and streams 2–4 crisp talking-point bullets live
+    `1.2 s` Coach wait (`0.25 s` fast floor), and streams 2–4 crisp talking-point bullets live
     token-by-token directly into the HUD card (staying silent on small talk). Chooses the
     smartest **tactical conversational move** first and color-codes the card immediately:
     `ANSWER CUE` (violet, with optional `Say:` line), `STAY SILENT` (coral, omits `Say:`),
     `PAUSE · TAKE A BEAT` / `SLOW DOWN` (amber), or `ASK BACK` / `REFRAME / DEFER` (sky).
   - **Both** — fast-tracks incoming questions through streaming **Answer Cue** while running
-    **Coach** claim/contradiction checks on statements.
+    live streaming **Coach** claim/contradiction checks on statements.
+  - **Dual-World Automatic Speaker Diarization & Multi-Member "Our Side" Voices (You + Wife /
+    Allies)** — pairs `ScreenCaptureKit` call-audio separation (`Mic = Our Side` vs
+    `System Audio = Counterparty` on Zoom/Meet/Teams, with speakerphone echo deduplication)
+    and on-device neural `CAM++` speaker ID (`< 15 ms`, DSP fallback) supporting up to **6**
+    trained "Our Side" voices (`Me`, `+ Train Wife`, or custom allies via 3-phrase training).
+    Anyone matched on your side logs context with `0` LLM calls under the Our-Side Loyalty
+    Rule, backed by snappy `0.65 s` VAD and parallel Whisper STT + speaker ID.
   - **Local Personal Facts** — optional on-device cheat sheet (work history years, health notes,
     meds, bio) stored strictly in local `UserDefaults` (Second Brain–ready). General/technical
     questions answer from model knowledge; personal questions answer **strictly from Personal
