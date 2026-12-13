@@ -48,7 +48,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "localbrain-harness",
-            dependencies: ["LocalBrainKit"],
+            dependencies: ["LocalBrainKit", "LocalClickyActions"],
             path: "Sources/localbrain-harness"
         ),
         // The menu-bar app itself. Built here with `swift build`, then wrapped

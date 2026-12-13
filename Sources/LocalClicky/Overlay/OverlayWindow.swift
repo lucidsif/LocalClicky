@@ -9,6 +9,7 @@
 
 import AppKit
 import AVFoundation
+import LocalBrainKit
 import SwiftUI
 
 class OverlayWindow: NSWindow {
@@ -85,6 +86,13 @@ struct NavigationBubbleSizePreferenceKey: PreferenceKey {
     }
 }
 
+private struct ActivityPillSizePreferenceKey: PreferenceKey {
+    static let defaultValue: CGSize = .zero
+    static func reduce(value: inout CGSize, nextValue: () -> CGSize) {
+        value = nextValue()
+    }
+}
+
 /// The buddy's behavioral mode. Controls whether it follows the cursor,
 /// is flying toward a detected UI element, or is pointing at an element.
 enum BuddyNavigationMode {
@@ -136,6 +144,7 @@ struct BlueCursorView: View {
     @State private var showWelcome: Bool = true
     @State private var bubbleSize: CGSize = .zero
     @State private var sideTextBubbleSize: CGSize = .zero
+    @State private var activityPillSize: CGSize = .zero
     @State private var bubbleOpacity: Double = 1.0
     @State private var cursorOpacity: Double = 0.0
 
@@ -366,6 +375,55 @@ struct BlueCursorView: View {
                 .animation(.spring(response: 0.2, dampingFraction: 0.6, blendDuration: 0), value: cursorPosition)
                 .animation(.easeIn(duration: 0.15), value: companionManager.voiceState)
 
+            // Live turn activity status pill — sits beside the spinning blue cursor during `.processing`
+            // so the user immediately sees page reads, screen reads, web lookups, or local thinking.
+            if isCursorOnThisScreen,
+               companionManager.voiceState == .processing,
+               companionManager.companionSideText == nil,
+               let activity = companionManager.liveActivityStatus {
+                let accentColor = activityAccentColor(for: activity)
+                HStack(spacing: 5) {
+                    Image(systemName: activity.iconName)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(accentColor)
+                    Text(activity.text)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(Color(red: 0.08, green: 0.10, blue: 0.14).opacity(0.90))
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .strokeBorder(accentColor.opacity(0.75), lineWidth: 0.75)
+                        )
+                        .shadow(color: Color.black.opacity(0.45), radius: 8, x: 0, y: 2)
+                )
+                .fixedSize()
+                .overlay(
+                    GeometryReader { geo in
+                        Color.clear
+                            .preference(key: ActivityPillSizePreferenceKey.self, value: geo.size)
+                    }
+                )
+                .opacity(cursorOpacity)
+                .position(clampedBubbleCenter(
+                    rawCenter: CGPoint(
+                        x: cursorPosition.x + 16 + (activityPillSize.width / 2),
+                        y: cursorPosition.y + 18
+                    ),
+                    bubbleSize: activityPillSize
+                ))
+                .animation(.spring(response: 0.2, dampingFraction: 0.6, blendDuration: 0), value: cursorPosition)
+                .transition(.opacity)
+                .onPreferenceChange(ActivityPillSizePreferenceKey.self) { newSize in
+                    activityPillSize = newSize
+                }
+            }
+
         }
         .frame(width: screenFrame.width, height: screenFrame.height)
         .ignoresSafeArea()
@@ -437,6 +495,18 @@ struct BlueCursorView: View {
 
             startNavigatingToElement(screenLocation: screenLocation)
         }
+    }
+
+    /// Accent color for the live activity pill: amber for network calls,
+    /// warm orange for page-read fallbacks, and LocalClicky blue for local work.
+    private func activityAccentColor(for activity: TurnActivityStatus) -> Color {
+        if activity.isNetworkCall {
+            return Color(red: 0.98, green: 0.72, blue: 0.24)
+        }
+        if activity.kind == .pageFallback {
+            return Color(red: 0.98, green: 0.56, blue: 0.24)
+        }
+        return DS.Colors.overlayCursorBlue
     }
 
     /// Whether the buddy triangle should be visible on this screen.

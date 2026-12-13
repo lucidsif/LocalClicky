@@ -168,15 +168,25 @@ scripts/release.sh            # build + DMG + publish the GitHub Release (mainta
   export?"*, *"explain this error."*
 - **Ask about an open webpage (below the fold, no scrolling):** with **Safari**,
   **Chrome**, **Brave**, **Edge**, **Arc**, **Orion**, **Firefox**, or **Dia** in
-  front, ask *"based on this webpage, how do I configure X?"*, *"summarize this
-  article"*, or *"what does the bottom of this page say about pricing?"*. LocalClicky
-  reads the full document text locally through macOS Accessibility without scrolling
-  (skipping password fields) and answers primarily from the page plus the model's own
-  knowledge across **Studio Broker**, **T3 Pi**, and text-only **T3 Maple**. Add
-  explicit web phrasing (*"check online too"*, *"compare this page with the web"*) —
-  or turn on the opt-in **Auto web search on page questions** toggle in the panel
-  (off by default, 100% local) — to supplement the open page with live web search
-  results (falling back cleanly to the page alone if the web lookup fails).
+  front (or visible behind LocalClicky's panel / named in your question), ask
+  *"based on this webpage, how do I configure X?"*, *"summarize this article"*,
+  or *"what does the bottom of this page say about pricing?"*. LocalClicky reads
+  the full document text locally through macOS Accessibility without scrolling
+  (skipping password fields) and answers primarily from the page plus the model's
+  own knowledge across **Studio Broker**, **T3 Pi**, and text-only **T3 Maple**.
+  Add explicit web phrasing (*"check online too"*, *"compare this page with the
+  web"*) — or turn on the opt-in **Auto web search on page questions** toggle in
+  the panel (off by default, 100% local) — to supplement the open page with live
+  web search results (falling back cleanly to the page alone if the web lookup
+  fails). To troubleshoot Accessibility page reading without invoking any model,
+  run `swift run localbrain-harness --probe-browser-page` (optionally pass a
+  browser name like `safari` or `chrome`).
+- **Live activity status:** while LocalClicky works on a turn, a live status pill
+  appears beside the spinning blue cursor and in the menu-bar panel's header +
+  activity strip — e.g. `Reading Safari page…`, `Read Safari (8.2k chars) · Thinking…`,
+  `Reading circled area…`, or `Searching the web…` — with distinct **LOCAL** (blue)
+  vs **WEB** (amber) badges so you always know what it is doing and whether a step
+  is on-device or online.
 - **Ask anything else** (no screenshot needed): *"what's 12 times 8?"*, *"write me
   a haiku about tabs"*, follow-ups like *"now add two to that."*
 - **Mark the screen and ask** (hold the keys and draw a circle, a line or a scribble
@@ -528,6 +538,7 @@ swift run localbrain-harness --providers                 # probe Studio Broker, 
 swift run localbrain-harness --ping studio-broker        # live streaming turn against Studio Broker
 swift run localbrain-harness --drive-sim                 # headless AgentLoop + DriveModelGuard simulation (12 checks: Vision+AX & text-only Maple AX-only)
 swift run localbrain-harness --visual-probe studio-broker # live Phase 1 & Phase 2 (2D/3D) visual probes (or pi-maple / pi-t3)
+swift run localbrain-harness --probe-browser-page        # zero-model local AX browser page read diagnostic (optional filter: safari|chrome|…)
 swift run localbrain-harness --webreach "latest mars news"  # the opt-in web tool, end-to-end
 ```
 

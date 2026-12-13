@@ -101,7 +101,18 @@ struct LastPointingDiagnostic: Equatable, Sendable {
 
 @MainActor
 final class CompanionManager: ObservableObject {
-    @Published private(set) var voiceState: CompanionVoiceState = .idle
+    @Published private(set) var voiceState: CompanionVoiceState = .idle {
+        didSet {
+            if voiceState != .processing && liveActivityStatus != nil {
+                liveActivityStatus = nil
+            }
+        }
+    }
+    /// Live turn activity status shown beside the spinning blue cursor and in
+    /// the menu-bar panel header during `.processing` (page read, screen read,
+    /// web search, thinking, sketching, visual stage). Cleared automatically
+    /// when speech/responding begins or the turn returns to listening/idle.
+    @Published private(set) var liveActivityStatus: TurnActivityStatus?
     @Published private(set) var lastTranscript: String?
     @Published private(set) var currentAudioPowerLevel: CGFloat = 0
     @Published private(set) var hasAccessibilityPermission = false
@@ -1170,6 +1181,7 @@ final class CompanionManager: ObservableObject {
         visualStageWindowManager.hide()
         cancelPendingClick()
         dismissSideText()
+        setActivityStatus(nil)
         if !buddyDictationManager.isDictationInProgress {
             voiceState = .idle
             scheduleTransientHideIfNeeded()
@@ -1183,10 +1195,12 @@ final class CompanionManager: ObservableObject {
         if isFinalizing {
             voiceState = .processing
         } else if isRecording {
+            setActivityStatus(nil)
             voiceState = .listening
         } else if isPreparing {
             voiceState = .processing
         } else {
+            setActivityStatus(nil)
             voiceState = .idle
             if currentResponseTask == nil {
                 scheduleTransientHideIfNeeded()
@@ -1529,6 +1543,7 @@ final class CompanionManager: ObservableObject {
                 if currentResponseIdentifier == responseIdentifier {
                     currentResponseTask = nil
                     currentResponseIdentifier = nil
+                    setActivityStatus(nil)
                 }
             }
 
@@ -1593,7 +1608,17 @@ final class CompanionManager: ObservableObject {
                     return
                 }
                 if route == .webReach {
-                    let browserPage = await readFrontBrowserPageIfApplicable(transcript: transcript, route: route)
+                    let explicitPageRef = BrowserPageIntent.explicitlyReferencesWebPage(transcript)
+                    let browserPage: BrowserPageSnapshot?
+                    if explicitPageRef || BrowserPageIntent.shouldCheckAmbientBrowserPage(transcript) {
+                        browserPage = await readFrontBrowserPageIfApplicable(
+                            transcript: transcript,
+                            route: route,
+                            requireRelevanceOverlap: !explicitPageRef
+                        )
+                    } else {
+                        browserPage = nil
+                    }
                     await handleWebReachCommand(
                         transcript: transcript,
                         selectedText: selectedText,
@@ -1712,13 +1737,25 @@ final class CompanionManager: ObservableObject {
                 // the stroke composited into it (same size and mapping).
                 let usableInk = (useScreen && !wantsSketch) ? inkPackage : nil
 
-                // When the frontmost app is a supported browser (Safari, Chrome, Arc, etc.)
-                // and this is a screen turn or explicitly references the open page, read the
-                // full DOM text via Accessibility (100% local, bounded budget) so Q&A can
-                // answer from the whole webpage across all 3 backends — even off-screen text.
+                // When a supported browser (Safari, Chrome, Arc, etc.) is active/targeted
+                // and this is a screen turn, explicit page reference, or relevant ambient
+                // question, read the full DOM text via Accessibility (100% local, bounded
+                // budget) so Q&A can answer from the whole webpage across all 3 backends —
+                // even off-screen text.
+                let explicitPageRef = BrowserPageIntent.explicitlyReferencesWebPage(transcript)
                 let browserPage: BrowserPageSnapshot?
-                if route == .screen || (route == .text && BrowserPageIntent.explicitlyReferencesWebPage(transcript)) {
-                    browserPage = await readFrontBrowserPageIfApplicable(transcript: transcript, route: route)
+                if route == .screen || (route == .text && explicitPageRef) {
+                    browserPage = await readFrontBrowserPageIfApplicable(
+                        transcript: transcript,
+                        route: route,
+                        requireRelevanceOverlap: false
+                    )
+                } else if route == .text, BrowserPageIntent.shouldCheckAmbientBrowserPage(transcript) {
+                    browserPage = await readFrontBrowserPageIfApplicable(
+                        transcript: transcript,
+                        route: route,
+                        requireRelevanceOverlap: true
+                    )
                 } else {
                     browserPage = nil
                 }
@@ -1774,6 +1811,9 @@ final class CompanionManager: ObservableObject {
                     // (Studio Broker, T3 Pi, and Strict Maple).
                     let fallbackBackend = roleBackend(for: roleForTurn)
                     if usableInk == nil, browserPage == nil, !wantsGrounding, !wantsSketch {
+                        if liveActivityStatus?.kind != .pageFallback {
+                            setActivityStatus(.readingScreen(isCircledInk: false))
+                        }
                         if let cap = await screenCaptureForTurn(
                             claimed: claimedPressCapture,
                             timer: timer,
@@ -1825,9 +1865,15 @@ final class CompanionManager: ObservableObject {
                 if mapleTextOnlyFallbackFromScreen {
                     screenCapture = nil
                 } else if let usableInk {
+                    if browserPage == nil, liveActivityStatus?.kind != .pageFallback {
+                        setActivityStatus(.readingScreen(isCircledInk: true))
+                    }
                     timer?.setScreenshotCapturedAtPress(true)
                     screenCapture = usableInk.capture
                 } else if useScreen {
+                    if browserPage == nil, liveActivityStatus?.kind != .pageFallback {
+                        setActivityStatus(.readingScreen(isCircledInk: false))
+                    }
                     screenCapture = await screenCaptureForTurn(
                         claimed: claimedPressCapture,
                         timer: timer,
@@ -1932,6 +1978,7 @@ final class CompanionManager: ObservableObject {
                     for await sentence in sentenceStream {
                         if Task.isCancelled { break }
                         guard let self else { break }
+                        self.setActivityStatus(nil)
                         do {
                             try await self.speechSynthesizer.speakText(sentence.text, clipID: sentence.clipID)
                             timer?.mark(.firstAudio)
@@ -1951,6 +1998,7 @@ final class CompanionManager: ObservableObject {
                     if wantsDrawing { return 260 }
                     // Up to SketchLimits.maxSteps steps and maxStepTags tags (the number is justified there).
                     if wantsSketch { return SketchLimits.freeformAnswerMaxTokens }
+                    if browserPage != nil { return 480 }
                     if cursorScreenCapture == nil { return 420 }
                     return 320
                 }()
@@ -2019,6 +2067,28 @@ final class CompanionManager: ObservableObject {
                 }
 
                 timer?.mark(.requestSent)
+                if wantsSketch {
+                    setActivityStatus(.sketching())
+                } else if let browserPage {
+                    setActivityStatus(
+                        .browserPageReady(
+                            appName: browserPage.appName,
+                            characterCount: browserPage.fullText.count,
+                            host: Self.shortHost(from: browserPage.url),
+                            backendLabel: resolvedTarget.backend.shortName
+                        )
+                    )
+                } else {
+                    let contextNote: String? = usableInk != nil
+                        ? "Read mark"
+                        : ((screenCapture != nil || fallbackScreenOCR != nil) ? "Read screen" : nil)
+                    setActivityStatus(
+                        .thinking(
+                            backendShortName: resolvedTarget.backend.shortName,
+                            contextNote: contextNote
+                        )
+                    )
+                }
                 let isVisualStructuredTurn = useScreen || wantsSketch || wantsGrounding
                 let turnThinkingLevel: ThinkingLevel = isVisualStructuredTurn ? .off : (resolvedTarget.profile?.thinkingLevel ?? .off)
                 let shouldResetSession = isVisualStructuredTurn || mapleTextOnlyFallbackFromScreen || plannedPrompt.messages.count > 2
@@ -2661,6 +2731,7 @@ final class CompanionManager: ObservableObject {
         defer {
             if activeVisualStageResponseIdentifier == responseIdentifier {
                 activeVisualStageResponseIdentifier = nil
+                setActivityStatus(nil)
             }
         }
 
@@ -2677,6 +2748,7 @@ final class CompanionManager: ObservableObject {
             for await line in speechStream {
                 if Task.isCancelled { break }
                 guard let self else { break }
+                self.setActivityStatus(nil)
                 self.voiceState = .responding
                 do {
                     try await self.speechSynthesizer.speakText(line)
@@ -2694,6 +2766,7 @@ final class CompanionManager: ObservableObject {
         }
 
         do {
+            setActivityStatus(.buildingVisualStage(is3D: is3D))
             let target = try await resolveTargetForTurn(role: .chat, requiresVision: false)
             turnBackend = target.backend
             turnModelId = target.modelId
@@ -2805,6 +2878,7 @@ final class CompanionManager: ObservableObject {
             currentResponseTask = nil
             currentResponseIdentifier = nil
             speechSynthesizer.stopPlayback()
+            setActivityStatus(nil)
             if !buddyDictationManager.isDictationInProgress {
                 voiceState = .idle
                 scheduleTransientHideIfNeeded()
@@ -2817,6 +2891,7 @@ final class CompanionManager: ObservableObject {
     /// every action route settles the same way.
     private func settleAfterAction() {
         if !Task.isCancelled {
+            setActivityStatus(nil)
             voiceState = .idle
             scheduleTransientHideIfNeeded()
         }
@@ -2938,39 +3013,204 @@ final class CompanionManager: ObservableObject {
         voiceState = .idle
     }
 
-    // MARK: - Browser page context (on-device Accessibility DOM read)
+    // MARK: - Live activity status & browser page context (on-device Accessibility DOM read)
+
+    private struct BrowserTargetApp {
+        let pid: pid_t
+        let bundleIdentifier: String
+        let localizedName: String
+        let isFrontmost: Bool
+    }
+
+    private func setActivityStatus(_ status: TurnActivityStatus?) {
+        liveActivityStatus = status
+    }
+
+    private static func shortHost(from rawURL: String?) -> String? {
+        guard let raw = rawURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty,
+              let host = URLComponents(string: raw)?.host,
+              !host.isEmpty else {
+            return nil
+        }
+        if host.lowercased().hasPrefix("www.") {
+            let stripped = String(host.dropFirst(4))
+            return stripped.isEmpty ? nil : stripped
+        }
+        return host
+    }
+
+    private func resolveTargetBrowserApplication(
+        transcript: String,
+        allowVisibleFallback: Bool
+    ) -> BrowserTargetApp? {
+        let selfPID = ProcessInfo.processInfo.processIdentifier
+        let frontApp = NSWorkspace.shared.frontmostApplication
+
+        func visibleNormalLayerWindows() -> [(pid: pid_t, app: NSRunningApplication, bundleId: String)] {
+            guard let windowList = CGWindowListCopyWindowInfo(
+                [.optionOnScreenOnly, .excludeDesktopElements],
+                kCGNullWindowID
+            ) as? [[String: Any]] else {
+                return []
+            }
+            var results: [(pid: pid_t, app: NSRunningApplication, bundleId: String)] = []
+            for entry in windowList {
+                guard (entry[kCGWindowLayer as String] as? Int) == 0,
+                      let pidNumber = entry[kCGWindowOwnerPID as String] as? NSNumber else {
+                    continue
+                }
+                let ownerPID = pid_t(pidNumber.int32Value)
+                guard ownerPID != selfPID else { continue }
+                guard let boundsDict = entry[kCGWindowBounds as String] as? NSDictionary,
+                      let bounds = CGRect(dictionaryRepresentation: boundsDict),
+                      bounds.width >= 280, bounds.height >= 180 else {
+                    continue
+                }
+                guard let runningApp = NSRunningApplication(processIdentifier: ownerPID),
+                      let bundleId = runningApp.bundleIdentifier,
+                      !bundleId.isEmpty else {
+                    continue
+                }
+                results.append((pid: ownerPID, app: runningApp, bundleId: bundleId))
+            }
+            return results
+        }
+
+        // a) Check if the user named a specific browser (e.g., "Safari", "Chrome").
+        if let namedPrefix = BrowserPageIntent.namedBrowserBundlePrefix(transcript) {
+            if let frontApp,
+               frontApp.processIdentifier != selfPID,
+               let frontBundleId = frontApp.bundleIdentifier,
+               frontBundleId.lowercased().hasPrefix(namedPrefix) {
+                return BrowserTargetApp(
+                    pid: frontApp.processIdentifier,
+                    bundleIdentifier: frontBundleId,
+                    localizedName: frontApp.localizedName ?? "Browser",
+                    isFrontmost: true
+                )
+            }
+            for candidate in visibleNormalLayerWindows() {
+                if candidate.bundleId.lowercased().hasPrefix(namedPrefix) {
+                    return BrowserTargetApp(
+                        pid: candidate.pid,
+                        bundleIdentifier: candidate.bundleId,
+                        localizedName: candidate.app.localizedName ?? "Browser",
+                        isFrontmost: false
+                    )
+                }
+            }
+        }
+
+        // b) Check the frontmost application (or immediately behind LocalClicky's panel / visible fallback).
+        if let frontApp,
+           frontApp.processIdentifier != selfPID,
+           let frontBundleId = frontApp.bundleIdentifier,
+           BrowserPageContext.isSupportedBrowser(bundleIdentifier: frontBundleId) {
+            return BrowserTargetApp(
+                pid: frontApp.processIdentifier,
+                bundleIdentifier: frontBundleId,
+                localizedName: frontApp.localizedName ?? "Browser",
+                isFrontmost: true
+            )
+        }
+
+        let frontIsSelf = (frontApp?.processIdentifier == selfPID)
+        if frontIsSelf || allowVisibleFallback {
+            let windows = visibleNormalLayerWindows()
+            if frontIsSelf, let topmost = windows.first {
+                if BrowserPageContext.isSupportedBrowser(bundleIdentifier: topmost.bundleId) {
+                    return BrowserTargetApp(
+                        pid: topmost.pid,
+                        bundleIdentifier: topmost.bundleId,
+                        localizedName: topmost.app.localizedName ?? "Browser",
+                        isFrontmost: true
+                    )
+                }
+                if !allowVisibleFallback {
+                    return nil
+                }
+            }
+            if allowVisibleFallback {
+                for candidate in windows {
+                    if BrowserPageContext.isSupportedBrowser(bundleIdentifier: candidate.bundleId) {
+                        return BrowserTargetApp(
+                            pid: candidate.pid,
+                            bundleIdentifier: candidate.bundleId,
+                            localizedName: candidate.app.localizedName ?? "Browser",
+                            isFrontmost: false
+                        )
+                    }
+                }
+            }
+        }
+
+        // c) No matching browser found.
+        return nil
+    }
 
     private func readFrontBrowserPageIfApplicable(
         transcript: String,
-        route: ConversationRoute
+        route: ConversationRoute,
+        requireRelevanceOverlap: Bool = false
     ) async -> BrowserPageSnapshot? {
-        guard route == .screen
-                || BrowserPageIntent.explicitlyReferencesWebPage(transcript)
-                || (route == .webReach && BrowserPageIntent.explicitlyReferencesWebPage(transcript)) else {
+        let explicitRef = BrowserPageIntent.explicitlyReferencesWebPage(transcript)
+        guard let target = resolveTargetBrowserApplication(
+            transcript: transcript,
+            allowVisibleFallback: explicitRef
+        ) else {
             return nil
         }
-        guard let frontApp = NSWorkspace.shared.frontmostApplication,
-              frontApp.processIdentifier != ProcessInfo.processInfo.processIdentifier,
-              let bundleId = frontApp.bundleIdentifier,
-              BrowserPageContext.isSupportedBrowser(bundleIdentifier: bundleId) else {
+        // Ambient checks ONLY inspect the frontmost/immediately-behind-panel browser,
+        // never a buried background browser window.
+        if requireRelevanceOverlap && !explicitRef && !target.isFrontmost {
             return nil
         }
-        guard let doc = await ActionBackends.current().readWebPage(
-            pid: frontApp.processIdentifier,
-            bundleIdentifier: bundleId,
-            budget: 0.45
-        ),
+
+        setActivityStatus(.readingBrowserPage(appName: target.localizedName))
+        let doc = await ActionBackends.current().readWebPage(
+            pid: target.pid,
+            bundleIdentifier: target.bundleIdentifier,
+            budget: 1.6
+        )
+        guard !Task.isCancelled else { return nil }
+
+        guard let doc,
               doc.text.trimmingCharacters(in: .whitespacesAndNewlines).count >= 40 else {
+            if explicitRef {
+                setActivityStatus(.browserPageUnavailable(appName: target.localizedName))
+            } else {
+                setActivityStatus(nil)
+            }
             return nil
         }
-        return BrowserPageSnapshot(
-            appName: frontApp.localizedName ?? "Browser",
-            bundleIdentifier: bundleId,
+
+        let snapshot = BrowserPageSnapshot(
+            appName: target.localizedName,
+            bundleIdentifier: target.bundleIdentifier,
             title: doc.title,
             url: doc.url,
             fullText: doc.text,
             wasTruncated: doc.wasTruncated
         )
+
+        if requireRelevanceOverlap && !explicitRef {
+            guard BrowserPageContext.hasRelevantOverlap(question: transcript, page: snapshot) else {
+                setActivityStatus(nil)
+                return nil
+            }
+        }
+
+        let host = Self.shortHost(from: doc.url)
+        setActivityStatus(
+            .browserPageReady(
+                appName: target.localizedName,
+                characterCount: snapshot.fullText.count,
+                host: host,
+                backendLabel: nil
+            )
+        )
+        return snapshot
     }
 
     // MARK: - Web reach (the one opt-in internet feature)
@@ -2978,8 +3218,8 @@ final class CompanionManager: ObservableObject {
     /// Answers an internet-needing question: fetches web results via WebReachTool
     /// (Jina Reader — the one documented cloud call), then has the local text
     /// model synthesize a spoken answer grounded only in what was fetched (and,
-    /// when present, the open browser webpage). Shows "checking the web…" in the
-    /// blue text first, since this is the single feature that leaves the no-cloud
+    /// when present, the open browser webpage). Shows a live amber web-activity
+    /// pill first, since this is the single feature that leaves the no-cloud
     /// guarantee.
     private func handleWebReachCommand(
         transcript: String,
@@ -2992,9 +3232,9 @@ final class CompanionManager: ObservableObject {
         // Weather goes to a dedicated, accurate source (general search results
         // don't carry live conditions).
         if selectedText == nil, inkPackage == nil, browserPage == nil, WebReachTool.isWeatherQuery(transcript) {
-            streamSideText("checking the weather…", autoDismiss: false)
+            setActivityStatus(.checkingWeather())
             if let report = await WebReachTool.weatherReport(forQuery: transcript) {
-                guard !Task.isCancelled else { dismissSideText(); return }
+                guard !Task.isCancelled else { setActivityStatus(nil); dismissSideText(); return }
                 await synthesizeAndSpeakWebAnswer(transcript: transcript, results: report)
                 return
             }
@@ -3012,7 +3252,7 @@ final class CompanionManager: ObservableObject {
         } else if let inkPackage {
             var extractedFromVision = false
             if let visionTarget = try? await resolveTargetForTurn(role: .vision, requiresVision: true) {
-                streamSideText("reading highlighted screen…", autoDismiss: false)
+                setActivityStatus(.readingScreen(isCircledInk: true))
                 let focusedImages: [Data]
                 if let markedCrop = inkPackage.markedCropImageData {
                     if inkPackage.markKind == .scribble, let cleanCrop = inkPackage.cropImageData {
@@ -3065,17 +3305,17 @@ final class CompanionManager: ObservableObject {
                     hasNarrowerQuery = true
                 }
             }
-            guard !Task.isCancelled else { dismissSideText(); return }
+            guard !Task.isCancelled else { setActivityStatus(nil); dismissSideText(); return }
         }
 
         if let browserPage, !hasNarrowerQuery {
             searchQuery = BrowserPageContext.webSearchQuery(transcript: transcript, page: browserPage)
         }
 
-        streamSideText("checking the web…", autoDismiss: false)
+        setActivityStatus(.searchingWeb(alsoHasPage: browserPage != nil, appName: browserPage?.appName))
 
         let results = await WebReachTool.search(searchQuery)
-        guard !Task.isCancelled else { dismissSideText(); return }
+        guard !Task.isCancelled else { setActivityStatus(nil); dismissSideText(); return }
 
         let trimmedResults = results?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if trimmedResults.isEmpty {
@@ -3089,6 +3329,7 @@ final class CompanionManager: ObservableObject {
                 )
                 return
             }
+            setActivityStatus(nil)
             dismissSideText()
             previousTurnUsedScreen = false
             let message = "i couldn't reach the web just now — check your connection and try again."
@@ -3115,6 +3356,7 @@ final class CompanionManager: ObservableObject {
         extraContext: String? = nil,
         browserPage: BrowserPageSnapshot? = nil
     ) async {
+        defer { setActivityStatus(nil) }
         var answer = ""
         var failureMessage: String?
         let startedAt = Date()
@@ -3157,6 +3399,13 @@ final class CompanionManager: ObservableObject {
             let target = try await resolveTargetForTurn(role: .chat, requiresVision: false)
             turnBackend = target.backend
             turnModelId = target.modelId
+            let contextNote: String
+            if let browserPage {
+                contextNote = hasWebResults ? "Page + Web" : "Read \(browserPage.appName)"
+            } else {
+                contextNote = "Web results"
+            }
+            setActivityStatus(.thinking(backendShortName: turnBackend.shortName, contextNote: contextNote))
             let (text, metrics) = try await streamInferenceTurn(
                 target: target,
                 role: .chat,
@@ -3172,6 +3421,7 @@ final class CompanionManager: ObservableObject {
             recordRecentTurn(label: turnLabel, metrics: metrics, succeeded: true)
             answer = SpokenTextSanitizer.stripThinkingBlocks(text).trimmingCharacters(in: .whitespacesAndNewlines)
         } catch InferenceError.cancelled, is CancellationError {
+            setActivityStatus(nil)
             dismissSideText(); return
         } catch let error as InferenceError {
             recordFailedTurn(label: turnLabel, backend: turnBackend, modelId: turnModelId, startedAt: startedAt)
@@ -3184,6 +3434,7 @@ final class CompanionManager: ObservableObject {
             refreshProviders()
         }
 
+        setActivityStatus(nil)
         dismissSideText()
         previousTurnUsedScreen = false
 

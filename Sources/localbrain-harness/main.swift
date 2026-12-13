@@ -14,12 +14,16 @@
 //    localbrain-harness --eval [options]        # run LocalClicky Role Eval Suite (26 tasks)
 //    localbrain-harness --eval-dryrun           # render scenes & verify all 26 tasks/graders offline
 //    localbrain-harness --visual-probe [modelId] # live Phase 1 & Phase 2 visual probes on Studio Broker
+//    localbrain-harness --probe-browser-page    # zero-model local AX browser page read diagnostic
 //    localbrain-harness --webreach "<query>"    # opt-in web reach end-to-end via Studio Broker
 //    localbrain-harness --help                  # print CLI usage
 //
 
+import AppKit
+import ApplicationServices
 import Foundation
 import LocalBrainKit
+import LocalClickyActions
 import CoreGraphics
 import ImageIO
 
@@ -755,6 +759,7 @@ func printUsage() {
                                                 Run deterministic Role Eval Suite (26 tasks)
       --eval-dryrun                             Render 4 synthetic 1440x900 UIs & verify 26 graders
       --visual-probe [backend] [modelId]        Run live Phase 1 & Phase 2 visual probes (studio-broker|pi-maple|pi-t3)
+      --probe-browser-page [bundleIdOrName]     Zero-model local AX probe of the active browser page
       --webreach "<query>"                      Opt-in web reach end-to-end test via Studio Broker
       --help, -h                                Show this help message
     """)
@@ -1370,6 +1375,98 @@ func runVisualProbe(backend: InferenceBackend = .studioBroker, requestedModelId:
     exit(bothPassed ? 0 : 1)
 }
 
+/// Zero-model local Accessibility diagnostic for reading the active page of a running supported browser.
+func runProbeBrowserPage(filter: String? = nil) async {
+    print("=== LocalClicky browser page probe (zero-model local AX) ===")
+    let trusted = AXIsProcessTrusted()
+    print("  AXIsProcessTrusted: \(trusted)")
+
+    let frontmost = NSWorkspace.shared.frontmostApplication
+    let runningBrowsers = NSWorkspace.shared.runningApplications.filter {
+        BrowserPageContext.isSupportedBrowser(bundleIdentifier: $0.bundleIdentifier)
+    }
+
+    if runningBrowsers.isEmpty {
+        print("  running supported browsers: (none)")
+        exit(1)
+    }
+
+    print("  running supported browsers (\(runningBrowsers.count)):")
+    for app in runningBrowsers {
+        let name = app.localizedName ?? "(unknown)"
+        let bundle = app.bundleIdentifier ?? "(nil)"
+        let isFront = (frontmost?.processIdentifier == app.processIdentifier)
+        print("    - \(name) [\(bundle)] pid=\(app.processIdentifier)\(isFront ? " (frontmost)" : "")")
+    }
+
+    guard trusted else {
+        print("❌ Accessibility permission is not granted for this process; cannot read AXWebArea.")
+        exit(1)
+    }
+
+    let target: NSRunningApplication?
+    if let rawFilter = filter?.trimmingCharacters(in: .whitespacesAndNewlines), !rawFilter.isEmpty {
+        let needle = rawFilter.lowercased()
+        target = runningBrowsers.first {
+            ($0.bundleIdentifier?.lowercased().contains(needle) ?? false)
+                || ($0.localizedName?.lowercased().contains(needle) ?? false)
+        }
+        if target == nil {
+            print("❌ No running supported browser matched filter \"\(rawFilter)\".")
+            exit(1)
+        }
+    } else if let frontmost,
+              BrowserPageContext.isSupportedBrowser(bundleIdentifier: frontmost.bundleIdentifier) {
+        target = frontmost
+    } else {
+        let preferredOrder = [
+            "com.apple.safari",
+            "com.apple.safaritechnologypreview",
+            "com.google.chrome",
+            "company.thebrowser.browser",
+        ]
+        target = preferredOrder.compactMap { preferred in
+            runningBrowsers.first { $0.bundleIdentifier?.lowercased() == preferred }
+        }.first ?? runningBrowsers.first
+    }
+
+    guard let target else {
+        print("❌ Could not select a target browser.")
+        exit(1)
+    }
+
+    let targetName = target.localizedName ?? "(unknown)"
+    let targetBundle = target.bundleIdentifier ?? "(nil)"
+    print("\n  target: \(targetName) [\(targetBundle)] pid=\(target.processIdentifier)")
+
+    let start = CFAbsoluteTimeGetCurrent()
+    let doc = await AXBackend().readWebPage(
+        pid: target.processIdentifier,
+        bundleIdentifier: target.bundleIdentifier,
+        budget: 1.6
+    )
+    let elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1000.0
+    print("  elapsed: \(String(format: "%.1f", elapsedMs)) ms")
+
+    guard let doc else {
+        print("❌ readWebPage returned nil (no readable AXWebArea found within budget).")
+        exit(1)
+    }
+
+    func previewText(_ text: String) -> String {
+        text.replacingOccurrences(of: "\n", with: "\\n")
+    }
+
+    let head = String(doc.text.prefix(200))
+    let tail = String(doc.text.suffix(200))
+    print("  title: \(doc.title ?? "(nil)")")
+    print("  url: \(doc.url ?? "(nil)")")
+    print("  chars: \(doc.text.count)")
+    print("  wasTruncated: \(doc.wasTruncated)")
+    print("  first 200 chars: \(head.isEmpty ? "(empty)" : previewText(head))")
+    print("  last 200 chars:  \(tail.isEmpty ? "(empty)" : previewText(tail))")
+}
+
 func runHarness() async {
     let arguments = Array(CommandLine.arguments.dropFirst())
     if arguments.first == "--help" || arguments.first == "-h" {
@@ -1413,6 +1510,11 @@ func runHarness() async {
             let requestedModel = arguments.count >= 2 ? arguments[1] : nil
             await runVisualProbe(backend: .studioBroker, requestedModelId: requestedModel)
         }
+        return
+    }
+    if arguments.first == "--probe-browser-page" {
+        let filter = arguments.count >= 2 ? arguments[1] : nil
+        await runProbeBrowserPage(filter: filter)
         return
     }
     if arguments.first == "--webreach" {

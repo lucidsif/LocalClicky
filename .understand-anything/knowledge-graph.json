@@ -12,8 +12,8 @@
       "sh",
       "mjs"
     ],
-    "analyzedAt": "2026-12-13T01:32:16.620Z",
-    "gitCommitHash": "ad94d49"
+    "analyzedAt": "2026-12-13T02:04:01.706Z",
+    "gitCommitHash": "a858fef"
   },
   "nodes": [
     {
@@ -37,9 +37,9 @@
       "name": "AGENTS.md",
       "filePath": "AGENTS.md",
       "layer": "config-docs",
-      "lines": 297,
+      "lines": 323,
       "exports": [],
-      "summary": "AGENTS.md (297 lines)",
+      "summary": "AGENTS.md (323 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -52,9 +52,9 @@
       "name": "README.md",
       "filePath": "README.md",
       "layer": "config-docs",
-      "lines": 524,
+      "lines": 540,
       "exports": [],
-      "summary": "README.md (524 lines)",
+      "summary": "README.md (540 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -67,9 +67,9 @@
       "name": "ARCHITECTURE.md",
       "filePath": "docs/ARCHITECTURE.md",
       "layer": "config-docs",
-      "lines": 714,
+      "lines": 780,
       "exports": [],
-      "summary": "docs/ARCHITECTURE.md (714 lines)",
+      "summary": "docs/ARCHITECTURE.md (780 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -389,7 +389,7 @@
       "name": "BrowserPageContext.swift",
       "filePath": "Sources/LocalBrainKit/BrowserPageContext.swift",
       "layer": "routing-inference",
-      "lines": 752,
+      "lines": 1082,
       "exports": [
         "BrowserPageSnapshot",
         "BrowserPageIntent",
@@ -1661,6 +1661,24 @@
       "complexity": "low"
     },
     {
+      "id": "Sources/LocalBrainKit/TurnActivityStatus.swift",
+      "type": "file",
+      "name": "TurnActivityStatus.swift",
+      "filePath": "Sources/LocalBrainKit/TurnActivityStatus.swift",
+      "layer": "routing-inference",
+      "lines": 249,
+      "exports": [
+        "TurnActivityKind",
+        "TurnActivityStatus"
+      ],
+      "summary": "TurnActivityStatus.swift  LocalBrainKit   Pure status model and formatting helpers for live turn activity pills  (page reading, screen/ink inspection, web search, thinking, sketching,  and visual stage construction).",
+      "tags": [
+        "routing-inference",
+        "swift"
+      ],
+      "complexity": "medium"
+    },
+    {
       "id": "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
       "type": "file",
       "name": "TurnExecutionPlanner.swift",
@@ -2086,7 +2104,7 @@
       "name": "CompanionManager.swift",
       "filePath": "Sources/LocalClicky/App/CompanionManager.swift",
       "layer": "app-shell-voice",
-      "lines": 4395,
+      "lines": 4646,
       "exports": [
         "CompanionVoiceState",
         "RecentTurnSummary",
@@ -2496,7 +2514,7 @@
       "name": "OverlayWindow.swift",
       "filePath": "Sources/LocalClicky/Overlay/OverlayWindow.swift",
       "layer": "vision-overlays-ui",
-      "lines": 1006,
+      "lines": 1076,
       "exports": [
         "OverlayWindow",
         "Triangle",
@@ -2557,7 +2575,7 @@
       "name": "CompanionPanelView.swift",
       "filePath": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
       "layer": "vision-overlays-ui",
-      "lines": 2065,
+      "lines": 2118,
       "exports": [
         "PanelLayoutMetrics",
         "CompanionPanelView"
@@ -2755,7 +2773,7 @@
       "name": "AccessibilityActions.swift",
       "filePath": "Sources/LocalClickyActions/AccessibilityActions.swift",
       "layer": "agents-actions-safety",
-      "lines": 1327,
+      "lines": 1360,
       "exports": [
         "AXBackend",
         "LockedList"
@@ -2851,7 +2869,7 @@
       "name": "main.swift",
       "filePath": "Sources/localbrain-harness/main.swift",
       "layer": "tests-harness-scripts",
-      "lines": 1429,
+      "lines": 1531,
       "exports": [
         "inkJPEG",
         "runSelfTest",
@@ -2861,6 +2879,7 @@
         "runProviders",
         "runDriveSim",
         "runVisualProbe",
+        "runProbeBrowserPage",
         "runHarness"
       ],
       "summary": "localbrain-harness   A command-line harness that exercises LocalClicky's local inference  pipeline end-to-end across Studio Broker, T3 Pi, and T3 Maple — no GUI,  no mic, no screen permissions needed.   Usage:    localbrain-harness         ",
@@ -3063,7 +3082,7 @@
       "name": "BrowserPageContextTests.swift",
       "filePath": "Tests/LocalBrainKitTests/BrowserPageContextTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 408,
+      "lines": 899,
       "exports": [
         "BrowserPageContextTests"
       ],
@@ -6015,7 +6034,7 @@
       "source": "Sources/LocalClicky/App/CompanionManager.swift",
       "target": "Sources/LocalBrainKit/BrowserPageContext.swift",
       "type": "dependency",
-      "description": "references BrowserPageSnapshot, BrowserPageIntent, BrowserPageContext"
+      "description": "references BrowserPageIntent, BrowserPageSnapshot, BrowserPageContext"
     },
     {
       "source": "Sources/LocalClicky/App/CompanionManager.swift",
@@ -6466,6 +6485,12 @@
       "target": "Sources/LocalClicky/Overlay/InkTrailModel.swift",
       "type": "dependency",
       "description": "references InkTrailModel, InkTrailLayer"
+    },
+    {
+      "source": "Sources/LocalClicky/Overlay/OverlayWindow.swift",
+      "target": "Sources/LocalBrainKit/TurnActivityStatus.swift",
+      "type": "dependency",
+      "description": "references TurnActivityStatus"
     },
     {
       "source": "Sources/LocalClicky/Overlay/OverlayWindow.swift",
@@ -7114,6 +7139,12 @@
       "target": "Sources/LocalBrainKit/LocalPrompts.swift",
       "type": "dependency",
       "description": "references LocalPrompts"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/BrowserPageContextTests.swift",
+      "target": "Sources/LocalBrainKit/TurnActivityStatus.swift",
+      "type": "dependency",
+      "description": "references TurnActivityStatus"
     },
     {
       "source": "Tests/LocalBrainKitTests/ChatTurnHeaderTests.swift",
@@ -8449,6 +8480,7 @@
         "Sources/LocalBrainKit/SpokenTextSanitizer.swift",
         "Sources/LocalBrainKit/SpokenTextSegmenter.swift",
         "Sources/LocalBrainKit/StudioFailoverPolicy.swift",
+        "Sources/LocalBrainKit/TurnActivityStatus.swift",
         "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
         "Sources/LocalBrainKit/TurnTimer.swift",
         "Sources/LocalBrainKit/VisualStage.swift",

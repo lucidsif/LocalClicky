@@ -91,31 +91,53 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   (`Ink→OCR`, even short terms like `"headless node"`) and general screen questions
   (`Screen→OCR`, full-screen on-device OCR + front app name) so all three backends see
   the screen and circled items cleanly.
-- **Browser page reader & page-grounded Q&A**: when the frontmost app is a supported
-  browser (Safari / Safari Technology Preview, Chrome / Chromium, Brave, Edge, Arc,
-  Orion, Firefox, or Dia; `BrowserPageContext.isSupportedBrowser`), LocalClicky reads
-  the active webpage's full `AXWebArea` text in document order — including sections
-  scrolled below the viewport — locally via Accessibility without scrolling, focusing,
-  or posting input events (`AXBackend.readWebPage(pid:bundleIdentifier:budget:)` →
-  `WebPageDocument`, `0.45 s` budget, up to `1,800` nodes / depth `24` / `36,000` raw
-  chars, strictly skipping `AXSecureTextField` subtrees). Safari needs zero nudge;
-  Chromium browsers use a balanced `beginWebContentAccess` / `endWebContentAccess` pair
-  so `AXEnhancedUserInterface` is always restored. `BrowserPageContext.selectExcerpts`
-  fits long pages into `12,000` prompt characters (`7,000` in combined Page+Web mode,
-  `4,000` alongside ink-explain) by retaining the ~20% opening intro plus query-ranked
-  sections (with heading/neighbor context) reassembled in original document order,
-  wrapped in injection-safe untrusted-data framing (`BrowserPageContext.promptBlock`,
-  `pageQuestionSystemPrompt`). Page-first routing (`BrowserPageIntent` in
-  `ConversationRouter`) keeps explicit webpage questions grounded on the open page
-  rather than hijacking to browser navigation or standalone web search, and
-  `TurnTargetPlanner.decideNoVisionFallback` + `TurnPromptPlanner` give full parity
-  across Studio Broker, T3 Pi, and text-only T3 Maple (`0` images). Explicit
-  supplemental web phrasing (`BrowserPageIntent.wantsSupplementalWebSearch`) or the
-  opt-in `ModelPreferences.autoWebSearchOnPageGap` toggle (default `false`, 100% local,
-  triggered on `BrowserPageIntent.mayBenefitFromWebEnrichment`) combines the open page
-  with `WebReachTool` (`BrowserPageContext.webSearchQuery`, `pageAndWebSystemPrompt`,
-  `"checking the web…"`) and gracefully falls back to a page-only answer if web search
-  fails or returns empty.
+- **Browser page reader & page-grounded Q&A**: when a supported browser
+  (Safari / Safari Technology Preview, Chrome / Chromium, Brave, Edge, Arc,
+  Orion, Firefox, or Dia; `BrowserPageContext.isSupportedBrowser`) is frontmost,
+  visible behind LocalClicky's panel, or named in the question
+  (`BrowserPageIntent.namedBrowserBundlePrefix`, resolved via
+  `CGWindowListCopyWindowInfo` fallback when LocalClicky's panel has focus or a
+  specific browser is requested), LocalClicky reads the active webpage's full
+  `AXWebArea` text in document order — including sections scrolled below the
+  viewport — locally via Accessibility without scrolling, focusing, or posting
+  input events (`AXBackend.readWebPage(pid:bundleIdentifier:budget:)` →
+  `WebPageDocument`, `1.6 s` budget, `800`-node / depth `16` chrome-skipping
+  `AXWebArea` search with multi-window fallback, up to `3,200` nodes / depth
+  `32` / `48,000` raw chars, strictly skipping `AXSecureTextField` subtrees
+  with an optimized `AXSubrole` check restricted to text-input/empty roles).
+  Safari needs zero nudge; Chromium browsers use a balanced
+  `beginWebContentAccess` / `endWebContentAccess` pair so
+  `AXEnhancedUserInterface` is always restored. For questions without an
+  explicit page reference while a supported browser is frontmost, ambient
+  relevance matching (`BrowserPageIntent.shouldCheckAmbientBrowserPage` +
+  `BrowserPageContext.hasRelevantOverlap`) attaches the page only when it
+  actually matches the question. `BrowserPageContext.selectExcerpts` fits long
+  pages into `12,000` prompt characters (`7,000` in combined Page+Web mode,
+  `4,000` alongside ink-explain) by retaining the ~20% opening intro plus
+  query-ranked sections (with heading/neighbor context) reassembled in original
+  document order, wrapped in injection-safe untrusted-data framing
+  (`BrowserPageContext.promptBlock`, `pageQuestionSystemPrompt`). Page-first
+  routing (`BrowserPageIntent` in `ConversationRouter`) keeps explicit webpage
+  questions grounded on the open page rather than hijacking to browser
+  navigation or standalone web search, and
+  `TurnTargetPlanner.decideNoVisionFallback` + `TurnPromptPlanner` give full
+  parity across Studio Broker, T3 Pi, and text-only T3 Maple (`0` images).
+  Explicit supplemental web phrasing
+  (`BrowserPageIntent.wantsSupplementalWebSearch`) or the opt-in
+  `ModelPreferences.autoWebSearchOnPageGap` toggle (default `false`, 100%
+  local, triggered on `BrowserPageIntent.mayBenefitFromWebEnrichment`) combines
+  the open page with `WebReachTool` (`BrowserPageContext.webSearchQuery`,
+  `pageAndWebSystemPrompt`, `"checking the web…"`) and gracefully falls back to
+  a page-only answer if web search fails or returns empty. Run
+  `swift run localbrain-harness --probe-browser-page [filter]` for a zero-model
+  local Accessibility read diagnostic.
+- **Live activity status**: `TurnActivityStatus`
+  (`Sources/LocalBrainKit/TurnActivityStatus.swift`) models live turn progress
+  (page reading/ready/fallback, screen/circled-ink reads, web search, local
+  thinking, sketching, and 2D/3D visual stage builds) and renders both as a
+  status pill beside the blue cursor spinner in `BlueCursorView` and in
+  `CompanionPanelView`'s header + live activity strip, with distinct local
+  (`LOCAL`, blue) vs online (`WEB`, amber) styling.
 - **Sketches**: with drawing on, `DrawingRouting` sends "draw tic tac toe on the screen"
   to `.screenSketch` (and "clear that" to `.clearMarks`) before the mark patterns.
   `SketchIntent.parse` reads the figure, placement (nine regions), size and tic tac toe
@@ -252,7 +274,8 @@ See `docs/ARCHITECTURE.md` for the full pipeline.
 | `Sources/LocalBrainKit/PointingTag.swift` | Parses `[POINT:…]` / bounding boxes → a single center point. |
 | `Sources/LocalBrainKit/LocalPrompts.swift` | System prompts (with LocalClicky identity) for screen / text / onboarding. |
 | `Sources/LocalBrainKit/ConversationRouter.swift` | Per‑turn routing: clipboard / app‑launch / browser command vs screen vs text (with page-first routing for open browser pages). |
-| `Sources/LocalBrainKit/BrowserPageContext.swift` | Pure full-page browser Q&A core: `BrowserPageSnapshot`, `BrowserPageIntent` (explicit page reference, supplemental web search, live-gap enrichment cues), `BrowserPageContext` (supported browser detection, 12,000-char relevance excerpter, injection-safe untrusted-data `promptBlock`, page/page+web system prompts, and grounded `webSearchQuery`). |
+| `Sources/LocalBrainKit/BrowserPageContext.swift` | Pure full-page browser Q&A core: `BrowserPageSnapshot`, `BrowserPageIntent` (explicit page reference, named browser matching, ambient check filter, supplemental web search, live-gap enrichment cues), `BrowserPageContext` (supported browser detection, ambient overlap check `hasRelevantOverlap`, 12,000-char relevance excerpter, injection-safe untrusted-data `promptBlock`, page/page+web system prompts, and grounded `webSearchQuery`). |
+| `Sources/LocalBrainKit/TurnActivityStatus.swift` | Pure live turn activity model and formatting helpers (`TurnActivityKind`, `TurnActivityStatus`) rendered beside the blue cursor spinner in `BlueCursorView` and in `CompanionPanelView`'s header + activity strip (`LOCAL` vs online `WEB` styling). |
 | `Sources/LocalBrainKit/Ink*.swift`, `ScreenMapping.swift`, `GestureSummary.swift`, `AccessibilitySummary.swift` | Ink in, all pure and unit‑tested: `InkPalette` (presets and the resolved three‑pass style, timings, cursor outline), `InkStroke` (jiggle, dwells reported at 0.35 s, marks split at 0.6 s), `AccessibilityTreeWalk` (bounded window walk + link address lookup), `InkTurn` (analyse + composite + close‑up), `InkRouting` (ink forces a screen turn), `InkAccessibilityGrid` (AX probe points), `ScreenMapping` (pixel / display / global / CG spaces). Ink out: `SpeechMarkScheduler` times each mark to the clip that speaks its sentence (`SpeechSynthesizing.onClipStart`). |
 | `Sources/LocalBrainKit/PointingFollowUp.swift`, `PointSnap.swift` | Pure and unit-tested: the follow-up object of a pointing turn, and the snap decisions (title bar of a window, label match of a control) in Core Graphics points. The window and Accessibility reads are `Sources/LocalClicky/Capture/PointSnapper.swift`. |
 | `Sources/LocalBrainKit/InkTurnPolicy.swift`, `PointingTarget.swift`, `Sketch.swift` | Pure and unit‑tested: naming vs explain for an ink turn (`InkQuestion`), whether a pointing request names a window, and the sketch turn (`SketchIntent`, `ClearMarksIntent`, `SketchTemplate`, `SketchLimits`, `SketchTiming`), the step sketch and its record (`SketchPrompts.swift`, `SketchSteps.swift`, `SketchLabel.swift`, `SketchCanvas.swift`; a new file because `LocalPrompts.swift` is pinned). The prompts `inkExplain`, `windowTargetLine` and `screenSketchResponse` are pinned by sha256 in the tests; clicky-eval pins the same strings. |
@@ -299,6 +322,7 @@ swift run localbrain-harness --providers         # probe Studio Broker, T3 Pi, a
 swift run localbrain-harness --ping studio-broker # live streaming turn against Studio Broker (or pi-t3 / pi-maple)
 swift run localbrain-harness --drive-sim         # deterministic headless AgentLoop + DriveModelGuard simulation (12 checks: Vision+AX & text-only Maple AX-only)
 swift run localbrain-harness --visual-probe [backend] [modelId] # live Phase 1 & Phase 2 (2D/3D) visual probes (studio-broker|pi-maple|pi-t3)
+swift run localbrain-harness --probe-browser-page [filter]      # zero-model local AX browser page read diagnostic
 swift run localbrain-harness --webreach "latest mars news" # the opt‑in web tool, end‑to‑end
 scripts/build-app.sh && scripts/package-dmg.sh   # produce .app + DMG
 ```

@@ -84,10 +84,15 @@ struct CompanionPanelView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            panelHeader
-                .background(GeometryReader { proxy in
-                    Color.clear.preference(key: HeaderHeightKey.self, value: proxy.size.height)
-                })
+            VStack(alignment: .leading, spacing: 0) {
+                panelHeader
+                if let activity = companionManager.liveActivityStatus {
+                    liveActivityStrip(activity)
+                }
+            }
+            .background(GeometryReader { proxy in
+                Color.clear.preference(key: HeaderHeightKey.self, value: proxy.size.height)
+            })
             Divider()
                 .background(DS.Colors.borderSubtle)
                 .padding(.horizontal, DS.Spacing.lg)
@@ -227,6 +232,51 @@ struct CompanionPanelView: View {
         }
         .padding(.horizontal, DS.Spacing.lg)
         .padding(.vertical, 12)
+    }
+
+    private func liveActivityStrip(_ activity: TurnActivityStatus) -> some View {
+        let amber = Color(red: 0.98, green: 0.72, blue: 0.24)
+        let fallbackOrange = Color(red: 0.98, green: 0.56, blue: 0.24)
+        let accentColor: Color = activity.isNetworkCall
+            ? amber
+            : (activity.kind == .pageFallback ? fallbackOrange : DS.Colors.blue400)
+        let badgeColor: Color = activity.isNetworkCall ? amber : DS.Colors.blue400
+
+        return HStack(spacing: 6) {
+            Image(systemName: activity.iconName)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundColor(accentColor)
+
+            Text(activity.text)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundColor(DS.Colors.textPrimary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            Spacer(minLength: 4)
+
+            Text(activity.isNetworkCall ? "WEB" : "LOCAL")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundColor(badgeColor)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(badgeColor.opacity(0.18))
+                )
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(accentColor.opacity(0.10))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(accentColor.opacity(0.32), lineWidth: 0.75)
+                )
+        )
+        .padding(.horizontal, DS.Spacing.lg)
+        .padding(.bottom, 8)
     }
 
     // MARK: - Unified Status & Health Bar
@@ -1939,6 +1989,9 @@ struct CompanionPanelView: View {
     }
 
     private var statusDotColor: Color {
+        if companionManager.liveActivityStatus?.isNetworkCall == true {
+            return Color(red: 0.98, green: 0.72, blue: 0.24)
+        }
         if !companionManager.isOverlayVisible {
             return DS.Colors.textTertiary
         }
@@ -1963,7 +2016,7 @@ struct CompanionPanelView: View {
         case .listening:
             return "Listening"
         case .processing:
-            return "Processing"
+            return companionManager.liveActivityStatus?.shortText ?? "Processing"
         case .responding:
             return "Responding"
         }

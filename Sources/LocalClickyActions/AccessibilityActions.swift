@@ -56,6 +56,9 @@ public struct AXBackend: ActionBackend {
     private static let interactiveRowBandHeight: CGFloat = 18
     private static let maxValueCharacters = 80
     private static let secureRole = "AXSecureTextField"
+    private static let potentiallySecureRoles: Set<String> = [
+        "", "AXSecureTextField", "AXTextField", "AXTextArea", "AXSearchField", "AXComboBox",
+    ]
     private static let placeholderValueAttribute = "AXPlaceholderValue"
     private static let interactiveRoles: Set<String> = [
         "AXButton", "AXLink", "AXTextField", "AXTextArea", "AXSearchField",
@@ -65,15 +68,23 @@ public struct AXBackend: ActionBackend {
     private static let textInputRoles: Set<String> = [
         "AXTextField", "AXTextArea", "AXSearchField", "AXComboBox",
     ]
-    private static let webPageAreaSearchMaxNodes = 250
-    private static let webPageAreaSearchMaxDepth = 10
-    private static let webPageWalkMaxNodes = 1800
-    private static let webPageWalkMaxDepth = 24
-    private static let webPageWalkMaxCharacters = 36_000
+    private static let webPageAreaSearchMaxNodes = 800
+    private static let webPageAreaSearchMaxDepth = 16
+    private static let webPageWalkMaxNodes = 3200
+    private static let webPageWalkMaxDepth = 32
+    private static let webPageWalkMaxCharacters = 48_000
     private static let webPageTextFieldMaxCharacters = 1000
+    private static let webPageAreaSkippedRoles: Set<String> = [
+        "AXToolbar", "AXMenuBar", "AXMenu", "AXMenuItem", "AXScrollBar",
+        "AXSplitter", "AXGrowArea", "AXBusyIndicator", "AXProgressIndicator",
+        "AXRuler", "AXRulerMarker", "AXButton", "AXRadioButton", "AXPopUpButton",
+        "AXMenuButton", "AXStaticText", "AXTextField", "AXSearchField",
+        "AXImage", "AXCheckBox", "AXSlider", "AXDrawer",
+    ]
     private static let webPageSkippedRoles: Set<String> = [
         "AXScrollBar", "AXSplitter", "AXGrowArea", "AXBusyIndicator",
         "AXProgressIndicator", "AXRuler", "AXRulerMarker", "AXMenuBar", "AXToolbar",
+        "AXImage", "AXMenu", "AXMenuItem", "AXDisclosureTriangle",
     ]
     private static let webPageBlockRoles: Set<String> = [
         "AXGroup", "AXList", "AXRow", "AXCell", "AXTable", "AXArticle",
@@ -761,28 +772,12 @@ public struct AXBackend: ActionBackend {
                                        collector: WebPageCollector) -> WebPageDocument? {
         let application = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(application, perElementTimeoutSeconds)
-        guard let window = element(application, kAXFocusedWindowAttribute)
-                ?? element(application, kAXMainWindowAttribute)
-                ?? elements(application, kAXWindowsAttribute).first else {
-            return nil
-        }
-        AXUIElementSetMessagingTimeout(window, perElementTimeoutSeconds)
-        var area = findWebArea(
-            in: window,
-            maxNodes: webPageAreaSearchMaxNodes,
-            maxDepth: webPageAreaSearchMaxDepth,
-            deadline: deadline
-        )
-        if area == nil, retryAreaOnce, Date().addingTimeInterval(0.08) < deadline {
+        var match = findWebAreaAcrossWindows(in: application, deadline: deadline)
+        if match == nil, retryAreaOnce, Date().addingTimeInterval(0.08) < deadline {
             Thread.sleep(forTimeInterval: 0.06)
-            area = findWebArea(
-                in: window,
-                maxNodes: webPageAreaSearchMaxNodes,
-                maxDepth: webPageAreaSearchMaxDepth,
-                deadline: deadline
-            )
+            match = findWebAreaAcrossWindows(in: application, deadline: deadline)
         }
-        guard let area else { return nil }
+        guard let (window, area) = match else { return nil }
         AXUIElementSetMessagingTimeout(area, perElementTimeoutSeconds)
         if retryAreaOnce, elements(area, kAXChildrenAttribute).isEmpty, Date().addingTimeInterval(0.08) < deadline {
             Thread.sleep(forTimeInterval: 0.06)
@@ -865,28 +860,64 @@ public struct AXBackend: ActionBackend {
         return collector.snapshot(timedOut: false)
     }
 
+    private static func findWebAreaAcrossWindows(
+        in application: AXUIElement,
+        deadline: Date
+    ) -> (window: AXUIElement, area: AXUIElement)? {
+        let frontWindow = element(application, kAXFocusedWindowAttribute)
+            ?? element(application, kAXMainWindowAttribute)
+        if let frontWindow {
+            AXUIElementSetMessagingTimeout(frontWindow, perElementTimeoutSeconds)
+            if let area = findWebArea(
+                in: frontWindow,
+                maxNodes: webPageAreaSearchMaxNodes,
+                maxDepth: webPageAreaSearchMaxDepth,
+                deadline: deadline
+            ) {
+                return (frontWindow, area)
+            }
+        }
+
+        var checkedOther = 0
+        for window in elements(application, kAXWindowsAttribute) {
+            if let frontWindow, CFEqual(frontWindow, window) { continue }
+            if checkedOther >= windowFallbackMaxWindows || Date() >= deadline { break }
+            checkedOther += 1
+            AXUIElementSetMessagingTimeout(window, perElementTimeoutSeconds)
+            if let area = findWebArea(
+                in: window,
+                maxNodes: webPageAreaSearchMaxNodes,
+                maxDepth: webPageAreaSearchMaxDepth,
+                deadline: deadline
+            ) {
+                return (window, area)
+            }
+        }
+        return nil
+    }
+
     private static func findWebArea(in window: AXUIElement,
                                     maxNodes: Int,
                                     maxDepth: Int,
                                     deadline: Date) -> AXUIElement? {
         var firstArea: AXUIElement?
         var webAddressedArea: AXUIElement?
-        var secureNode: AXUIElement?
+        var skipChildrenNode: AXUIElement?
         _ = AccessibilityTreeWalk.breadthFirst(
             roots: [window],
             maxNodes: maxNodes,
             maxDepth: maxDepth,
             children: { node in
-                if let secureNode, CFEqual(secureNode, node) { return [] }
+                if let skipChildrenNode, CFEqual(skipChildrenNode, node) { return [] }
                 return elements(node, kAXChildrenAttribute)
             },
             shouldStop: { Date() >= deadline },
             visit: { node, _ in
-                secureNode = nil
+                skipChildrenNode = nil
                 AXUIElementSetMessagingTimeout(node, perElementTimeoutSeconds)
                 let role = string(node, kAXRoleAttribute) ?? ""
-                if isSecure(node, role: role) {
-                    secureNode = node
+                if isSecure(node, role: role) || webPageAreaSkippedRoles.contains(role) {
+                    skipChildrenNode = node
                     return false
                 }
                 guard role == "AXWebArea" else { return false }
@@ -1141,7 +1172,9 @@ public struct AXBackend: ActionBackend {
     }
 
     private static func isSecure(_ node: AXUIElement, role: String) -> Bool {
-        role == secureRole || string(node, kAXSubroleAttribute) == secureRole
+        if role == secureRole { return true }
+        guard potentiallySecureRoles.contains(role) else { return false }
+        return string(node, kAXSubroleAttribute) == secureRole
     }
 
     /// Evaluates `SendGuard.mayPress` against the cached label as well as live `AXTitle`,

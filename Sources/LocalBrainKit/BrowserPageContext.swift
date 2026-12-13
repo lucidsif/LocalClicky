@@ -44,6 +44,7 @@ public enum BrowserPageIntent {
     public static func explicitlyReferencesWebPage(_ transcript: String) -> Bool {
         let normalized = normalize(transcript)
         guard !normalized.isEmpty else { return false }
+        if isPureBrowserLaunchOrNavigationCommand(normalized) { return false }
 
         let phrases = [
             // Direct demonstrative webpage/document references
@@ -52,6 +53,8 @@ public enum BrowserPageIntent {
             "this article", "this blog post", "this blog", "this post",
             "this documentation", "this docs", "this doc",
             "this guide", "this tutorial", "this readme", "this wiki",
+            "this repo", "this repository", "this paper", "this thread",
+            "this spec", "this section", "this table", "this listing", "this manual",
             "this browser tab", "this tab",
             // Current / open page references
             "current webpage", "current web page", "current page",
@@ -61,11 +64,19 @@ public enum BrowserPageIntent {
             "the open article", "the open tab", "the open site",
             "the open website", "the open doc", "the open documentation",
             "the webpage", "the web page", "the browser page",
-            // Browser-named page references
-            "safari page", "safari tab", "chrome page", "chrome tab",
+            // Browser-named page / window / tab references
+            "safari window", "on safari", "my safari", "in my safari",
+            "safari page", "safari tab",
+            "in the browser", "in my browser", "on the browser", "my browser",
+            "the browser tab", "the browser window",
+            "chrome page", "chrome tab", "chrome window",
+            "arc tab", "arc window", "brave tab", "brave window",
+            "firefox tab", "firefox window",
             "browser page", "browser tab", "in safari", "open in safari",
             // Prepositional / attribution references
             "on this page", "on the page",
+            "on the site", "on the website", "on the web site",
+            "on the webpage", "on the web page", "on the article",
             "from this webpage", "from the webpage",
             "from this web page", "from the web page",
             "from this page", "from the page",
@@ -75,6 +86,8 @@ public enum BrowserPageIntent {
             "from this documentation", "from the documentation",
             "from this site", "from the site",
             "from this website", "from the website",
+            "from the post", "from the guide", "from the tutorial",
+            "from the readme", "from the wiki", "from the repo",
             "based on this webpage", "based on the webpage",
             "based on this web page", "based on the web page",
             "based on this page", "based on the page",
@@ -84,6 +97,8 @@ public enum BrowserPageIntent {
             "based on this documentation", "based on the documentation",
             "based on this site", "based on the site",
             "based on this website", "based on the website",
+            "based on the post", "based on the guide", "based on the tutorial",
+            "based on the readme", "based on the wiki", "based on the repo",
             "according to this webpage", "according to the webpage",
             "according to this web page", "according to the web page",
             "according to this page", "according to the page",
@@ -93,11 +108,15 @@ public enum BrowserPageIntent {
             "according to this documentation", "according to the documentation",
             "according to this site", "according to the site",
             "according to this website", "according to the website",
+            "according to the post", "according to the guide", "according to the tutorial",
+            "according to the readme", "according to the wiki", "according to the repo",
             "in this page", "in the page",
             "in this article", "in the article",
             "in this doc", "in the doc",
             "in this documentation", "in the documentation",
             "in this guide", "in this post",
+            "in the post", "in the guide", "in the tutorial",
+            "in the readme", "in the wiki", "in the repo",
             // Active-reading & full-page references
             "page i'm on", "page im on", "page i have open", "page that's open", "page thats open",
             "site i'm on", "site im on", "article i'm reading", "article im reading",
@@ -106,14 +125,99 @@ public enum BrowserPageIntent {
             "rest of the page", "rest of this page",
             "bottom of the page", "bottom of this page",
             "further down the page", "further down on the page",
+            "below the fold", "further down", "scroll down", "scrolled down",
+            "read what's open", "read whats open",
+            // Deictic page-content questions
+            "what does it say", "what's it say", "whats it say", "what is it saying",
+            "does it say", "does it mention", "is it mentioned",
+            "what is mentioned", "what's mentioned", "whats mentioned",
+            "does this mention", "does this say",
             // Definite-article page action phrasing
             "the article say", "the article says", "the page say", "the page says",
             "the doc say", "the doc says", "the documentation say", "the documentation says",
+            "what does the post say", "the post says",
+            "the guide say", "the guide says",
+            "the tutorial say", "the tutorial says",
+            "the readme say", "the readme says",
+            "the wiki say", "the wiki says",
+            "the repo say", "the repo says",
             "summarize the article", "summarize the page", "summarize the doc", "summarize the documentation",
-            "explain the article", "explain the page", "read the article", "read the page",
+            "summarize the post", "summarize the guide", "summarize the tutorial",
+            "summarize the readme", "summarize the wiki", "summarize the repo",
+            "explain the article", "explain the page", "explain the post",
+            "explain the guide", "explain the tutorial", "explain the readme",
+            "explain the wiki", "explain the repo",
+            "read the article", "read the page",
         ]
 
         return phrases.contains { containsWholePhrase($0, in: normalized) }
+    }
+
+    /// Returns the lowercase bundle ID prefix if the transcript names a specific supported browser
+    /// (avoiding bare ambiguous words like "edge" or "arc").
+    public static func namedBrowserBundlePrefix(_ transcript: String) -> String? {
+        let normalized = normalize(transcript)
+        guard !normalized.isEmpty else { return nil }
+
+        let browserMatchers: [(phrases: [String], bundlePrefix: String)] = [
+            (["safari"], "com.apple.safari"),
+            (["google chrome", "chrome"], "com.google.chrome"),
+            (["brave"], "com.brave.browser"),
+            (["microsoft edge", "edge browser", "edge tab", "edge window"], "com.microsoft.edgemac"),
+            (["arc browser", "in arc", "on arc", "arc tab", "arc window"], "company.thebrowser.browser"),
+            (["orion"], "com.kagi.kagimacos"),
+            (["firefox"], "org.mozilla.firefox"),
+            (["dia browser", "in dia", "on dia", "dia tab", "dia window"], "company.thebrowser.dia"),
+        ]
+
+        for entry in browserMatchers {
+            if entry.phrases.contains(where: { containsWholePhrase($0, in: normalized) }) {
+                return entry.bundlePrefix
+            }
+        }
+        return nil
+    }
+
+    /// True when a frontmost supported browser page is worth checking ambiently on a turn
+    /// without an explicit webpage reference (filters out empty/tiny, social/chitchat,
+    /// pure arithmetic, and obvious clock/joke utterances).
+    public static func shouldCheckAmbientBrowserPage(_ transcript: String) -> Bool {
+        let normalized = normalize(transcript)
+        let nonSpaceCount = normalized.filter { !$0.isWhitespace }.count
+        guard nonSpaceCount >= 4 else { return false }
+
+        let stripped = normalized.trimmingCharacters(
+            in: CharacterSet.punctuationCharacters.union(.whitespacesAndNewlines)
+        )
+        guard !stripped.isEmpty else { return false }
+
+        let socialChitchat: Set<String> = [
+            "thanks", "thank you", "thanks a lot", "thank you so much",
+            "ok", "okay", "ok thanks", "okay thanks",
+            "got it", "cool", "great", "awesome", "nice", "sounds good",
+            "alright", "all right", "sure", "yes", "yeah", "yep", "no", "nope", "nah",
+            "hello", "hi", "hey", "hey there", "hi there",
+            "good morning", "good afternoon", "good evening", "good night",
+            "bye", "goodbye", "see you", "see ya",
+            "never mind", "nevermind", "forget it", "stop", "cancel",
+        ]
+        if socialChitchat.contains(stripped) { return false }
+
+        let smalltalkPhrases = [
+            "tell me a joke", "tell a joke", "know any jokes",
+            "how are you", "how's it going", "hows it going", "what's up", "whats up",
+            "what time is it", "what's the time", "whats the time",
+            "what day is it", "what's the day", "whats the day",
+            "what's today's date", "whats todays date", "what is today's date", "what is todays date",
+            "what's the date", "whats the date", "what date is it",
+        ]
+        if smalltalkPhrases.contains(where: { containsWholePhrase($0, in: normalized) }) {
+            return false
+        }
+
+        if isPureArithmetic(normalized) { return false }
+
+        return true
     }
 
     /// True when the user explicitly asks to ALSO search/check the web alongside the open page
@@ -173,6 +277,57 @@ public enum BrowserPageIntent {
     }
 
     // MARK: - Private helpers
+
+    private static func isPureBrowserLaunchOrNavigationCommand(_ normalized: String) -> Bool {
+        // Reject pure imperative launch/navigation commands like "open up, my gmail in the browser",
+        // "open my gmail in the browser", "open github in chrome", or "open my browser", while
+        // preserving questions/reading commands ("what's open in safari?", "read what's open in my browser").
+        let leadingNavPattern = #"^(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?(?:open(?:\s+up)?[,\s]+(?!in\b)|go\s+to\s+|goto\s+|navigate\s+to\s+|pull\s+up\s+|bring\s+up\s+|take\s+me\s+to\s+|visit\s+|launch\s+)"#
+        guard normalized.range(of: leadingNavPattern, options: .regularExpression) != nil else {
+            return false
+        }
+        let readingOrQuestionCues = [
+            "what", "who", "when", "where", "why", "how", "does", "is", "are",
+            "summarize", "explain", "read", "tell me", "check", "find",
+            "bottom of the page", "bottom of this page", "below the fold",
+            "further down", "rest of the page", "rest of this page",
+        ]
+        return !readingOrQuestionCues.contains { containsWholePhrase($0, in: normalized) }
+    }
+
+    private static func isPureArithmetic(_ normalized: String) -> Bool {
+        // Symbolic arithmetic between numbers (require spaces around '-' so "utf-8" or "http-2" don't match).
+        if normalized.range(of: #"\d\s*[+\*/=]\s*\d"#, options: .regularExpression) != nil
+            || normalized.range(of: #"\d\s+-\s+\d"#, options: .regularExpression) != nil {
+            return true
+        }
+
+        let hasDigit = normalized.contains(where: \.isNumber)
+        let spokenNumbers = [
+            "zero", "one", "two", "three", "four", "five", "six", "seven",
+            "eight", "nine", "ten", "eleven", "twelve", "hundred", "thousand",
+        ]
+        let hasNumber = hasDigit || spokenNumbers.contains { containsWholePhrase($0, in: normalized) }
+        let hasBackref = containsWholePhrase("that", in: normalized) || containsWholePhrase("it", in: normalized)
+
+        // "add 2 to that" / "add two to that" — gated so "how do I add a webhook?" stays a real question.
+        if containsWholePhrase("add", in: normalized), hasNumber,
+           hasBackref || containsWholePhrase("to", in: normalized) {
+            return true
+        }
+
+        let mathWords = [
+            "plus", "minus", "times", "multiplied", "multiply",
+            "divided", "divide", "subtract", "sum of",
+            "square root", "squared", "cubed", "modulo", "to the power",
+        ]
+        if mathWords.contains(where: { containsWholePhrase($0, in: normalized) }),
+           hasNumber || hasBackref {
+            return true
+        }
+
+        return false
+    }
 
     fileprivate static func normalize(_ text: String) -> String {
         text
@@ -250,6 +405,71 @@ public enum BrowserPageContext {
             return false
         }
         return supportedBrowserBundleIDs.contains(raw.lowercased())
+    }
+
+    /// Pure, fast relevance check to decide whether an ambient (non-explicit) question while
+    /// a supported browser is frontmost is actually about the open webpage rather than an
+    /// unrelated general question.
+    public static func hasRelevantOverlap(question: String, page: BrowserPageSnapshot) -> Bool {
+        if BrowserPageIntent.explicitlyReferencesWebPage(question) { return true }
+
+        let normalizedQuestion = BrowserPageIntent.normalize(question)
+        guard !normalizedQuestion.isEmpty else { return false }
+
+        let meaningfulTokens = extractOverlapTokens(from: question)
+
+        let generalSummaryPhrases = [
+            "summarize", "tldr", "tl;dr", "give me the gist", "key takeaways",
+            "main points", "what are the main", "who wrote", "who is the author",
+            "who's the author", "whos the author", "when was this published",
+            "what's the point", "whats the point", "what is the point",
+        ]
+        if generalSummaryPhrases.contains(where: {
+            BrowserPageIntent.containsWholePhrase($0, in: normalizedQuestion)
+        }) {
+            let specificTopicTokens = meaningfulTokens.filter { !summaryMetaWords.contains($0) }
+            if specificTopicTokens.isEmpty { return true }
+        }
+
+        guard !meaningfulTokens.isEmpty else { return false }
+
+        let properLikeTokens = extractProperLikeTokens(from: question)
+        let titleAndURLTokens = buildTitleAndURLTokenSet(title: page.title, url: page.url)
+
+        var bodyTokenCounts: [String: Int] = [:]
+        for token in tokenizeAll(page.fullText) {
+            bodyTokenCounts[token, default: 0] += 1
+        }
+
+        // Any meaningful token >= 5 chars (or domain/proper-like token) matching the page title or URL is a strong hit.
+        for qToken in meaningfulTokens {
+            let inTitleOrURL = tokenMatchesSet(qToken, in: titleAndURLTokens)
+            if inTitleOrURL && (qToken.count >= 5 || properLikeTokens.contains(qToken)) {
+                return true
+            }
+        }
+
+        if meaningfulTokens.count == 1 {
+            let only = meaningfulTokens[0]
+            guard only.count >= 4 else { return false }
+            if tokenMatchesSet(only, in: titleAndURLTokens) { return true }
+            return bodyOccurrences(of: only, in: bodyTokenCounts) >= 2
+        }
+
+        var matchedDistinctCount = 0
+        for qToken in meaningfulTokens {
+            let inTitleOrURL = tokenMatchesSet(qToken, in: titleAndURLTokens)
+            let bodyCount = bodyOccurrences(of: qToken, in: bodyTokenCounts)
+            if inTitleOrURL || bodyCount >= 1 {
+                matchedDistinctCount += 1
+                if matchedDistinctCount >= 2 { return true }
+            }
+            if qToken.count >= 6 && (inTitleOrURL || bodyCount >= 2) {
+                return true
+            }
+        }
+
+        return false
     }
 
     /// Pure relevance excerpter for long webpages beyond the viewport:
@@ -567,6 +787,116 @@ public enum BrowserPageContext {
         "web", "webpage", "website", "were", "what", "whats", "when", "where", "which",
         "who", "why", "will", "with", "would", "yes", "you", "your", "article", "current",
     ]
+
+    private static let overlapGenericWords: Set<String> = [
+        "explain", "tell", "give", "show", "help", "know", "need", "want",
+        "make", "makes", "making", "made", "work", "works", "working", "worked",
+        "use", "uses", "using", "used", "good", "better", "best", "really",
+        "please", "mean", "means", "meaning", "thing", "things", "something",
+        "anything", "everything", "actually", "basically", "understand",
+        "much", "many", "very", "kind", "way", "ways",
+    ]
+
+    private static let summaryMetaWords: Set<String> = [
+        "summarize", "summary", "tldr", "tl", "dr", "gist", "key",
+        "takeaway", "takeaways", "main", "point", "points", "wrote", "written",
+        "author", "published", "publish", "highlights", "overview", "ideas",
+        "details", "arguments", "features", "benefits", "differences",
+        "conclusions", "findings", "topics", "themes", "pros", "cons", "changes",
+    ]
+
+    private static let urlNoiseTokens: Set<String> = [
+        "www", "http", "https", "com", "org", "net", "io", "dev", "gov", "edu",
+        "co", "uk", "app", "html", "htm", "php", "asp", "aspx", "index",
+    ]
+
+    private static func extractOverlapTokens(from question: String) -> [String] {
+        var seen: Set<String> = []
+        var result: [String] = []
+        for token in extractContentTokens(from: question) {
+            guard token.count >= 3, !overlapGenericWords.contains(token) else { continue }
+            if seen.insert(token).inserted {
+                result.append(token)
+            }
+        }
+        return result
+    }
+
+    private static func extractProperLikeTokens(from question: String) -> Set<String> {
+        var proper: Set<String> = []
+        let rawWords = question.split(whereSeparator: \.isWhitespace)
+        for (idx, rawWord) in rawWords.enumerated() {
+            let trimmed = String(rawWord).trimmingCharacters(in: CharacterSet.punctuationCharacters)
+            guard trimmed.count >= 2 else { continue }
+            let lower = trimmed.lowercased()
+            let hasUpper = trimmed.contains(where: \.isUppercase)
+            let isAllUpper = hasUpper && trimmed.allSatisfy { !$0.isLetter || $0.isUppercase }
+            let isNonInitialCapitalized = idx > 0 && (trimmed.first?.isUppercase == true)
+            let isDomainOrCodeLike = trimmed.contains(".") || trimmed.contains("-")
+                || trimmed.contains("_") || trimmed.contains(where: \.isNumber)
+            if isAllUpper || isNonInitialCapitalized || isDomainOrCodeLike {
+                for tok in tokenizeAll(lower) where tok.count >= 3 && !stopWords.contains(tok) && !overlapGenericWords.contains(tok) {
+                    proper.insert(tok)
+                }
+            }
+        }
+        return proper
+    }
+
+    private static func buildTitleAndURLTokenSet(title: String?, url: String?) -> Set<String> {
+        var tokens: Set<String> = []
+        if let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+            for tok in tokenizeAll(title) where tok.count >= 3 && !stopWords.contains(tok) {
+                tokens.insert(tok)
+            }
+        }
+        if let rawURL = url?.trimmingCharacters(in: .whitespacesAndNewlines), !rawURL.isEmpty {
+            if let parsed = URL(string: rawURL), let host = parsed.host, !host.isEmpty {
+                let cleanHost = host.lowercased().hasPrefix("www.") ? String(host.dropFirst(4)) : host
+                for segment in cleanHost.split(separator: ".") {
+                    for tok in tokenizeAll(String(segment))
+                    where tok.count >= 3 && !urlNoiseTokens.contains(tok) && !stopWords.contains(tok) {
+                        tokens.insert(tok)
+                    }
+                }
+                for component in parsed.pathComponents where component != "/" && !component.isEmpty {
+                    for dotPart in component.split(separator: ".") {
+                        for tok in tokenizeAll(String(dotPart))
+                        where tok.count >= 3 && !urlNoiseTokens.contains(tok) && !stopWords.contains(tok) {
+                            tokens.insert(tok)
+                        }
+                    }
+                }
+            } else {
+                for tok in tokenizeAll(rawURL)
+                where tok.count >= 3 && !urlNoiseTokens.contains(tok) && !stopWords.contains(tok) {
+                    tokens.insert(tok)
+                }
+            }
+        }
+        return tokens
+    }
+
+    private static func tokenMatchesSet(_ qToken: String, in tokenSet: Set<String>) -> Bool {
+        if tokenSet.contains(qToken) { return true }
+        guard qToken.count >= 4 else { return false }
+        return tokenSet.contains { pToken in
+            guard pToken.count >= 4, abs(pToken.count - qToken.count) <= 3 else { return false }
+            return pToken.hasPrefix(qToken) || qToken.hasPrefix(pToken)
+        }
+    }
+
+    private static func bodyOccurrences(of qToken: String, in counts: [String: Int]) -> Int {
+        var total = counts[qToken] ?? 0
+        guard qToken.count >= 4 else { return total }
+        for (pToken, count) in counts where pToken != qToken {
+            guard pToken.count >= 4, abs(pToken.count - qToken.count) <= 3 else { continue }
+            if pToken.hasPrefix(qToken) || qToken.hasPrefix(pToken) {
+                total += count
+            }
+        }
+        return total
+    }
 
     private static func normalizePageText(_ raw: String) -> String {
         let lf = raw
