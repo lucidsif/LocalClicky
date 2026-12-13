@@ -4250,7 +4250,7 @@ final class CompanionManager: ObservableObject {
         let transcript = rawTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !transcript.isEmpty else { return }
 
-        advocateOverlayModel.statusMessage = "Heard: \(String(transcript.prefix(56)))"
+        advocateOverlayModel.statusMessage = "Heard: \(String(transcript.prefix(120)))"
 
         // Deterministic noise gate: 0 LLM calls on backchannels, filler, or repeats.
         guard AdvocateNoiseGate.shouldEvaluate(
@@ -4369,7 +4369,7 @@ final class CompanionManager: ObservableObject {
                     role: .chat,
                     messages: messages,
                     temperature: 0.2,
-                    maxTokens: 210,
+                    maxTokens: 340,
                     thinkingLevel: .off,
                     resetSession: true,
                     turnHeader: "answer-cue",
@@ -4428,7 +4428,7 @@ final class CompanionManager: ObservableObject {
                 role: .chat,
                 messages: messages,
                 temperature: 0.2,
-                maxTokens: 240,
+                maxTokens: 420,
                 thinkingLevel: .off,
                 resetSession: true,
                 turnHeader: "advocate-eval",

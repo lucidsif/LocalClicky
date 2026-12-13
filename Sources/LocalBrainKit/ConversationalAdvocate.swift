@@ -283,6 +283,7 @@ public struct AdvocateEvaluation: Equatable, Codable, Sendable {
     public let claimToRecord: String?
     public let answerBullets: [String]
     public let cueMove: AnswerCueMove?
+    public let reasoning: String?
 
     public init(
         action: AdvocateAction,
@@ -293,7 +294,8 @@ public struct AdvocateEvaluation: Equatable, Codable, Sendable {
         visualMark: AdvocateVisualMark? = nil,
         claimToRecord: String? = nil,
         answerBullets: [String] = [],
-        cueMove: AnswerCueMove? = nil
+        cueMove: AnswerCueMove? = nil,
+        reasoning: String? = nil
     ) {
         self.action = action
         self.severity = severity
@@ -304,6 +306,7 @@ public struct AdvocateEvaluation: Equatable, Codable, Sendable {
         self.claimToRecord = claimToRecord
         self.answerBullets = answerBullets
         self.cueMove = cueMove
+        self.reasoning = reasoning
     }
 
     enum CodingKeys: String, CodingKey {
@@ -316,6 +319,7 @@ public struct AdvocateEvaluation: Equatable, Codable, Sendable {
         case claimToRecord = "claim_to_record"
         case answerBullets = "answer_bullets"
         case cueMove = "cue_move"
+        case reasoning = "reasoning"
     }
 
     public init(from decoder: Decoder) throws {
@@ -331,6 +335,7 @@ public struct AdvocateEvaluation: Equatable, Codable, Sendable {
         self.claimToRecord = try container.decodeIfPresent(String.self, forKey: .claimToRecord)
         self.answerBullets = try container.decodeIfPresent([String].self, forKey: .answerBullets) ?? []
         self.cueMove = try container.decodeIfPresent(AnswerCueMove.self, forKey: .cueMove)
+        self.reasoning = try container.decodeIfPresent(String.self, forKey: .reasoning)
     }
 }
 
@@ -631,9 +636,9 @@ public enum AdvocateNoiseGate {
 public struct AdvocateSessionState: Equatable, Sendable {
     public static let maxRollingTurns = 12
     public static let maxClaimsLedgerItems = 24
-    public static let maxActiveCallouts = 3
+    public static let maxActiveCallouts = 5
     public static let visualCooldownSeconds: TimeInterval = 5.0
-    public static let ephemeralCalloutLifetimeSeconds: TimeInterval = 12.0
+    public static let ephemeralCalloutLifetimeSeconds: TimeInterval = 60.0
 
     public var brief: AdvocateBrief
     public var rollingTurns: [AdvocateTranscriptTurn]
@@ -670,9 +675,10 @@ public struct AdvocateSessionState: Equatable, Sendable {
     /// - Always records `claimToRecord` (trimmed, deduplicated, capped at 24) even on
     ///   `.noop` or cooldown suppression.
     /// - Suppresses low/medium non-contradiction callouts during the 5-second visual cooldown.
-    /// - Pins `.high` severity, `.caution`, and `.contradiction` callouts; expires ephemeral
-    ///   callouts after 12 seconds; caps active callouts at 3 while preserving pinned
-    ///   high-severity cards over older low-severity ones.
+    /// - Pins `.high` severity, `.caution`, `.contradiction`, `.answer`, and medium/high
+    ///   `.verify` callouts; expires ephemeral low-severity callouts after 60 seconds; caps
+    ///   active callouts at 5 while preserving pinned high-severity cards over older
+    ///   low-severity ones.
     @discardableResult
     public mutating func apply(
         _ evaluation: AdvocateEvaluation,
@@ -697,7 +703,8 @@ public struct AdvocateSessionState: Equatable, Sendable {
         let isPinned = (evaluation.severity == .high
             || evaluation.action == .caution
             || evaluation.action == .contradiction
-            || evaluation.action == .answer)
+            || evaluation.action == .answer
+            || (evaluation.action == .verify && evaluation.severity != .low))
         let expiresAt: Date? = isPinned
             ? nil
             : now.addingTimeInterval(Self.ephemeralCalloutLifetimeSeconds)
@@ -953,11 +960,11 @@ public enum AdvocatePromptBuilder {
         switch language {
         case .bengali:
             languageDirective = """
-            LANGUAGE: Write `claim_summary`, `verdict_badge`, and `ask_prompt` in concise, natural Bengali (বাংলা) script so the user can glance at them mid-conversation. Keep all JSON keys and enum values (`action`, `severity`, `visual_mark`) in exact lowercase English.
+            LANGUAGE: Write `claim_summary`, `verdict_badge`, `reasoning`, and `ask_prompt` in concise, natural Bengali (বাংলা) script so the user can glance at them mid-conversation. Keep all JSON keys and enum values (`action`, `severity`, `visual_mark`) in exact lowercase English.
             """
         case .english:
             languageDirective = """
-            LANGUAGE: Write `claim_summary`, `verdict_badge`, and `ask_prompt` in concise, plain English so the user can glance at them mid-conversation.
+            LANGUAGE: Write `claim_summary`, `verdict_badge`, `reasoning`, and `ask_prompt` in concise, plain English so the user can glance at them mid-conversation.
             """
         }
 
@@ -969,10 +976,15 @@ public enum AdvocatePromptBuilder {
         - Stay silent for small talk, routine transitions, vague filler, or ordinary statements that do not affect the user's goal.
         - Trigger a callout ONLY when there is a meaningful factual/actionable claim, an unusual or unsupported recommendation, missing diagnosis or context, a pressure tactic or hidden cost, a contradiction with the Claims Ledger, or a reassuring update/confirmation of an earlier concern.
 
+        TWO DISTINCT ROLES ON EVERY NON-NOOP CARD:
+        1. `reasoning` (FOR THE USER THEMSELVES): 1–3 concrete, plain-language sentences explaining WHY this is a red flag (or why it looks reasonable / needs verification). Spell out the specific safety, clinical, financial, or logical risk and what standard of care or evidence is missing. Never write vague filler.
+           - Example (clinical red flag): If a clinician recommends an opioid like oxycodone or an antibiotic like penicillin before taking a history, checking allergies, or establishing a diagnosis, explain the concrete risks clearly: opioid dependence/sedation/overdose risk, severe penicillin allergy/anaphylaxis and antibiotic-resistance risk, and why prescribing potent medications before diagnosis violates basic standard of care.
+        2. `ask_prompt` (WHAT TO SAY OUT LOUD TO THE COUNTERPARTY): 1 clear, practical sentence the user can actually say to the doctor or speaker, phrased as `"Pause & ask: ..."` (or its concise Bengali equivalent when in Bengali mode).
+
         CALIBRATION & SAFETY:
-        - Never claim medical, legal, or absolute certainty. Instead give calibrated context and a practical clarifying question phrased as `"Pause & ask: ..."` (or its concise Bengali equivalent when in Bengali mode).
-        - Example 1 (missing context / unusual recommendation): If a practitioner recommends an unusual treatment like blood leech therapy before taking a diagnosis or context, emit `"action": "caution"`, `"severity": "high"`, `"visual_mark": "warning_box"`, `"ask_prompt": "Pause & ask: Why recommend this before diagnosing what we're treating?"`, and record the recommendation in `"claim_to_record"`.
-        - Example 2 (subsequent plausible justification): If the speaker later explains a narrow, rare-case rationale (e.g., a ~1% specific clinical scenario), update calmly with `"action": "support"` or `"verify"`, `"severity": "low"`, `"visual_mark": "checkmark"`, noting it is a rare edge case to verify rather than routine care.
+        - Never claim medical, legal, or absolute certainty. Instead give concrete, calibrated risk context in `reasoning` and a practical clarifying question in `ask_prompt`.
+        - Example 1 (missing context / unusual recommendation): If a practitioner recommends an unusual treatment like blood leech therapy before taking a diagnosis or context, emit `"action": "caution"`, `"severity": "high"`, `"visual_mark": "warning_box"`, `"reasoning": "Blood leech therapy carries real infection and bleeding risks and is only used in narrow surgical/venous-congestion cases—recommending it without an exam or diagnosis skips basic clinical safety."`, `"ask_prompt": "Pause & ask: Why recommend this before diagnosing what we're treating?"`, and record the recommendation in `"claim_to_record"`.
+        - Example 2 (subsequent plausible justification): If the speaker later explains a narrow, rare-case rationale (e.g., a ~1% specific clinical scenario), update calmly with `"action": "support"` or `"verify"`, `"severity": "low"`, `"visual_mark": "checkmark"`, noting in `reasoning` that it is a rare edge case to verify rather than routine care.
         - Always check the Claims Ledger for contradictions against earlier promises, numbers, diagnoses, or conditions; emit `"action": "contradiction"` when a clear conflict occurs.
         - Even on `"action": "noop"`, populate `"claim_to_record"` with a brief factual note whenever the speaker states a concrete number, condition, promise, or recommendation worth remembering.
 
@@ -980,7 +992,7 @@ public enum AdvocatePromptBuilder {
 
         OUTPUT FORMAT:
         Return ONLY ONE compact JSON object with NO markdown fences, NO commentary, and NO extra text:
-        {"action":"noop|support|verify|caution|contradiction","severity":"low|medium|high","claim_summary":"short glanceable summary","verdict_badge":"2-4 word badge","ask_prompt":"Pause & ask: ... or null","visual_mark":"none|checkmark|underline|warning_box|question_callout","claim_to_record":"short factual note for Claims Ledger or null"}
+        {"action":"noop|support|verify|caution|contradiction","severity":"low|medium|high","claim_summary":"short glanceable summary","verdict_badge":"2-4 word badge","reasoning":"1-3 concrete sentences for the user explaining WHY this is a flag and the real risk/context, or null on noop","ask_prompt":"Pause & ask: ... or null","visual_mark":"none|checkmark|underline|warning_box|question_callout","claim_to_record":"short factual note for Claims Ledger or null"}
         """
     }
 
@@ -1077,6 +1089,10 @@ public enum AdvocateResponseParser {
         let claimToRecord = nonEmptyStringValue(in: object, keys: ["claim_to_record", "claimToRecord"])
         let answerBullets = stringArrayValue(in: object, keys: ["answer_bullets", "answerBullets"])
         let cueMove = stringValue(in: object, keys: ["cue_move", "cueMove"]).flatMap { AnswerCueMove.parse($0) }
+        let reasoning = nonEmptyStringValue(
+            in: object,
+            keys: ["reasoning", "explanation", "why_it_matters", "whyItMatters", "user_explanation", "userExplanation"]
+        )
 
         let visualMark: AdvocateVisualMark
         if let rawMark = stringValue(in: object, keys: ["visual_mark", "visualMark"]),
@@ -1095,7 +1111,8 @@ public enum AdvocateResponseParser {
             visualMark: visualMark,
             claimToRecord: claimToRecord,
             answerBullets: answerBullets,
-            cueMove: cueMove
+            cueMove: cueMove,
+            reasoning: reasoning
         )
     }
 

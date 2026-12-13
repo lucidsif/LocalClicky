@@ -172,7 +172,8 @@ Live Mic (16 kHz mono)
   │
   ▼  Stage 1: Continuous VAD + Local STT (AdvocateAudioListener)
      RMS hysteresis (start 0.018 / continue 0.010), 250 ms pre-roll,
-     450 ms min speech, 750 ms silence hang, 11 s max forced flush
+     450 ms min speech, 1.10 s silence hang, 14 s max forced flush
+     (relaxed hang keeps natural breathing pauses from chopping claims)
   │
   ▼  Stage 2: Deterministic EN/BN Noise Gate & Question Detector (AdvocateNoiseGate)
      Zero-LLM filter: strips Whisper tags ([BLANK_AUDIO], etc.), drops
@@ -184,23 +185,25 @@ Live Mic (16 kHz mono)
      (records concrete facts even on noop or cooldown suppression)
   │
   ▼  Stage 4: Dual-Path Evaluator (0 images, EN + বাংলা, 3-backend parity)
-     ├─ Answer Cue / Both (question): skips 3.5 s wait (0.6 s guard),
-     │  streams AnswerCueMove + 2–4 bullets token-by-token
+     ├─ Answer Cue / Both (question, 340 max tokens): skips 3.5 s wait
+     │  (0.6 s guard), streams AnswerCueMove + 2–4 bullets token-by-token
      │  (AnswerCueStreamParser / StreamingAnswerCue) or NOOP on small talk
-     └─ Coach / Both (statement): 3.5 s coalescing → locked JSON evaluator
-        (AdvocatePromptBuilder / AdvocateResponseParser, ~75% noop silence
-        bias, 5 s cooldown bypassed for high/contradiction, max 3 cards)
+     └─ Coach / Both (statement, 420 max tokens): 3.5 s coalescing → locked
+        JSON evaluator (AdvocatePromptBuilder / AdvocateResponseParser, ~75%
+        noop silence bias, 5 s cooldown bypassed for high/contradiction,
+        max 5 cards)
 ```
 
-#### Locked JSON Evaluation Contract
+#### Locked JSON Evaluation Contract & Dual-Section Coach Cards
 
-Every substantive utterance is evaluated with a compact single-object JSON contract (`AdvocateEvaluation`), parsed leniently (`AdvocateResponseParser.parse`) even if a model emits `<think>` blocks or markdown code fences:
+Every substantive utterance is evaluated with a compact single-object JSON contract (`AdvocateEvaluation`, `420`-token Coach budget / `340`-token Answer Cue budget so detailed EN/BN reasoning never truncates mid-JSON), parsed leniently (`AdvocateResponseParser.parse`) even if a model emits `<think>` blocks or markdown code fences:
 
 ```json
 {
   "action": "noop | support | verify | caution | contradiction",
   "severity": "low | medium | high",
   "claim_summary": "short glanceable summary",
+  "reasoning": "concrete safety/clinical/financial/logical explanation for the user",
   "verdict_badge": "2-4 word badge",
   "ask_prompt": "Pause & ask: ... or null",
   "visual_mark": "none | checkmark | underline | warning_box | question_callout",
@@ -208,12 +211,14 @@ Every substantive utterance is evaluated with a compact single-object JSON contr
 }
 ```
 
-#### Anti-Spam Throttling, Pinning & Eviction (`AdvocateSessionState`)
+- **Dual-section Coach card (`FOR YOU` vs. `SAY TO THEM`):** `AdvocateEvaluation.reasoning` (accepting JSON keys `reasoning`, `explanation`, `why_it_matters`, or `user_explanation`) renders in a dedicated boxed **`FOR YOU · WHY IT'S A FLAG`** (or **`WHY TO CHECK`** / **`WHY IT LOOKS OK`**) section explaining the concrete safety, clinical, financial, or logical risk directly to you—clearly separated from the **`SAY TO THEM`** (`ask_prompt`) line telling you what to say out loud.
+
+#### Anti-Spam Throttling, Persistence, Pinning & Eviction (`AdvocateSessionState`)
 
 - **Silence bias:** Prompt targets ~75% `noop` on routine conversation so cards only appear when genuinely useful.
 - **Visual cooldown:** `5.0 s` (`visualCooldownSeconds`) between non-urgent callouts; **`high` severity** and **`contradiction`** immediately bypass cooldown.
-- **Pinning vs. expiry:** `high`, `caution`, and `contradiction` cards stay **pinned** until manually dismissed; lower-severity `support`/`verify` cards auto-expire after **`12.0 s`** (`ephemeralCalloutLifetimeSeconds`).
-- **Max 3 cards (`maxActiveCallouts = 3`):** When a fourth card arrives, eviction drops the oldest unpinned card first, then lower-severity pinned cards, preserving urgent alerts.
+- **Pinning vs. expiry:** **`caution`**, **`contradiction`**, **`high`**, **medium/high `verify`**, and **`answer`** cards stay **pinned** until manually dismissed; lower-severity ephemeral cards (`support` / low `verify`) auto-expire after **`60.0 s`** (`ephemeralCalloutLifetimeSeconds`).
+- **Max 5 cards (`maxActiveCallouts = 5`):** When a sixth card arrives, eviction drops the oldest unpinned card first, then lower-severity pinned cards, preserving urgent alerts.
 
 ### 100% Silent, Screen-Share-Invisible Visual HUD
 
@@ -222,7 +227,7 @@ Every substantive utterance is evaluated with a compact single-object JSON contr
 - **100% silent (`tts_enabled = false`):** Advocate never invokes TTS or plays audio—coaching is purely visual.
 - **Non-activating:** Floating panel never steals keyboard focus from Zoom, Google Meet, browsers, or notes.
 - **Invisible on screen shares:** Sets `window.sharingType = .none`, keeping the status pill and coaching cards hidden from screen sharing and screen capture tools.
-- **Hand-drawn visual grammar & live pill:** Renders a compact dark-glass status pill (listening indicator, live audio level, 1-click `Coach` / `Answer` / `Both` mode switcher, claims count, Stop/Clear controls) and up to 3 callout or streaming Answer Cue cards featuring Rough/Excalidraw-style double-pass animated ink glyphs (`checkmark`, `warning_box`, `underline`, `question_callout`, `answer_card`), tactical `AnswerCueMove` color badges, and wavy ask-prompt underlines (`Respects Reduce Motion`).
+- **Hand-drawn visual grammar, wider readable stack & live pill:** Renders a compact dark-glass status pill (listening indicator, live audio level, 1-click `Coach` / `Answer` / `Both` mode switcher, claims count, Stop/Clear controls) and up to **5** callout or streaming Answer Cue cards inside a **`388 pt`** untruncated stack that auto-scrolls when cards exceed screen height, featuring Rough/Excalidraw-style double-pass animated ink glyphs (`checkmark`, `warning_box`, `underline`, `question_callout`, `answer_card`), boxed `FOR YOU` reasoning + `SAY TO THEM` sections, tactical `AnswerCueMove` color badges, and wavy ask-prompt underlines (`Respects Reduce Motion`).
 
 ### Full 3-Backend Parity
 

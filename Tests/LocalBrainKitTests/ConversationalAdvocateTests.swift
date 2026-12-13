@@ -368,7 +368,7 @@ final class ConversationalAdvocateTests: XCTestCase {
         )
         let card1 = try XCTUnwrap(state.apply(ephemeral1, now: t0.addingTimeInterval(6)))
         XCTAssertFalse(card1.pinned)
-        XCTAssertEqual(card1.expiresAt, t0.addingTimeInterval(18))
+        XCTAssertEqual(card1.expiresAt, t0.addingTimeInterval(66))
 
         let ephemeral2 = AdvocateEvaluation(
             action: .verify,
@@ -378,10 +378,9 @@ final class ConversationalAdvocateTests: XCTestCase {
             visualMark: .questionCallout
         )
         let card2 = try XCTUnwrap(state.apply(ephemeral2, now: t0.addingTimeInterval(12)))
+        XCTAssertFalse(card2.pinned)
         XCTAssertEqual(state.activeCallouts.count, 3)
 
-        // Adding a 4th card at t0+17s (before card1 expires at t0+18s) should evict ephemeral card1,
-        // NOT the older pinnedHigh card!
         let ephemeral3 = AdvocateEvaluation(
             action: .support,
             severity: .low,
@@ -389,15 +388,43 @@ final class ConversationalAdvocateTests: XCTestCase {
             verdictBadge: "Rare edge case",
             visualMark: .checkmark
         )
-        let card3 = try XCTUnwrap(state.apply(ephemeral3, now: t0.addingTimeInterval(17)))
-        XCTAssertEqual(state.activeCallouts.count, 3)
+        let card3 = try XCTUnwrap(state.apply(ephemeral3, now: t0.addingTimeInterval(18)))
+        XCTAssertEqual(state.activeCallouts.count, 4)
+
+        let ephemeral4 = AdvocateEvaluation(
+            action: .support,
+            severity: .low,
+            claimSummary: "Offered printed aftercare sheet",
+            verdictBadge: "Good step",
+            visualMark: .checkmark
+        )
+        let card4 = try XCTUnwrap(state.apply(ephemeral4, now: t0.addingTimeInterval(24)))
+        XCTAssertEqual(state.activeCallouts.count, AdvocateSessionState.maxActiveCallouts)
+
+        // Adding a 6th card at t0+30s (before card1 expires at t0+66s) should evict ephemeral card1,
+        // NOT the older pinnedHigh card!
+        let ephemeral5 = AdvocateEvaluation(
+            action: .support,
+            severity: .low,
+            claimSummary: "Asked about medication history",
+            verdictBadge: "Good intake",
+            visualMark: .checkmark
+        )
+        let card5 = try XCTUnwrap(state.apply(ephemeral5, now: t0.addingTimeInterval(30)))
+        XCTAssertEqual(state.activeCallouts.count, AdvocateSessionState.maxActiveCallouts)
         XCTAssertTrue(state.activeCallouts.contains(where: { $0.id == pinnedCard.id }))
+        XCTAssertTrue(state.activeCallouts.contains(where: { $0.id == card5.id }))
+        XCTAssertTrue(state.activeCallouts.contains(where: { $0.id == card4.id }))
         XCTAssertTrue(state.activeCallouts.contains(where: { $0.id == card3.id }))
         XCTAssertTrue(state.activeCallouts.contains(where: { $0.id == card2.id }))
         XCTAssertFalse(state.activeCallouts.contains(where: { $0.id == card1.id }))
 
-        // After ephemeral lifetime passes (t0+35s), ephemeral cards expire while pinnedHigh remains.
-        state.pruneExpiredCallouts(now: t0.addingTimeInterval(35))
+        // Ephemeral cards remain alive at t0+50s (within 60s lifetime).
+        state.pruneExpiredCallouts(now: t0.addingTimeInterval(50))
+        XCTAssertEqual(state.activeCallouts.count, AdvocateSessionState.maxActiveCallouts)
+
+        // After 60s ephemeral lifetime passes for all ephemeral cards (t0+95s), only pinnedHigh remains.
+        state.pruneExpiredCallouts(now: t0.addingTimeInterval(95))
         XCTAssertEqual(state.activeCallouts.map(\.id), [pinnedCard.id])
 
         // Manual dismissal removes the pinned card.
@@ -865,17 +892,18 @@ final class ConversationalAdvocateTests: XCTestCase {
         )
     }
 
-    func testSessionStateAnswerActionBypassesCooldownPinsAndCapsAtThree() throws {
+    func testSessionStateAnswerActionBypassesCooldownPinsAndCapsAtFive() throws {
         var state = AdvocateSessionState()
         let t0 = Date(timeIntervalSince1970: 1_700_000_000)
 
         let first = AdvocateEvaluation(
-            action: .verify,
-            severity: .medium,
-            claimSummary: "Quoted 99.9% uptime",
-            verdictBadge: "Verify SLA"
+            action: .support,
+            severity: .low,
+            claimSummary: "Routine intake note",
+            verdictBadge: "Standard"
         )
-        XCTAssertNotNil(state.apply(first, now: t0))
+        let firstCard = try XCTUnwrap(state.apply(first, now: t0))
+        XCTAssertFalse(firstCard.pinned)
 
         // 1 second later (inside 5s cooldown): .answer bypasses cooldown and is pinned
         let ans1 = AdvocateEvaluation(
@@ -901,9 +929,7 @@ final class ConversationalAdvocateTests: XCTestCase {
         )
         let card2 = try XCTUnwrap(state.apply(ans2, now: t0.addingTimeInterval(2.0)))
         XCTAssertTrue(card2.pinned)
-        XCTAssertEqual(state.activeCallouts.count, 3)
 
-        // 4th card evicts unpinned `first` first, keeping both pinned answer cards
         let ans3 = AdvocateEvaluation(
             action: .answer,
             severity: .medium,
@@ -912,10 +938,7 @@ final class ConversationalAdvocateTests: XCTestCase {
             answerBullets: ["Acme Corp: 2021–2024"]
         )
         let card3 = try XCTUnwrap(state.apply(ans3, now: t0.addingTimeInterval(3.0)))
-        XCTAssertEqual(state.activeCallouts.count, AdvocateSessionState.maxActiveCallouts)
-        XCTAssertEqual(state.activeCallouts.map(\.id), [card3.id, card2.id, card1.id])
 
-        // 5th answer card evicts oldest medium answer card (`card1`), keeping max 3
         let ans4 = AdvocateEvaluation(
             action: .answer,
             severity: .medium,
@@ -925,11 +948,34 @@ final class ConversationalAdvocateTests: XCTestCase {
         )
         let card4 = try XCTUnwrap(state.apply(ans4, now: t0.addingTimeInterval(4.0)))
         XCTAssertEqual(state.activeCallouts.count, AdvocateSessionState.maxActiveCallouts)
-        XCTAssertEqual(state.activeCallouts.map(\.id), [card4.id, card3.id, card2.id])
+
+        // 6th card evicts unpinned `first` first, keeping all 5 pinned answer cards
+        let ans5 = AdvocateEvaluation(
+            action: .answer,
+            severity: .medium,
+            claimSummary: "Async Await",
+            verdictBadge: "ANSWER CUE",
+            answerBullets: ["Syntactic sugar over Promises"]
+        )
+        let card5 = try XCTUnwrap(state.apply(ans5, now: t0.addingTimeInterval(5.0)))
+        XCTAssertEqual(state.activeCallouts.count, AdvocateSessionState.maxActiveCallouts)
+        XCTAssertEqual(state.activeCallouts.map(\.id), [card5.id, card4.id, card3.id, card2.id, card1.id])
+
+        // 7th card evicts oldest medium answer card (`card1`), keeping max 5
+        let ans6 = AdvocateEvaluation(
+            action: .answer,
+            severity: .medium,
+            claimSummary: "WeakMap GC",
+            verdictBadge: "ANSWER CUE",
+            answerBullets: ["Keys held weakly for garbage collection"]
+        )
+        let card6 = try XCTUnwrap(state.apply(ans6, now: t0.addingTimeInterval(6.0)))
+        XCTAssertEqual(state.activeCallouts.count, AdvocateSessionState.maxActiveCallouts)
+        XCTAssertEqual(state.activeCallouts.map(\.id), [card6.id, card5.id, card4.id, card3.id, card2.id])
 
         // Answer cards do not expire over time
         state.pruneExpiredCallouts(now: t0.addingTimeInterval(120.0))
-        XCTAssertEqual(state.activeCallouts.count, 3)
+        XCTAssertEqual(state.activeCallouts.count, AdvocateSessionState.maxActiveCallouts)
     }
 
     func testAnswerCuePromptBuilderEnglishBengaliAndPersonalFacts() {
@@ -1305,5 +1351,174 @@ final class ConversationalAdvocateTests: XCTestCase {
         for moveToken in ["MOVE:", "ANSWER", "STAY_SILENT", "PAUSE", "SLOW_DOWN", "ASK_BACK", "REFRAME", "NOOP", "Bengali (বাংলা)"] {
             XCTAssertTrue(bnPrompt.contains(moveToken), "BN prompt missing \(moveToken)")
         }
+    }
+
+    // MARK: - TASK-55: User-Facing Reasoning, 60s Ephemeral Lifetime & 5-Card Cap
+
+    func testAdvocateEvaluationReasoningCodableAndParserAliases() throws {
+        // Backward-compatible Codable decode without "reasoning" yields nil
+        let legacyJSON = """
+        {
+          "action": "caution",
+          "severity": "high",
+          "claim_summary": "Prescribed penicillin and oxycodone before diagnosis",
+          "verdict_badge": "No diagnosis yet",
+          "ask_prompt": "Pause & ask: Why prescribe these before checking allergies or diagnosing?",
+          "visual_mark": "warning_box"
+        }
+        """.data(using: .utf8)!
+        let decodedLegacy = try JSONDecoder().decode(AdvocateEvaluation.self, from: legacyJSON)
+        XCTAssertNil(decodedLegacy.reasoning)
+
+        // Codable round-trip with "reasoning" wire key
+        let withReasoning = AdvocateEvaluation(
+            action: .caution,
+            severity: .high,
+            claimSummary: "Recommended penicillin and oxycodone before diagnosis",
+            verdictBadge: "High clinical risk",
+            askPrompt: "Pause & ask: Why prescribe an antibiotic and opioid before taking my history or diagnosing?",
+            visualMark: .warningBox,
+            claimToRecord: "Recommended penicillin + oxycodone without diagnosis",
+            reasoning: "Oxycodone carries serious dependence and overdose risks, and penicillin can trigger severe anaphylaxis if allergies weren't checked—prescribing both without an exam or diagnosis violates basic standard of care."
+        )
+        let encoded = try JSONEncoder().encode(withReasoning)
+        let decoded = try JSONDecoder().decode(AdvocateEvaluation.self, from: encoded)
+        XCTAssertEqual(decoded, withReasoning)
+        let wire = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        XCTAssertEqual(wire["reasoning"] as? String, withReasoning.reasoning)
+
+        // AdvocateResponseParser supports reasoning + natural aliases
+        let aliasPayloads: [(key: String, text: String)] = [
+            ("reasoning", "Prescribing opioids without a diagnosis risks dependence and overdose."),
+            ("explanation", "Penicillin without an allergy screen risks severe anaphylaxis."),
+            ("why_it_matters", "Antibiotics without confirming bacterial infection fuel resistance."),
+            ("whyItMatters", "Missing baseline vitals before prescribing high-risk medication."),
+            ("user_explanation", "No history or diagnostic criteria were established first."),
+            ("userExplanation", "Standard of care requires diagnosis and allergy check first.")
+        ]
+        for (key, expectedText) in aliasPayloads {
+            let raw = """
+            {
+              "action": "caution",
+              "severity": "high",
+              "claim_summary": "Pre-diagnosis prescription",
+              "verdict_badge": "Clinical red flag",
+              "\(key)": "\(expectedText)"
+            }
+            """
+            let parsed = try XCTUnwrap(AdvocateResponseParser.parse(raw), "Failed to parse alias \(key)")
+            XCTAssertEqual(parsed.reasoning, expectedText, "Alias \(key) should populate reasoning")
+        }
+    }
+
+    func testCoachPromptSeparatesUserReasoningFromCounterpartyAskPromptInEnglishAndBengali() {
+        let enBrief = AdvocateBrief(
+            counterparty: "Clinician",
+            goal: AdvocatePreset.medical.exampleGoal,
+            calloutLanguage: .english,
+            preset: .medical
+        )
+        let enSystem = AdvocatePromptBuilder.buildMessages(
+            state: AdvocateSessionState(brief: enBrief),
+            latestUtterance: "Let's start you on penicillin and oxycodone right away."
+        )[0].content
+
+        XCTAssertTrue(enSystem.contains("FOR THE USER THEMSELVES"))
+        XCTAssertTrue(enSystem.contains("WHAT TO SAY OUT LOUD TO THE COUNTERPARTY"))
+        XCTAssertTrue(enSystem.contains("\"reasoning\":"))
+        XCTAssertTrue(enSystem.contains("oxycodone"))
+        XCTAssertTrue(enSystem.contains("penicillin"))
+        XCTAssertTrue(enSystem.contains("`claim_summary`, `verdict_badge`, `reasoning`, and `ask_prompt`"))
+        XCTAssertTrue(enSystem.contains("plain English"))
+
+        let bnBrief = AdvocateBrief(
+            counterparty: "ডাক্তার",
+            goal: "নিরাপদ চিকিৎসা",
+            calloutLanguage: .bengali,
+            preset: .medical
+        )
+        let bnSystem = AdvocatePromptBuilder.buildMessages(
+            state: AdvocateSessionState(brief: bnBrief),
+            latestUtterance: "কোনো পরীক্ষা ছাড়াই এখনই পেনিসিলিন আর অক্সিকোডন শুরু করুন।"
+        )[0].content
+
+        XCTAssertTrue(bnSystem.contains("FOR THE USER THEMSELVES"))
+        XCTAssertTrue(bnSystem.contains("WHAT TO SAY OUT LOUD TO THE COUNTERPARTY"))
+        XCTAssertTrue(bnSystem.contains("\"reasoning\":"))
+        XCTAssertTrue(bnSystem.contains("`claim_summary`, `verdict_badge`, `reasoning`, and `ask_prompt`"))
+        XCTAssertTrue(bnSystem.contains("Bengali (বাংলা)"))
+    }
+
+    func testSessionStateSixtySecondEphemeralLifetimeMediumVerifyPinningAndFiveCardCap() throws {
+        XCTAssertEqual(AdvocateSessionState.ephemeralCalloutLifetimeSeconds, 60.0)
+        XCTAssertEqual(AdvocateSessionState.maxActiveCallouts, 5)
+
+        var state = AdvocateSessionState()
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+
+        // Medium verify is pinned (never expires)
+        let medVerify = AdvocateEvaluation(
+            action: .verify,
+            severity: .medium,
+            claimSummary: "Quoted 95% success rate without source",
+            verdictBadge: "Verify claim",
+            reasoning: "Unusually high success rate with no cited clinical study or sample size."
+        )
+        let medVerifyCard = try XCTUnwrap(state.apply(medVerify, now: t0))
+        XCTAssertTrue(medVerifyCard.pinned)
+        XCTAssertNil(medVerifyCard.expiresAt)
+
+        // Low support is ephemeral and stays alive past 45s, expiring at 60s
+        let lowSupport = AdvocateEvaluation(
+            action: .support,
+            severity: .low,
+            claimSummary: "Checked allergy history",
+            verdictBadge: "Good step"
+        )
+        let tSupport = t0.addingTimeInterval(6.0)
+        let lowSupportCard = try XCTUnwrap(state.apply(lowSupport, now: tSupport))
+        XCTAssertFalse(lowSupportCard.pinned)
+        XCTAssertEqual(lowSupportCard.expiresAt, tSupport.addingTimeInterval(60.0))
+
+        // Low verify is also ephemeral (60s)
+        let lowVerify = AdvocateEvaluation(
+            action: .verify,
+            severity: .low,
+            claimSummary: "Follow-up in two weeks",
+            verdictBadge: "Confirm date"
+        )
+        let lowVerifyCard = try XCTUnwrap(state.apply(lowVerify, now: t0.addingTimeInterval(12.0)))
+        XCTAssertFalse(lowVerifyCard.pinned)
+        XCTAssertEqual(lowVerifyCard.expiresAt, t0.addingTimeInterval(72.0))
+
+        // Add 2 more cards to reach 5 active cards simultaneously
+        let card4 = try XCTUnwrap(state.apply(
+            AdvocateEvaluation(action: .caution, severity: .high, claimSummary: "Flag 4", verdictBadge: "Caution"),
+            now: t0.addingTimeInterval(18.0)
+        ))
+        let card5 = try XCTUnwrap(state.apply(
+            AdvocateEvaluation(action: .caution, severity: .high, claimSummary: "Flag 5", verdictBadge: "Caution"),
+            now: t0.addingTimeInterval(24.0)
+        ))
+        XCTAssertEqual(state.activeCallouts.count, 5)
+        XCTAssertTrue(state.activeCallouts.contains(where: { $0.id == medVerifyCard.id }))
+        XCTAssertTrue(state.activeCallouts.contains(where: { $0.id == card4.id }))
+        XCTAssertTrue(state.activeCallouts.contains(where: { $0.id == card5.id }))
+
+        // At tSupport + 45s (t0 + 51s): lowSupportCard is STILL alive (not expired yet!)
+        state.pruneExpiredCallouts(now: tSupport.addingTimeInterval(45.0))
+        XCTAssertTrue(state.activeCallouts.contains(where: { $0.id == lowSupportCard.id }))
+        XCTAssertEqual(state.activeCallouts.count, 5)
+
+        // At tSupport + 60s (t0 + 66s): lowSupportCard expires, while lowVerifyCard & pinned cards remain
+        state.pruneExpiredCallouts(now: tSupport.addingTimeInterval(60.0))
+        XCTAssertFalse(state.activeCallouts.contains(where: { $0.id == lowSupportCard.id }))
+        XCTAssertTrue(state.activeCallouts.contains(where: { $0.id == lowVerifyCard.id }))
+        XCTAssertTrue(state.activeCallouts.contains(where: { $0.id == medVerifyCard.id }))
+
+        // At t0 + 120s: both ephemeral cards expired; pinned medium verify + high cautions remain
+        state.pruneExpiredCallouts(now: t0.addingTimeInterval(120.0))
+        XCTAssertEqual(state.activeCallouts.count, 3)
+        XCTAssertTrue(state.activeCallouts.contains(where: { $0.id == medVerifyCard.id }))
     }
 }

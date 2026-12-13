@@ -12,8 +12,8 @@
       "sh",
       "mjs"
     ],
-    "analyzedAt": "2026-12-13T04:44:35.196Z",
-    "gitCommitHash": "9242286"
+    "analyzedAt": "2026-12-13T04:56:14.537Z",
+    "gitCommitHash": "9d0e86a"
   },
   "nodes": [
     {
@@ -37,9 +37,9 @@
       "name": "AGENTS.md",
       "filePath": "AGENTS.md",
       "layer": "config-docs",
-      "lines": 448,
+      "lines": 456,
       "exports": [],
-      "summary": "AGENTS.md (448 lines)",
+      "summary": "AGENTS.md (456 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -534,7 +534,7 @@
       "name": "ConversationalAdvocate.swift",
       "filePath": "Sources/LocalBrainKit/ConversationalAdvocate.swift",
       "layer": "routing-inference",
-      "lines": 1489,
+      "lines": 1506,
       "exports": [
         "AdvocatePreset",
         "AdvocateMode",
@@ -2551,7 +2551,7 @@
       "name": "AdvocateOverlayWindow.swift",
       "filePath": "Sources/LocalClicky/Overlay/AdvocateOverlayWindow.swift",
       "layer": "vision-overlays-ui",
-      "lines": 1507,
+      "lines": 1659,
       "exports": [
         "AdvocateOverlayModel",
         "AdvocateHandDrawnGlyph",
@@ -3415,7 +3415,7 @@
       "name": "ConversationalAdvocateTests.swift",
       "filePath": "Tests/LocalBrainKitTests/ConversationalAdvocateTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 1310,
+      "lines": 1525,
       "exports": [
         "ConversationalAdvocateTests"
       ],

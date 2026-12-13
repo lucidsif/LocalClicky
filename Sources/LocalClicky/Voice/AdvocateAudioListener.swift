@@ -50,8 +50,8 @@ final class AdvocateAudioListener: ObservableObject {
 
     private static let preRollDurationSeconds: TimeInterval = 0.25
     private static let minSpeechDurationSeconds: TimeInterval = 0.45
-    private static let silenceHangDurationSeconds: TimeInterval = 0.75
-    private static let maxUtteranceDurationSeconds: TimeInterval = 11.0
+    private static let silenceHangDurationSeconds: TimeInterval = 1.10
+    private static let maxUtteranceDurationSeconds: TimeInterval = 14.0
     private static let minClipDurationSeconds: TimeInterval = 0.40
 
     private let engineController = EngineController()

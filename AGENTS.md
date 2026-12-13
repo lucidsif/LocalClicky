@@ -127,12 +127,20 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   T3 Maple, plus explicit `ModelPreferences.advocateBackendOverride`):
   - **`Coach` (Advocate):** pre‑briefed context/goal + presets (`Medical / Practitioner`,
     `Negotiation / Sales`, `Technical / Review`, `Custom`; `AdvocateBrief`), continuous VAD audio
-    tap (`750 ms` silence hang, `11 s` max flush), zero‑LLM EN/BN backchannel noise gate
-    (`AdvocateNoiseGate`), **3.5 s turn coalescing**, 12‑turn rolling window + 24‑item Claims
-    Ledger (`AdvocateSessionState`), locked JSON evaluation contract (`AdvocatePromptBuilder` /
-    `AdvocateResponseParser`, `5 s` cooldown bypassed for `high` / `contradiction`, max 3 cards),
-    and **stealth failover notices** (routing Maple failover status strictly to
-    `advocateOverlayModel.statusMessage` inside the hidden HUD with zero audio or cursor flashes).
+    tap (`1.10 s` silence hang, `14 s` max utterance so natural breathing pauses don't chop
+    recommendations in half), zero‑LLM EN/BN backchannel noise gate (`AdvocateNoiseGate`),
+    **3.5 s turn coalescing**, 12‑turn rolling window + 24‑item Claims Ledger
+    (`AdvocateSessionState`), locked JSON evaluation contract (`AdvocatePromptBuilder` /
+    `AdvocateResponseParser`, `420`-token Coach / `340`-token Answer Cue budgets so detailed
+    EN/BN reasoning never truncates mid-JSON, `5 s` cooldown bypassed for `high` / `contradiction`,
+    **`60 s`** ephemeral lifetime, medium/high `verify` pinned alongside `caution` /
+    `contradiction` / `high` / `answer`, up to **5** active cards in a wider **`388 pt`**
+    untruncated auto-scrolling stack), dual-section Coach cards separating boxed
+    **`FOR YOU · WHY IT'S A FLAG`** (`WHY TO CHECK` / `WHY IT LOOKS OK`) `reasoning`
+    (JSON keys `reasoning` / `explanation` / `why_it_matters` / `user_explanation`) from
+    **`SAY TO THEM`** (`ask_prompt`), and **stealth failover notices** (routing Maple failover
+    status strictly to `advocateOverlayModel.statusMessage` inside the hidden HUD with zero
+    audio or cursor flashes).
   - **`Answer Cue` (Live Prompter) & Tactical Moves (`AnswerCueMove`):** detects incoming EN/BN
     questions via `AdvocateNoiseGate.looksLikeQuestion`, skips the `3.5 s` Coach coalesce wait
     (`0.6 s` guard), and streams crisp 2–4 bullet talking points live token-by-token
@@ -386,7 +394,7 @@ See `docs/ARCHITECTURE.md` for the full pipeline.
 | `Sources/LocalClicky/Actions/ClickActionExecutor.swift`, `DriveInputExecutor.swift` | Posts tagged foreground clicks (`ClickActionExecutor`) and tagged foreground typing, key combos, and scroll (`DriveInputExecutor`). |
 | `Sources/LocalBrainKit/SpokenLanguage.swift` | Bilingual EN + Bengali (বাংলা) mode (`SpokenLanguageMode`), explicit STT/TTS engine preferences (`VoiceSTTPreference`, `VoiceTTSPreference`) with Maple‑mode `.onDeviceCPU` `Auto` resolution, script/Banglish/switch detection (`SpokenLanguageDetector`, 3-turn sticky context, one-off translation separation), and dual-boundary Bengali Unicode prompt enforcement (`responseLanguageInstruction` + `appendingUserTurnLanguageReminder`). |
 | `Sources/LocalBrainKit/LocalSpeechServerClient.swift` | Loopback‑only HTTP client (`127.0.0.1:8301` default, blocking T3 ports `3773`/`3774`) for the shared Mac Studio speech sidecar (`GET /health`, `POST /v1/audio/transcriptions`, `POST /v1/audio/speech`). |
-| `Sources/LocalBrainKit/ConversationalAdvocate.swift` | Pure 4‑stage Silent Real‑Time Conversational Advocate & Answer Cue core: `AdvocateMode` (`Coach` \| `Answer Cue` \| `Both`), `AdvocatePreset`/`AdvocateBrief`, `AnswerCueMove` (6 tactical moves), EN/BN `AdvocateNoiseGate` (backchannels + `looksLikeQuestion`), bounded 12‑turn / 24‑claim `AdvocateSessionState` with 5 s cooldown & pinning, 0‑image `AdvocatePromptBuilder` (with local Personal Facts grounding), lenient JSON `AdvocateResponseParser`, and token-by-token `AnswerCueStreamParser` / `StreamingAnswerCue`. |
+| `Sources/LocalBrainKit/ConversationalAdvocate.swift` | Pure 4‑stage Silent Real‑Time Conversational Advocate & Answer Cue core: `AdvocateMode` (`Coach` \| `Answer Cue` \| `Both`), `AdvocatePreset`/`AdvocateBrief`, `AnswerCueMove` (6 tactical moves), `AdvocateEvaluation` (with dedicated `reasoning` for `FOR YOU` vs. `ask_prompt` `SAY TO THEM`), EN/BN `AdvocateNoiseGate` (backchannels + `looksLikeQuestion`), bounded 12‑turn / 24‑claim `AdvocateSessionState` (5 s cooldown, 60 s ephemeral lifetime, pinning for `caution`/`contradiction`/`high`/medium+high `verify`/`answer`, max 5 cards), 0‑image `AdvocatePromptBuilder` (with local Personal Facts grounding), lenient JSON `AdvocateResponseParser`, and token-by-token `AnswerCueStreamParser` / `StreamingAnswerCue`. |
 | `Sources/LocalBrainKit/LiveCompanion.swift` | Pure Tap-to-Toggle dictation (`DictationTriggerMode`) and Continuous Live Companion core: `LiveCompanionEchoGate` (`0.55 s` post-speech guard) and `LiveCompanionPolicy` (EN/BN stop-command detection, filler gating, and on-demand screen-watching hint). |
 | `Sources/LocalBrainKit/LocalClickySelfGuide.swift` | Pure self-introspection detector (`SelfIntrospectionIntent`) and live runtime capability/shortcut/limitation prompt builder (`LocalClickySelfGuide`, `LocalClickyRuntimeCapabilities`) across all 3 engines. |
 | `Sources/LocalBrainKit/SpokenTextSegmenter.swift` | Splits a streaming answer into speakable sentences on `.`/`!`/`?` and Bengali dari (`।`), skipping `[POINT]` tags (`SpokenTextSanitizer` preserves `U+0980..U+09FF` and conjunct joiners, and `prepareForBengaliVITS` normalizes Bengali `৭`/`৯`, ASCII `0–9`, and unsupported ASCII punctuation for `vits-coqui-bn-custom_female`). |
