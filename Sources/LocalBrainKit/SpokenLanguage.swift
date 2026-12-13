@@ -466,8 +466,24 @@ public enum SpokenLanguageDetector {
     }
 
     /// Detects the speech synthesis language for a given piece of text.
+    /// Requires at least 25% Bengali letters (or zero Latin letters) when Bengali
+    /// characters appear so a single stray Bengali glyph in an English reply never
+    /// routes an English sentence into Bengali VITS.
     public static func detectSpeechLanguage(of text: String) -> SpokenLanguage {
-        containsBengaliScript(text) ? .bengali : .english
+        var bengaliLetters = 0
+        var latinLetters = 0
+        for scalar in text.unicodeScalars {
+            let v = scalar.value
+            if v >= 0x0980 && v <= 0x09FF && CharacterSet.letters.contains(scalar) {
+                bengaliLetters += 1
+            } else if (v >= 0x41 && v <= 0x5A) || (v >= 0x61 && v <= 0x7A) {
+                latinLetters += 1
+            }
+        }
+        if bengaliLetters > 0 && (latinLetters == 0 || bengaliLetters * 4 >= (bengaliLetters + latinLetters)) {
+            return .bengali
+        }
+        return .english
     }
 
     /// Detects an explicit user request to respond in Bengali or English.

@@ -346,4 +346,130 @@ final class SpeakerVoiceTrackerTests: XCTestCase {
         )
         XCTAssertTrue(cueUser[1].content.contains("LATEST UTTERANCE [You]:"))
     }
+
+    // MARK: - Multi-Sample Persistent User Voice Enrollment
+
+    func testSpeakerVoiceProfileMergeAndCodable() throws {
+        // Empty and invalid profiles return nil
+        XCTAssertNil(SpeakerVoiceProfile.merge([]))
+        XCTAssertNil(SpeakerVoiceProfile.merge([
+            SpeakerVoiceProfile(timbreVector: [1, 2, 3], pitchSemitones: 4.0, activeFrameCount: 20),
+            SpeakerVoiceProfile(timbreVector: [Float](repeating: 0.1, count: 12), pitchSemitones: 4.0, activeFrameCount: 0)
+        ]))
+
+        // Weighted merge of synthetic multi-sample user recordings + invalid entry filtered out
+        let sample1 = synthesizeVoicedSpeech(f0Hz: 118, formantsHz: [490, 1480, 2480], amplitude: 0.35)
+        let sample2 = synthesizeVoicedSpeech(f0Hz: 121, formantsHz: [505, 1510, 2510], amplitude: 0.55)
+        let sample3 = synthesizeVoicedSpeech(f0Hz: 124, formantsHz: [515, 1530, 2520], amplitude: 0.70)
+        let counterpartySample = synthesizeVoicedSpeech(f0Hz: 225, formantsHz: [750, 2100, 3100], amplitude: 0.50)
+
+        let p1 = try XCTUnwrap(SpeakerVoiceProfile.extract(from: sample1))
+        let p2 = try XCTUnwrap(SpeakerVoiceProfile.extract(from: sample2))
+        let p3 = try XCTUnwrap(SpeakerVoiceProfile.extract(from: sample3))
+        let pOther = try XCTUnwrap(SpeakerVoiceProfile.extract(from: counterpartySample))
+        let invalid = SpeakerVoiceProfile(timbreVector: [0, 1], pitchSemitones: 99, activeFrameCount: 50)
+
+        let merged = try XCTUnwrap(SpeakerVoiceProfile.merge([p1, invalid, p2, p3]))
+        XCTAssertEqual(merged.timbreVector.count, 12)
+        XCTAssertEqual(merged.activeFrameCount, p1.activeFrameCount + p2.activeFrameCount + p3.activeFrameCount)
+
+        let mean = merged.timbreVector.reduce(0, +) / Float(merged.timbreVector.count)
+        let norm = sqrtf(merged.timbreVector.reduce(0) { $0 + $1 * $1 })
+        XCTAssertEqual(mean, 0, accuracy: 1e-4)
+        XCTAssertEqual(norm, 1, accuracy: 1e-4)
+
+        // Median pitch of the 3 valid profiles
+        let sortedPitches = [p1.pitchSemitones, p2.pitchSemitones, p3.pitchSemitones].compactMap { $0 }.sorted()
+        XCTAssertEqual(try XCTUnwrap(merged.pitchSemitones), sortedPitches[1], accuracy: 1e-4)
+
+        // Merged profile stays close to user samples and far from counterparty
+        XCTAssertLessThan(SpeakerVoiceProfile.distance(merged, p1), 0.15)
+        XCTAssertGreaterThanOrEqual(SpeakerVoiceProfile.distance(merged, pOther), 0.30)
+
+        // Even-count median pitch & nil-pitch handling
+        let evenMerged = try XCTUnwrap(SpeakerVoiceProfile.merge([
+            SpeakerVoiceProfile(timbreVector: p1.timbreVector, pitchSemitones: 2.0, activeFrameCount: 10),
+            SpeakerVoiceProfile(timbreVector: p2.timbreVector, pitchSemitones: 6.0, activeFrameCount: 30),
+            SpeakerVoiceProfile(timbreVector: p3.timbreVector, pitchSemitones: nil, activeFrameCount: 10)
+        ]))
+        XCTAssertEqual(try XCTUnwrap(evenMerged.pitchSemitones), 4.0, accuracy: 1e-4)
+        XCTAssertEqual(evenMerged.activeFrameCount, 50)
+
+        let noPitchMerged = try XCTUnwrap(SpeakerVoiceProfile.merge([
+            SpeakerVoiceProfile(timbreVector: p1.timbreVector, pitchSemitones: nil, activeFrameCount: 10)
+        ]))
+        XCTAssertNil(noPitchMerged.pitchSemitones)
+
+        // EnrolledUserVoiceprint Codable round-trip
+        let fixedDate = Date(timeIntervalSince1970: 1_750_000_000)
+        let enrolled = EnrolledUserVoiceprint(profile: merged, sampleCount: 3, enrolledAt: fixedDate, version: 1)
+        let encoded = try JSONEncoder().encode(enrolled)
+        let decoded = try JSONDecoder().decode(EnrolledUserVoiceprint.self, from: encoded)
+        XCTAssertEqual(decoded, enrolled)
+    }
+
+    func testSpeakerVoiceTrackerSavedVoiceprintPreloadsClassifiesCounterpartyFirstAndSurvivesReset() throws {
+        XCTAssertEqual(SpeakerVoiceTracker.enrollmentPrompts.count, 3)
+        XCTAssertEqual(
+            SpeakerVoiceTracker.enrollmentPrompts[0],
+            "Hi, I'm training LocalClicky to recognize my voice in meetings."
+        )
+
+        let userVoice1 = synthesizeVoicedSpeech(f0Hz: 120, formantsHz: [500, 1500, 2500], amplitude: 0.45)
+        let userVoice2 = synthesizeVoicedSpeech(f0Hz: 122, formantsHz: [510, 1515, 2490], amplitude: 0.65)
+        let otherVoice = synthesizeVoicedSpeech(f0Hz: 225, formantsHz: [750, 2100, 3100], amplitude: 0.50)
+
+        let userProf1 = try XCTUnwrap(SpeakerVoiceProfile.extract(from: userVoice1))
+        let userProf2 = try XCTUnwrap(SpeakerVoiceProfile.extract(from: userVoice2))
+        let mergedUser = try XCTUnwrap(SpeakerVoiceProfile.merge([userProf1, userProf2]))
+        let saved = EnrolledUserVoiceprint(profile: mergedUser, sampleCount: 3)
+
+        var tracker = SpeakerVoiceTracker(mode: .autoFirstIsUser, savedUserVoiceprint: saved)
+        XCTAssertTrue(tracker.isUsingSavedVoiceprint)
+        XCTAssertTrue(tracker.hasEnrolledUserVoice)
+        XCTAssertFalse(tracker.hasEnrolledCounterpartyVoice)
+        XCTAssertEqual(tracker.userProfile, mergedUser)
+        XCTAssertEqual(tracker.userSampleCount, 3)
+
+        // Counterparty speaks FIRST — immediately recognized as .counterparty, NOT .user!
+        let first = tracker.classify(samples: otherVoice)
+        XCTAssertEqual(first.role, .counterparty)
+        XCTAssertTrue(first.justEnrolledCounterparty)
+        XCTAssertFalse(first.justEnrolledUser)
+        XCTAssertEqual(tracker.counterpartySampleCount, 1)
+
+        // Enrolled user speaks next — recognized as .user
+        let second = tracker.classify(samples: userVoice2)
+        XCTAssertEqual(second.role, .user)
+        XCTAssertFalse(second.justEnrolledUser)
+        XCTAssertEqual(tracker.userSampleCount, 4)
+
+        // reset() clears counterparty and restores saved user voiceprint
+        tracker.reset()
+        XCTAssertTrue(tracker.isUsingSavedVoiceprint)
+        XCTAssertEqual(tracker.userProfile, mergedUser)
+        XCTAssertEqual(tracker.userSampleCount, 3)
+        XCTAssertNil(tracker.counterpartyProfile)
+        XCTAssertEqual(tracker.counterpartySampleCount, 0)
+
+        // loadSavedVoiceprint clears a colliding counterparty profile (< 0.22)
+        _ = tracker.classify(samples: otherVoice)
+        XCTAssertNotNil(tracker.counterpartyProfile)
+        let otherProfile = try XCTUnwrap(SpeakerVoiceProfile.extract(from: otherVoice))
+        let collidingSaved = EnrolledUserVoiceprint(profile: otherProfile, sampleCount: 2)
+        tracker.loadSavedVoiceprint(collidingSaved)
+        XCTAssertEqual(tracker.userProfile, otherProfile)
+        XCTAssertEqual(tracker.userSampleCount, 2)
+        XCTAssertNil(tracker.counterpartyProfile)
+        XCTAssertEqual(tracker.counterpartySampleCount, 0)
+
+        // loadSavedVoiceprint(nil) clears everything cleanly
+        tracker.loadSavedVoiceprint(nil)
+        XCTAssertFalse(tracker.isUsingSavedVoiceprint)
+        XCTAssertNil(tracker.savedUserVoiceprint)
+        XCTAssertNil(tracker.userProfile)
+        XCTAssertNil(tracker.counterpartyProfile)
+        XCTAssertEqual(tracker.userSampleCount, 0)
+        XCTAssertEqual(tracker.counterpartySampleCount, 0)
+    }
 }

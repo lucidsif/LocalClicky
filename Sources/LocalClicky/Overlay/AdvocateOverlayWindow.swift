@@ -27,6 +27,7 @@ final class AdvocateOverlayModel: ObservableObject {
     @Published var mode: AdvocateMode = .coach
     @Published var speakerMode: SpeakerAttributionMode = .autoFirstIsUser
     @Published var hasEnrolledUserVoice: Bool = false
+    @Published var hasSavedVoiceprint: Bool = false
     @Published var canSwapSpeakers: Bool = false
     @Published var statusMessage: String? = nil
     @Published var claimsTrackedCount: Int = 0
@@ -51,6 +52,7 @@ final class AdvocateOverlayModel: ObservableObject {
         mode: AdvocateMode = .coach,
         speakerMode: SpeakerAttributionMode = .autoFirstIsUser,
         hasEnrolledUserVoice: Bool = false,
+        hasSavedVoiceprint: Bool = false,
         canSwapSpeakers: Bool = false,
         statusMessage: String? = nil,
         claimsTrackedCount: Int = 0,
@@ -71,6 +73,7 @@ final class AdvocateOverlayModel: ObservableObject {
         self.mode = mode
         self.speakerMode = speakerMode
         self.hasEnrolledUserVoice = hasEnrolledUserVoice
+        self.hasSavedVoiceprint = hasSavedVoiceprint
         self.canSwapSpeakers = canSwapSpeakers
         self.statusMessage = statusMessage
         self.claimsTrackedCount = claimsTrackedCount
@@ -975,10 +978,13 @@ struct AdvocateOverlayView: View {
         let nextMode: SpeakerAttributionMode = isSoloTest ? .autoFirstIsUser : .alwaysCounterparty
         let pillAccent: Color = isSoloTest
             ? AdvocatePalette.sky
-            : (model.hasEnrolledUserVoice ? AdvocatePalette.emerald : AdvocatePalette.amber)
+            : ((model.hasSavedVoiceprint || model.hasEnrolledUserVoice) ? AdvocatePalette.emerald : AdvocatePalette.amber)
         let pillText: String = {
             if isSoloTest {
                 return "All = Them (Solo)"
+            }
+            if model.hasSavedVoiceprint {
+                return "My Voice · Trained"
             }
             return model.hasEnrolledUserVoice ? "1st = You · Locked" : "1st = You · Waiting"
         }()

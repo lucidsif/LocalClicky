@@ -156,6 +156,7 @@ public enum EmailDraftPlanner {
 
     private static let commandVerbs: Set<String> = [
         "open", "draft", "write", "compose", "start", "create", "make", "new", "use", "fill", "reply", "respond", "begin",
+        "email", "e-mail", "send",
     ]
 
     /// Index of the first word of the command after any address words and request lead-ins, nil when it does
@@ -184,6 +185,8 @@ public enum EmailDraftPlanner {
         case "open", "use", "fill": return hasDraft
         case "reply", "respond": return hasDraft || hasEmail || hasService
         case "draft": return hasEmail || hasService || hasReply
+        case "email", "e-mail": return lowers.count >= 2
+        case "send": return hasEmail || hasDraft || hasService
         default: return hasDraft || hasEmail
         }
     }
@@ -312,6 +315,12 @@ public enum EmailDraftPlanner {
             }
             let skipPronoun = next < words.count && ["him", "her", "them"].contains(lowers[next])
             return (.none, Array(words[(skipPronoun ? next + 1 : next)...]))
+        }
+        if words.count >= 2,
+           (lowers[0] == "email" || lowers[0] == "e-mail"),
+           (say == nil || 1 < say!.index),
+           isName(words[1]) {
+            return (.nameOnly(words[1].text), Array(words[2...]))
         }
         if let say { return (.none, Array(words[say.gistStart...])) }
         if let marker = words.indices.first(where: { isGistMarker(lowers[$0]) || words[$0].colon }) {

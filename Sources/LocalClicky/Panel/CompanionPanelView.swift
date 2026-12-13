@@ -1767,6 +1767,9 @@ struct CompanionPanelView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+            // Your Voice Profile (optional 3-phrase local voiceprint enrollment)
+            userVoiceProfileCard(emerald: emerald, coral: coral)
+
             // Toggle shortcut picker
             HStack {
                 Text("Toggle shortcut")
@@ -2063,6 +2066,171 @@ struct CompanionPanelView: View {
                 )
             }
         }
+    }
+
+    @ViewBuilder
+    private func userVoiceProfileCard(emerald: Color, coral: Color) -> some View {
+        let prompts = SpeakerVoiceTracker.enrollmentPrompts
+        let total = max(1, prompts.count)
+
+        VStack(alignment: .leading, spacing: 6) {
+            if companionManager.isEnrollingUserVoice {
+                let step = companionManager.voiceEnrollmentStep
+                let currentIndex = min(max(0, step), max(0, prompts.count - 1))
+                let promptText = prompts.isEmpty ? "" : prompts[currentIndex]
+                let clampedLevel = min(max(companionManager.voiceEnrollmentAudioLevel, 0.04), 1.0)
+
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(emerald)
+                        .frame(width: 6.5, height: 6.5)
+                        .shadow(color: emerald.opacity(0.65), radius: 3)
+
+                    Text("Training Your Voice · Phrase \(min(step + 1, total)) of \(total)")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundColor(DS.Colors.textPrimary)
+
+                    Spacer()
+
+                    Button("Cancel") {
+                        companionManager.cancelUserVoiceEnrollment()
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(coral)
+                    .pointerCursor()
+                    .accessibilityLabel("Cancel voice training")
+                }
+
+                if !promptText.isEmpty {
+                    Text("“\(promptText)”")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(.white)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
+                                .fill(DS.Colors.surface2)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
+                                .stroke(emerald.opacity(0.35), lineWidth: 0.7)
+                        )
+                }
+
+                // Compact animated audio-level meter bar
+                GeometryReader { proxy in
+                    ZStack(alignment: .leading) {
+                        Capsule(style: .continuous)
+                            .fill(DS.Colors.surface2)
+                        Capsule(style: .continuous)
+                            .fill(emerald)
+                            .frame(width: max(6, proxy.size.width * clampedLevel))
+                            .animation(.linear(duration: 0.08), value: clampedLevel)
+                    }
+                }
+                .frame(height: 5)
+                .accessibilityHidden(true)
+
+                if let status = companionManager.voiceEnrollmentStatus, !status.isEmpty {
+                    Text(status)
+                        .font(.system(size: 9.5, weight: .regular))
+                        .foregroundColor(DS.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else if let saved = companionManager.enrolledUserVoiceprint {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(emerald)
+
+                    Text("My voice trained (\(saved.sampleCount) samples · local)")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundColor(DS.Colors.textPrimary)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 4)
+
+                    Button("Retrain") {
+                        companionManager.startUserVoiceEnrollment()
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(DS.Colors.blue400)
+                    .pointerCursor()
+                    .accessibilityLabel("Retrain my voice")
+
+                    Button("Clear") {
+                        companionManager.clearEnrolledUserVoiceprint()
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(DS.Colors.textTertiary)
+                    .pointerCursor()
+                    .accessibilityLabel("Clear trained voice")
+                }
+            } else {
+                Button(action: { companionManager.startUserVoiceEnrollment() }) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "person.wave.2")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundColor(emerald)
+
+                        Text("Train My Voice (3 phrases)")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(DS.Colors.textPrimary)
+
+                        Spacer()
+
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundColor(DS.Colors.textTertiary)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity)
+                    .background(
+                        RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
+                            .fill(DS.Colors.surface2)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
+                            .stroke(emerald.opacity(0.30), lineWidth: 0.7)
+                    )
+                }
+                .buttonStyle(.plain)
+                .pointerCursor()
+                .accessibilityLabel("Train my voice with 3 short phrases")
+
+                Text("Optional: recognizes you immediately even when someone else speaks first (100% local).")
+                    .font(.system(size: 9.5, weight: .regular))
+                    .foregroundColor(DS.Colors.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if let status = companionManager.voiceEnrollmentStatus, !status.isEmpty {
+                    Text(status)
+                        .font(.system(size: 9.5, weight: .regular))
+                        .foregroundColor(DS.Colors.warningText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
+                .fill(DS.Colors.surface1)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
+                .stroke(
+                    companionManager.isEnrollingUserVoice ? emerald.opacity(0.42) : DS.Colors.borderSubtle,
+                    lineWidth: companionManager.isEnrollingUserVoice ? 0.8 : 0.5
+                )
+        )
     }
 
     private func voiceEngineStatusRow(label: String, detail: String, isReady: Bool) -> some View {

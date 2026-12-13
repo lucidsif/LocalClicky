@@ -12,8 +12,8 @@
       "sh",
       "mjs"
     ],
-    "analyzedAt": "2026-12-13T05:09:24.086Z",
-    "gitCommitHash": "4102dfb"
+    "analyzedAt": "2026-12-13T05:18:49.323Z",
+    "gitCommitHash": "512c998"
   },
   "nodes": [
     {
@@ -37,9 +37,9 @@
       "name": "AGENTS.md",
       "filePath": "AGENTS.md",
       "layer": "config-docs",
-      "lines": 470,
+      "lines": 484,
       "exports": [],
-      "summary": "AGENTS.md (470 lines)",
+      "summary": "AGENTS.md (484 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -716,7 +716,7 @@
       "name": "EmailDraftPlanner.swift",
       "filePath": "Sources/LocalBrainKit/EmailDraftPlanner.swift",
       "layer": "agents-actions-safety",
-      "lines": 350,
+      "lines": 359,
       "exports": [
         "EmailService",
         "DraftKind",
@@ -1615,11 +1615,12 @@
       "name": "SpeakerVoiceTracker.swift",
       "filePath": "Sources/LocalBrainKit/SpeakerVoiceTracker.swift",
       "layer": "routing-inference",
-      "lines": 642,
+      "lines": 762,
       "exports": [
         "SpeakerRole",
         "SpeakerAttributionMode",
         "SpeakerVoiceProfile",
+        "EnrolledUserVoiceprint",
         "SpeakerClassificationResult",
         "SpeakerVoiceTracker"
       ],
@@ -1673,7 +1674,7 @@
       "name": "SpokenLanguage.swift",
       "filePath": "Sources/LocalBrainKit/SpokenLanguage.swift",
       "layer": "routing-inference",
-      "lines": 849,
+      "lines": 865,
       "exports": [
         "SpokenLanguage",
         "SpokenLanguageMode",
@@ -1695,7 +1696,7 @@
       "name": "SpokenTextSanitizer.swift",
       "filePath": "Sources/LocalBrainKit/SpokenTextSanitizer.swift",
       "layer": "routing-inference",
-      "lines": 410,
+      "lines": 478,
       "exports": [
         "SpokenTextSanitizer"
       ],
@@ -2222,7 +2223,7 @@
       "name": "CompanionManager.swift",
       "filePath": "Sources/LocalClicky/App/CompanionManager.swift",
       "layer": "app-shell-voice",
-      "lines": 6086,
+      "lines": 6234,
       "exports": [
         "CompanionVoiceState",
         "RecentTurnSummary",
@@ -2465,7 +2466,7 @@
       "name": "ModelPreferences.swift",
       "filePath": "Sources/LocalClicky/Local/ModelPreferences.swift",
       "layer": "app-shell-voice",
-      "lines": 458,
+      "lines": 477,
       "exports": [
         "ModelPreferences"
       ],
@@ -2499,7 +2500,7 @@
       "name": "PiperSpeechSynthesisClient.swift",
       "filePath": "Sources/LocalClicky/Local/PiperSpeechSynthesisClient.swift",
       "layer": "app-shell-voice",
-      "lines": 382,
+      "lines": 386,
       "exports": [
         "PiperSpeechSynthesisClient",
         "PiperError"
@@ -2572,7 +2573,7 @@
       "name": "AdvocateOverlayWindow.swift",
       "filePath": "Sources/LocalClicky/Overlay/AdvocateOverlayWindow.swift",
       "layer": "vision-overlays-ui",
-      "lines": 1752,
+      "lines": 1758,
       "exports": [
         "AdvocateOverlayModel",
         "AdvocateHandDrawnGlyph",
@@ -2769,7 +2770,7 @@
       "name": "CompanionPanelView.swift",
       "filePath": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
       "layer": "vision-overlays-ui",
-      "lines": 3044,
+      "lines": 3212,
       "exports": [
         "PanelLayoutMetrics",
         "CompanionPanelView"
@@ -3317,7 +3318,7 @@
       "name": "BengaliLanguageTests.swift",
       "filePath": "Tests/LocalBrainKitTests/BengaliLanguageTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 934,
+      "lines": 945,
       "exports": [
         "BengaliLanguageTests"
       ],
@@ -3646,7 +3647,7 @@
       "name": "EmailDraftPlannerTests.swift",
       "filePath": "Tests/LocalBrainKitTests/EmailDraftPlannerTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 193,
+      "lines": 257,
       "exports": [
         "EmailDraftPlannerTests"
       ],
@@ -3655,7 +3656,7 @@
         "tests-harness-scripts",
         "swift"
       ],
-      "complexity": "medium"
+      "complexity": "high"
     },
     {
       "id": "Tests/LocalBrainKitTests/GatewayErrorSpeechTests.swift",
@@ -4451,7 +4452,7 @@
       "name": "SpeakerVoiceTrackerTests.swift",
       "filePath": "Tests/LocalBrainKitTests/SpeakerVoiceTrackerTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 350,
+      "lines": 476,
       "exports": [
         "SpeakerVoiceTrackerTests"
       ],
@@ -4502,7 +4503,7 @@
       "name": "SpokenTextSanitizerTests.swift",
       "filePath": "Tests/LocalBrainKitTests/SpokenTextSanitizerTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 159,
+      "lines": 192,
       "exports": [
         "SpokenTextSanitizerTests"
       ],
@@ -6437,6 +6438,12 @@
     },
     {
       "source": "Sources/LocalClicky/App/CompanionManager.swift",
+      "target": "Sources/LocalBrainKit/SpeakerVoiceTracker.swift",
+      "type": "dependency",
+      "description": "references EnrolledUserVoiceprint, SpeakerVoiceProfile, SpeakerVoiceTracker"
+    },
+    {
+      "source": "Sources/LocalClicky/App/CompanionManager.swift",
       "target": "Sources/LocalBrainKit/SpokenLanguage.swift",
       "type": "dependency",
       "description": "references SpokenLanguageMode, VoiceSTTPreference, VoiceTTSPreference"
@@ -6458,12 +6465,6 @@
       "target": "Sources/LocalBrainKit/BrowserPageContext.swift",
       "type": "dependency",
       "description": "references BrowserPageIntent, BrowserPageSnapshot, BrowserPageContext"
-    },
-    {
-      "source": "Sources/LocalClicky/App/CompanionManager.swift",
-      "target": "Sources/LocalBrainKit/DriveMode.swift",
-      "type": "dependency",
-      "description": "references DriveTask, DriveModelGuard, DriveExecutionMode"
     },
     {
       "source": "Sources/LocalClicky/App/LocalClickyApp.swift",
@@ -7097,6 +7098,12 @@
     },
     {
       "source": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
+      "target": "Sources/LocalBrainKit/SpeakerVoiceTracker.swift",
+      "type": "dependency",
+      "description": "references SpeakerAttributionMode, SpeakerVoiceTracker"
+    },
+    {
+      "source": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
       "target": "Sources/LocalClicky/Voice/BuddyDictationManager.swift",
       "type": "dependency",
       "description": "references BuddyPushToTalkShortcut, ShortcutOption"
@@ -7112,12 +7119,6 @@
       "target": "Sources/LocalBrainKit/ConversationRouter.swift",
       "type": "dependency",
       "description": "references Context"
-    },
-    {
-      "source": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
-      "target": "Sources/LocalBrainKit/InkPalette.swift",
-      "type": "dependency",
-      "description": "references InkPreset"
     },
     {
       "source": "Sources/LocalClicky/Panel/MenuBarPanelManager.swift",
@@ -8230,6 +8231,12 @@
       "description": "references EmailDraftRequest, EmailDraftPlanner, Recipient"
     },
     {
+      "source": "Tests/LocalBrainKitTests/EmailDraftPlannerTests.swift",
+      "target": "Sources/LocalBrainKit/ConversationRouter.swift",
+      "type": "dependency",
+      "description": "references ConversationRouter, Context"
+    },
+    {
       "source": "Tests/LocalBrainKitTests/GatewayErrorSpeechTests.swift",
       "target": "Sources/LocalBrainKit/GatewayErrorSpeech.swift",
       "type": "dependency",
@@ -8975,15 +8982,15 @@
     },
     {
       "source": "Tests/LocalBrainKitTests/SpeakerVoiceTrackerTests.swift",
-      "target": "Sources/LocalBrainKit/ConversationalAdvocate.swift",
-      "type": "dependency",
-      "description": "references AdvocateBrief, AdvocateSessionState, AdvocateTranscriptTurn"
-    },
-    {
-      "source": "Tests/LocalBrainKitTests/SpeakerVoiceTrackerTests.swift",
       "target": "Sources/LocalBrainKit/SpeakerVoiceTracker.swift",
       "type": "dependency",
       "description": "references SpeakerRole, SpeakerAttributionMode, SpeakerVoiceProfile"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/SpeakerVoiceTrackerTests.swift",
+      "target": "Sources/LocalBrainKit/ConversationalAdvocate.swift",
+      "type": "dependency",
+      "description": "references AdvocateBrief, AdvocateSessionState, AdvocateTranscriptTurn"
     },
     {
       "source": "Tests/LocalBrainKitTests/SpeechMarkSchedulerTests.swift",

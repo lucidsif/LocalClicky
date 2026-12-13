@@ -162,10 +162,10 @@ final class PiperSpeechSynthesisClient: SpeechSynthesizing {
         config.model.vits.model = UnsafePointer(cModel)
         config.model.vits.tokens = UnsafePointer(cTokens)
         config.model.vits.data_dir = UnsafePointer(cData)
-        // Slightly tighter stochastic variance than Piper's raw defaults (0.667 / 0.8)
-        // reduces duration-predictor glitches while keeping voices natural-sounding.
-        config.model.vits.noise_scale = 0.55
-        config.model.vits.noise_scale_w = 0.60
+        // Tighter stochastic variance for English Piper VITS prevents second-half
+        // duration-predictor blabber while keeping voices natural-sounding.
+        config.model.vits.noise_scale = (language == .english) ? 0.45 : 0.55
+        config.model.vits.noise_scale_w = (language == .english) ? 0.45 : 0.60
         config.model.vits.length_scale = 1.0
         // Four threads keeps real-time factor near 0.05 on M-series performance
         // cores while leaving the rest of the machine responsive.
@@ -283,6 +283,10 @@ final class PiperSpeechSynthesisClient: SpeechSynthesizing {
             let maxPlausible = SpokenTextSanitizer.maxPlausibleAudioDurationSeconds(for: text)
             if durationSeconds > maxPlausible {
                 print("⚠️ Piper runaway audio (\(String(format: "%.1f", durationSeconds))s for \(text.count) chars); rejecting clip.")
+                return nil
+            }
+            if durationSeconds < 0.08 && text.count >= 18 {
+                print("⚠️ Piper collapsed audio (\(String(format: "%.2f", durationSeconds))s for \(text.count) chars); rejecting clip.")
                 return nil
             }
             let leadInSamples = max(0, Int(leadInSilenceSeconds * Double(sampleRate)))

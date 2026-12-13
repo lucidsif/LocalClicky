@@ -34,7 +34,18 @@ final class BengaliLanguageTests: XCTestCase {
         XCTAssertFalse(SpokenLanguageDetector.containsBengaliScript("।"))
 
         XCTAssertEqual(SpokenLanguageDetector.detectSpeechLanguage(of: "শুভ সকাল।"), .bengali)
+        XCTAssertEqual(SpokenLanguageDetector.detectSpeechLanguage(of: "Xcode এর error টা কী?"), .bengali)
         XCTAssertEqual(SpokenLanguageDetector.detectSpeechLanguage(of: "Good morning."), .english)
+        XCTAssertEqual(
+            SpokenLanguageDetector.detectSpeechLanguage(of: "I drafted an email to bob@example.com অ."),
+            .english
+        )
+        XCTAssertEqual(
+            SpokenLanguageDetector.detectSpeechLanguage(of: "This is an English reply with one stray আ character."),
+            .english
+        )
+        XCTAssertEqual(SpokenLanguageDetector.detectSpeechLanguage(of: ""), .english)
+        XCTAssertEqual(SpokenLanguageDetector.detectSpeechLanguage(of: "12345"), .english)
     }
 
     func testExplicitRequestedResponseLanguageInEnglishAndBengali() {

@@ -16,8 +16,17 @@ import Foundation
 
 public enum SpokenTextSanitizer {
     /// Maximum characters per synthesis chunk so Piper VITS never hits
-    /// long-sequence attention drift.
-    public static let defaultMaxChunkCharacters = 220
+    /// long-sequence attention drift or second-half duration collapse.
+    public static let defaultMaxChunkCharacters = 150
+
+    private static let emailAddressRegex = try! NSRegularExpression(
+        pattern: #"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b"#,
+        options: []
+    )
+    private static let standaloneDomainRegex = try! NSRegularExpression(
+        pattern: #"(?i)\b[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.(?:com|org|net|io|dev|edu|gov|ai|app|co)\b"#,
+        options: []
+    )
 
     private static let completeThinkingRegex = try! NSRegularExpression(
         pattern: #"(?is)<(?:think|thought)\b[^>]*>.*?</(?:think|thought)>"#,
@@ -159,7 +168,14 @@ public enum SpokenTextSanitizer {
         text = text.replacingOccurrences(of: "`", with: "")
         text = text.replacingOccurrences(of: "*", with: "")
 
-        // 6. Make code-like underscores and symbol pairs speakable.
+        // 6. Expand email addresses and standalone web domains into speakable words
+        //    before underscore/slash normalization so local parts like `bob_smith@gmail.com`
+        //    stay intact and `espeak-ng` never trips on `.com` or `a/b`.
+        text = expandEmailAddresses(text)
+        text = expandStandaloneDomains(text)
+        text = text.replacingOccurrences(of: "/", with: " ")
+
+        // Make code-like underscores and symbol pairs speakable.
         text = replacingRegex(text, pattern: #"(?<=[A-Za-z0-9])_(?=[A-Za-z0-9])"#, with: " ")
         text = text.replacingOccurrences(of: "::", with: " ")
         text = text.replacingOccurrences(of: "&", with: " and ")
@@ -317,6 +333,58 @@ public enum SpokenTextSanitizer {
     }
 
     // MARK: - Private helpers
+
+    private static func expandEmailAddresses(_ input: String) -> String {
+        guard input.contains("@") else { return input }
+        let matches = emailAddressRegex.matches(in: input, range: NSRange(input.startIndex..., in: input))
+        guard !matches.isEmpty else { return input }
+
+        var output = ""
+        output.reserveCapacity(input.count + matches.count * 12)
+        var cursor = input.startIndex
+        for match in matches {
+            guard let range = Range(match.range, in: input) else { continue }
+            output += input[cursor..<range.lowerBound]
+            let address = String(input[range])
+            let parts = address.split(separator: "@", maxSplits: 1, omittingEmptySubsequences: false)
+            if parts.count == 2 {
+                let spokenLocal = speakAddressSegment(String(parts[0]))
+                let spokenDomain = speakAddressSegment(String(parts[1]))
+                output += "\(spokenLocal) at \(spokenDomain)"
+            } else {
+                output += address
+            }
+            cursor = range.upperBound
+        }
+        output += input[cursor...]
+        return output
+    }
+
+    private static func speakAddressSegment(_ segment: String) -> String {
+        segment
+            .replacingOccurrences(of: ".", with: " dot ")
+            .replacingOccurrences(of: "_", with: " ")
+            .replacingOccurrences(of: "-", with: " ")
+    }
+
+    private static func expandStandaloneDomains(_ input: String) -> String {
+        guard input.contains(".") else { return input }
+        let matches = standaloneDomainRegex.matches(in: input, range: NSRange(input.startIndex..., in: input))
+        guard !matches.isEmpty else { return input }
+
+        var output = ""
+        output.reserveCapacity(input.count + matches.count * 8)
+        var cursor = input.startIndex
+        for match in matches {
+            guard let range = Range(match.range, in: input) else { continue }
+            output += input[cursor..<range.lowerBound]
+            let domain = String(input[range])
+            output += domain.replacingOccurrences(of: ".", with: " dot ")
+            cursor = range.upperBound
+        }
+        output += input[cursor...]
+        return output
+    }
 
     private static func replacingRegex(_ input: String, pattern: String, with template: String) -> String {
         guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else {

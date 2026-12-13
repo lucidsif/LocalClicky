@@ -35,6 +35,7 @@ enum ModelPreferences {
     static let advocateBackendKey = "localClicky.advocateBackend"
     static let advocateBriefKey = "localClicky.advocateBrief"
     static let personalQuickFactsKey = "localClicky.personalQuickFacts"
+    static let enrolledUserVoiceprintKey = "localClicky.enrolledUserVoiceprint"
     static let dictationTriggerModeKey = "localClicky.dictationTriggerMode"
     static let liveCompanionShortcutKey = "localClicky.liveCompanionShortcut"
     static let liveCompanionWatchScreenKey = "localClicky.liveCompanionWatchScreen"
@@ -269,6 +270,24 @@ enum ModelPreferences {
     static var personalQuickFacts: String {
         get { UserDefaults.standard.string(forKey: personalQuickFactsKey) ?? "" }
         set { UserDefaults.standard.set(newValue, forKey: personalQuickFactsKey) }
+    }
+
+    /// Optional persistent on-device voiceprint trained by the user (3 short phrases)
+    /// so Silent Advocate & Answer Cue recognize `You` immediately even if the counterparty speaks first.
+    static var enrolledUserVoiceprint: EnrolledUserVoiceprint? {
+        get {
+            guard let data = UserDefaults.standard.data(forKey: enrolledUserVoiceprintKey) else {
+                return nil
+            }
+            return try? JSONDecoder().decode(EnrolledUserVoiceprint.self, from: data)
+        }
+        set {
+            if let newValue, let encoded = try? JSONEncoder().encode(newValue) {
+                UserDefaults.standard.set(encoded, forKey: enrolledUserVoiceprintKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: enrolledUserVoiceprintKey)
+            }
+        }
     }
 
     /// How push-to-talk dictation activates: hold-to-talk (default) or tap-to-toggle.

@@ -193,6 +193,11 @@ final class CompanionManager: ObservableObject {
     @Published var advocateShortcut: BuddyPushToTalkShortcut.ShortcutOption = ModelPreferences.advocateShortcut
     @Published private(set) var isAdvocateActive: Bool = false
     @Published private(set) var advocateClaimsLedger: [String] = []
+    @Published private(set) var enrolledUserVoiceprint: EnrolledUserVoiceprint? = ModelPreferences.enrolledUserVoiceprint
+    @Published private(set) var isEnrollingUserVoice: Bool = false
+    @Published private(set) var voiceEnrollmentStep: Int = 0
+    @Published private(set) var voiceEnrollmentStatus: String? = nil
+    @Published private(set) var voiceEnrollmentAudioLevel: CGFloat = 0
     let advocateOverlayModel = AdvocateOverlayModel()
     private let advocateOverlayController = AdvocateOverlayWindowController()
     private let advocateAudioListener = AdvocateAudioListener()
@@ -201,11 +206,13 @@ final class CompanionManager: ObservableObject {
     private var advocatePendingSegments: [AdvocateAudioSegment] = []
     private var advocateExpiryTimer: Timer?
     private var advocateLevelCancellable: AnyCancellable?
+    private var voiceEnrollmentSamples: [SpeakerVoiceProfile] = []
+    private var voiceEnrollmentLevelCancellable: AnyCancellable?
     private var advocateLastEvaluationAt: Date?
     private var advocatePendingCoalescedText: String?
     private var advocateCoalesceFlushTask: Task<Void, Never>?
     private var advocateAnswerCueStreamGeneration: Int = 0
-    private var advocateSpeakerTracker = SpeakerVoiceTracker()
+    private var advocateSpeakerTracker = SpeakerVoiceTracker(savedUserVoiceprint: ModelPreferences.enrolledUserVoiceprint)
     private var lastAdvocateUserSkippedTranscript: String? = nil
     private var advocatePendingRecoveredTranscript: String? = nil
     private var lastAdvocateEvaluatedSpeaker: SpeakerRole = .counterparty
@@ -3955,6 +3962,7 @@ final class CompanionManager: ObservableObject {
     private func syncAdvocateSpeakerOverlayState() {
         advocateOverlayModel.speakerMode = advocateBrief.speakerMode
         advocateOverlayModel.hasEnrolledUserVoice = advocateSpeakerTracker.hasEnrolledUserVoice
+        advocateOverlayModel.hasSavedVoiceprint = (enrolledUserVoiceprint != nil)
         advocateOverlayModel.canSwapSpeakers = advocateSpeakerTracker.canSwapSpeakers
     }
 
@@ -4002,8 +4010,140 @@ final class CompanionManager: ObservableObject {
         if isAdvocateActive {
             advocateOverlayModel.statusMessage = mode == .alwaysCounterparty
                 ? "Speaker ID: All speech treated as Them (Solo test)"
-                : "Speaker ID: First voice locks as You"
+                : (enrolledUserVoiceprint != nil
+                    ? "Speaker ID: Recognizing your trained voice"
+                    : "Speaker ID: First voice locks as You")
         }
+    }
+
+    // MARK: - User Voice Enrollment (100% Local)
+
+    func startUserVoiceEnrollment() {
+        // Mutual exclusion: all three share `advocateAudioListener`.
+        if isAdvocateActive {
+            stopAdvocateMode()
+        }
+        if isLiveCompanionActive {
+            stopLiveCompanionMode()
+        }
+        if buddyDictationManager.isDictationInProgress {
+            buddyDictationManager.cancelCurrentDictation(preserveDraftText: false)
+        }
+
+        let total = max(1, SpeakerVoiceTracker.enrollmentPrompts.count)
+        voiceEnrollmentSamples = []
+        voiceEnrollmentStep = 0
+        voiceEnrollmentAudioLevel = 0
+        voiceEnrollmentStatus = "Read phrase 1 of \(total) out loud."
+
+        voiceEnrollmentLevelCancellable?.cancel()
+        voiceEnrollmentLevelCancellable = advocateAudioListener.$currentLevel
+            .receive(on: RunLoop.main)
+            .sink { [weak self] level in
+                self?.voiceEnrollmentAudioLevel = level
+            }
+
+        do {
+            try advocateAudioListener.start(
+                onSegmentReady: { [weak self] segment in
+                    self?.handleVoiceEnrollmentSegment(segment)
+                },
+                onError: { [weak self] message in
+                    guard let self else { return }
+                    self.voiceEnrollmentLevelCancellable?.cancel()
+                    self.voiceEnrollmentLevelCancellable = nil
+                    self.voiceEnrollmentSamples.removeAll()
+                    self.isEnrollingUserVoice = false
+                    self.voiceEnrollmentStep = 0
+                    self.voiceEnrollmentAudioLevel = 0
+                    self.voiceEnrollmentStatus = message
+                }
+            )
+            isEnrollingUserVoice = true
+        } catch {
+            voiceEnrollmentLevelCancellable?.cancel()
+            voiceEnrollmentLevelCancellable = nil
+            voiceEnrollmentSamples.removeAll()
+            isEnrollingUserVoice = false
+            voiceEnrollmentStep = 0
+            voiceEnrollmentAudioLevel = 0
+            voiceEnrollmentStatus = error.localizedDescription
+        }
+    }
+
+    private func handleVoiceEnrollmentSegment(_ segment: AdvocateAudioSegment) {
+        guard isEnrollingUserVoice else { return }
+
+        guard let profile = SpeakerVoiceProfile.extract(
+            from: segment.floatSamples,
+            sampleRate: 16_000
+        ) else {
+            voiceEnrollmentStatus = "Too quiet or short — speak normally for ~2 seconds."
+            return
+        }
+
+        voiceEnrollmentSamples.append(profile)
+        voiceEnrollmentStep = voiceEnrollmentSamples.count
+
+        let total = SpeakerVoiceTracker.enrollmentPrompts.count
+        if voiceEnrollmentSamples.count < total {
+            voiceEnrollmentStatus = "Got phrase \(voiceEnrollmentSamples.count) of \(total). Now read phrase \(voiceEnrollmentSamples.count + 1)."
+            return
+        }
+
+        guard let merged = SpeakerVoiceProfile.merge(voiceEnrollmentSamples) else {
+            advocateAudioListener.stop()
+            voiceEnrollmentLevelCancellable?.cancel()
+            voiceEnrollmentLevelCancellable = nil
+            voiceEnrollmentSamples.removeAll()
+            isEnrollingUserVoice = false
+            voiceEnrollmentStep = 0
+            voiceEnrollmentAudioLevel = 0
+            voiceEnrollmentStatus = "Could not build voice profile — please try again."
+            return
+        }
+
+        let voiceprint = EnrolledUserVoiceprint(
+            profile: merged,
+            sampleCount: voiceEnrollmentSamples.count
+        )
+        ModelPreferences.enrolledUserVoiceprint = voiceprint
+        enrolledUserVoiceprint = voiceprint
+        advocateSpeakerTracker.loadSavedVoiceprint(voiceprint)
+        syncAdvocateSpeakerOverlayState()
+
+        advocateAudioListener.stop()
+        voiceEnrollmentLevelCancellable?.cancel()
+        voiceEnrollmentLevelCancellable = nil
+        voiceEnrollmentSamples.removeAll()
+        isEnrollingUserVoice = false
+        voiceEnrollmentAudioLevel = 0
+        voiceEnrollmentStatus = "Voice trained (\(voiceprint.sampleCount) samples · 100% local)"
+    }
+
+    func cancelUserVoiceEnrollment() {
+        guard isEnrollingUserVoice else { return }
+        if !isAdvocateActive && !isLiveCompanionActive {
+            advocateAudioListener.stop()
+        }
+        voiceEnrollmentLevelCancellable?.cancel()
+        voiceEnrollmentLevelCancellable = nil
+        voiceEnrollmentSamples.removeAll()
+        isEnrollingUserVoice = false
+        voiceEnrollmentStep = 0
+        voiceEnrollmentAudioLevel = 0
+        voiceEnrollmentStatus = nil
+    }
+
+    func clearEnrolledUserVoiceprint() {
+        if isEnrollingUserVoice {
+            cancelUserVoiceEnrollment()
+        }
+        ModelPreferences.enrolledUserVoiceprint = nil
+        enrolledUserVoiceprint = nil
+        advocateSpeakerTracker.loadSavedVoiceprint(nil)
+        voiceEnrollmentStatus = nil
+        syncAdvocateSpeakerOverlayState()
     }
 
     func swapAdvocateSpeakers() {
@@ -4074,7 +4214,10 @@ final class CompanionManager: ObservableObject {
     }
 
     func startAdvocateMode() {
-        // Mutual exclusion with Live Companion: both share `advocateAudioListener`.
+        // Mutual exclusion with Live Companion & voice enrollment: all share `advocateAudioListener`.
+        if isEnrollingUserVoice {
+            cancelUserVoiceEnrollment()
+        }
         if isLiveCompanionActive {
             stopLiveCompanionMode()
         }
@@ -4103,6 +4246,7 @@ final class CompanionManager: ObservableObject {
         advocateState = AdvocateSessionState(brief: advocateBrief)
         advocateClaimsLedger = []
         advocateSpeakerTracker.mode = advocateBrief.speakerMode
+        advocateSpeakerTracker.loadSavedVoiceprint(enrolledUserVoiceprint)
         advocateSpeakerTracker.reset()
         lastAdvocateUserSkippedTranscript = nil
         advocatePendingRecoveredTranscript = nil
@@ -4188,7 +4332,7 @@ final class CompanionManager: ObservableObject {
     }
 
     func stopAdvocateMode() {
-        if !isLiveCompanionActive {
+        if !isLiveCompanionActive && !isEnrollingUserVoice {
             advocateAudioListener.stop()
         }
         advocateEvaluationTask?.cancel()
@@ -4222,6 +4366,7 @@ final class CompanionManager: ObservableObject {
         advocatePendingCoalescedText = nil
         advocateAnswerCueStreamGeneration &+= 1
         advocateSpeakerTracker.mode = advocateBrief.speakerMode
+        advocateSpeakerTracker.loadSavedVoiceprint(enrolledUserVoiceprint)
         advocateSpeakerTracker.reset()
         lastAdvocateUserSkippedTranscript = nil
         advocatePendingRecoveredTranscript = nil
@@ -4622,7 +4767,10 @@ final class CompanionManager: ObservableObject {
     }
 
     func startLiveCompanionMode() {
-        // Mutual exclusion with Silent Advocate: both share `advocateAudioListener`.
+        // Mutual exclusion with Silent Advocate & voice enrollment: all share `advocateAudioListener`.
+        if isEnrollingUserVoice {
+            cancelUserVoiceEnrollment()
+        }
         if isAdvocateActive {
             stopAdvocateMode()
         }
@@ -4691,7 +4839,7 @@ final class CompanionManager: ObservableObject {
         liveCompanionTurnTask = nil
         liveCompanionSpeechDrainTask?.cancel()
         liveCompanionSpeechDrainTask = nil
-        if !isAdvocateActive {
+        if !isAdvocateActive && !isEnrollingUserVoice {
             advocateAudioListener.stop()
         }
         liveCompanionLevelCancellable?.cancel()

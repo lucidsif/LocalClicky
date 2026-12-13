@@ -75,7 +75,7 @@ public enum SpeakerAttributionMode: String, CaseIterable, Codable, Equatable, Se
 
 /// Compact, gain-invariant vocal profile combining a 12-band log-power formant
 /// timbre vector with median voiced fundamental frequency (F0 in semitones).
-public struct SpeakerVoiceProfile: Equatable, Sendable {
+public struct SpeakerVoiceProfile: Codable, Equatable, Sendable {
     public static let formantCenterFrequenciesHz: [Float] = [
         120, 180, 260, 370, 520, 720, 980, 1320, 1780, 2400, 3200, 4200
     ]
@@ -209,6 +209,61 @@ public struct SpeakerVoiceProfile: Equatable, Sendable {
             timbreVector: normalizedTimbre,
             pitchSemitones: pitchSemitones,
             activeFrameCount: activeCount
+        )
+    }
+
+    /// Merges multiple extracted voice profiles (e.g. multi-sample user voice enrollment)
+    /// into a single averaged, mean-centered, L2-normalized voiceprint.
+    /// Returns `nil` if no valid 12-band profiles with positive `activeFrameCount` are provided.
+    public static func merge(_ profiles: [SpeakerVoiceProfile]) -> SpeakerVoiceProfile? {
+        let valid = profiles.filter { $0.timbreVector.count == 12 && $0.activeFrameCount > 0 }
+        guard !valid.isEmpty else { return nil }
+
+        var weightedSum = [Float](repeating: 0, count: 12)
+        var totalWeight: Float = 0
+        var totalFrames = 0
+        var pitches: [Float] = []
+        pitches.reserveCapacity(valid.count)
+
+        for profile in valid {
+            let weight = Float(profile.activeFrameCount)
+            totalWeight += weight
+            totalFrames += profile.activeFrameCount
+            for i in 0..<12 {
+                weightedSum[i] += profile.timbreVector[i] * weight
+            }
+            if let pitch = profile.pitchSemitones {
+                pitches.append(pitch)
+            }
+        }
+
+        guard totalWeight > 0 else { return nil }
+        let invWeight = 1.0 / totalWeight
+        for i in 0..<12 {
+            weightedSum[i] *= invWeight
+        }
+
+        guard let normalizedTimbre = meanCenterAndNormalize(weightedSum) else {
+            return nil
+        }
+
+        let medianPitch: Float?
+        if pitches.isEmpty {
+            medianPitch = nil
+        } else {
+            pitches.sort()
+            let mid = pitches.count / 2
+            if pitches.count % 2 == 1 {
+                medianPitch = pitches[mid]
+            } else {
+                medianPitch = 0.5 * (pitches[mid - 1] + pitches[mid])
+            }
+        }
+
+        return SpeakerVoiceProfile(
+            timbreVector: normalizedTimbre,
+            pitchSemitones: medianPitch,
+            activeFrameCount: totalFrames
         )
     }
 
@@ -406,6 +461,26 @@ public struct SpeakerVoiceProfile: Equatable, Sendable {
     }
 }
 
+/// Persisted multi-sample user voiceprint created via explicit enrollment.
+public struct EnrolledUserVoiceprint: Codable, Equatable, Sendable {
+    public let profile: SpeakerVoiceProfile
+    public let sampleCount: Int
+    public let enrolledAt: Date
+    public let version: Int
+
+    public init(
+        profile: SpeakerVoiceProfile,
+        sampleCount: Int,
+        enrolledAt: Date = Date(),
+        version: Int = 1
+    ) {
+        self.profile = profile
+        self.sampleCount = sampleCount
+        self.enrolledAt = enrolledAt
+        self.version = version
+    }
+}
+
 /// Output of classifying one incoming speech segment against enrolled speaker voices.
 public struct SpeakerClassificationResult: Equatable, Sendable {
     public let role: SpeakerRole
@@ -434,6 +509,12 @@ public struct SpeakerClassificationResult: Equatable, Sendable {
 /// acoustically distinct second voice locks as `.counterparty`, with one-click
 /// `swapSpeakers()` correction if the counterparty spoke first.
 public struct SpeakerVoiceTracker: Equatable, Sendable {
+    public static let enrollmentPrompts: [String] = [
+        "Hi, I'm training LocalClicky to recognize my voice in meetings.",
+        "When someone makes a claim or asks me a question, stay on my side.",
+        "That's all you need — ready for real-time coaching and answer cues."
+    ]
+
     private static let emaAlpha: Float = 0.18
     private static let singleSpeakerSameThreshold: Float = 0.22
     private static let singleSpeakerNewCounterpartyThreshold: Float = 0.30
@@ -442,22 +523,55 @@ public struct SpeakerVoiceTracker: Equatable, Sendable {
     private static let dualSpeakerCounterpartyMaxDistance: Float = 0.38
 
     public var mode: SpeakerAttributionMode
+    public private(set) var savedUserVoiceprint: EnrolledUserVoiceprint?
     public private(set) var userProfile: SpeakerVoiceProfile?
     public private(set) var counterpartyProfile: SpeakerVoiceProfile?
     public private(set) var userSampleCount: Int
     public private(set) var counterpartySampleCount: Int
 
-    public init(mode: SpeakerAttributionMode = .autoFirstIsUser) {
+    public init(
+        mode: SpeakerAttributionMode = .autoFirstIsUser,
+        savedUserVoiceprint: EnrolledUserVoiceprint? = nil
+    ) {
         self.mode = mode
-        self.userProfile = nil
+        self.savedUserVoiceprint = savedUserVoiceprint
+        if let saved = savedUserVoiceprint {
+            self.userProfile = saved.profile
+            self.userSampleCount = max(1, saved.sampleCount)
+        } else {
+            self.userProfile = nil
+            self.userSampleCount = 0
+        }
         self.counterpartyProfile = nil
-        self.userSampleCount = 0
         self.counterpartySampleCount = 0
     }
 
+    public var isUsingSavedVoiceprint: Bool { savedUserVoiceprint != nil }
     public var hasEnrolledUserVoice: Bool { userProfile != nil }
     public var hasEnrolledCounterpartyVoice: Bool { counterpartyProfile != nil }
     public var canSwapSpeakers: Bool { userProfile != nil || counterpartyProfile != nil }
+
+    /// Loads or clears a persistent user voiceprint.
+    /// When a voiceprint is loaded, any active counterparty profile that collides
+    /// acoustically (`distance < 0.22`) is cleared; when cleared to `nil`, all
+    /// profiles and counts are reset.
+    public mutating func loadSavedVoiceprint(_ voiceprint: EnrolledUserVoiceprint?) {
+        savedUserVoiceprint = voiceprint
+        if let voiceprint {
+            userProfile = voiceprint.profile
+            userSampleCount = max(1, voiceprint.sampleCount)
+            if let other = counterpartyProfile,
+               SpeakerVoiceProfile.distance(other, voiceprint.profile) < Self.singleSpeakerSameThreshold {
+                counterpartyProfile = nil
+                counterpartySampleCount = 0
+            }
+        } else {
+            userProfile = nil
+            userSampleCount = 0
+            counterpartyProfile = nil
+            counterpartySampleCount = 0
+        }
+    }
 
     public mutating func classify(
         samples: [Float],
@@ -631,11 +745,17 @@ public struct SpeakerVoiceTracker: Equatable, Sendable {
         swap(&userSampleCount, &counterpartySampleCount)
     }
 
-    /// Clears all enrolled voice profiles and sample counts while preserving `mode`.
+    /// Clears session counterparty state and restores any saved user voiceprint
+    /// (or clears user state when no saved voiceprint is loaded), preserving `mode`.
     public mutating func reset() {
-        userProfile = nil
         counterpartyProfile = nil
-        userSampleCount = 0
         counterpartySampleCount = 0
+        if let saved = savedUserVoiceprint {
+            userProfile = saved.profile
+            userSampleCount = max(1, saved.sampleCount)
+        } else {
+            userProfile = nil
+            userSampleCount = 0
+        }
     }
 }

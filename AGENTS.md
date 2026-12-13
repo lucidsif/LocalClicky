@@ -80,11 +80,17 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   (`appendingUserTurnLanguageReminder`) across Studio Broker, T3 Pi, and T3 Maple (chat,
   screen/OCR, web/page, show-text, visual stage narration) while leaving English and pinned
   `inkDescribe` prompts byte-for-byte unchanged. `SpokenTextSanitizer` preserves Bengali Unicode,
-  conjunct joiners (`U+200C`/`U+200D`), and dari (`।`), and `prepareForBengaliVITS` +
-  `PiperSpeechSynthesisClient` normalize Bengali digits `৭`/`৯` (absent from
-  `vits-coqui-bn-custom_female`'s `tokens.txt`), ASCII digits `0–9`, and unsupported ASCII
-  punctuation (`:`, `;`, `(`, `)`, `/`, `%`, `'`) so numbers and punctuation are spoken cleanly;
-  `SpokenTextSegmenter` streams speech sentence‑by‑sentence on `।` as well as Latin punctuation.
+  conjunct joiners (`U+200C`/`U+200D`), and dari (`।`), expands email addresses
+  (`bob.smith@gmail.com` → `"bob dot smith at gmail dot com"`) and standalone domains cleanly
+  before synthesis, and caps chunks at `150` chars (`defaultMaxChunkCharacters = 150`);
+  `prepareForBengaliVITS` + `PiperSpeechSynthesisClient` normalize Bengali digits `৭`/`৯`
+  (absent from `vits-coqui-bn-custom_female`'s `tokens.txt`), ASCII digits `0–9`, and
+  unsupported ASCII punctuation (`:`, `;`, `(`, `)`, `/`, `%`, `'`), tighten English Piper VITS
+  variance (`noise_scale = 0.45`, `noise_scale_w = 0.45`) with runaway + collapsed-clip fallback
+  guards (`< 0.08 s` for `>= 18` chars), and `SpokenLanguageDetector.detectSpeechLanguage`
+  requires `>= 25%` Bengali letters (or zero Latin letters) so a single stray Bengali glyph
+  cannot route an English sentence to Bengali VITS. `SpokenTextSegmenter` streams speech
+  sentence‑by‑sentence on `।` as well as Latin punctuation.
   For `sherpa-onnx` v1.13.3 on-device Whisper STT, `WhisperTokenUTF8Bridge` +
   `SherpaWhisperTranscriptionProvider` escape raw non-UTF-8 byte-level BPE tokens in `tokens.txt`
   into a cached PUA shadow file (`U+E100..U+E1FF`) and reassemble valid UTF-8 Bengali after
@@ -159,20 +165,27 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
     General/technical questions answer from model knowledge; personal questions answer **strictly
     from Personal Facts / Background Notes / Recent Turns** and never fabricate missing dates or
     medical details (`"Not in your notes"`).
-  - **On-Device Acoustic Speaker ID & User-Only Loyalty Guard (`SpeakerVoiceTracker` /
-    `SpeakerVoiceProfile`, `SpeakerAttributionMode`, `AdvocatePromptBuilder`):** zero-dependency,
-    language-agnostic (EN + বাংলা) DSP voiceprint extraction (`< 2 ms` CPU, 12-band Goertzel
-    vocal-formant timbre + normalized autocorrelation F0 pitch) straight from the 16 kHz mic
-    buffer. Switchable in `CompanionPanelView` and `AdvocateOverlayWindow` between
-    `Auto (1st = You)` (default: first speaker enrolls as `You`; matching utterances log `[You]`
-    into `rollingTurns` with **0 LLM calls**, distinct voices classify as `[Counterparty]`,
-    borderline utterances as `[Speaker (unverified)]`) and `All = Them (Solo test)` (solo testing
-    or noisy single-speaker environments). A 1-click `Swap You ↔ Them` pill button flips
-    voiceprints + recorded labels (`swapRecordedSpeakers`) and immediately evaluates any
-    just-skipped first utterance. Both Coach and Answer Cue prompts label turns
-    `[You]`/`[Counterparty]`/`[Speaker (unverified)]` and enforce a strict User-Only Loyalty Rule
-    (advocate exclusively for `[You]`, never coach/argue for the counterparty, and emit
-    `noop`/`NOOP` on `[You]` utterances). See `docs/VOICE-AND-ADVOCATE.md`.
+  - **On-Device Acoustic Speaker ID, Persistent Voice Enrollment & User-Only Loyalty Guard
+    (`SpeakerVoiceTracker` / `SpeakerVoiceProfile`, `EnrolledUserVoiceprint`,
+    `SpeakerAttributionMode`, `AdvocatePromptBuilder`):** zero-dependency, language-agnostic
+    (EN + বাংলা) DSP voiceprint extraction (`< 2 ms` CPU, 12-band Goertzel vocal-formant timbre +
+    normalized autocorrelation F0 pitch) straight from the 16 kHz mic buffer. Supports optional
+    **3-phrase persistent user voice training** inside the Silent Advocate panel (`Train My Voice
+    (3 phrases)` with live mic level meter, 1-click `Retrain`, and `Clear`), merged via
+    `SpeakerVoiceProfile.merge` and stored 100% locally in `UserDefaults`
+    (`ModelPreferences.enrolledUserVoiceprint` / `localClicky.enrolledUserVoiceprint`). When
+    trained, `SpeakerVoiceTracker` pre-loads the voiceprint from second zero so a counterparty
+    speaking first is immediately recognized as `[Counterparty]` (`My Voice · Trained` in the
+    HUD pill). When untrained, it gracefully falls back to `Auto (1st = You)` (first speaker
+    enrolls as `You`; matching utterances log `[You]` into `rollingTurns` with **0 LLM calls**,
+    distinct voices classify as `[Counterparty]`, borderline utterances as `[Speaker
+    (unverified)]`) with a 1-click `Swap You ↔ Them` pill button that flips voiceprints +
+    recorded labels (`swapRecordedSpeakers`) and immediately evaluates any just-skipped first
+    utterance, plus `All = Them (Solo test)` for solo testing or noisy environments. Both Coach
+    and Answer Cue prompts label turns `[You]`/`[Counterparty]`/`[Speaker (unverified)]` and
+    enforce a strict User-Only Loyalty Rule (advocate exclusively for `[You]`, never coach/argue
+    for the counterparty, and emit `noop`/`NOOP` on `[You]` utterances). See
+    `docs/VOICE-AND-ADVOCATE.md`.
 - **Self-Introspection**: `SelfIntrospectionIntent` detects questions about LocalClicky itself
   (shortcuts, modes, active engine/voice stack, capabilities, or why T3 Maple behaves differently
   on vision vs pointing) and `LocalClickySelfGuide` injects a live runtime snapshot of configured
@@ -330,11 +343,12 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   point onto the matching window's title bar (title or app name, else menu bar, containing,
   nearest within 60 pt) or the matching small Accessibility element (radius 120 pt, label overlap
   0.5, no containers, 150 ms budget). "Title bar" is a window cue, "menu bar" a control noun. Prompt text is never changed for any of this.
-- **Email drafts and Bear notes**: "draft an email to X in gmail saying ..." (`EmailDraftPlanner`, route `.draftEmail`) and
+- **Email drafts and Bear notes**: "draft an email to X in gmail saying ...", natural "hey, email <address/name> ...", and
+  "send an email to <address/name> ..." (`EmailDraftPlanner`, route `.draftEmail`) alongside
   "write a note in bear: ..." (`BearNotePlanner`, route `.bearNote`) are checked first in `ConversationRouter.route`. A
   draft run (`DraftRunDriver`, `DraftRunWorld`, the app's `DraftAgentRun`) writes the body with `DraftWriter` (Studio
   model; Studio off falls back to the gist plus a short spoken notice), then opens a Gmail compose link or a Fastmail
-  mailto link in the background. It never sends; `SendGuard` also refuses "click send" turns. "Use the current draft" and
+  mailto link in the background. It never auto-sends; `SendGuard` is strictly preserved and also refuses "click send" turns. "Use the current draft" and
   replies read Gmail's page (gated at run time: `beginWebContentAccess`, then 4 s to find the web area) and write the body
   by AXValue; they press only message rows and the Reply button, never a link, through `AXBackend.press` and its SendGuard
   backstop. Every guessed AX label lives in `LabelMap` (fix labels there only). A reply answers the newest message: a second writer call quotes the page text as delimited data (never logged).
@@ -406,12 +420,12 @@ See `docs/ARCHITECTURE.md` for the full pipeline.
 | `Sources/LocalClickyActions/{ActionBackend,AccessibilityActions}.swift` | `ActionBackend` protocol (`WebPageDocument`, `readWebPage`), `ActionBackends.current()`, and `AXBackend` (zero-scroll full-page `AXWebArea` reading with `AXSecureTextField` exclusion, Chrome links/buttons + background `AXPress`, and `interactiveElements(pid:budget:)` reading-ordered interactive AX harvest). |
 | `Sources/LocalClicky/Agent/*` | `MediaAgentRun` (the app's `MediaRunWorld`: Chrome, consent, interlocks), `DraftAgentRun` and `DraftRunPanel` (the app's `DraftRunWorld` and its card), `DriveAgentRun` and `DriveRunPanel` (the app's `AgentWorld` and step/consent card for drive mode), `YouTubeDirectSearch` (the search-page fetch), `AgentRunPanel` (step card, consent question), `GhostPointerWindow` (faint click‑through arrow). |
 | `Sources/LocalClicky/Actions/ClickActionExecutor.swift`, `DriveInputExecutor.swift` | Posts tagged foreground clicks (`ClickActionExecutor`) and tagged foreground typing, key combos, and scroll (`DriveInputExecutor`). |
-| `Sources/LocalBrainKit/SpokenLanguage.swift` | Bilingual EN + Bengali (বাংলা) mode (`SpokenLanguageMode`), explicit STT/TTS engine preferences (`VoiceSTTPreference`, `VoiceTTSPreference`) with Maple‑mode `.onDeviceCPU` `Auto` resolution, script/Banglish/switch detection (`SpokenLanguageDetector`, 3-turn sticky context, one-off translation separation), and dual-boundary Bengali Unicode prompt enforcement (`responseLanguageInstruction` + `appendingUserTurnLanguageReminder`). |
+| `Sources/LocalBrainKit/SpokenLanguage.swift` | Bilingual EN + Bengali (বাংলা) mode (`SpokenLanguageMode`), explicit STT/TTS engine preferences (`VoiceSTTPreference`, `VoiceTTSPreference`) with Maple‑mode `.onDeviceCPU` `Auto` resolution, script/Banglish/switch detection (`SpokenLanguageDetector`, 3-turn sticky context, one-off translation separation, `detectSpeechLanguage` `>= 25%` Bengali-letter threshold), and dual-boundary Bengali Unicode prompt enforcement (`responseLanguageInstruction` + `appendingUserTurnLanguageReminder`). |
 | `Sources/LocalBrainKit/LocalSpeechServerClient.swift` | Loopback‑only HTTP client (`127.0.0.1:8301` default, blocking T3 ports `3773`/`3774`) for the shared Mac Studio speech sidecar (`GET /health`, `POST /v1/audio/transcriptions`, `POST /v1/audio/speech`). |
-| `Sources/LocalBrainKit/ConversationalAdvocate.swift`, `SpeakerVoiceTracker.swift` | Pure 4‑stage Silent Real‑Time Conversational Advocate & Answer Cue core: `AdvocateMode` (`Coach` \| `Answer Cue` \| `Both`), `AdvocatePreset`/`AdvocateBrief`, `AnswerCueMove` (6 tactical moves), `AdvocateEvaluation` (with dedicated `reasoning` for `FOR YOU` vs. `ask_prompt` `SAY TO THEM`), EN/BN `AdvocateNoiseGate` (backchannels + `looksLikeQuestion`), on-device acoustic speaker ID (`SpeakerVoiceTracker` / `SpeakerVoiceProfile`, `< 2 ms` 12-band Goertzel + F0 pitch, `SpeakerAttributionMode`, `swapRecordedSpeakers`), bounded 12‑turn / 24‑claim `AdvocateSessionState` (5 s cooldown, 60 s ephemeral lifetime, pinning for `caution`/`contradiction`/`high`/medium+high `verify`/`answer`, max 5 cards), 0‑image `AdvocatePromptBuilder` (with local Personal Facts grounding & User-Only Loyalty Rule), lenient JSON `AdvocateResponseParser`, and token-by-token `AnswerCueStreamParser` / `StreamingAnswerCue`. |
+| `Sources/LocalBrainKit/ConversationalAdvocate.swift`, `SpeakerVoiceTracker.swift` | Pure 4‑stage Silent Real‑Time Conversational Advocate & Answer Cue core: `AdvocateMode` (`Coach` \| `Answer Cue` \| `Both`), `AdvocatePreset`/`AdvocateBrief`, `AnswerCueMove` (6 tactical moves), `AdvocateEvaluation` (with dedicated `reasoning` for `FOR YOU` vs. `ask_prompt` `SAY TO THEM`), EN/BN `AdvocateNoiseGate` (backchannels + `looksLikeQuestion`), on-device acoustic speaker ID & persistent voice enrollment (`SpeakerVoiceTracker` / `SpeakerVoiceProfile.merge` / `EnrolledUserVoiceprint`, `< 2 ms` 12-band Goertzel + F0 pitch, `SpeakerAttributionMode`, `swapRecordedSpeakers`), bounded 12‑turn / 24‑claim `AdvocateSessionState` (5 s cooldown, 60 s ephemeral lifetime, pinning for `caution`/`contradiction`/`high`/medium+high `verify`/`answer`, max 5 cards), 0‑image `AdvocatePromptBuilder` (with local Personal Facts grounding & User-Only Loyalty Rule), lenient JSON `AdvocateResponseParser`, and token-by-token `AnswerCueStreamParser` / `StreamingAnswerCue`. |
 | `Sources/LocalBrainKit/LiveCompanion.swift` | Pure Tap-to-Toggle dictation (`DictationTriggerMode`) and Continuous Live Companion core: `LiveCompanionEchoGate` (`0.55 s` post-speech guard) and `LiveCompanionPolicy` (EN/BN stop-command detection, filler gating, and on-demand screen-watching hint). |
 | `Sources/LocalBrainKit/LocalClickySelfGuide.swift` | Pure self-introspection detector (`SelfIntrospectionIntent`) and live runtime capability/shortcut/limitation prompt builder (`LocalClickySelfGuide`, `LocalClickyRuntimeCapabilities`) across all 3 engines. |
-| `Sources/LocalBrainKit/SpokenTextSegmenter.swift` | Splits a streaming answer into speakable sentences on `.`/`!`/`?` and Bengali dari (`।`), skipping `[POINT]` tags (`SpokenTextSanitizer` preserves `U+0980..U+09FF` and conjunct joiners, and `prepareForBengaliVITS` normalizes Bengali `৭`/`৯`, ASCII `0–9`, and unsupported ASCII punctuation for `vits-coqui-bn-custom_female`). |
+| `Sources/LocalBrainKit/SpokenTextSegmenter.swift` | Splits a streaming answer into speakable sentences on `.`/`!`/`?` and Bengali dari (`।`), skipping `[POINT]` tags (`SpokenTextSanitizer` expands email addresses and standalone domains, caps chunks at `150` chars, preserves `U+0980..U+09FF` and conjunct joiners, and `prepareForBengaliVITS` normalizes Bengali `৭`/`৯`, ASCII `0–9`, and unsupported ASCII punctuation for `vits-coqui-bn-custom_female`). |
 | `Sources/LocalBrainKit/BrowserCommandPlanner.swift`, `CustomSites.swift` | Maps a spoken command → concrete browser URLs (known‑site table, Gmail compose, plus the user's own `ModelPreferences.customSites` name → address table, empty by default, tried first). |
 | `Sources/LocalBrainKit/AppCommandPlanner.swift` | Pure NL → app‑name extraction + deterministic install‑name matching (used by the launcher and unit‑tested). |
 | `Sources/LocalBrainKit/LocalModels.swift` | Default backend (`.studioBroker`), `ModelRole`, per‑role context windows, `isLikelyGroundingCapable`. |
@@ -419,8 +433,8 @@ See `docs/ARCHITECTURE.md` for the full pipeline.
 | `Sources/LocalClicky/App/CompanionManager.swift` | Central state machine; answer pipeline + actions (browser/app/clipboard/give‑text/web‑reach) + per‑role backend/model selection + blue side‑text (intro/joke) + streaming TTS. |
 | `Sources/LocalClicky/App/LocalClickyApp.swift` | Menu‑bar app entry point. |
 | `Sources/LocalClicky/Actions/LocalAppLauncher.swift` | Resolves a spoken app name to an installed app (Launch Services + Applications scan) and opens it. |
-| `Sources/LocalClicky/Local/ModelPreferences.swift` | Persists per‑role engine overrides, Studio Broker URL, Maple working directory, and model/profile selections. |
-| `Sources/LocalClicky/Local/PiperSpeechSynthesisClient.swift` | Neural Piper TTS via sherpa‑onnx C API (in‑process, resident model). |
+| `Sources/LocalClicky/Local/ModelPreferences.swift` | Persists per‑role engine overrides, Studio Broker URL, Maple working directory, model/profile selections, and local Silent Advocate prefs (including `enrolledUserVoiceprint`). |
+| `Sources/LocalClicky/Local/PiperSpeechSynthesisClient.swift` | Neural Piper/Kokoro/Bengali VITS TTS via sherpa‑onnx C API (in‑process, resident model) with tighter English Piper VITS variance (`noise_scale = 0.45`, `noise_scale_w = 0.45`) and runaway + collapsed-clip fallback guards. |
 | `Sources/LocalClicky/Local/SpeechSynthesizing.swift` | TTS protocol + coordinator (Piper, Apple fallback) + streaming progress. |
 | `Sources/LocalClicky/Local/AppleSpeechSynthesisClient.swift` | Fallback on‑device TTS. |
 | `Sources/LocalClicky/Browser/BrowserActionExecutor.swift` | Opens planned URLs in the default browser (navigation only). |

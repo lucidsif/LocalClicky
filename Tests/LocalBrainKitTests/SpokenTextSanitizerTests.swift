@@ -155,4 +155,37 @@ final class SpokenTextSanitizerTests: XCTestCase {
         XCTAssertFalse(pureEnglish.contains(")"))
         XCTAssertFalse(pureEnglish.contains("%"))
     }
+
+    func testExpandsEmailAddressesDomainsAndSlashesForCleanSpeech() {
+        XCTAssertEqual(SpokenTextSanitizer.defaultMaxChunkCharacters, 150)
+
+        XCTAssertEqual(
+            SpokenTextSanitizer.sanitize("Draft ready for bob.smith@gmail.com."),
+            "Draft ready for bob dot smith at gmail dot com."
+        )
+        XCTAssertEqual(
+            SpokenTextSanitizer.sanitize("Send to jane_doe-42@my-company.co.uk please"),
+            "Send to jane doe 42 at my company dot co dot uk please"
+        )
+        XCTAssertEqual(
+            SpokenTextSanitizer.sanitize("Visit example.com or docs.swift.org today."),
+            "Visit example dot com or docs dot swift dot org today."
+        )
+        XCTAssertEqual(
+            SpokenTextSanitizer.sanitize("Check GitHub.IO and OpenAI.AI."),
+            "Check GitHub dot IO and OpenAI dot AI."
+        )
+        XCTAssertEqual(
+            SpokenTextSanitizer.sanitize("Choose option a/b now."),
+            "Choose option a b now."
+        )
+
+        // Default chunk limit (150) splits long clauses cleanly under the cap.
+        let longClause = Array(repeating: "this is a clear spoken clause,", count: 12).joined(separator: " ")
+        let defaultChunks = SpokenTextSanitizer.chunkForSynthesis(longClause)
+        XCTAssertGreaterThan(defaultChunks.count, 2)
+        for chunk in defaultChunks {
+            XCTAssertLessThanOrEqual(chunk.count, SpokenTextSanitizer.defaultMaxChunkCharacters + 1)
+        }
+    }
 }

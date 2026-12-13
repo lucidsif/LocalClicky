@@ -189,4 +189,68 @@ final class EmailDraftPlannerTests: XCTestCase {
         XCTAssertEqual(request?.useOpenDraft, true)
         XCTAssertEqual(request?.gist, "thanks")
     }
+
+    // MARK: - Natural "email ..." and "send an email ..." phrasings
+
+    func testNaturalEmailVerbRouting() {
+        XCTAssertEqual(
+            plan("hey, email bob@example.com"),
+            EmailDraftRequest(service: nil, kind: .new, useOpenDraft: false,
+                              recipient: .address("bob@example.com"), gist: "")
+        )
+        XCTAssertEqual(
+            plan("email bob@example.com saying hello"),
+            EmailDraftRequest(service: nil, kind: .new, useOpenDraft: false,
+                              recipient: .address("bob@example.com"), gist: "hello")
+        )
+        XCTAssertEqual(
+            plan("email bob at example dot com saying hi"),
+            EmailDraftRequest(service: nil, kind: .new, useOpenDraft: false,
+                              recipient: .address("bob@example.com"), gist: "hi")
+        )
+        XCTAssertEqual(
+            plan("email Bob saying I'm running late"),
+            EmailDraftRequest(service: nil, kind: .new, useOpenDraft: false,
+                              recipient: .nameOnly("Bob"), gist: "I'm running late")
+        )
+        XCTAssertEqual(
+            plan("e-mail Alice in gmail saying see you soon"),
+            EmailDraftRequest(service: .gmail, kind: .new, useOpenDraft: false,
+                              recipient: .nameOnly("Alice"), gist: "see you soon")
+        )
+    }
+
+    func testSendEmailRoutesToDraftAndPreservesSendGuards() {
+        XCTAssertEqual(
+            plan("send an email to bob@example.com in gmail saying hi"),
+            EmailDraftRequest(service: .gmail, kind: .new, useOpenDraft: false,
+                              recipient: .address("bob@example.com"), gist: "hi")
+        )
+        XCTAssertEqual(
+            plan("send a fastmail to bob"),
+            EmailDraftRequest(service: .fastmail, kind: .new, useOpenDraft: false,
+                              recipient: .nameOnly("bob"), gist: "")
+        )
+        XCTAssertEqual(
+            plan("send a gmail to bob saying hi"),
+            EmailDraftRequest(service: .gmail, kind: .new, useOpenDraft: false,
+                              recipient: .nameOnly("bob"), gist: "hi")
+        )
+
+        // Bare "email", non-email "send" commands, and "click send" must stay nil.
+        for nonDraft in ["email", "e-mail", "send", "send it", "send a text", "click send", "please click send"] {
+            XCTAssertNil(plan(nonDraft), nonDraft)
+        }
+
+        // Verify ConversationRouter routes natural email/send-email to .draftEmail and keeps "click send" on .refuseSend.
+        let ctx = ConversationRouter.Context(
+            visionModeSelected: true,
+            screenAvailable: true,
+            previousTurnUsedScreen: false,
+            hasConversationHistory: false
+        )
+        XCTAssertEqual(ConversationRouter.route(transcript: "hey, email bob@example.com", context: ctx), .draftEmail)
+        XCTAssertEqual(ConversationRouter.route(transcript: "send an email to bob@example.com in gmail saying hi", context: ctx), .draftEmail)
+        XCTAssertEqual(ConversationRouter.route(transcript: "click send", context: ctx), .refuseSend)
+    }
 }
