@@ -66,9 +66,32 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   (describe, vision model) vs `screenPoint` (point, grounding model) vs `text`. A
   pointing question ("where do I click to open settings") is detected first so the
   app/browser launcher can't hijack it; it skips the VLM when the screen isn't needed.
-- **Voice**: neural Piper voice loaded once and held resident via the sherpa‑onnx C
-  API (`PiperSpeechSynthesisClient`); spoken sentence‑by‑sentence as the answer
-  streams (`SpokenTextSegmenter`). Apple voice is the automatic fallback.
+- **Multilingual Voice (English + Bengali বাংলা) & Configurable Local Voice Stack**:
+  `SpokenLanguageMode` (`Auto (EN + বাংলা)`, `English`, `বাংলা`) and `SpokenLanguageDetector`
+  detect Bengali script (`U+0980..U+09FF`) and explicit language switches; `SpokenTextSanitizer`
+  preserves Bengali Unicode, conjunct joiners (`U+200C`/`U+200D`), and dari (`।`), and
+  `SpokenTextSegmenter` streams speech sentence‑by‑sentence on `।` as well as Latin punctuation.
+  Explicit `VoiceSTTPreference` and `VoiceTTSPreference` pickers (`Auto`, `Studio Speech Server
+  127.0.0.1:8301`, `On-Device CPU`, `Apple Built-In`) route between loopback‑only
+  `LocalSpeechServerClient` (matching `~/code/inkling-eval/voice_stack/speech_server.py`:
+  `whisper-large-v3-turbo` STT + `svara-tts-v1-8bit` TTS), in‑process `sherpa-onnx`
+  (`SherpaWhisperTranscriptionProvider` + `Kokoro-82M` / Piper / `vits-coqui-bn-custom_female`),
+  and Apple Speech / `AVSpeechSynthesizer` (with side‑text fallback). **Maple‑mode on‑device‑first
+  default**: whenever `activeBackend == .piMaple`, `Auto` STT and TTS resolve strictly to
+  `.onDeviceCPU` (`0%` Studio load), while every engine remains explicitly pickable. Run
+  `scripts/fetch-bengali-voice.sh` to install default `whisper-large-v3-turbo` +
+  `vits-coqui-bn-custom_female` (plus optional `--kokoro` for Kokoro English TTS).
+- **Silent Real-Time Conversational Advocate**: decoupled start/stop toggle shortcut (default
+  `option + shift + space`, configurable via `ModelPreferences.advocateShortcut`), pre‑briefed
+  context/goal + presets (`Medical / Practitioner`, `Negotiation / Sales`, `Technical / Review`,
+  `Custom`; `AdvocateBrief`), continuous VAD audio tap (`AdvocateAudioListener`, `750 ms` silence
+  hang, `11 s` max flush), zero‑LLM EN/BN backchannel noise gate (`AdvocateNoiseGate`), 12‑turn
+  rolling window + 24‑item Claims Ledger (`AdvocateSessionState`), locked JSON evaluation contract
+  (`AdvocatePromptBuilder` / `AdvocateResponseParser`, `5 s` cooldown bypassed for `high` /
+  `contradiction`, max 3 active callouts), and a 100% silent (`tts_enabled = false`) hand‑drawn
+  visual coaching overlay (`AdvocateOverlayWindow`, non‑activating, `sharingType = .none` so it
+  stays invisible on screen shares) with full 3‑backend parity (Studio Broker, T3 Pi, T3 Maple,
+  plus explicit `ModelPreferences.advocateBackendOverride`).
 - **Actions (all deterministic + structurally safe)**:
   - **Browser**: `BrowserCommandPlanner` (NL → known URLs) + `BrowserActionExecutor`
     (`NSWorkspace.open`). Navigation only — can't click/submit/send.
@@ -290,7 +313,10 @@ See `docs/ARCHITECTURE.md` for the full pipeline.
 | `Sources/LocalClickyActions/{ActionBackend,AccessibilityActions}.swift` | `ActionBackend` protocol (`WebPageDocument`, `readWebPage`), `ActionBackends.current()`, and `AXBackend` (zero-scroll full-page `AXWebArea` reading with `AXSecureTextField` exclusion, Chrome links/buttons + background `AXPress`, and `interactiveElements(pid:budget:)` reading-ordered interactive AX harvest). |
 | `Sources/LocalClicky/Agent/*` | `MediaAgentRun` (the app's `MediaRunWorld`: Chrome, consent, interlocks), `DraftAgentRun` and `DraftRunPanel` (the app's `DraftRunWorld` and its card), `DriveAgentRun` and `DriveRunPanel` (the app's `AgentWorld` and step/consent card for drive mode), `YouTubeDirectSearch` (the search-page fetch), `AgentRunPanel` (step card, consent question), `GhostPointerWindow` (faint click‑through arrow). |
 | `Sources/LocalClicky/Actions/ClickActionExecutor.swift`, `DriveInputExecutor.swift` | Posts tagged foreground clicks (`ClickActionExecutor`) and tagged foreground typing, key combos, and scroll (`DriveInputExecutor`). |
-| `Sources/LocalBrainKit/SpokenTextSegmenter.swift` | Splits a streaming answer into speakable sentences (skips the `[POINT]` tag). |
+| `Sources/LocalBrainKit/SpokenLanguage.swift` | Bilingual EN + Bengali (বাংলা) mode (`SpokenLanguageMode`), explicit STT/TTS engine preferences (`VoiceSTTPreference`, `VoiceTTSPreference`) with Maple‑mode `.onDeviceCPU` `Auto` resolution, script/switch detection (`SpokenLanguageDetector`), and Bengali response prompt directive. |
+| `Sources/LocalBrainKit/LocalSpeechServerClient.swift` | Loopback‑only HTTP client (`127.0.0.1:8301` default, blocking T3 ports `3773`/`3774`) for the shared Mac Studio speech sidecar (`GET /health`, `POST /v1/audio/transcriptions`, `POST /v1/audio/speech`). |
+| `Sources/LocalBrainKit/ConversationalAdvocate.swift` | Pure 4‑stage Silent Real‑Time Conversational Advocate core: `AdvocatePreset`/`AdvocateBrief`, EN/BN backchannel `AdvocateNoiseGate`, bounded 12‑turn / 24‑claim `AdvocateSessionState` with 5 s cooldown & pinning, 0‑image `AdvocatePromptBuilder`, and lenient JSON `AdvocateResponseParser`. |
+| `Sources/LocalBrainKit/SpokenTextSegmenter.swift` | Splits a streaming answer into speakable sentences on `.`/`!`/`?` and Bengali dari (`।`), skipping `[POINT]` tags (`SpokenTextSanitizer` preserves `U+0980..U+09FF` and conjunct joiners). |
 | `Sources/LocalBrainKit/BrowserCommandPlanner.swift`, `CustomSites.swift` | Maps a spoken command → concrete browser URLs (known‑site table, Gmail compose, plus the user's own `ModelPreferences.customSites` name → address table, empty by default, tried first). |
 | `Sources/LocalBrainKit/AppCommandPlanner.swift` | Pure NL → app‑name extraction + deterministic install‑name matching (used by the launcher and unit‑tested). |
 | `Sources/LocalBrainKit/LocalModels.swift` | Default backend (`.studioBroker`), `ModelRole`, per‑role context windows, `isLikelyGroundingCapable`. |

@@ -736,17 +736,84 @@ the model later doesn't break pointing.
 > fully locally. The architecture already isolates this in `PointingTagParser` +
 > the coordinate mapping.
 
-## Voice (neural, on‑device)
+## Multilingual Voice & Configurable Local Speech Stack
 
-The robotic option (Apple's compact `AVSpeechSynthesizer` voices) is the fallback,
-not the default. The default is a **Piper** neural voice (`en_US-ryan-medium`) run
-through the **sherpa‑onnx** runtime, linked **in‑process** via its C API
-(`CSherpaOnnx` + `PiperSpeechSynthesisClient`). In‑process matters: shelling out to
-a TTS binary reloads the ~60 MB model every call (~3 s); holding it resident makes
-synthesis ~0.05–0.1 s per sentence (≈20× real‑time) at a negligible battery cost.
-The runtime + voice are vendored in `vendor/sherpa/` (fetch with
-`scripts/fetch-tts.sh`) and copied into `LocalClicky.app/Contents/Resources/sherpa/`
-by `build-app.sh`. If they're missing, the coordinator silently uses the Apple voice.
+LocalClicky supports end-to-end **English + Bengali (বাংলা)** speech input and spoken
+responses through a unified, configurable, 100% local voice stack with zero cloud calls:
+
+- **Language mode, detection & Bengali text handling (`Sources/LocalBrainKit/SpokenLanguage.swift`,
+  `SpokenTextSegmenter.swift`):**
+  - `SpokenLanguageMode` (`Auto (EN + বাংলা)`, `English`, `বাংলা`) and `SpokenLanguageDetector`
+    detect Bengali Unicode (`U+0980..U+09FF`), explicit voice switches (*"respond in Bengali"*,
+    *"বাংলায় বলো"*, *"back to English"*), and sticky prior-turn language, injecting a spoken
+    Bengali system instruction (`responseLanguageInstruction`) when responding in Bengali.
+  - `SpokenTextSanitizer` preserves Bengali Unicode scalars, conjunct joiners (`U+200C`/`U+200D`),
+    and dari (`।`), while `SpokenTextSegmenter` splits streaming replies on `।` alongside `.`/`!`/`?`
+    so Bengali answers stream sentence-by-sentence.
+- **Configurable STT & TTS routing (`VoiceSTTPreference`, `VoiceTTSPreference`,
+  `ModelPreferences`):**
+  - Independent STT and TTS pickers expose four modes: `Auto`, `Studio Speech Server`
+    (`http://127.0.0.1:8301`), `On-Device CPU`, and `Apple Built-In`.
+  - **Maple-mode on-device-first default:** whenever `activeBackend == .piMaple`,
+    `effectivePreference(activeBackend:)` resolves `.auto` strictly to `.onDeviceCPU` for both
+    STT and TTS (`0%` Mac Studio load), while explicit user overrides remain respected across all
+    backends.
+- **Loopback Studio Speech Server (`Sources/LocalBrainKit/LocalSpeechServerClient.swift`,
+  `LocalSpeechServerTranscriptionProvider.swift`):**
+  - Loopback-only HTTP client (`127.0.0.1` / `localhost` / `::1`, blocking T3 control-plane ports
+    `3773` and `3774`) matching `~/code/inkling-eval/voice_stack/speech_server.py`
+    (`GET /health`, `POST /v1/audio/transcriptions` with `whisper-large-v3-turbo`, and
+    `POST /v1/audio/speech` with `svara-tts-v1-8bit`).
+- **In-process on-device CPU neural engines & fallback (`SherpaWhisperTranscriptionProvider.swift`,
+  `PiperSpeechSynthesisClient.swift`, `SpeechSynthesizing.swift`, `AppleSpeechSynthesisClient.swift`):**
+  - In-process `sherpa-onnx` C API (`CSherpaOnnx`) holds resident ONNX models with no subprocess
+    reloads: offline Whisper STT (`vendor/sherpa/asr-whisper`) and neural TTS across **Kokoro-82M**
+    (`voice-kokoro`, English), **Piper** (`en_US-ryan-medium`, English), and
+    **`vits-coqui-bn-custom_female`** (`voice-bn`, Bengali), falling back cleanly to Apple Speech /
+    `AVSpeechSynthesizer` (and side-text display when no spoken Bengali voice is installed).
+  - Run `./scripts/fetch-bengali-voice.sh` to install default `whisper-large-v3-turbo` +
+    `vits-coqui-bn-custom_female` (and `--kokoro` for optional Kokoro English TTS) into both
+    `vendor/sherpa/` and `~/Library/Application Support/LocalClicky/sherpa/`.
+
+## Silent Real-Time Conversational Advocate
+
+Conversational Advocate mode is a decoupled, 100% silent (`tts_enabled = false`) live
+conversation coach that listens continuously and renders glanceable hand-drawn visual cues
+without interrupting the conversation or leaking onto screen shares:
+
+- **Activation & pre-brief (`ModelPreferences`, `AdvocateBrief`, `AdvocatePreset`):**
+  - Controlled by an independent start/stop toggle shortcut (default `Option + Shift + Space`,
+    configurable via `ModelPreferences.advocateShortcut`), completely separate from push-to-talk
+    and Drive shortcuts.
+  - Users pre-brief counterparty, goal, optional background notes, and callout language from
+    presets (`Medical / Practitioner`, `Negotiation / Sales`, `Technical / Review`, `Custom`).
+- **Continuous VAD listening (`Sources/LocalClicky/Voice/AdvocateAudioListener.swift`):**
+  - Runs its own `AVAudioEngine` 16 kHz mono PCM16 tap (independent of `BuddyDictationManager`)
+    with RMS hysteresis onset/continuation, `250 ms` pre-roll, **`750 ms` silence hang**, and
+    **`11 s` max utterance flush**, producing both WAV bytes (for loopback Speech Server STT) and
+    normalized `Float` samples (for in-process `SherpaWhisperTranscriptionProvider`).
+- **4-stage pure evaluation core (`Sources/LocalBrainKit/ConversationalAdvocate.swift`):**
+  1. **Zero-LLM EN/BN noise gate (`AdvocateNoiseGate`):** strips Whisper silence/music tags,
+     drops English and Bengali backchannels/fillers and `>= 90%` prefix near-duplicates, and
+     passes substantive utterances (`>= 4` content words, or `>= 3` with numeric/clinical/
+     commercial strong cues) before spending an inference turn.
+  2. **Bounded state & Claims Ledger (`AdvocateSessionState`):** maintains a **12-turn** rolling
+     transcript window and a deduplicated **24-item** Claims Ledger (recording factual claims even
+     on `noop` or cooldown-suppressed turns), enforces a **`5 s` visual cooldown** bypassed only
+     for `high` severity or `contradiction`, pins `high` / `caution` / `contradiction` cards,
+     expires ephemeral cards after `12 s`, and caps active cards at **3**.
+  3. **0-image cross-backend prompt & lenient parser (`AdvocatePromptBuilder`,
+     `AdvocateResponseParser`):** sends pure text `[system, user]` prompts (`0` screenshots) for
+     full parity across **Studio Broker**, **T3 Pi**, and **T3 Maple** (following Chat by default,
+     or pinned via `ModelPreferences.advocateBackendOverride`), heavily biased toward `noop`
+     (~75%), and parses the locked JSON contract (`action`, `severity`, `claim_summary`,
+     `verdict_badge`, `ask_prompt`, `visual_mark`, `claim_to_record`) even if wrapped in `<think>`
+     blocks or code fences.
+  4. **Silent hand-drawn overlay (`Sources/LocalClicky/Overlay/AdvocateOverlayWindow.swift`):**
+     renders a compact floating status pill and up to 3 dark-glass callout cards with
+     Rough/Excalidraw-style double-pass ink glyphs and wavy `Pause & ask` underlines in a
+     non-activating panel with `sharingType = .none` (invisible on Zoom/Meet screen shares) and
+     zero audio output.
 
 ## Measured on this dev machine (M2, 16 GB)
 

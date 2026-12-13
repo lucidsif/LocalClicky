@@ -86,6 +86,34 @@ final class SherpaWhisperTranscriptionProvider: BuddyTranscriptionProvider {
         }
     }
 
+    /// One-shot offline transcription helper reusing the warm resident `WhisperEngine`
+    /// actor without loading a second Whisper ONNX model (used by Conversational Advocate).
+    func transcribeSamples(
+        _ samples: [Float],
+        sampleRate: Int32 = 16_000,
+        languageHint: String? = nil
+    ) async -> String? {
+        guard samples.count >= 1_600, Self.locateModelFiles() != nil else {
+            return nil
+        }
+
+        let effectiveHint = languageHint.map(Self.normalizeLanguageHint) ?? self.languageHint
+        let engine = self.engine
+        let rawText: String? = await Task.detached(priority: .userInitiated) {
+            try? await engine.transcribe(
+                samples: samples,
+                sampleRate: sampleRate,
+                languageHint: effectiveHint
+            )
+        }.value
+
+        guard let trimmed = rawText?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+
     func startStreamingSession(
         keyterms: [String],
         onTranscriptUpdate: @escaping (String) -> Void,

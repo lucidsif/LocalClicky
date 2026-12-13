@@ -22,6 +22,7 @@ import Foundation
 import LocalBrainKit
 import LocalClickyActions
 import ScreenCaptureKit
+import Speech
 import SwiftUI
 
 enum CompanionVoiceState {
@@ -162,11 +163,51 @@ final class CompanionManager: ObservableObject {
             refreshVoiceEngines()
         }
     }
+    @Published var voiceSTTPreference: VoiceSTTPreference = ModelPreferences.voiceSTTPreference
+    @Published var voiceTTSPreference: VoiceTTSPreference = ModelPreferences.voiceTTSPreference
+    @Published var speechServerURL: String = ModelPreferences.speechServerURL
+    @Published private(set) var isSpeechServerHealthy: Bool = false
     @Published private(set) var voiceEngineRevision: Int = 0
+    private var speechServerHealthGeneration: Int = 0
+
+    // MARK: - Silent Real-Time Conversational Advocate
+
+    @Published var advocateBrief: AdvocateBrief = ModelPreferences.advocateBrief
+    @Published var advocateBackendOverride: InferenceBackend? = ModelPreferences.advocateBackendOverride
+    @Published var advocateShortcut: BuddyPushToTalkShortcut.ShortcutOption = ModelPreferences.advocateShortcut
+    @Published private(set) var isAdvocateActive: Bool = false
+    @Published private(set) var advocateClaimsLedger: [String] = []
+    let advocateOverlayModel = AdvocateOverlayModel()
+    private let advocateOverlayController = AdvocateOverlayWindowController()
+    private let advocateAudioListener = AdvocateAudioListener()
+    private var advocateState = AdvocateSessionState()
+    private var advocateEvaluationTask: Task<Void, Never>?
+    private var advocatePendingSegments: [AdvocateAudioSegment] = []
+    private var advocateExpiryTimer: Timer?
+    private var advocateLevelCancellable: AnyCancellable?
+    private var advocateWhisperProvider: SherpaWhisperTranscriptionProvider?
 
     var isBengaliSTTInstalled: Bool { SherpaWhisperTranscriptionProvider.isModelInstalled }
     var isBengaliTTSAvailable: Bool { speechSynthesizer.hasBengaliVoice }
+    var activeEnglishVoiceDescription: String { speechSynthesizer.activeEnglishVoiceDescription }
     var bengaliTTSDescription: String { speechSynthesizer.bengaliVoiceDescription }
+    var activeSTTDescription: String {
+        switch voiceSTTPreference.effectivePreference(activeBackend: activeBackend) {
+        case .appleBuiltIn:
+            return "Apple Speech"
+        case .onDeviceCPU:
+            return SherpaWhisperTranscriptionProvider.isModelInstalled ? "Whisper CPU" : "Apple Speech"
+        case .speechServer, .auto:
+            if isSpeechServerHealthy {
+                let port = ModelPreferences.resolvedSpeechServerURL.port ?? 8301
+                return "Speech Server (\(port))"
+            }
+            if spokenLanguageMode == .english {
+                return "Apple Speech"
+            }
+            return SherpaWhisperTranscriptionProvider.isModelInstalled ? "Whisper CPU" : "Apple Speech"
+        }
+    }
 
     private var missingVoiceAccumulatedText: String = ""
     private var missingVoiceTurnIdentifier: UUID?
@@ -436,7 +477,11 @@ final class CompanionManager: ObservableObject {
     }
 
     init() {
+        speechSynthesizer.activeBackend = activeBackend
+        speechSynthesizer.ttsPreference = voiceTTSPreference
+        speechSynthesizer.speechServerURL = ModelPreferences.resolvedSpeechServerURL
         configureMissingVoiceFallback()
+        configureAdvocateOverlayCallbacks()
     }
 
     private func configureMissingVoiceFallback() {
@@ -465,14 +510,77 @@ final class CompanionManager: ObservableObject {
         spokenLanguageMode = mode
     }
 
+    func setVoiceSTTPreference(_ preference: VoiceSTTPreference) {
+        guard preference != voiceSTTPreference else { return }
+        voiceSTTPreference = preference
+        ModelPreferences.voiceSTTPreference = preference
+        refreshVoiceEngines()
+    }
+
+    func setVoiceTTSPreference(_ preference: VoiceTTSPreference) {
+        guard preference != voiceTTSPreference else { return }
+        voiceTTSPreference = preference
+        ModelPreferences.voiceTTSPreference = preference
+        speechSynthesizer.ttsPreference = preference
+        refreshVoiceEngines()
+    }
+
+    func setSpeechServerURL(_ urlString: String) {
+        ModelPreferences.speechServerURL = urlString
+        let normalized = ModelPreferences.speechServerURL
+        speechServerURL = normalized
+        speechSynthesizer.speechServerURL = ModelPreferences.resolvedSpeechServerURL
+        refreshVoiceEngines()
+    }
+
     func refreshVoiceEngines() {
+        let resolvedURL = ModelPreferences.resolvedSpeechServerURL
+        speechSynthesizer.activeBackend = activeBackend
+        speechSynthesizer.ttsPreference = voiceTTSPreference
+        speechSynthesizer.speechServerURL = resolvedURL
         speechSynthesizer.reloadOptionalVoices()
         if speechSynthesizer.hasBengaliVoice {
             hasLoggedMissingBengaliVoiceHint = false
         }
         buddyDictationManager.setTranscriptionProvider(
-            BuddyTranscriptionProviderFactory.makeProvider(for: spokenLanguageMode)
+            BuddyTranscriptionProviderFactory.makeProvider(
+                for: spokenLanguageMode,
+                sttPreference: voiceSTTPreference,
+                activeBackend: activeBackend,
+                speechServerURL: resolvedURL
+            )
         )
+        voiceEngineRevision &+= 1
+
+        speechServerHealthGeneration &+= 1
+        let generation = speechServerHealthGeneration
+        let allowsServer = voiceSTTPreference.effectiveAllowsStudioSpeechServer(activeBackend: activeBackend)
+            || voiceTTSPreference.effectiveAllowsStudioSpeechServer(activeBackend: activeBackend)
+        if allowsServer {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.probeSpeechServerHealth(generation: generation)
+            }
+        } else {
+            isSpeechServerHealthy = false
+        }
+    }
+
+    func probeSpeechServerHealth() async {
+        speechServerHealthGeneration &+= 1
+        await probeSpeechServerHealth(generation: speechServerHealthGeneration)
+    }
+
+    private func probeSpeechServerHealth(generation: Int) async {
+        let allowsServer = voiceSTTPreference.effectiveAllowsStudioSpeechServer(activeBackend: activeBackend)
+            || voiceTTSPreference.effectiveAllowsStudioSpeechServer(activeBackend: activeBackend)
+        guard allowsServer else {
+            isSpeechServerHealthy = false
+            return
+        }
+        let healthy = await speechSynthesizer.refreshSpeechServerHealth()
+        guard generation == speechServerHealthGeneration else { return }
+        isSpeechServerHealthy = healthy
         voiceEngineRevision &+= 1
     }
 
@@ -500,6 +608,7 @@ final class CompanionManager: ObservableObject {
         print("🔑 LocalClicky start — accessibility: \(hasAccessibilityPermission), screen: \(hasScreenRecordingPermission), mic: \(hasMicrophonePermission), introSeen: \(hasSeenIntro)")
         startPermissionPolling()
         bindVoiceAndShortcutControllers()
+        refreshVoiceEngines()
         refreshProviders()
 
         // Pay one-time warm-up cost now, in the background, so the neural voice is ready.
@@ -578,6 +687,7 @@ final class CompanionManager: ObservableObject {
             ModelPreferences.driveBackend = .piMaple
         }
         selectionRevision &+= 1
+        refreshVoiceEngines()
         refreshProviders()
     }
 
@@ -629,6 +739,7 @@ final class CompanionManager: ObservableObject {
     }
 
     func applyStudioBestPreset() {
+        let backendChanged = activeBackend != .studioBroker
         activeBackend = .studioBroker
         ModelPreferences.activeBackend = .studioBroker
         ModelPreferences.clearAllRoleBackendOverrides()
@@ -646,6 +757,9 @@ final class CompanionManager: ObservableObject {
         ModelPreferences.setSelectedDriveProfileID(nil, backend: .studioBroker)
         ModelPreferences.setSelectedDriveModel(driveId, for: .studioBroker)
         selectionRevision &+= 1
+        if backendChanged {
+            refreshVoiceEngines()
+        }
         if providerCatalog.status(for: .studioBroker)?.ready != true {
             refreshProviders()
         }
@@ -654,9 +768,12 @@ final class CompanionManager: ObservableObject {
     /// Strict Maple-only mode: routes all roles through T3 Maple and clears any
     /// Studio Broker / T3 Pi overrides so local Mac Studio engines are never called.
     func applyMapleOnlyPreset() {
+        let backendChanged = activeBackend != .piMaple
         activeBackend = .piMaple
         ModelPreferences.activeBackend = .piMaple
         ModelPreferences.clearAllRoleBackendOverrides()
+        advocateBackendOverride = nil
+        ModelPreferences.advocateBackendOverride = nil
         ModelPreferences.driveBackend = .piMaple
         for role in ModelRole.allCases {
             let preferredId = SelectionContext.preferredModel(
@@ -671,12 +788,16 @@ final class CompanionManager: ObservableObject {
         ModelPreferences.setSelectedDriveProfileID(nil, backend: .piMaple)
         ModelPreferences.setSelectedDriveModel(driveId, for: .piMaple)
         selectionRevision &+= 1
+        if backendChanged {
+            refreshVoiceEngines()
+        }
         if providerCatalog.status(for: .piMaple)?.ready != true {
             refreshProviders()
         }
     }
 
     func applyPiT3Preset() {
+        let backendChanged = activeBackend != .piT3
         activeBackend = .piT3
         ModelPreferences.activeBackend = .piT3
         ModelPreferences.clearAllRoleBackendOverrides()
@@ -694,6 +815,9 @@ final class CompanionManager: ObservableObject {
         ModelPreferences.setSelectedDriveProfileID(nil, backend: .piT3)
         ModelPreferences.setSelectedDriveModel(driveId, for: .piT3)
         selectionRevision &+= 1
+        if backendChanged {
+            refreshVoiceEngines()
+        }
         if providerCatalog.status(for: .piT3)?.ready != true {
             refreshProviders()
         }
@@ -1000,6 +1124,7 @@ final class CompanionManager: ObservableObject {
     }
 
     func stop() {
+        stopAdvocateMode()
         voiceSessionController.stopAll()
         overlaySceneCoordinator.stopAll()
         pendingKeepFromPill = false
@@ -1260,6 +1385,9 @@ final class CompanionManager: ObservableObject {
             },
             onEscapePressed: { [weak self] in
                 self?.handleEscapePressed()
+            },
+            onAdvocateToggle: { [weak self] in
+                self?.toggleAdvocateMode()
             }
         )
     }
@@ -3722,6 +3850,429 @@ final class CompanionManager: ObservableObject {
         }
     }
 
+    // MARK: - Silent Real-Time Conversational Advocate
+
+    private func configureAdvocateOverlayCallbacks() {
+        advocateOverlayModel.onStopRequested = { [weak self] in
+            self?.stopAdvocateMode()
+        }
+        advocateOverlayModel.onDismissCallout = { [weak self] id in
+            guard let self else { return }
+            self.advocateState.dismissCallout(id: id)
+            self.advocateOverlayModel.callouts = self.advocateState.activeCallouts
+        }
+        advocateOverlayModel.onClearAll = { [weak self] in
+            self?.clearAdvocateSession()
+        }
+    }
+
+    private func formattedAdvocateBriefTitle(for brief: AdvocateBrief) -> String {
+        let counterparty = brief.counterparty.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !counterparty.isEmpty {
+            return counterparty
+        }
+        return "Advocate · \(brief.preset.displayName)"
+    }
+
+    func setAdvocateBrief(_ brief: AdvocateBrief) {
+        guard brief != advocateBrief else { return }
+        advocateBrief = brief
+        ModelPreferences.advocateBrief = brief
+        if isAdvocateActive {
+            advocateState.brief = brief
+            advocateOverlayModel.briefTitle = formattedAdvocateBriefTitle(for: brief)
+        }
+    }
+
+    func applyAdvocatePreset(_ preset: AdvocatePreset) {
+        var updated = advocateBrief
+        let trimmedGoal = updated.goal.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matchesOtherPresetGoal = AdvocatePreset.allCases.contains {
+            !$0.exampleGoal.isEmpty && $0.exampleGoal == trimmedGoal
+        }
+        updated.preset = preset
+        if trimmedGoal.isEmpty || matchesOtherPresetGoal {
+            updated.goal = preset.exampleGoal
+        }
+        setAdvocateBrief(updated)
+    }
+
+    func setAdvocateBackendOverride(_ backend: InferenceBackend?) {
+        guard backend != advocateBackendOverride else { return }
+        advocateBackendOverride = backend
+        ModelPreferences.advocateBackendOverride = backend
+        if let backend, providerCatalog.status(for: backend)?.ready != true {
+            refreshProviders()
+        }
+    }
+
+    func setAdvocateShortcut(_ option: BuddyPushToTalkShortcut.ShortcutOption) {
+        guard option != advocateShortcut else { return }
+        advocateShortcut = option
+        ModelPreferences.advocateShortcut = option
+        globalPushToTalkShortcutMonitor.advocateShortcutOption = option
+    }
+
+    func toggleAdvocateMode() {
+        if isAdvocateActive {
+            stopAdvocateMode()
+        } else {
+            startAdvocateMode()
+        }
+    }
+
+    func startAdvocateMode() {
+        // Guarantee 100% silent startup: stop any active speech and cancel any
+        // in-flight push-to-talk response before opening the Advocate listener.
+        speechSynthesizer.stopPlayback()
+        currentResponseTask?.cancel()
+        currentResponseTask = nil
+        currentResponseIdentifier = nil
+        if buddyDictationManager.isDictationInProgress {
+            buddyDictationManager.cancelCurrentDictation(preserveDraftText: false)
+        }
+        if voiceState != .idle {
+            voiceState = .idle
+        }
+
+        advocateEvaluationTask?.cancel()
+        advocateEvaluationTask = nil
+        advocatePendingSegments.removeAll()
+
+        advocateState = AdvocateSessionState(brief: advocateBrief)
+        advocateClaimsLedger = []
+
+        advocateOverlayModel.isListening = true
+        advocateOverlayModel.isEvaluating = false
+        advocateOverlayModel.audioLevel = 0
+        advocateOverlayModel.briefTitle = formattedAdvocateBriefTitle(for: advocateBrief)
+        advocateOverlayModel.callouts = []
+        advocateOverlayModel.claimsTrackedCount = 0
+        advocateOverlayModel.statusMessage = nil
+
+        advocateOverlayController.show(model: advocateOverlayModel)
+
+        advocateLevelCancellable?.cancel()
+        advocateLevelCancellable = advocateAudioListener.$currentLevel
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] level in
+                self?.advocateOverlayModel.audioLevel = level
+            }
+
+        advocateExpiryTimer?.invalidate()
+        advocateExpiryTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isAdvocateActive else { return }
+                let previous = self.advocateState.activeCallouts
+                self.advocateState.pruneExpiredCallouts()
+                if self.advocateState.activeCallouts != previous {
+                    self.advocateOverlayModel.callouts = self.advocateState.activeCallouts
+                }
+            }
+        }
+
+        do {
+            try advocateAudioListener.start(
+                onSegmentReady: { [weak self] segment in
+                    self?.handleAdvocateAudioSegment(segment)
+                },
+                onError: { [weak self] message in
+                    guard let self else { return }
+                    self.advocateOverlayModel.isListening = false
+                    self.advocateOverlayModel.isEvaluating = false
+                    self.advocateOverlayModel.statusMessage = message
+                    self.advocateExpiryTimer?.invalidate()
+                    self.advocateExpiryTimer = nil
+                    self.advocateLevelCancellable?.cancel()
+                    self.advocateLevelCancellable = nil
+                    self.isAdvocateActive = false
+                }
+            )
+            isAdvocateActive = true
+        } catch {
+            advocateOverlayModel.isListening = false
+            advocateOverlayModel.isEvaluating = false
+            advocateOverlayModel.statusMessage = error.localizedDescription
+            advocateExpiryTimer?.invalidate()
+            advocateExpiryTimer = nil
+            advocateLevelCancellable?.cancel()
+            advocateLevelCancellable = nil
+            isAdvocateActive = false
+        }
+    }
+
+    func stopAdvocateMode() {
+        advocateAudioListener.stop()
+        advocateEvaluationTask?.cancel()
+        advocateEvaluationTask = nil
+        advocatePendingSegments.removeAll()
+        advocateExpiryTimer?.invalidate()
+        advocateExpiryTimer = nil
+        advocateLevelCancellable?.cancel()
+        advocateLevelCancellable = nil
+        advocateOverlayController.hide()
+        advocateOverlayModel.isListening = false
+        advocateOverlayModel.isEvaluating = false
+        advocateOverlayModel.audioLevel = 0
+        isAdvocateActive = false
+    }
+
+    func clearAdvocateSession() {
+        advocateState = AdvocateSessionState(brief: advocateBrief)
+        advocateClaimsLedger = []
+        advocateOverlayModel.callouts = []
+        advocateOverlayModel.claimsTrackedCount = 0
+        advocateOverlayModel.statusMessage = nil
+    }
+
+    private func handleAdvocateAudioSegment(_ segment: AdvocateAudioSegment) {
+        guard isAdvocateActive else { return }
+        // Keep a bounded FIFO queue so evaluations serialize cleanly without
+        // racing ledger writes or falling far behind live speech.
+        if advocatePendingSegments.count >= 4 {
+            advocatePendingSegments.removeFirst()
+        }
+        advocatePendingSegments.append(segment)
+
+        guard advocateEvaluationTask == nil else { return }
+        advocateEvaluationTask = Task { @MainActor [weak self] in
+            await self?.drainAdvocateSegmentQueue()
+        }
+    }
+
+    private func drainAdvocateSegmentQueue() async {
+        defer { advocateEvaluationTask = nil }
+        while isAdvocateActive && !Task.isCancelled && !advocatePendingSegments.isEmpty {
+            let nextSegment = advocatePendingSegments.removeFirst()
+            await processAdvocateAudioSegment(nextSegment)
+        }
+    }
+
+    private func processAdvocateAudioSegment(_ segment: AdvocateAudioSegment) async {
+        guard isAdvocateActive, !Task.isCancelled else { return }
+
+        guard let rawTranscript = await transcribeAdvocateSegment(segment) else { return }
+        guard isAdvocateActive, !Task.isCancelled else { return }
+
+        let transcript = rawTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !transcript.isEmpty else { return }
+
+        advocateOverlayModel.statusMessage = "Heard: \(String(transcript.prefix(56)))"
+
+        // Deterministic noise gate: 0 LLM calls on backchannels, filler, or repeats.
+        guard AdvocateNoiseGate.shouldEvaluate(
+            transcript,
+            previousEvaluatedText: advocateState.lastEvaluatedTranscript
+        ) else {
+            return
+        }
+
+        advocateState.appendTurn(AdvocateTranscriptTurn(text: transcript))
+        advocateState.lastEvaluatedTranscript = transcript
+
+        advocateOverlayModel.isEvaluating = true
+        defer { advocateOverlayModel.isEvaluating = false }
+
+        let startedAt = Date()
+        let primaryBackend = advocateBackendOverride ?? roleBackend(for: .chat)
+        let resolvedTarget: ResolvedRoleTarget
+        do {
+            resolvedTarget = try await resolveTarget(role: .chat, backend: primaryBackend, requiresVision: false)
+        } catch let error as InferenceError {
+            if StudioFailoverPolicy.shouldFailoverToMaple(
+                error: error,
+                backend: primaryBackend,
+                enabled: ModelPreferences.autoFailoverToMaple,
+                receivedAnyToken: false
+            ), let mapleTarget = try? await resolveTarget(role: .chat, backend: .piMaple, requiresVision: false) {
+                resolvedTarget = mapleTarget
+            } else {
+                advocateOverlayModel.statusMessage = "Advocate engine unavailable"
+                return
+            }
+        } catch {
+            advocateOverlayModel.statusMessage = "Advocate engine unavailable"
+            return
+        }
+
+        guard isAdvocateActive, !Task.isCancelled else { return }
+
+        let messages = AdvocatePromptBuilder.buildMessages(
+            state: advocateState,
+            latestUtterance: transcript
+        )
+
+        do {
+            let (rawReply, metrics) = try await streamInferenceTurn(
+                target: resolvedTarget,
+                role: .chat,
+                messages: messages,
+                temperature: 0.2,
+                maxTokens: 240,
+                thinkingLevel: .off,
+                resetSession: true,
+                turnHeader: "advocate-eval",
+                onAccumulated: { _ in }
+            )
+            guard isAdvocateActive, !Task.isCancelled else { return }
+            recordRecentTurn(label: "Advocate", metrics: metrics, succeeded: true)
+
+            if let evaluation = AdvocateResponseParser.parse(rawReply) {
+                advocateState.apply(evaluation)
+                advocateClaimsLedger = advocateState.claimsLedger
+                advocateOverlayModel.claimsTrackedCount = advocateState.claimsLedger.count
+                advocateOverlayModel.callouts = advocateState.activeCallouts
+            }
+        } catch InferenceError.cancelled, is CancellationError {
+            return
+        } catch {
+            guard isAdvocateActive else { return }
+            recordFailedTurn(
+                label: "Advocate",
+                backend: resolvedTarget.backend,
+                modelId: resolvedTarget.modelId,
+                startedAt: startedAt
+            )
+        }
+    }
+
+    private func transcribeAdvocateSegment(_ segment: AdvocateAudioSegment) async -> String? {
+        let languageHint: String = {
+            let calloutHint = advocateBrief.calloutLanguage.whisperLanguageHint
+            if !calloutHint.isEmpty { return calloutHint }
+            return spokenLanguageMode.whisperLanguageHint
+        }()
+
+        let effectiveSTT = voiceSTTPreference.effectivePreference(activeBackend: activeBackend)
+
+        // 1. Optional loopback Speech Server (only when user allows it & it's healthy).
+        if voiceSTTPreference.effectiveAllowsStudioSpeechServer(activeBackend: activeBackend) && isSpeechServerHealthy {
+            if let serverResult = await LocalSpeechServerTranscriptionProvider.transcribeViaServer(
+                wavData: segment.wavData,
+                languageHint: languageHint,
+                serverURL: ModelPreferences.resolvedSpeechServerURL
+            ) {
+                let cleaned = serverResult.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !cleaned.isEmpty {
+                    return cleaned
+                }
+            }
+        }
+
+        // 2. Warm resident on-device CPU Whisper (sherpa-onnx) — zero Studio GPU load.
+        if effectiveSTT != .appleBuiltIn && SherpaWhisperTranscriptionProvider.isModelInstalled {
+            let whisper: SherpaWhisperTranscriptionProvider
+            if let existing = advocateWhisperProvider {
+                existing.languageHint = languageHint
+                whisper = existing
+            } else {
+                let created = SherpaWhisperTranscriptionProvider(languageHint: languageHint)
+                advocateWhisperProvider = created
+                whisper = created
+            }
+            if let text = await whisper.transcribeSamples(
+                segment.floatSamples,
+                sampleRate: 16_000,
+                languageHint: languageHint
+            ) {
+                return text
+            }
+        }
+
+        // 3. On-device Apple Speech fallback (strictly requiresOnDeviceRecognition = true).
+        return await Self.transcribeWAVWithOnDeviceAppleSpeech(wavData: segment.wavData)
+    }
+
+    private static func transcribeWAVWithOnDeviceAppleSpeech(wavData: Data) async -> String? {
+        guard !wavData.isEmpty,
+              SFSpeechRecognizer.authorizationStatus() == .authorized else {
+            return nil
+        }
+
+        let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US")) ?? SFSpeechRecognizer()
+        guard let recognizer, recognizer.isAvailable, recognizer.supportsOnDeviceRecognition else {
+            return nil
+        }
+
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("localclicky-advocate-\(UUID().uuidString).wav")
+        do {
+            try wavData.write(to: tempURL, options: .atomic)
+        } catch {
+            return nil
+        }
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+
+        let request = SFSpeechURLRecognitionRequest(url: tempURL)
+        request.requiresOnDeviceRecognition = true
+        request.shouldReportPartialResults = false
+        request.taskHint = .dictation
+        request.addsPunctuation = true
+
+        final class RecognitionBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var finished = false
+            private var task: SFSpeechRecognitionTask?
+            private var continuation: CheckedContinuation<String?, Never>?
+
+            func start(
+                recognizer: SFSpeechRecognizer,
+                request: SFSpeechURLRecognitionRequest,
+                continuation: CheckedContinuation<String?, Never>
+            ) {
+                lock.lock()
+                if finished {
+                    lock.unlock()
+                    continuation.resume(returning: nil)
+                    return
+                }
+                self.continuation = continuation
+                let recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
+                    guard let self else { return }
+                    if let result, result.isFinal {
+                        let text = result.bestTranscription.formattedString
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                        self.finish(with: text.isEmpty ? nil : text)
+                    } else if error != nil {
+                        self.finish(with: nil)
+                    }
+                }
+                self.task = recognitionTask
+                lock.unlock()
+            }
+
+            func cancel() {
+                finish(with: nil)
+            }
+
+            private func finish(with value: String?) {
+                lock.lock()
+                guard !finished else {
+                    lock.unlock()
+                    return
+                }
+                finished = true
+                let activeTask = task
+                task = nil
+                let activeContinuation = continuation
+                continuation = nil
+                lock.unlock()
+
+                activeTask?.cancel()
+                activeContinuation?.resume(returning: value)
+            }
+        }
+
+        let box = RecognitionBox()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                box.start(recognizer: recognizer, request: request, continuation: continuation)
+            }
+        } onCancel: {
+            box.cancel()
+        }
+    }
+
     // MARK: - Drive mode
 
     func reloadDriveShortcut() {
@@ -3756,7 +4307,9 @@ final class CompanionManager: ObservableObject {
 
         pendingKeepFromPill = false
         let startedAt = Date()
-        let driveBackend = ModelPreferences.driveBackend
+        let driveBackend = UserDefaults.standard.string(forKey: ModelPreferences.driveBackendKey) != nil
+            ? ModelPreferences.driveBackend
+            : activeBackend
         let driveProfile = ModelPreferences.selectedDriveProfileID(backend: driveBackend)
             .flatMap { id in customProfiles.first(where: { $0.id == id && $0.backend == driveBackend }) }
 

@@ -26,6 +26,19 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
     let driveShortcutTransitionPublisher = PassthroughSubject<BuddyPushToTalkShortcut.ShortcutTransition, Never>()
     private var driveShortcutOption: BuddyPushToTalkShortcut.ShortcutOption = ModelPreferences.driveShortcut
     private var isDriveShortcutPressed = false
+    /// Universal toggle hotkey for Silent Conversational Advocate (fires once on `.pressed`).
+    private let advocateToggleSubject = PassthroughSubject<Void, Never>()
+    var advocateTogglePublisher: AnyPublisher<Void, Never> {
+        advocateToggleSubject.eraseToAnyPublisher()
+    }
+    var advocateShortcutOption: BuddyPushToTalkShortcut.ShortcutOption = ModelPreferences.advocateShortcut {
+        didSet {
+            if advocateShortcutOption != oldValue {
+                isAdvocateShortcutPressed = false
+            }
+        }
+    }
+    private var isAdvocateShortcutPressed = false
     private var defaultsObserver: NSObjectProtocol?
 
     private var globalEventTap: CFMachPort?
@@ -56,6 +69,7 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
         guard globalEventTap == nil else { return }
 
         driveShortcutOption = ModelPreferences.driveShortcut
+        advocateShortcutOption = ModelPreferences.advocateShortcut
         if defaultsObserver == nil {
             defaultsObserver = NotificationCenter.default.addObserver(
                 forName: UserDefaults.didChangeNotification,
@@ -64,6 +78,7 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
             ) { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.reloadDriveShortcut()
+                    self?.reloadAdvocateShortcut()
                 }
             }
         }
@@ -122,6 +137,7 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
     func stop() {
         isShortcutCurrentlyPressed = false
         isDriveShortcutPressed = false
+        isAdvocateShortcutPressed = false
 
         if let defaultsObserver {
             NotificationCenter.default.removeObserver(defaultsObserver)
@@ -151,6 +167,20 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
         }
     }
 
+    /// Reloads the Conversational Advocate toggle shortcut from preferences.
+    func reloadAdvocateShortcut() {
+        let updated = ModelPreferences.advocateShortcut
+        let changed = updated != advocateShortcutOption
+        advocateShortcutOption = updated
+        if isAdvocateShortcutPressed && (
+            changed
+                || updated.conflicts(with: BuddyPushToTalkShortcut.currentShortcutOption)
+                || updated.conflicts(with: driveShortcutOption)
+        ) {
+            isAdvocateShortcutPressed = false
+        }
+    }
+
     private func handleGlobalEventTap(
         eventType: CGEventType,
         event: CGEvent
@@ -174,6 +204,7 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
                 isDriveShortcutPressed = false
                 driveShortcutTransitionPublisher.send(.released)
             }
+            isAdvocateShortcutPressed = false
             return Unmanaged.passUnretained(event)
         }
 
@@ -189,6 +220,26 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
                 escapePressedPublisher.send()
             }
         }
+        let advocateConflicts = advocateShortcutOption.conflicts(with: BuddyPushToTalkShortcut.currentShortcutOption)
+            || advocateShortcutOption.conflicts(with: driveShortcutOption)
+        if !advocateConflicts {
+            let advocateTransition = BuddyPushToTalkShortcut.shortcutTransition(
+                for: eventType,
+                keyCode: eventKeyCode,
+                modifierFlagsRawValue: event.flags.rawValue,
+                wasShortcutPreviouslyPressed: isAdvocateShortcutPressed,
+                option: advocateShortcutOption
+            )
+            if advocateTransition == .pressed {
+                isAdvocateShortcutPressed = true
+                advocateToggleSubject.send()
+            } else if advocateTransition == .released {
+                isAdvocateShortcutPressed = false
+            }
+        } else if isAdvocateShortcutPressed {
+            isAdvocateShortcutPressed = false
+        }
+
         if !driveShortcutOption.conflicts(with: BuddyPushToTalkShortcut.currentShortcutOption) {
             let driveTransition = BuddyPushToTalkShortcut.shortcutTransition(
                 for: eventType,

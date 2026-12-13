@@ -56,13 +56,15 @@ See [`docs/UNDERSTAND-FOR-BOTH.md`](docs/UNDERSTAND-FOR-BOTH.md) for the full gu
 
 | Capability | Original Clicky | LocalClicky |
 |---|---|---|
-| Speech-to-text (push-to-talk) | AssemblyAI (cloud) | **Apple Speech, on-device** |
+| Speech-to-text (push-to-talk) | AssemblyAI (cloud) | **configurable local STT: Studio Speech Server (`127.0.0.1:8301`, `whisper-large-v3-turbo`), on-device CPU Whisper (`sherpa-onnx`), or Apple Speech (`Auto` defaults to on-device CPU in Maple mode)** |
+| Multilingual voice (EN + বাংলা) | English only | **end-to-end Bengali (বাংলা) + English voice (`Auto (EN + বাংলা)` / `English` / `বাংলা`), Bengali dari (`।`) streaming, `./scripts/fetch-bengali-voice.sh`** |
 | Answering / reasoning | Claude (cloud) | **local model via Studio Broker, T3 Pi, or T3 Maple** |
 | Seeing your screen (vision) | Claude vision (cloud) | **local vision model + 100% on-device Apple Vision OCR fallback across Studio Broker, T3 Pi, and T3 Maple** |
 | Full-page browser Q&A | viewport screenshot only | **reads the full open webpage below the fold locally via Accessibility (Safari, Chrome, Brave, Edge, Arc, Orion, Firefox, Dia) with zero scrolling** |
 | Pointing the blue cursor | Claude `[POINT]` coords | **local grounding VLM `[POINT]` → same overlay** |
 | Animated sketches & visual stage | — | **smooth hand-drawn 120 FPS sketches + 100% offline 2D/3D interactive SVG/WebGL1/Canvas2D stage (`window.LCInk` & `window.LC3D`)** |
-| Text-to-speech | ElevenLabs (cloud) | **neural Piper voice on-device** (Apple voice fallback) |
+| Text-to-speech | ElevenLabs (cloud) | **configurable local TTS: Studio Speech Server (`svara-tts`), on-device CPU neural (`Kokoro-82M` / Piper / `vits-coqui-bn-custom_female`), or Apple Voice (`Auto` defaults to on-device CPU in Maple mode)** |
+| Silent Conversational Advocate | — | **toggleable (`Option + Shift + Space`) live conversation coach: pre-brief + presets, continuous VAD, Claims Ledger, 100% silent hand-drawn visual cues invisible on screen shares across all 3 backends** |
 | Per-role routing & profiles | — | **mix engines per role (`chat`, `vision`, `grounding`, `drive`) + custom `ModelProfile`s** |
 | Open apps / browser / clipboard | — | **deterministic, on-device actions** |
 | Computer use & Drive mode | none | **unified `Vision + AX` (Studio Broker / T3 Pi) & text-only `AX-only` (`pi-maple`, 0 screenshots) via Drive shortcut or multi-step voice** |
@@ -164,6 +166,26 @@ scripts/release.sh            # build + DMG + publish the GitHub Release (mainta
   on-device, screenshots your current screen, asks the local vision model, speaks
   the answer, and — when it helps — flies the blue cursor to the relevant button,
   menu, or field.
+- **Speak & respond in Bengali (বাংলা) + configurable local voice stack:** pick
+  **Auto (EN + বাংলা)**, **English**, or **বাংলা** in the panel's **Voice & Language**
+  section — or ask mid-conversation (*"respond in Bengali"*, *"বাংলায় বলো"*). Run
+  `./scripts/fetch-bengali-voice.sh` once to install on-device CPU `whisper-large-v3-turbo`
+  STT and `vits-coqui-bn-custom_female` Bengali neural TTS (add `--kokoro` for optional
+  Kokoro English neural TTS). Separate **STT** and **TTS** pickers let you choose **Auto**,
+  **Studio Speech Server (`127.0.0.1:8301`)**, **On-Device CPU**, or **Apple Built-In**.
+  When **T3 Maple** is your active backend, **Auto** automatically resolves STT and TTS to
+  **On-Device CPU** (0% Studio load) while keeping every engine explicitly selectable.
+- **Silent Conversational Advocate mode (`Option + Shift + Space`):** toggle live,
+  100% silent visual coaching during calls or meetings without touching push-to-talk.
+  Set a quick pre-brief (who you're talking to, your goal, and optional background notes)
+  from presets (**Medical / Practitioner**, **Negotiation / Sales**, **Technical / Review**,
+  or **Custom**) in the panel, then press **Option + Shift + Space** (configurable) to start
+  or stop continuous VAD listening. A zero-LLM EN/BN backchannel gate drops small talk, a
+  24-item Claims Ledger tracks earlier numbers/promises to spot contradictions, and
+  hand-drawn coaching cards (*Pause & ask…*, verification checks, caution/contradiction
+  alerts) appear in a non-activating overlay invisible to screen shares (`sharingType = .none`)
+  with zero audio output — working identically across **Studio Broker**, **T3 Pi**, and
+  **T3 Maple** (with an optional per-feature backend override).
 - **Ask about your screen:** *"what does this button do?"*, *"where do I click to
   export?"*, *"explain this error."*
 - **Ask about an open webpage (below the fold, no scrolling):** with **Safari**,

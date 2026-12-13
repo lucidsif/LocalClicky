@@ -29,6 +29,12 @@ enum ModelPreferences {
     static let autoFailoverToMapleKey = "localClicky.autoFailoverToMaple"
     static let autoWebSearchOnPageGapKey = "localClicky.autoWebSearchOnPageGap"
     static let spokenLanguageModeKey = "localClicky.spokenLanguageMode"
+    static let voiceSTTPreferenceKey = "localClicky.voiceSTTPreference"
+    static let voiceTTSPreferenceKey = "localClicky.voiceTTSPreference"
+    static let speechServerURLKey = "localClicky.speechServerURL"
+    static let advocateShortcutKey = "localClicky.advocateShortcut"
+    static let advocateBackendKey = "localClicky.advocateBackend"
+    static let advocateBriefKey = "localClicky.advocateBrief"
     static let defaultMapleWorkingDirectory = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
         .appendingPathComponent("code/LocalClicky", isDirectory: true).path
     static let defaultMaxScreenshotEdge = 1440
@@ -173,6 +179,96 @@ enum ModelPreferences {
                 .flatMap(SpokenLanguageMode.init(rawValue:)) ?? .auto
         }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: spokenLanguageModeKey) }
+    }
+
+    /// Preferred speech-to-text engine (`auto`, `speechServer`, `onDeviceCPU`, `appleBuiltIn`).
+    static var voiceSTTPreference: VoiceSTTPreference {
+        get {
+            UserDefaults.standard.string(forKey: voiceSTTPreferenceKey)
+                .flatMap(VoiceSTTPreference.init(rawValue:)) ?? .auto
+        }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: voiceSTTPreferenceKey) }
+    }
+
+    /// Preferred text-to-speech engine (`auto`, `speechServer`, `onDeviceCPU`, `appleBuiltIn`).
+    static var voiceTTSPreference: VoiceTTSPreference {
+        get {
+            UserDefaults.standard.string(forKey: voiceTTSPreferenceKey)
+                .flatMap(VoiceTTSPreference.init(rawValue:)) ?? .auto
+        }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: voiceTTSPreferenceKey) }
+    }
+
+    /// Loopback URL for the optional local Mac Studio speech sidecar (default `http://127.0.0.1:8301`).
+    static var speechServerURL: String {
+        get {
+            let stored = UserDefaults.standard.string(forKey: speechServerURLKey)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if let stored, !stored.isEmpty { return stored }
+            return LocalSpeechServerClient.defaultBaseURL.absoluteString
+        }
+        set {
+            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                UserDefaults.standard.removeObject(forKey: speechServerURLKey)
+            } else {
+                UserDefaults.standard.set(trimmed, forKey: speechServerURLKey)
+            }
+        }
+    }
+
+    /// Validated loopback-only URL for the speech sidecar. Falls back to `defaultBaseURL`
+    /// if the stored URL is invalid or targets a non-loopback host.
+    static var resolvedSpeechServerURL: URL {
+        guard let url = URL(string: speechServerURL),
+              LocalSpeechServerClient.isLoopbackURL(url) else {
+            return LocalSpeechServerClient.defaultBaseURL
+        }
+        return url
+    }
+
+    /// Universal toggle hotkey for Silent Conversational Advocate. Defaults to `option + shift + space`.
+    static var advocateShortcut: BuddyPushToTalkShortcut.ShortcutOption {
+        get {
+            UserDefaults.standard.string(forKey: advocateShortcutKey)
+                .flatMap(BuddyPushToTalkShortcut.ShortcutOption.init(rawValue:))
+                ?? .optionShiftSpace
+        }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: advocateShortcutKey) }
+    }
+
+    /// Optional backend override for Conversational Advocate evaluations (`nil` = Follow Chat).
+    static var advocateBackendOverride: InferenceBackend? {
+        get {
+            UserDefaults.standard.string(forKey: advocateBackendKey)
+                .flatMap(InferenceBackend.init(rawValue:))
+        }
+        set {
+            if let newValue {
+                UserDefaults.standard.set(newValue.rawValue, forKey: advocateBackendKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: advocateBackendKey)
+            }
+        }
+    }
+
+    /// Persisted user context brief for Conversational Advocate mode.
+    static var advocateBrief: AdvocateBrief {
+        get {
+            if let data = UserDefaults.standard.data(forKey: advocateBriefKey),
+               let decoded = try? JSONDecoder().decode(AdvocateBrief.self, from: data) {
+                return decoded
+            }
+            return AdvocateBrief(
+                goal: AdvocatePreset.medical.exampleGoal,
+                preset: .medical
+            )
+        }
+        set {
+            if let encoded = try? JSONEncoder().encode(newValue) {
+                UserDefaults.standard.set(encoded, forKey: advocateBriefKey)
+            }
+        }
     }
 
     static var driveBackend: InferenceBackend {

@@ -358,4 +358,86 @@ final class BengaliLanguageTests: XCTestCase {
             SelectionContext.selectedTextQuestionSystemPrompt
         )
     }
+
+    func testVoiceSTTAndTTSPreferencesMetadataAndCodable() throws {
+        XCTAssertEqual(VoiceSTTPreference.allCases, [.auto, .speechServer, .onDeviceCPU, .appleBuiltIn])
+        XCTAssertEqual(VoiceSTTPreference.auto.displayName, "Auto (Best Available)")
+        XCTAssertEqual(VoiceSTTPreference.speechServer.displayName, "Studio Speech Server (8301)")
+        XCTAssertEqual(VoiceSTTPreference.onDeviceCPU.displayName, "On-Device Whisper (CPU)")
+        XCTAssertEqual(VoiceSTTPreference.appleBuiltIn.displayName, "Apple Speech (en-US)")
+
+        XCTAssertEqual(VoiceSTTPreference.auto.shortLabel, "Auto")
+        XCTAssertEqual(VoiceSTTPreference.speechServer.shortLabel, "Speech Server")
+        XCTAssertEqual(VoiceSTTPreference.onDeviceCPU.shortLabel, "Whisper CPU")
+        XCTAssertEqual(VoiceSTTPreference.appleBuiltIn.shortLabel, "Apple")
+
+        XCTAssertTrue(VoiceSTTPreference.auto.allowsStudioSpeechServer)
+        XCTAssertTrue(VoiceSTTPreference.speechServer.allowsStudioSpeechServer)
+        XCTAssertFalse(VoiceSTTPreference.onDeviceCPU.allowsStudioSpeechServer)
+        XCTAssertFalse(VoiceSTTPreference.appleBuiltIn.allowsStudioSpeechServer)
+
+        for pref in VoiceSTTPreference.allCases {
+            let encoded = try JSONEncoder().encode(pref)
+            let decoded = try JSONDecoder().decode(VoiceSTTPreference.self, from: encoded)
+            XCTAssertEqual(decoded, pref)
+        }
+
+        XCTAssertEqual(VoiceTTSPreference.allCases, [.auto, .speechServer, .onDeviceCPU, .appleBuiltIn])
+        XCTAssertEqual(VoiceTTSPreference.auto.displayName, "Auto (Best Available)")
+        XCTAssertEqual(VoiceTTSPreference.speechServer.displayName, "Studio Speech Server (svara-tts)")
+        XCTAssertEqual(VoiceTTSPreference.onDeviceCPU.displayName, "On-Device Neural (CPU)")
+        XCTAssertEqual(VoiceTTSPreference.appleBuiltIn.displayName, "Apple Voice (macOS)")
+
+        XCTAssertEqual(VoiceTTSPreference.auto.shortLabel, "Auto")
+        XCTAssertEqual(VoiceTTSPreference.speechServer.shortLabel, "Speech Server")
+        XCTAssertEqual(VoiceTTSPreference.onDeviceCPU.shortLabel, "Neural CPU")
+        XCTAssertEqual(VoiceTTSPreference.appleBuiltIn.shortLabel, "Apple")
+
+        XCTAssertTrue(VoiceTTSPreference.auto.allowsStudioSpeechServer)
+        XCTAssertTrue(VoiceTTSPreference.speechServer.allowsStudioSpeechServer)
+        XCTAssertFalse(VoiceTTSPreference.onDeviceCPU.allowsStudioSpeechServer)
+        XCTAssertFalse(VoiceTTSPreference.appleBuiltIn.allowsStudioSpeechServer)
+
+        for pref in VoiceTTSPreference.allCases {
+            let encoded = try JSONEncoder().encode(pref)
+            let decoded = try JSONDecoder().decode(VoiceTTSPreference.self, from: encoded)
+            XCTAssertEqual(decoded, pref)
+        }
+    }
+
+    func testMapleModeOnDeviceFirstVoicePolicy() {
+        // 1. In Maple mode (.piMaple), `.auto` STT & TTS strictly resolve to `.onDeviceCPU`
+        //    with zero Studio Speech Server access.
+        XCTAssertEqual(VoiceSTTPreference.auto.effectivePreference(activeBackend: .piMaple), .onDeviceCPU)
+        XCTAssertFalse(VoiceSTTPreference.auto.effectiveAllowsStudioSpeechServer(activeBackend: .piMaple))
+        XCTAssertEqual(VoiceTTSPreference.auto.effectivePreference(activeBackend: .piMaple), .onDeviceCPU)
+        XCTAssertFalse(VoiceTTSPreference.auto.effectiveAllowsStudioSpeechServer(activeBackend: .piMaple))
+
+        // 2. Explicit `.speechServer` override still works even in Maple mode.
+        XCTAssertEqual(VoiceSTTPreference.speechServer.effectivePreference(activeBackend: .piMaple), .speechServer)
+        XCTAssertTrue(VoiceSTTPreference.speechServer.effectiveAllowsStudioSpeechServer(activeBackend: .piMaple))
+        XCTAssertEqual(VoiceTTSPreference.speechServer.effectivePreference(activeBackend: .piMaple), .speechServer)
+        XCTAssertTrue(VoiceTTSPreference.speechServer.effectiveAllowsStudioSpeechServer(activeBackend: .piMaple))
+
+        // 3. In Studio Broker and T3 Pi modes, `.auto` preserves `.auto` and allows Speech Server.
+        for backend in [InferenceBackend.studioBroker, .piT3] {
+            XCTAssertEqual(VoiceSTTPreference.auto.effectivePreference(activeBackend: backend), .auto)
+            XCTAssertTrue(VoiceSTTPreference.auto.effectiveAllowsStudioSpeechServer(activeBackend: backend))
+            XCTAssertEqual(VoiceTTSPreference.auto.effectivePreference(activeBackend: backend), .auto)
+            XCTAssertTrue(VoiceTTSPreference.auto.effectiveAllowsStudioSpeechServer(activeBackend: backend))
+        }
+
+        // 4. `.onDeviceCPU` and `.appleBuiltIn` never allow Studio Speech Server on any backend.
+        for backend in InferenceBackend.allCases {
+            XCTAssertEqual(VoiceSTTPreference.onDeviceCPU.effectivePreference(activeBackend: backend), .onDeviceCPU)
+            XCTAssertFalse(VoiceSTTPreference.onDeviceCPU.effectiveAllowsStudioSpeechServer(activeBackend: backend))
+            XCTAssertEqual(VoiceSTTPreference.appleBuiltIn.effectivePreference(activeBackend: backend), .appleBuiltIn)
+            XCTAssertFalse(VoiceSTTPreference.appleBuiltIn.effectiveAllowsStudioSpeechServer(activeBackend: backend))
+
+            XCTAssertEqual(VoiceTTSPreference.onDeviceCPU.effectivePreference(activeBackend: backend), .onDeviceCPU)
+            XCTAssertFalse(VoiceTTSPreference.onDeviceCPU.effectiveAllowsStudioSpeechServer(activeBackend: backend))
+            XCTAssertEqual(VoiceTTSPreference.appleBuiltIn.effectivePreference(activeBackend: backend), .appleBuiltIn)
+            XCTAssertFalse(VoiceTTSPreference.appleBuiltIn.effectiveAllowsStudioSpeechServer(activeBackend: backend))
+        }
+    }
 }

@@ -34,26 +34,69 @@ protocol BuddyTranscriptionProvider {
 }
 
 enum BuddyTranscriptionProviderFactory {
-    /// Selects the on-device speech-to-text backend for `mode`. There is no
-    /// cloud transcription backend to fall back to (or leak audio to) — nothing
-    /// you say ever leaves the machine.
-    static func makeProvider(for mode: SpokenLanguageMode) -> any BuddyTranscriptionProvider {
+    /// Selects the local speech-to-text backend for `mode`, user `sttPreference`, and `activeBackend`.
+    /// There is no cloud transcription backend — nothing you say ever leaves the machine.
+    static func makeProvider(
+        for mode: SpokenLanguageMode,
+        sttPreference: VoiceSTTPreference,
+        activeBackend: InferenceBackend = .studioBroker,
+        speechServerURL: URL = LocalSpeechServerClient.defaultBaseURL
+    ) -> any BuddyTranscriptionProvider {
+        let localFallback: any BuddyTranscriptionProvider = makeLocalFallback(for: mode)
+        let effective = sttPreference.effectivePreference(activeBackend: activeBackend)
         let provider: any BuddyTranscriptionProvider
-        switch mode {
-        case .english:
+
+        switch effective {
+        case .appleBuiltIn:
             provider = AppleSpeechTranscriptionProvider()
-        case .auto, .bengali:
+        case .onDeviceCPU:
             if SherpaWhisperTranscriptionProvider.isModelInstalled {
                 provider = SherpaWhisperTranscriptionProvider(languageHint: mode.whisperLanguageHint)
             } else {
                 provider = AppleSpeechTranscriptionProvider()
             }
+        case .speechServer:
+            provider = LocalSpeechServerTranscriptionProvider(
+                baseURL: speechServerURL,
+                languageHint: mode.whisperLanguageHint,
+                fallbackProvider: localFallback
+            )
+        case .auto:
+            provider = LocalSpeechServerTranscriptionProvider(
+                baseURL: speechServerURL,
+                languageHint: mode.whisperLanguageHint,
+                fallbackProvider: localFallback
+            )
         }
-        print("🎙️ Transcription: using \(provider.displayName) (on-device, mode: \(mode.rawValue))")
+
+        print("🎙️ Transcription: using \(provider.displayName) (pref: \(sttPreference.rawValue), effective: \(effective.rawValue), backend: \(activeBackend.rawValue), mode: \(mode.rawValue))")
         return provider
     }
 
+    /// Selects the local speech-to-text backend for `mode` using `.auto` preference.
+    static func makeProvider(for mode: SpokenLanguageMode) -> any BuddyTranscriptionProvider {
+        makeProvider(for: mode, sttPreference: .auto, activeBackend: ModelPreferences.activeBackend)
+    }
+
     static func makeDefaultProvider() -> any BuddyTranscriptionProvider {
-        makeProvider(for: ModelPreferences.spokenLanguageMode)
+        makeProvider(
+            for: ModelPreferences.spokenLanguageMode,
+            sttPreference: ModelPreferences.voiceSTTPreference,
+            activeBackend: ModelPreferences.activeBackend,
+            speechServerURL: ModelPreferences.resolvedSpeechServerURL
+        )
+    }
+
+    private static func makeLocalFallback(for mode: SpokenLanguageMode) -> any BuddyTranscriptionProvider {
+        switch mode {
+        case .english:
+            return AppleSpeechTranscriptionProvider()
+        case .auto, .bengali:
+            if SherpaWhisperTranscriptionProvider.isModelInstalled {
+                return SherpaWhisperTranscriptionProvider(languageHint: mode.whisperLanguageHint)
+            } else {
+                return AppleSpeechTranscriptionProvider()
+            }
+        }
     }
 }

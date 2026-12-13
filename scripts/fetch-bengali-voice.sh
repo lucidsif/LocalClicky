@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 #
-# fetch-bengali-voice.sh — download 100% on-device open-source Bengali neural TTS
-# and multilingual offline Whisper STT models from official k2-fsa/sherpa-onnx
-# GitHub Releases into BOTH:
-#   1. vendor/sherpa/{voice-bn,asr-whisper}
-#   2. ~/Library/Application Support/LocalClicky/sherpa/{voice-bn,asr-whisper}
+# fetch-bengali-voice.sh — download 100% on-device open-source Bengali neural TTS,
+# multilingual offline Whisper STT, and optional Kokoro English neural TTS models
+# from official k2-fsa/sherpa-onnx GitHub Releases into BOTH:
+#   1. vendor/sherpa/{voice-bn,asr-whisper,voice-kokoro}
+#   2. ~/Library/Application Support/LocalClicky/sherpa/{voice-bn,asr-whisper,voice-kokoro}
 #
 # Installing into Application Support lets an already-installed
 # /Applications/LocalClicky.app pick up the models immediately without a rebuild,
@@ -12,10 +12,12 @@
 #
 # Usage:
 #   ./scripts/fetch-bengali-voice.sh
-#   ./scripts/fetch-bengali-voice.sh --whisper=turbo
+#   ./scripts/fetch-bengali-voice.sh --kokoro
+#   ./scripts/fetch-bengali-voice.sh --kokoro-only
+#   ./scripts/fetch-bengali-voice.sh --whisper=small
 #   ./scripts/fetch-bengali-voice.sh --tts-only
 #   ./scripts/fetch-bengali-voice.sh --stt-only --whisper=medium
-#   WHISPER_MODEL=turbo ./scripts/fetch-bengali-voice.sh
+#   WHISPER_MODEL=small ./scripts/fetch-bengali-voice.sh
 #
 set -euo pipefail
 
@@ -23,9 +25,10 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_SHERPA_DST="$ROOT/vendor/sherpa"
 APP_SUPPORT_SHERPA_DST="$HOME/Library/Application Support/LocalClicky/sherpa"
 
-WHISPER_MODEL="${WHISPER_MODEL:-small}"
+WHISPER_MODEL="${WHISPER_MODEL:-turbo}"
 INSTALL_TTS=1
 INSTALL_STT=1
+FETCH_KOKORO="${FETCH_KOKORO:-0}"
 
 usage() {
   cat <<'EOF'
@@ -34,11 +37,14 @@ Usage: fetch-bengali-voice.sh [options]
 Options:
   --tts-only                  Install only Bengali neural TTS (vits-coqui-bn-custom_female)
   --stt-only                  Install only offline Whisper STT
-  --whisper=MODEL             Whisper model size: small (default), medium, turbo, or base
+  --whisper=MODEL             Whisper model size: turbo (default), small, medium, or base
+  --kokoro                    Also install optional Kokoro English neural TTS (kokoro-en-v0_19)
+  --kokoro-only               Install only optional Kokoro English neural TTS (kokoro-en-v0_19)
   -h, --help                  Show this help message
 
 Environment:
-  WHISPER_MODEL               Same as --whisper=MODEL (default: small)
+  WHISPER_MODEL               Same as --whisper=MODEL (default: turbo)
+  FETCH_KOKORO                Set to 1 to also install Kokoro English neural TTS (default: 0)
 EOF
 }
 
@@ -54,13 +60,23 @@ while [ $# -gt 0 ]; do
       INSTALL_STT=1
       shift
       ;;
+    --kokoro)
+      FETCH_KOKORO=1
+      shift
+      ;;
+    --kokoro-only)
+      INSTALL_TTS=0
+      INSTALL_STT=0
+      FETCH_KOKORO=1
+      shift
+      ;;
     --whisper=*)
       WHISPER_MODEL="${1#*=}"
       shift
       ;;
     --whisper)
       if [ $# -lt 2 ]; then
-        echo "error: --whisper requires a value (small, medium, turbo, base)" >&2
+        echo "error: --whisper requires a value (turbo, small, medium, base)" >&2
         exit 1
       fi
       WHISPER_MODEL="$2"
@@ -81,12 +97,12 @@ done
 case "$WHISPER_MODEL" in
   small|medium|turbo|base) ;;
   *)
-    echo "error: unsupported WHISPER_MODEL '$WHISPER_MODEL' (expected: small, medium, turbo, or base)" >&2
+    echo "error: unsupported WHISPER_MODEL '$WHISPER_MODEL' (expected: turbo, small, medium, or base)" >&2
     exit 1
     ;;
 esac
 
-if [ "$INSTALL_TTS" -eq 0 ] && [ "$INSTALL_STT" -eq 0 ]; then
+if [ "$INSTALL_TTS" -eq 0 ] && [ "$INSTALL_STT" -eq 0 ] && [ "$FETCH_KOKORO" -eq 0 ]; then
   echo "error: nothing to install (cannot combine --tts-only and --stt-only)" >&2
   exit 1
 fi
@@ -99,6 +115,9 @@ TTS_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/${TT
 
 WHISPER_ARCHIVE_NAME="sherpa-onnx-whisper-${WHISPER_MODEL}"
 WHISPER_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/${WHISPER_ARCHIVE_NAME}.tar.bz2"
+
+KOKORO_ARCHIVE_NAME="kokoro-en-v0_19"
+KOKORO_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/${KOKORO_ARCHIVE_NAME}.tar.bz2"
 
 INSTALLED_SUMMARY=()
 
@@ -210,12 +229,44 @@ if [ "$INSTALL_STT" -eq 1 ]; then
   INSTALLED_SUMMARY+=("  - $APP_SUPPORT_SHERPA_DST/asr-whisper")
 fi
 
+if [ "$FETCH_KOKORO" -eq 1 ]; then
+  echo "==> Downloading Kokoro English neural TTS (${KOKORO_ARCHIVE_NAME})…"
+  curl -L --fail --progress-bar "$KOKORO_URL" -o "$TMP/voice-kokoro.tar.bz2"
+
+  echo "==> Extracting Kokoro English neural TTS…"
+  mkdir -p "$TMP/kokoro-extract"
+  tar -xjf "$TMP/voice-kokoro.tar.bz2" -C "$TMP/kokoro-extract"
+
+  KOKORO_SRC="$TMP/kokoro-extract/$KOKORO_ARCHIVE_NAME"
+  if [ ! -d "$KOKORO_SRC" ]; then
+    KOKORO_MODEL_PATH="$(find "$TMP/kokoro-extract" -maxdepth 2 -type f -name 'model.onnx' | head -n 1 || true)"
+    if [ -n "$KOKORO_MODEL_PATH" ]; then
+      KOKORO_SRC="$(dirname "$KOKORO_MODEL_PATH")"
+    else
+      echo "error: could not locate model.onnx in extracted Kokoro TTS archive" >&2
+      exit 1
+    fi
+  fi
+
+  if [ ! -f "$KOKORO_SRC/model.onnx" ] || [ ! -f "$KOKORO_SRC/tokens.txt" ] || [ ! -f "$KOKORO_SRC/voices.bin" ]; then
+    echo "error: expected model.onnx, tokens.txt, and voices.bin in $KOKORO_SRC" >&2
+    exit 1
+  fi
+
+  echo "==> Installing Kokoro English neural TTS into vendor/sherpa/voice-kokoro and Application Support…"
+  install_dir_to_both_targets "$KOKORO_SRC" "voice-kokoro"
+  KOKORO_SIZE="$(du -sh "$REPO_SHERPA_DST/voice-kokoro" | awk '{print $1}')"
+  INSTALLED_SUMMARY+=("Kokoro English TTS (${KOKORO_ARCHIVE_NAME}, ${KOKORO_SIZE}):")
+  INSTALLED_SUMMARY+=("  - $REPO_SHERPA_DST/voice-kokoro")
+  INSTALLED_SUMMARY+=("  - $APP_SUPPORT_SHERPA_DST/voice-kokoro")
+fi
+
 # Strip quarantine across both parent sherpa directories for safety.
 xattr -dr com.apple.quarantine "$REPO_SHERPA_DST" 2>/dev/null || true
 xattr -dr com.apple.quarantine "$APP_SUPPORT_SHERPA_DST" 2>/dev/null || true
 
 echo ""
-echo "==> On-device Bengali voice & multilingual Whisper models ready:"
+echo "==> On-device voice & multilingual Whisper models ready:"
 for line in "${INSTALLED_SUMMARY[@]}"; do
   echo "$line"
 done

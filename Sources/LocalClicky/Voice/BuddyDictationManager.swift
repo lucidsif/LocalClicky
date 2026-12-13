@@ -20,6 +20,7 @@ enum BuddyPushToTalkShortcut {
         case shiftControl
         case controlOptionSpace
         case shiftControlSpace
+        case optionShiftSpace
 
         var displayText: String {
             switch self {
@@ -33,6 +34,8 @@ enum BuddyPushToTalkShortcut {
                 return "ctrl + option + space"
             case .shiftControlSpace:
                 return "shift + control + space"
+            case .optionShiftSpace:
+                return "option + shift + space"
             }
         }
 
@@ -48,6 +51,8 @@ enum BuddyPushToTalkShortcut {
                 return ["ctrl", "option", "space"]
             case .shiftControlSpace:
                 return ["shift", "control", "space"]
+            case .optionShiftSpace:
+                return ["option", "shift", "space"]
             }
         }
 
@@ -59,7 +64,7 @@ enum BuddyPushToTalkShortcut {
                 return [.control, .option]
             case .shiftControl:
                 return [.shift, .control]
-            case .controlOptionSpace, .shiftControlSpace:
+            case .controlOptionSpace, .shiftControlSpace, .optionShiftSpace:
                 return nil
             }
         }
@@ -76,6 +81,8 @@ enum BuddyPushToTalkShortcut {
                 return [.control, .option]
             case .shiftControlSpace:
                 return [.shift, .control]
+            case .optionShiftSpace:
+                return [.option, .shift]
             }
         }
 

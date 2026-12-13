@@ -45,6 +45,92 @@ public enum SpokenLanguageMode: String, CaseIterable, Codable, Equatable, Sendab
     }
 }
 
+/// User-selectable speech-to-text (STT) engine preference.
+/// Lets users pin CPU-only on-device models when Mac Studio GPU is loaded,
+/// or prefer the shared loopback Speech Server (`127.0.0.1:8301`).
+public enum VoiceSTTPreference: String, CaseIterable, Codable, Equatable, Sendable {
+    case auto
+    case speechServer
+    case onDeviceCPU
+    case appleBuiltIn
+
+    public var displayName: String {
+        switch self {
+        case .auto: return "Auto (Best Available)"
+        case .speechServer: return "Studio Speech Server (8301)"
+        case .onDeviceCPU: return "On-Device Whisper (CPU)"
+        case .appleBuiltIn: return "Apple Speech (en-US)"
+        }
+    }
+
+    public var shortLabel: String {
+        switch self {
+        case .auto: return "Auto"
+        case .speechServer: return "Speech Server"
+        case .onDeviceCPU: return "Whisper CPU"
+        case .appleBuiltIn: return "Apple"
+        }
+    }
+
+    public var allowsStudioSpeechServer: Bool {
+        self == .auto || self == .speechServer
+    }
+
+    /// Resolves `.auto` strictly to `.onDeviceCPU` when `activeBackend == .piMaple`
+    /// so Maple mode never defaults to Studio resources, while preserving explicit overrides.
+    public func effectivePreference(activeBackend: InferenceBackend) -> VoiceSTTPreference {
+        if self == .auto && activeBackend == .piMaple { return .onDeviceCPU }
+        return self
+    }
+
+    public func effectiveAllowsStudioSpeechServer(activeBackend: InferenceBackend) -> Bool {
+        effectivePreference(activeBackend: activeBackend).allowsStudioSpeechServer
+    }
+}
+
+/// User-selectable text-to-speech (TTS) engine preference.
+/// Lets users pin CPU-only on-device neural voices (`sherpa-onnx` Kokoro/Piper/VITS)
+/// or Apple Voice with zero Mac Studio GPU load, or prefer loopback `svara-tts`.
+public enum VoiceTTSPreference: String, CaseIterable, Codable, Equatable, Sendable {
+    case auto
+    case speechServer
+    case onDeviceCPU
+    case appleBuiltIn
+
+    public var displayName: String {
+        switch self {
+        case .auto: return "Auto (Best Available)"
+        case .speechServer: return "Studio Speech Server (svara-tts)"
+        case .onDeviceCPU: return "On-Device Neural (CPU)"
+        case .appleBuiltIn: return "Apple Voice (macOS)"
+        }
+    }
+
+    public var shortLabel: String {
+        switch self {
+        case .auto: return "Auto"
+        case .speechServer: return "Speech Server"
+        case .onDeviceCPU: return "Neural CPU"
+        case .appleBuiltIn: return "Apple"
+        }
+    }
+
+    public var allowsStudioSpeechServer: Bool {
+        self == .auto || self == .speechServer
+    }
+
+    /// Resolves `.auto` strictly to `.onDeviceCPU` when `activeBackend == .piMaple`
+    /// so Maple mode never defaults to Studio resources, while preserving explicit overrides.
+    public func effectivePreference(activeBackend: InferenceBackend) -> VoiceTTSPreference {
+        if self == .auto && activeBackend == .piMaple { return .onDeviceCPU }
+        return self
+    }
+
+    public func effectiveAllowsStudioSpeechServer(activeBackend: InferenceBackend) -> Bool {
+        effectivePreference(activeBackend: activeBackend).allowsStudioSpeechServer
+    }
+}
+
 /// Pure helpers for detecting Bengali script, explicit language switches,
 /// sticky conversation language, and response-language system instructions.
 public enum SpokenLanguageDetector {

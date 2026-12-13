@@ -17,6 +17,7 @@ final class VoiceSessionController {
 
     private var shortcutTransitionCancellable: AnyCancellable?
     private var driveShortcutTransitionCancellable: AnyCancellable?
+    private var advocateToggleCancellable: AnyCancellable?
     private var escapePressedCancellable: AnyCancellable?
     private var voiceStateCancellable: AnyCancellable?
     private var audioPowerCancellable: AnyCancellable?
@@ -51,7 +52,8 @@ final class VoiceSessionController {
         onTalkReleased: @escaping @MainActor () -> Void,
         onDrivePressed: @escaping @MainActor () -> Void,
         onDriveReleased: @escaping @MainActor () -> Void,
-        onEscapePressed: @escaping @MainActor () -> Void = {}
+        onEscapePressed: @escaping @MainActor () -> Void = {},
+        onAdvocateToggle: @escaping @MainActor () -> Void = {}
     ) {
         dictationManager.onListeningStarted = onListeningStarted
 
@@ -114,6 +116,13 @@ final class VoiceSessionController {
             .sink {
                 onEscapePressed()
             }
+
+        advocateToggleCancellable = shortcutMonitor
+            .advocateTogglePublisher
+            .receive(on: DispatchQueue.main)
+            .sink {
+                onAdvocateToggle()
+            }
     }
 
     func setShortcutMonitoringActive(_ active: Bool) {
@@ -126,6 +135,10 @@ final class VoiceSessionController {
 
     func reloadDriveShortcut() {
         shortcutMonitor.reloadDriveShortcut()
+    }
+
+    func reloadAdvocateShortcut() {
+        shortcutMonitor.reloadAdvocateShortcut()
     }
 
     func beginDictation(onTranscript: @escaping @MainActor (String) -> Void) {
@@ -157,6 +170,8 @@ final class VoiceSessionController {
         shortcutTransitionCancellable = nil
         driveShortcutTransitionCancellable?.cancel()
         driveShortcutTransitionCancellable = nil
+        advocateToggleCancellable?.cancel()
+        advocateToggleCancellable = nil
         escapePressedCancellable?.cancel()
         escapePressedCancellable = nil
         voiceStateCancellable?.cancel()

@@ -59,6 +59,11 @@ if [ -d "$ROOT/vendor/sherpa/asr-whisper" ]; then
   mkdir -p "$SHERPA_DST/asr-whisper"
   cp -R "$ROOT/vendor/sherpa/asr-whisper/." "$SHERPA_DST/asr-whisper/"
 fi
+if [ -d "$ROOT/vendor/sherpa/voice-kokoro" ]; then
+  echo "    bundling optional Kokoro English neural voice (voice-kokoro)…"
+  mkdir -p "$SHERPA_DST/voice-kokoro"
+  cp -R "$ROOT/vendor/sherpa/voice-kokoro/." "$SHERPA_DST/voice-kokoro/"
+fi
 if [ -d "$SHERPA_DST" ]; then
   xattr -dr com.apple.quarantine "$SHERPA_DST" 2>/dev/null || true
 fi

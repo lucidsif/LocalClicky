@@ -64,6 +64,7 @@ struct CompanionPanelView: View {
     /// Editable backend configuration inputs.
     @State private var studioBrokerURLInput: String = ModelPreferences.studioBrokerURL
     @State private var mapleWorkingDirInput: String = ModelPreferences.mapleWorkingDirectory
+    @State private var speechServerURLInput: String = ModelPreferences.speechServerURL
 
     // Drive mode settings, bound directly to UserDefaults via ModelPreferences keys
     // so pickers and toggles reflect changes immediately.
@@ -131,6 +132,10 @@ struct CompanionPanelView: View {
                             .padding(.top, DS.Spacing.sm)
 
                         voiceLanguageSection
+                            .padding(.horizontal, DS.Spacing.lg)
+                            .padding(.top, DS.Spacing.sm)
+
+                        conversationalAdvocateSection
                             .padding(.horizontal, DS.Spacing.lg)
                             .padding(.top, DS.Spacing.sm)
 
@@ -934,6 +939,7 @@ struct CompanionPanelView: View {
     private func syncBackendInputsFromPreferences() {
         studioBrokerURLInput = ModelPreferences.studioBrokerURL
         mapleWorkingDirInput = ModelPreferences.mapleWorkingDirectory
+        speechServerURLInput = ModelPreferences.speechServerURL
     }
 
     private var studioBrokerConfigRow: some View {
@@ -1135,38 +1141,41 @@ struct CompanionPanelView: View {
 
     // MARK: - Voice & Language
 
+    private func sttPreferenceLabel(_ preference: VoiceSTTPreference) -> String {
+        switch preference {
+        case .auto: return "Auto"
+        case .speechServer: return "Speech Server (8301)"
+        case .onDeviceCPU: return "Whisper CPU"
+        case .appleBuiltIn: return "Apple"
+        }
+    }
+
+    private func ttsPreferenceLabel(_ preference: VoiceTTSPreference) -> String {
+        switch preference {
+        case .auto: return "Auto"
+        case .speechServer: return "Speech Server"
+        case .onDeviceCPU: return "Neural CPU"
+        case .appleBuiltIn: return "Apple"
+        }
+    }
+
     private var voiceLanguageSection: some View {
         _ = companionManager.voiceEngineRevision
         let mode = companionManager.spokenLanguageMode
-        let sttReady = companionManager.isBengaliSTTInstalled
-        let ttsReady = companionManager.isBengaliTTSAvailable
+        let sttPref = companionManager.voiceSTTPreference
+        let ttsPref = companionManager.voiceTTSPreference
+        let allowsSpeechServer = sttPref.effectiveAllowsStudioSpeechServer(activeBackend: companionManager.activeBackend)
+            || ttsPref.effectiveAllowsStudioSpeechServer(activeBackend: companionManager.activeBackend)
+        let serverHealthy = companionManager.isSpeechServerHealthy
+        let ttsBengaliReady = companionManager.isBengaliTTSAvailable
 
         return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Text("VOICE & LANGUAGE")
-                    .font(.system(size: 10, weight: .semibold, design: .rounded))
-                    .foregroundColor(DS.Colors.textTertiary)
-                    .accessibilityAddTraits(.isHeader)
+            Text("VOICE & LANGUAGE")
+                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                .foregroundColor(DS.Colors.textTertiary)
+                .accessibilityAddTraits(.isHeader)
 
-                Spacer()
-
-                if mode != .english {
-                    Button(action: { companionManager.refreshVoiceEngines() }) {
-                        HStack(spacing: 3) {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 9, weight: .semibold))
-                            Text("Reload")
-                                .font(.system(size: 10, weight: .medium))
-                        }
-                        .foregroundColor(DS.Colors.blue400)
-                    }
-                    .buttonStyle(.plain)
-                    .pointerCursor()
-                    .help("Reload on-device Bengali voice and Whisper STT")
-                    .accessibilityLabel("Reload voice engines")
-                }
-            }
-
+            // Spoken language picker
             HStack {
                 Text("Spoken language")
                     .font(.system(size: 13, weight: .medium))
@@ -1196,24 +1205,545 @@ struct CompanionPanelView: View {
                 .frame(maxWidth: 165, alignment: .trailing)
                 .pointerCursor()
             }
-            .padding(.vertical, 2)
+            .padding(.vertical, 1)
 
-            if mode != .english {
+            // STT engine picker
+            HStack {
+                Text("STT engine")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(DS.Colors.textSecondary)
+
+                Spacer()
+
+                Menu {
+                    ForEach(VoiceSTTPreference.allCases, id: \.self) { option in
+                        Button(action: {
+                            companionManager.setVoiceSTTPreference(option)
+                        }) {
+                            if option == sttPref {
+                                Label(sttPreferenceLabel(option), systemImage: "checkmark")
+                            } else {
+                                Text(sttPreferenceLabel(option))
+                            }
+                        }
+                    }
+                } label: {
+                    MenuChip(text: sttPreferenceLabel(sttPref))
+                }
+                .accessibilityLabel("STT engine")
+                .accessibilityValue(sttPreferenceLabel(sttPref))
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(maxWidth: 175, alignment: .trailing)
+                .pointerCursor()
+            }
+            .padding(.vertical, 1)
+
+            // TTS engine picker
+            HStack {
+                Text("TTS engine")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(DS.Colors.textSecondary)
+
+                Spacer()
+
+                Menu {
+                    ForEach(VoiceTTSPreference.allCases, id: \.self) { option in
+                        Button(action: {
+                            companionManager.setVoiceTTSPreference(option)
+                        }) {
+                            if option == ttsPref {
+                                Label(ttsPreferenceLabel(option), systemImage: "checkmark")
+                            } else {
+                                Text(ttsPreferenceLabel(option))
+                            }
+                        }
+                    }
+                } label: {
+                    MenuChip(text: ttsPreferenceLabel(ttsPref))
+                }
+                .accessibilityLabel("TTS engine")
+                .accessibilityValue(ttsPreferenceLabel(ttsPref))
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(maxWidth: 175, alignment: .trailing)
+                .pointerCursor()
+            }
+            .padding(.vertical, 1)
+
+            if allowsSpeechServer {
+                // Compact Speech Server row with status dot, editable loopback URL, and Reload
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 6) {
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(serverHealthy ? DS.Colors.success : DS.Colors.warning)
+                                .frame(width: 6, height: 6)
+                            Text("Speech server")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundColor(DS.Colors.textSecondary)
+                            Text(serverHealthy ? "Ready" : "Offline")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundColor(serverHealthy ? DS.Colors.success : DS.Colors.warningText)
+                        }
+
+                        Spacer()
+
+                        Button(action: {
+                            companionManager.setSpeechServerURL(speechServerURLInput)
+                            speechServerURLInput = companionManager.speechServerURL
+                        }) {
+                            HStack(spacing: 3) {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 9, weight: .semibold))
+                                Text("Reload")
+                                    .font(.system(size: 10, weight: .medium))
+                            }
+                            .foregroundColor(DS.Colors.blue400)
+                        }
+                        .buttonStyle(.plain)
+                        .pointerCursor()
+                        .help("Apply Speech Server URL and reload voice engines")
+                        .accessibilityLabel("Reload voice engines")
+                    }
+
+                    TextField("http://127.0.0.1:8301", text: $speechServerURLInput)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(DS.Colors.textPrimary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4)
+                        .background(
+                            RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
+                                .fill(DS.Colors.surface2)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
+                                .stroke(DS.Colors.borderSubtle, lineWidth: 0.5)
+                        )
+                        .accessibilityLabel("Speech server URL")
+                        .accessibilityValue(speechServerURLInput)
+                        .onSubmit {
+                            companionManager.setSpeechServerURL(speechServerURLInput)
+                            speechServerURLInput = companionManager.speechServerURL
+                        }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(
+                    RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
+                        .fill(DS.Colors.surface1)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
+                        .stroke(DS.Colors.borderSubtle, lineWidth: 0.5)
+                )
+            } else {
+                // Zero Mac Studio load indicator when both STT & TTS stay on-device CPU/Apple
+                let zeroStudioBadgeText: String = (
+                    companionManager.activeBackend == .piMaple
+                        && (sttPref == .auto || ttsPref == .auto)
+                )
+                    ? "Maple mode · 0% Studio load · on-device CPU"
+                    : "0% Studio GPU load · CPU/local only"
+                HStack(spacing: 6) {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(DS.Colors.success)
+                            .frame(width: 6, height: 6)
+                        Text(zeroStudioBadgeText)
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundColor(DS.Colors.success)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(
+                        Capsule()
+                            .fill(DS.Colors.success.opacity(0.12))
+                    )
+                    .overlay(
+                        Capsule()
+                            .stroke(DS.Colors.success.opacity(0.28), lineWidth: 0.5)
+                    )
+
+                    Spacer(minLength: 4)
+
+                    Button(action: { companionManager.refreshVoiceEngines() }) {
+                        HStack(spacing: 3) {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 9, weight: .semibold))
+                            Text("Reload")
+                                .font(.system(size: 10, weight: .medium))
+                        }
+                        .foregroundColor(DS.Colors.blue400)
+                    }
+                    .buttonStyle(.plain)
+                    .pointerCursor()
+                    .help("Reload on-device CPU voices and STT")
+                    .accessibilityLabel("Reload voice engines")
+                }
+            }
+
+            // Active voice & STT summary
+            VStack(alignment: .leading, spacing: 3) {
+                voiceEngineStatusRow(
+                    label: "Mic",
+                    detail: companionManager.activeSTTDescription,
+                    isReady: true
+                )
+                voiceEngineStatusRow(
+                    label: "EN",
+                    detail: companionManager.activeEnglishVoiceDescription,
+                    isReady: true
+                )
+                voiceEngineStatusRow(
+                    label: "BN",
+                    detail: ttsBengaliReady
+                        ? companionManager.bengaliTTSDescription
+                        : "Text fallback · run scripts/fetch-bengali-voice.sh",
+                    isReady: ttsBengaliReady
+                )
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
+                    .fill(DS.Colors.surface1)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
+                    .stroke(DS.Colors.borderSubtle, lineWidth: 0.5)
+            )
+        }
+    }
+
+    // MARK: - Conversational Advocate (Silent)
+
+    private var advocateEngineLabel: String {
+        if let override = companionManager.advocateBackendOverride {
+            return override.displayName
+        }
+        return "Follow Chat"
+    }
+
+    private var conversationalAdvocateSection: some View {
+        let isActive = companionManager.isAdvocateActive
+        let brief = companionManager.advocateBrief
+        let currentShortcut = companionManager.advocateShortcut
+        let shortcutConflictsTalk = currentShortcut.conflicts(with: BuddyPushToTalkShortcut.currentShortcutOption)
+        let shortcutConflictsDrive = currentShortcut.conflicts(with: driveShortcut)
+        let emerald = Color(hex: "#34D399")
+        let coral = Color(hex: "#F87171")
+
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 6) {
+                Text("CONVERSATIONAL ADVOCATE · SILENT")
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .foregroundColor(DS.Colors.textTertiary)
+                    .accessibilityAddTraits(.isHeader)
+
+                Spacer()
+
+                Text(currentShortcut.displayText)
+                    .font(.system(size: 9, weight: .medium, design: .monospaced))
+                    .foregroundColor(DS.Colors.textSecondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(
+                        Capsule()
+                            .fill(DS.Colors.surface2)
+                    )
+                    .overlay(
+                        Capsule()
+                            .stroke(DS.Colors.borderSubtle, lineWidth: 0.5)
+                    )
+            }
+
+            // Primary Start / Stop toggle button
+            Button(action: { companionManager.toggleAdvocateMode() }) {
+                HStack(spacing: 7) {
+                    Circle()
+                        .fill(isActive ? coral : emerald)
+                        .frame(width: 7, height: 7)
+                        .shadow(color: (isActive ? coral : emerald).opacity(0.6), radius: 3)
+
+                    Text(isActive ? "Stop Silent Advocate" : "Start Silent Advocate")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(DS.Colors.textPrimary)
+
+                    Spacer()
+
+                    Image(systemName: isActive ? "stop.fill" : "ear.badge.waveform")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(isActive ? coral : emerald)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .frame(maxWidth: .infinity)
+                .background(
+                    RoundedRectangle(cornerRadius: DS.CornerRadius.medium, style: .continuous)
+                        .fill((isActive ? coral : emerald).opacity(0.14))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: DS.CornerRadius.medium, style: .continuous)
+                        .stroke((isActive ? coral : emerald).opacity(0.40), lineWidth: 0.8)
+                )
+            }
+            .buttonStyle(.plain)
+            .pointerCursor()
+            .accessibilityLabel(isActive ? "Stop Silent Advocate" : "Start Silent Advocate")
+
+            // Toggle shortcut picker
+            HStack {
+                Text("Toggle shortcut")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(DS.Colors.textSecondary)
+
+                Spacer()
+
+                Menu {
+                    ForEach(BuddyPushToTalkShortcut.ShortcutOption.allCases, id: \.self) { option in
+                        let conflictsTalk = option.conflicts(with: BuddyPushToTalkShortcut.currentShortcutOption)
+                        let conflictsDrive = option.conflicts(with: driveShortcut)
+                        let conflicts = conflictsTalk || conflictsDrive
+                        Button(action: {
+                            companionManager.setAdvocateShortcut(option)
+                        }) {
+                            if option == currentShortcut {
+                                Label(option.displayText, systemImage: "checkmark")
+                            } else if conflictsTalk {
+                                Text("\(option.displayText)  ·  used by Talk")
+                            } else if conflictsDrive {
+                                Text("\(option.displayText)  ·  used by Drive")
+                            } else {
+                                Text(option.displayText)
+                            }
+                        }
+                        .disabled(conflicts)
+                    }
+                } label: {
+                    MenuChip(text: currentShortcut.displayText)
+                }
+                .accessibilityLabel("Advocate toggle shortcut")
+                .accessibilityValue(currentShortcut.displayText)
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(maxWidth: 185, alignment: .trailing)
+                .pointerCursor()
+            }
+            .padding(.vertical, 1)
+
+            if shortcutConflictsTalk || shortcutConflictsDrive {
+                Text("Conflicts with \(shortcutConflictsTalk ? "Talk" : "Drive") — choose another shortcut.")
+                    .font(.system(size: 9.5, weight: .regular))
+                    .foregroundColor(DS.Colors.warningText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            // Advocate engine picker
+            HStack {
+                Text("Advocate engine")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(DS.Colors.textSecondary)
+
+                Spacer()
+
+                Menu {
+                    Button(action: { companionManager.setAdvocateBackendOverride(nil) }) {
+                        if companionManager.advocateBackendOverride == nil {
+                            Label("Follow Chat", systemImage: "checkmark")
+                        } else {
+                            Text("Follow Chat")
+                        }
+                    }
+                    Divider()
+                    ForEach(InferenceBackend.allCases, id: \.self) { backend in
+                        Button(action: { companionManager.setAdvocateBackendOverride(backend) }) {
+                            if companionManager.advocateBackendOverride == backend {
+                                Label(backend.displayName, systemImage: "checkmark")
+                            } else {
+                                Text(backend.displayName)
+                            }
+                        }
+                    }
+                } label: {
+                    MenuChip(text: advocateEngineLabel)
+                }
+                .accessibilityLabel("Advocate engine")
+                .accessibilityValue(advocateEngineLabel)
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(maxWidth: 175, alignment: .trailing)
+                .pointerCursor()
+            }
+            .padding(.vertical, 1)
+
+            // Preset picker
+            HStack {
+                Text("Preset")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(DS.Colors.textSecondary)
+
+                Spacer()
+
+                Menu {
+                    ForEach(AdvocatePreset.allCases, id: \.self) { preset in
+                        Button(action: { companionManager.applyAdvocatePreset(preset) }) {
+                            if preset == brief.preset {
+                                Label(preset.displayName, systemImage: "checkmark")
+                            } else {
+                                Text(preset.displayName)
+                            }
+                        }
+                    }
+                } label: {
+                    MenuChip(text: brief.preset.displayName)
+                }
+                .accessibilityLabel("Advocate preset")
+                .accessibilityValue(brief.preset.displayName)
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(maxWidth: 185, alignment: .trailing)
+                .pointerCursor()
+            }
+            .padding(.vertical, 1)
+
+            // Compact pre-brief inputs: Who / Situation, Goal / Context, Callout language
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Who / Situation")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundColor(DS.Colors.textTertiary)
+                TextField(
+                    brief.preset.counterpartyPlaceholder,
+                    text: Binding(
+                        get: { companionManager.advocateBrief.counterparty },
+                        set: { newValue in
+                            var updated = companionManager.advocateBrief
+                            updated.counterparty = newValue
+                            companionManager.setAdvocateBrief(updated)
+                        }
+                    )
+                )
+                .textFieldStyle(.plain)
+                .font(.system(size: 11))
+                .foregroundColor(DS.Colors.textPrimary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(
+                    RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
+                        .fill(DS.Colors.surface2)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
+                        .stroke(DS.Colors.borderSubtle, lineWidth: 0.5)
+                )
+                .accessibilityLabel("Who or situation")
+
+                Text("Goal / Context")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundColor(DS.Colors.textTertiary)
+                    .padding(.top, 2)
+                TextField(
+                    "What should Advocate watch for?",
+                    text: Binding(
+                        get: { companionManager.advocateBrief.goal },
+                        set: { newValue in
+                            var updated = companionManager.advocateBrief
+                            updated.goal = newValue
+                            companionManager.setAdvocateBrief(updated)
+                        }
+                    ),
+                    axis: .vertical
+                )
+                .lineLimit(2...3)
+                .textFieldStyle(.plain)
+                .font(.system(size: 11))
+                .foregroundColor(DS.Colors.textPrimary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(
+                    RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
+                        .fill(DS.Colors.surface2)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
+                        .stroke(DS.Colors.borderSubtle, lineWidth: 0.5)
+                )
+                .accessibilityLabel("Goal or context")
+
+                HStack {
+                    Text("Callout language")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(DS.Colors.textSecondary)
+
+                    Spacer()
+
+                    Picker(
+                        "Callout language",
+                        selection: Binding(
+                            get: { companionManager.advocateBrief.calloutLanguage },
+                            set: { newLang in
+                                var updated = companionManager.advocateBrief
+                                updated.calloutLanguage = newLang
+                                companionManager.setAdvocateBrief(updated)
+                            }
+                        )
+                    ) {
+                        ForEach(SpokenLanguageMode.allCases, id: \.self) { option in
+                            Text(option.shortLabel).tag(option)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 148)
+                }
+                .padding(.top, 2)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
+                    .fill(DS.Colors.surface1)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
+                    .stroke(DS.Colors.borderSubtle, lineWidth: 0.5)
+            )
+
+            // Tracked Claims Ledger (when non-empty)
+            if !companionManager.advocateClaimsLedger.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
-                    voiceEngineStatusRow(
-                        label: "Bengali mic",
-                        detail: sttReady
-                            ? "Whisper ready"
-                            : "English mic only · run scripts/fetch-bengali-voice.sh",
-                        isReady: sttReady
-                    )
-                    voiceEngineStatusRow(
-                        label: "Bengali voice",
-                        detail: ttsReady
-                            ? companionManager.bengaliTTSDescription
-                            : "Text fallback · run scripts/fetch-bengali-voice.sh",
-                        isReady: ttsReady
-                    )
+                    HStack {
+                        Text("Tracked Claims (\(companionManager.advocateClaimsLedger.count))")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundColor(DS.Colors.textSecondary)
+
+                        Spacer()
+
+                        Button("Clear") {
+                            companionManager.clearAdvocateSession()
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(DS.Colors.blue400)
+                        .pointerCursor()
+                        .accessibilityLabel("Clear Advocate session")
+                    }
+
+                    ForEach(Array(companionManager.advocateClaimsLedger.enumerated()), id: \.offset) { index, claim in
+                        HStack(alignment: .top, spacing: 5) {
+                            Text("\(index + 1).")
+                                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                .foregroundColor(DS.Colors.textTertiary)
+                            Text(claim)
+                                .font(.system(size: 10, weight: .regular))
+                                .foregroundColor(DS.Colors.textPrimary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 6)
@@ -2134,7 +2664,7 @@ struct CompanionPanelView: View {
         }
         switch companionManager.voiceState {
         case .idle:
-            return "Active"
+            return companionManager.isAdvocateActive ? "Advocate" : "Active"
         case .listening:
             return "Listening"
         case .processing:

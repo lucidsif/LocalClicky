@@ -30,6 +30,13 @@ final class PiperSpeechSynthesisClient: NSObject, SpeechSynthesizing, AVAudioPla
         let dataDirURL: URL?
     }
 
+    private struct KokoroVoiceModelFiles {
+        let modelURL: URL
+        let voicesURL: URL
+        let tokensURL: URL
+        let dataDirURL: URL
+    }
+
     let language: SpokenLanguage
 
     /// Opaque `const SherpaOnnxOfflineTts *`. Wrapped so it can cross to the
@@ -74,6 +81,19 @@ final class PiperSpeechSynthesisClient: NSObject, SpeechSynthesizing, AVAudioPla
         return PiperSpeechSynthesisClient(language: .english, files: files)
     }
 
+    /// True if an optional on-device Kokoro-82M English model (`sherpa/voice-kokoro`)
+    /// is present on disk in any of the searched locations.
+    static var isKokoroEnglishInstalled: Bool {
+        locateKokoroVoiceFiles() != nil
+    }
+
+    /// Loads the optional on-device Kokoro-82M English voice placed under
+    /// `sherpa/voice-kokoro`, or returns nil if not installed or unable to load.
+    static func makeKokoroEnglish() -> PiperSpeechSynthesisClient? {
+        guard let files = locateKokoroVoiceFiles() else { return nil }
+        return PiperSpeechSynthesisClient(kokoroFiles: files)
+    }
+
     /// True if an optional on-device Bengali VITS model (`sherpa/voice-bn`) is
     /// present on disk in any of the searched locations.
     static var isBengaliModelInstalled: Bool {
@@ -87,6 +107,49 @@ final class PiperSpeechSynthesisClient: NSObject, SpeechSynthesizing, AVAudioPla
     static func makeBengali() -> PiperSpeechSynthesisClient? {
         guard let files = locateBengaliVoiceFiles() else { return nil }
         return PiperSpeechSynthesisClient(language: .bengali, files: files)
+    }
+
+    private init?(kokoroFiles: KokoroVoiceModelFiles) {
+        let modelPath = kokoroFiles.modelURL.path
+        let voicesPath = kokoroFiles.voicesURL.path
+        let tokensPath = kokoroFiles.tokensURL.path
+        let dataDirPath = kokoroFiles.dataDirURL.path
+
+        let cModel = strdup(modelPath)
+        let cVoices = strdup(voicesPath)
+        let cTokens = strdup(tokensPath)
+        let cData = strdup(dataDirPath)
+        let cLang = strdup("en-us")
+        let cProvider = strdup("cpu")
+        defer {
+            free(cModel)
+            free(cVoices)
+            free(cTokens)
+            free(cData)
+            free(cLang)
+            free(cProvider)
+        }
+
+        var config = SherpaOnnxOfflineTtsConfig()
+        config.model.kokoro.model = UnsafePointer(cModel)
+        config.model.kokoro.voices = UnsafePointer(cVoices)
+        config.model.kokoro.tokens = UnsafePointer(cTokens)
+        config.model.kokoro.data_dir = UnsafePointer(cData)
+        config.model.kokoro.length_scale = 1.0
+        config.model.kokoro.lang = UnsafePointer(cLang)
+        config.model.num_threads = 4
+        config.model.provider = UnsafePointer(cProvider)
+        config.max_num_sentences = 1
+        config.silence_scale = 0.2
+
+        guard let ttsPointer = withUnsafePointer(to: &config, { SherpaOnnxCreateOfflineTts($0) }) else {
+            return nil
+        }
+        let ttsHandle = TTSHandle(pointer: ttsPointer)
+        self.language = .english
+        self.sampleRate = Int(SherpaOnnxOfflineTtsSampleRate(ttsPointer))
+        self.engine = SynthesisEngine(handle: ttsHandle)
+        super.init()
     }
 
     private init?(language: SpokenLanguage, files: VoiceModelFiles) {
@@ -444,6 +507,107 @@ final class PiperSpeechSynthesisClient: NSObject, SpeechSynthesizing, AVAudioPla
             : nil
 
         return VoiceModelFiles(modelURL: modelURL, tokensURL: tokensURL, dataDirURL: dataDirURL)
+    }
+
+    private static func locateKokoroVoiceFiles() -> KokoroVoiceModelFiles? {
+        var searchRoots: [URL] = []
+
+        // 1) Inside LocalClicky.app: Contents/Resources/sherpa/voice-kokoro
+        if let resources = Bundle.main.resourceURL {
+            searchRoots.append(resources.appendingPathComponent("sherpa/voice-kokoro", isDirectory: true))
+        }
+
+        // 2) User Application Support: ~/Library/Application Support/LocalClicky/sherpa/voice-kokoro
+        if let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+            searchRoots.append(appSupport.appendingPathComponent("LocalClicky/sherpa/voice-kokoro", isDirectory: true))
+        }
+
+        // 3) Development (`swift run`): walk up from the executable to the repo
+        //    root and look in vendor/sherpa/voice-kokoro.
+        var directory = Bundle.main.executableURL?.deletingLastPathComponent()
+        for _ in 0..<5 {
+            guard let current = directory else { break }
+            searchRoots.append(current.appendingPathComponent("vendor/sherpa/voice-kokoro", isDirectory: true))
+            directory = current.deletingLastPathComponent()
+        }
+
+        let fm = FileManager.default
+        for root in searchRoots {
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: root.path, isDirectory: &isDir), isDir.boolValue else {
+                continue
+            }
+            if let direct = resolveKokoroVoiceFiles(in: root) {
+                return direct
+            }
+            // Also check one subdirectory level deep (e.g. voice-kokoro/kokoro-en-v0_19/).
+            if let children = try? fm.contentsOfDirectory(
+                at: root,
+                includingPropertiesForKeys: [.isDirectoryKey],
+                options: [.skipsHiddenFiles]
+            ) {
+                let subdirs = children
+                    .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+                    .sorted { $0.lastPathComponent < $1.lastPathComponent }
+                for subdir in subdirs {
+                    if let nested = resolveKokoroVoiceFiles(in: subdir) {
+                        return nested
+                    }
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func resolveKokoroVoiceFiles(in directory: URL) -> KokoroVoiceModelFiles? {
+        let fm = FileManager.default
+
+        let voicesURL = directory.appendingPathComponent("voices.bin")
+        var voicesIsDir: ObjCBool = false
+        guard fm.fileExists(atPath: voicesURL.path, isDirectory: &voicesIsDir), !voicesIsDir.boolValue else {
+            return nil
+        }
+
+        let tokensURL = directory.appendingPathComponent("tokens.txt")
+        var tokensIsDir: ObjCBool = false
+        guard fm.fileExists(atPath: tokensURL.path, isDirectory: &tokensIsDir), !tokensIsDir.boolValue else {
+            return nil
+        }
+
+        let dataDirURL = directory.appendingPathComponent("espeak-ng-data", isDirectory: true)
+        var dataDirIsDir: ObjCBool = false
+        guard fm.fileExists(atPath: dataDirURL.path, isDirectory: &dataDirIsDir), dataDirIsDir.boolValue else {
+            return nil
+        }
+
+        let preferredModel = directory.appendingPathComponent("model.onnx")
+        var preferredIsDir: ObjCBool = false
+        let modelURL: URL
+        if fm.fileExists(atPath: preferredModel.path, isDirectory: &preferredIsDir), !preferredIsDir.boolValue {
+            modelURL = preferredModel
+        } else if let entries = try? fm.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) {
+            let onnxFiles = entries
+                .filter {
+                    $0.pathExtension.lowercased() == "onnx"
+                        && (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+                }
+                .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            guard let firstModel = onnxFiles.first else { return nil }
+            modelURL = firstModel
+        } else {
+            return nil
+        }
+
+        return KokoroVoiceModelFiles(
+            modelURL: modelURL,
+            voicesURL: voicesURL,
+            tokensURL: tokensURL,
+            dataDirURL: dataDirURL
+        )
     }
 
     enum PiperError: Error { case synthesisFailed, playbackFailed }
