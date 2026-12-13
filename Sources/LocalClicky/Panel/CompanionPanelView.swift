@@ -1735,40 +1735,59 @@ struct CompanionPanelView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            // Speaker ID segmented picker (1st = You | All = Them)
+            // Virtual-call hardware separation toggle (ScreenCaptureKit system audio)
             VStack(alignment: .leading, spacing: 3) {
-                HStack {
-                    Text("Speaker ID")
-                        .font(.system(size: 11, weight: .medium))
+                Toggle(isOn: Binding(
+                    get: { companionManager.advocateBrief.captureSystemAudio },
+                    set: { companionManager.setAdvocateCaptureSystemAudio($0) }
+                )) {
+                    Text("Capture call audio (Zoom / Meet)")
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundColor(DS.Colors.textSecondary)
-
-                    Spacer()
-
-                    Picker(
-                        "Speaker ID",
-                        selection: Binding(
-                            get: { companionManager.advocateBrief.speakerMode },
-                            set: { companionManager.setAdvocateSpeakerMode($0) }
-                        )
-                    ) {
-                        ForEach(SpeakerAttributionMode.allCases, id: \.self) { option in
-                            Text(option.shortLabel).tag(option)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(width: 176)
-                    .accessibilityLabel("Speaker identification mode")
                 }
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .tint(DS.Colors.accent)
+                .accessibilityLabel("Capture call audio for Zoom or Meet")
 
-                Text(brief.speakerMode.hintText)
+                Text("Hardware-separates Mic (You) vs Call Audio (Them), even on headphones.")
+                    .font(.system(size: 9.5, weight: .regular))
+                    .foregroundColor(DS.Colors.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if brief.captureSystemAudio && !companionManager.hasScreenRecordingPermission {
+                    Text("Grant Screen Recording permission above to capture call audio.")
+                        .font(.system(size: 9.5, weight: .regular))
+                        .foregroundColor(DS.Colors.warningText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            // Your Voice Profile (3-phrase local neural / acoustic voiceprint enrollment)
+            userVoiceProfileCard(emerald: emerald, coral: coral)
+
+            // Compact Solo test mode toggle for desk role-play testing
+            VStack(alignment: .leading, spacing: 2) {
+                Toggle(isOn: Binding(
+                    get: { companionManager.advocateBrief.speakerMode == .alwaysCounterparty },
+                    set: { isSolo in
+                        companionManager.setAdvocateSpeakerMode(isSolo ? .alwaysCounterparty : .autoFirstIsUser)
+                    }
+                )) {
+                    Text("Solo test mode (All = Them)")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(DS.Colors.textSecondary)
+                }
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .tint(DS.Colors.accent)
+                .accessibilityLabel("Solo test mode, treat all speech as counterparty")
+
+                Text("Treats all speech as the other speaker for solo desk role-play testing.")
                     .font(.system(size: 9.5, weight: .regular))
                     .foregroundColor(DS.Colors.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-
-            // Your Voice Profile (optional 3-phrase local voiceprint enrollment)
-            userVoiceProfileCard(emerald: emerald, coral: coral)
 
             // Toggle shortcut picker
             HStack {
@@ -2141,12 +2160,17 @@ struct CompanionPanelView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             } else if let saved = companionManager.enrolledUserVoiceprint {
+                let neuralActive = saved.profile.hasNeuralEmbedding
+                let engineTag = neuralActive
+                    ? (saved.profile.neuralModelName ?? companionManager.neuralSpeakerIDModelName ?? "CAM++ Neural")
+                    : "Acoustic"
+
                 HStack(spacing: 6) {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundColor(emerald)
 
-                    Text("My voice trained (\(saved.sampleCount) samples · local)")
+                    Text("My voice trained (\(saved.sampleCount) samples · \(engineTag))")
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundColor(DS.Colors.textPrimary)
                         .lineLimit(1)
@@ -2171,6 +2195,23 @@ struct CompanionPanelView: View {
                     .pointerCursor()
                     .accessibilityLabel("Clear trained voice")
                 }
+
+                if neuralActive {
+                    Text("Neural Speaker ID (\(engineTag)) active · 100% on-device.")
+                        .font(.system(size: 9.5, weight: .regular))
+                        .foregroundColor(DS.Colors.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if companionManager.isNeuralSpeakerIDInstalled {
+                    Text("Neural Speaker ID (\(companionManager.neuralSpeakerIDModelName ?? "CAM++ Neural")) is installed — tap Retrain to upgrade.")
+                        .font(.system(size: 9.5, weight: .regular))
+                        .foregroundColor(DS.Colors.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("Acoustic fallback active. Install neural ID: ./scripts/fetch-bengali-voice.sh --speaker-id-only")
+                        .font(.system(size: 9.5, weight: .regular))
+                        .foregroundColor(DS.Colors.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             } else {
                 Button(action: { companionManager.startUserVoiceEnrollment() }) {
                     HStack(spacing: 6) {
@@ -2183,6 +2224,12 @@ struct CompanionPanelView: View {
                             .foregroundColor(DS.Colors.textPrimary)
 
                         Spacer()
+
+                        if let modelName = companionManager.neuralSpeakerIDModelName {
+                            Text(modelName)
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundColor(emerald)
+                        }
 
                         Image(systemName: "chevron.right")
                             .font(.system(size: 9.5, weight: .semibold))
@@ -2204,10 +2251,17 @@ struct CompanionPanelView: View {
                 .pointerCursor()
                 .accessibilityLabel("Train my voice with 3 short phrases")
 
-                Text("Optional: recognizes you immediately even when someone else speaks first (100% local).")
-                    .font(.system(size: 9.5, weight: .regular))
-                    .foregroundColor(DS.Colors.textTertiary)
-                    .fixedSize(horizontal: false, vertical: true)
+                if let modelName = companionManager.neuralSpeakerIDModelName {
+                    Text("Neural Speaker ID (\(modelName)) ready — recognizes you immediately in rooms & calls (100% local).")
+                        .font(.system(size: 9.5, weight: .regular))
+                        .foregroundColor(DS.Colors.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("Acoustic fallback mode. For neural speaker ID, run: ./scripts/fetch-bengali-voice.sh --speaker-id-only")
+                        .font(.system(size: 9.5, weight: .regular))
+                        .foregroundColor(DS.Colors.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
 
                 if let status = companionManager.voiceEnrollmentStatus, !status.isEmpty {
                     Text(status)

@@ -64,6 +64,11 @@ if [ -d "$ROOT/vendor/sherpa/voice-kokoro" ]; then
   mkdir -p "$SHERPA_DST/voice-kokoro"
   cp -R "$ROOT/vendor/sherpa/voice-kokoro/." "$SHERPA_DST/voice-kokoro/"
 fi
+if [ -d "$ROOT/vendor/sherpa/speaker-id" ]; then
+  echo "    bundling optional neural speaker ID model (speaker-id)…"
+  mkdir -p "$SHERPA_DST/speaker-id"
+  cp -R "$ROOT/vendor/sherpa/speaker-id/." "$SHERPA_DST/speaker-id/"
+fi
 if [ -d "$SHERPA_DST" ]; then
   xattr -dr com.apple.quarantine "$SHERPA_DST" 2>/dev/null || true
 fi

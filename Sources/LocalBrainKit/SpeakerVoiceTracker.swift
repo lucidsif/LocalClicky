@@ -2,14 +2,23 @@
 //  SpeakerVoiceTracker.swift
 //  LocalBrainKit
 //
-//  Pure, zero-dependency, sub-2 ms voiceprint extractor and two-speaker tracker
-//  for Silent Conversational Advocate & Answer Cue. Distinguishes the user
-//  ("[You]") from the counterparty ("[Counterparty]") using volume-invariant
-//  12-band vocal formant Goertzel timbre + normalized autocorrelation F0 pitch,
-//  so Advocate never argues for the counterparty or critiques the user's speech.
+//  Pure, zero-dependency, dual-world automatic speaker diarization core for
+//  Silent Conversational Advocate & Answer Cue:
+//    - Real-world room: neural speaker embedding (with DSP 12-band Goertzel
+//      formant + F0 pitch fallback) voiceprint verification + multi-speaker
+//      counterparty clustering (up to 4 distinct speakers), with zero blind
+//      "1st = You" heuristic locks.
+//    - Virtual calls: hardware audio channel separation (.systemAudio vs
+//      .microphone) plus laptop-speaker echo deduplication.
 //
 
 import Foundation
+
+/// Hardware audio source for an incoming speech segment.
+public enum AudioCaptureSource: String, Codable, Equatable, Sendable {
+    case microphone
+    case systemAudio
+}
 
 /// Role attributed to a transcribed live-conversation utterance.
 public enum SpeakerRole: String, Codable, Equatable, Sendable {
@@ -48,33 +57,34 @@ public enum SpeakerAttributionMode: String, CaseIterable, Codable, Equatable, Se
     public var displayName: String {
         switch self {
         case .autoFirstIsUser:
-            return "Auto (1st = You)"
+            return "Automatic Diarization"
         case .alwaysCounterparty:
-            return "All = Them (Solo test)"
+            return "Solo Test (All = Them)"
         }
     }
 
     public var shortLabel: String {
         switch self {
         case .autoFirstIsUser:
-            return "1st = You"
+            return "Auto"
         case .alwaysCounterparty:
-            return "All = Them"
+            return "Solo Test"
         }
     }
 
     public var hintText: String {
         switch self {
         case .autoFirstIsUser:
-            return "First voice locks as You; your own turns stay context-only so Advocate never argues for the other person."
+            return "Separates your voice (neural voiceprint + Zoom/Meet call audio) from other speakers automatically."
         case .alwaysCounterparty:
-            return "Treats all speech as the other speaker — handy for solo testing or noisy rooms."
+            return "Treats all incoming speech as the other speaker for desk role-play testing."
         }
     }
 }
 
 /// Compact, gain-invariant vocal profile combining a 12-band log-power formant
-/// timbre vector with median voiced fundamental frequency (F0 in semitones).
+/// timbre vector, median voiced fundamental frequency (F0 in semitones), and
+/// optional L2-normalized neural speaker embedding.
 public struct SpeakerVoiceProfile: Codable, Equatable, Sendable {
     public static let formantCenterFrequenciesHz: [Float] = [
         120, 180, 260, 370, 520, 720, 980, 1320, 1780, 2400, 3200, 4200
@@ -102,15 +112,106 @@ public struct SpeakerVoiceProfile: Codable, Equatable, Sendable {
     public let timbreVector: [Float]
     public let pitchSemitones: Float?
     public let activeFrameCount: Int
+    public let neuralEmbedding: [Float]?
+    public let neuralModelName: String?
+
+    public var hasNeuralEmbedding: Bool {
+        !(neuralEmbedding?.isEmpty ?? true)
+    }
 
     public init(
         timbreVector: [Float],
         pitchSemitones: Float?,
-        activeFrameCount: Int
+        activeFrameCount: Int,
+        neuralEmbedding: [Float]? = nil,
+        neuralModelName: String? = nil
     ) {
         self.timbreVector = timbreVector
         self.pitchSemitones = pitchSemitones
         self.activeFrameCount = activeFrameCount
+        self.neuralEmbedding = neuralEmbedding
+        self.neuralModelName = neuralModelName
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case timbreVector
+        case pitchSemitones
+        case activeFrameCount
+        case neuralEmbedding
+        case neuralModelName
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.timbreVector = try container.decode([Float].self, forKey: .timbreVector)
+        self.pitchSemitones = try container.decodeIfPresent(Float.self, forKey: .pitchSemitones)
+        self.activeFrameCount = try container.decode(Int.self, forKey: .activeFrameCount)
+        self.neuralEmbedding = try container.decodeIfPresent([Float].self, forKey: .neuralEmbedding)
+        self.neuralModelName = try container.decodeIfPresent(String.self, forKey: .neuralModelName)
+    }
+
+    /// Returns a unit-length L2-normalized copy of `vector`, or `nil` if empty or norm <= `1e-6`.
+    public static func l2Normalized(_ vector: [Float]) -> [Float]? {
+        guard !vector.isEmpty else { return nil }
+        var normSq: Float = 0
+        for v in vector {
+            guard v.isFinite else { return nil }
+            normSq += v * v
+        }
+        guard normSq.isFinite else { return nil }
+        let norm = sqrtf(normSq)
+        guard norm > 1e-6 else { return nil }
+        let invNorm = 1.0 / norm
+        return vector.map { $0 * invNorm }
+    }
+
+    /// Cosine similarity between two equal-dimension non-empty vectors (0 on mismatch or zero norm).
+    public static func cosineSimilarity(_ lhs: [Float], _ rhs: [Float]) -> Float {
+        guard !lhs.isEmpty, lhs.count == rhs.count,
+              let normA = l2Normalized(lhs),
+              let normB = l2Normalized(rhs) else {
+            return 0
+        }
+        var dot: Float = 0
+        for i in 0..<normA.count {
+            dot += normA[i] * normB[i]
+        }
+        return max(Float(-1), min(Float(1), dot))
+    }
+
+    /// Extracts DSP features and attaches an optional L2-normalized neural speaker embedding.
+    /// Even if DSP extraction returns `nil` (e.g. a quiet/short clip), a valid neural embedding
+    /// still yields a usable `SpeakerVoiceProfile`.
+    public static func withNeuralEmbedding(
+        from samples: [Float],
+        sampleRate: Int = 16_000,
+        neuralEmbedding: [Float]?,
+        neuralModelName: String? = nil
+    ) -> SpeakerVoiceProfile? {
+        let dsp = extract(from: samples, sampleRate: sampleRate)
+        let normalized = neuralEmbedding.flatMap { l2Normalized($0) }
+
+        if let dsp {
+            return SpeakerVoiceProfile(
+                timbreVector: dsp.timbreVector,
+                pitchSemitones: dsp.pitchSemitones,
+                activeFrameCount: dsp.activeFrameCount,
+                neuralEmbedding: normalized,
+                neuralModelName: normalized != nil ? neuralModelName : nil
+            )
+        }
+
+        if let normalized {
+            return SpeakerVoiceProfile(
+                timbreVector: Array(repeating: 0, count: 12),
+                pitchSemitones: nil,
+                activeFrameCount: max(1, samples.count / 256),
+                neuralEmbedding: normalized,
+                neuralModelName: neuralModelName
+            )
+        }
+
+        return nil
     }
 
     /// Extracts a volume-invariant voice profile from mono PCM samples.
@@ -213,38 +314,110 @@ public struct SpeakerVoiceProfile: Codable, Equatable, Sendable {
     }
 
     /// Merges multiple extracted voice profiles (e.g. multi-sample user voice enrollment)
-    /// into a single averaged, mean-centered, L2-normalized voiceprint.
-    /// Returns `nil` if no valid 12-band profiles with positive `activeFrameCount` are provided.
+    /// into a single averaged, normalized voiceprint combining DSP timbre/pitch and
+    /// optional `activeFrameCount`-weighted L2-normalized neural speaker embeddings.
+    /// Handles DSP-only, neural-only, and combined profiles cleanly.
     public static func merge(_ profiles: [SpeakerVoiceProfile]) -> SpeakerVoiceProfile? {
-        let valid = profiles.filter { $0.timbreVector.count == 12 && $0.activeFrameCount > 0 }
-        guard !valid.isEmpty else { return nil }
+        guard !profiles.isEmpty else { return nil }
 
-        var weightedSum = [Float](repeating: 0, count: 12)
-        var totalWeight: Float = 0
+        // 1. Collect valid DSP profiles (12-band non-degenerate timbre, positive activeFrameCount).
+        var validDSPIndices: [Int] = []
+        validDSPIndices.reserveCapacity(profiles.count)
+        for (idx, profile) in profiles.enumerated() {
+            if profile.timbreVector.count == 12,
+               profile.activeFrameCount > 0,
+               meanCenterAndNormalize(profile.timbreVector) != nil {
+                validDSPIndices.append(idx)
+            }
+        }
+
+        var normalizedTimbre: [Float]? = nil
+        if !validDSPIndices.isEmpty {
+            var weightedSum = [Float](repeating: 0, count: 12)
+            var totalWeight: Float = 0
+            for idx in validDSPIndices {
+                let profile = profiles[idx]
+                let weight = Float(profile.activeFrameCount)
+                totalWeight += weight
+                for i in 0..<12 {
+                    weightedSum[i] += profile.timbreVector[i] * weight
+                }
+            }
+            if totalWeight > 0 {
+                let invWeight = 1.0 / totalWeight
+                for i in 0..<12 {
+                    weightedSum[i] *= invWeight
+                }
+                normalizedTimbre = meanCenterAndNormalize(weightedSum)
+            }
+        }
+
+        // 2. Collect profiles carrying a valid non-empty neural embedding matching the first dimension.
+        var neuralItems: [(index: Int, embedding: [Float])] = []
+        neuralItems.reserveCapacity(profiles.count)
+        var targetNeuralDim: Int? = nil
+        var mergedModelName: String? = nil
+
+        for (idx, profile) in profiles.enumerated() {
+            guard let raw = profile.neuralEmbedding,
+                  let normalized = l2Normalized(raw) else {
+                continue
+            }
+            if let dim = targetNeuralDim {
+                guard normalized.count == dim else { continue }
+            } else {
+                targetNeuralDim = normalized.count
+            }
+            neuralItems.append((idx, normalized))
+            if mergedModelName == nil, let name = profile.neuralModelName, !name.isEmpty {
+                mergedModelName = name
+            }
+        }
+
+        var mergedNeural: [Float]? = nil
+        if let dim = targetNeuralDim, !neuralItems.isEmpty {
+            var weightedNeural = [Float](repeating: 0, count: dim)
+            var neuralWeightSum: Float = 0
+            for item in neuralItems {
+                let weight = Float(max(1, profiles[item.index].activeFrameCount))
+                neuralWeightSum += weight
+                for i in 0..<dim {
+                    weightedNeural[i] += item.embedding[i] * weight
+                }
+            }
+            if neuralWeightSum > 0 {
+                let inv = 1.0 / neuralWeightSum
+                for i in 0..<dim {
+                    weightedNeural[i] *= inv
+                }
+                mergedNeural = l2Normalized(weightedNeural)
+            }
+        }
+
+        // Must have at least valid DSP timbre OR a valid merged neural embedding.
+        guard normalizedTimbre != nil || mergedNeural != nil else {
+            return nil
+        }
+
+        var contributingIndices = Set<Int>()
+        if normalizedTimbre != nil {
+            contributingIndices.formUnion(validDSPIndices)
+        }
+        if mergedNeural != nil {
+            for item in neuralItems {
+                contributingIndices.insert(item.index)
+            }
+        }
+
         var totalFrames = 0
         var pitches: [Float] = []
-        pitches.reserveCapacity(valid.count)
-
-        for profile in valid {
-            let weight = Float(profile.activeFrameCount)
-            totalWeight += weight
-            totalFrames += profile.activeFrameCount
-            for i in 0..<12 {
-                weightedSum[i] += profile.timbreVector[i] * weight
-            }
+        pitches.reserveCapacity(contributingIndices.count)
+        for idx in contributingIndices.sorted() {
+            let profile = profiles[idx]
+            totalFrames += max(1, profile.activeFrameCount)
             if let pitch = profile.pitchSemitones {
                 pitches.append(pitch)
             }
-        }
-
-        guard totalWeight > 0 else { return nil }
-        let invWeight = 1.0 / totalWeight
-        for i in 0..<12 {
-            weightedSum[i] *= invWeight
-        }
-
-        guard let normalizedTimbre = meanCenterAndNormalize(weightedSum) else {
-            return nil
         }
 
         let medianPitch: Float?
@@ -261,15 +434,25 @@ public struct SpeakerVoiceProfile: Codable, Equatable, Sendable {
         }
 
         return SpeakerVoiceProfile(
-            timbreVector: normalizedTimbre,
+            timbreVector: normalizedTimbre ?? Array(repeating: 0, count: 12),
             pitchSemitones: medianPitch,
-            activeFrameCount: totalFrames
+            activeFrameCount: totalFrames,
+            neuralEmbedding: mergedNeural,
+            neuralModelName: mergedNeural != nil ? mergedModelName : nil
         )
     }
 
-    /// Distance metric combining cosine distance on the 12-band timbre vector
-    /// and pitch distance in octaves (semitones / 12) when both profiles carry F0.
+    /// Distance metric: uses pure neural cosine distance (`max(0, 1 - cosSim)`) when both
+    /// profiles carry matching-dimension non-empty neural embeddings; otherwise falls back to
+    /// DSP 12-band timbre cosine distance + pitch distance in octaves.
     public static func distance(_ lhs: SpeakerVoiceProfile, _ rhs: SpeakerVoiceProfile) -> Float {
+        if let e1 = lhs.neuralEmbedding,
+           let e2 = rhs.neuralEmbedding,
+           !e1.isEmpty,
+           e1.count == e2.count {
+            return max(Float(0), 1.0 - cosineSimilarity(e1, e2))
+        }
+
         let count = min(lhs.timbreVector.count, rhs.timbreVector.count)
         guard count > 0 else { return 1.0 }
 
@@ -286,17 +469,28 @@ public struct SpeakerVoiceProfile: Codable, Equatable, Sendable {
         return timbreDist
     }
 
-    /// Exponential moving average update keeping `timbreVector` mean-centered and unit-norm.
+    /// Exponential moving average update keeping `timbreVector` mean-centered/unit-norm
+    /// and `neuralEmbedding` L2-normalized.
     internal func blended(with incoming: SpeakerVoiceProfile, alpha: Float = 0.18) -> SpeakerVoiceProfile {
         let clampedAlpha = max(Float(0), min(Float(1), alpha))
         let oneMinus = 1.0 - clampedAlpha
-        let count = min(timbreVector.count, incoming.timbreVector.count)
 
-        var mixed = [Float](repeating: 0, count: count)
-        for i in 0..<count {
-            mixed[i] = oneMinus * timbreVector[i] + clampedAlpha * incoming.timbreVector[i]
+        let hasSelfTimbre = Self.meanCenterAndNormalize(timbreVector) != nil
+        let hasIncomingTimbre = Self.meanCenterAndNormalize(incoming.timbreVector) != nil
+
+        let normalizedTimbre: [Float]
+        if hasSelfTimbre && hasIncomingTimbre {
+            let count = min(timbreVector.count, incoming.timbreVector.count)
+            var mixed = [Float](repeating: 0, count: count)
+            for i in 0..<count {
+                mixed[i] = oneMinus * timbreVector[i] + clampedAlpha * incoming.timbreVector[i]
+            }
+            normalizedTimbre = Self.meanCenterAndNormalize(mixed) ?? timbreVector
+        } else if hasIncomingTimbre {
+            normalizedTimbre = incoming.timbreVector
+        } else {
+            normalizedTimbre = timbreVector
         }
-        let normalizedTimbre = Self.meanCenterAndNormalize(mixed) ?? timbreVector
 
         let blendedPitch: Float?
         switch (pitchSemitones, incoming.pitchSemitones) {
@@ -310,10 +504,35 @@ public struct SpeakerVoiceProfile: Codable, Equatable, Sendable {
             blendedPitch = nil
         }
 
+        let blendedNeural: [Float]?
+        let blendedModelName: String?
+        if let eOld = neuralEmbedding,
+           let eNew = incoming.neuralEmbedding,
+           !eOld.isEmpty,
+           eOld.count == eNew.count {
+            var mixed = [Float](repeating: 0, count: eOld.count)
+            for i in 0..<eOld.count {
+                mixed[i] = oneMinus * eOld[i] + clampedAlpha * eNew[i]
+            }
+            blendedNeural = Self.l2Normalized(mixed) ?? eOld
+            blendedModelName = neuralModelName ?? incoming.neuralModelName
+        } else if let eOld = neuralEmbedding, !eOld.isEmpty {
+            blendedNeural = eOld
+            blendedModelName = neuralModelName
+        } else if let eNew = incoming.neuralEmbedding, let normNew = Self.l2Normalized(eNew) {
+            blendedNeural = normNew
+            blendedModelName = incoming.neuralModelName
+        } else {
+            blendedNeural = nil
+            blendedModelName = nil
+        }
+
         return SpeakerVoiceProfile(
             timbreVector: normalizedTimbre,
             pitchSemitones: blendedPitch,
-            activeFrameCount: activeFrameCount + incoming.activeFrameCount
+            activeFrameCount: activeFrameCount + incoming.activeFrameCount,
+            neuralEmbedding: blendedNeural,
+            neuralModelName: blendedModelName
         )
     }
 
@@ -488,26 +707,35 @@ public struct SpeakerClassificationResult: Equatable, Sendable {
     public let justEnrolledCounterparty: Bool
     public let distanceToUser: Float?
     public let distanceToCounterparty: Float?
+    public let clusterLabel: String?
 
     public init(
         role: SpeakerRole,
         justEnrolledUser: Bool = false,
         justEnrolledCounterparty: Bool = false,
         distanceToUser: Float? = nil,
-        distanceToCounterparty: Float? = nil
+        distanceToCounterparty: Float? = nil,
+        clusterLabel: String? = nil
     ) {
         self.role = role
         self.justEnrolledUser = justEnrolledUser
         self.justEnrolledCounterparty = justEnrolledCounterparty
         self.distanceToUser = distanceToUser
         self.distanceToCounterparty = distanceToCounterparty
+        self.clusterLabel = clusterLabel
     }
 }
 
-/// Stateful, lightweight two-speaker tracker for a live Silent Advocate session.
-/// In `.autoFirstIsUser` mode, the first clear speaker locks as `.user` and any
-/// acoustically distinct second voice locks as `.counterparty`, with one-click
-/// `swapSpeakers()` correction if the counterparty spoke first.
+/// Stateful, dual-world automatic speaker diarization tracker for a live Silent Advocate session.
+///
+/// - **Virtual calls (`isSystemAudioActive == true`)**: Hardware channel separation guarantees
+///   `.systemAudio` is always `.counterparty` (clustering multiple remote callers up to 4) and
+///   `.microphone` is `.user` unless a trained user voiceprint clearly identifies a different
+///   person physically speaking in the room.
+/// - **Real-world room (`isSystemAudioActive == false`)**: Verifies speakers against the user's
+///   trained voiceprint (neural embedding cosine distance, falling back to DSP timbre/pitch) and
+///   clusters distinct counterparties up to 4. Never applies a blind "1st = You" heuristic lock
+///   when untrained; returns `.unknown` so the User-Only Loyalty Rule stays safe.
 public struct SpeakerVoiceTracker: Equatable, Sendable {
     public static let enrollmentPrompts: [String] = [
         "Hi, I'm training LocalClicky to recognize my voice in meetings.",
@@ -516,24 +744,36 @@ public struct SpeakerVoiceTracker: Equatable, Sendable {
     ]
 
     private static let emaAlpha: Float = 0.18
-    private static let singleSpeakerSameThreshold: Float = 0.22
-    private static let singleSpeakerNewCounterpartyThreshold: Float = 0.30
-    private static let dualSpeakerMargin: Float = 0.05
-    private static let dualSpeakerUserMaxDistance: Float = 0.34
-    private static let dualSpeakerCounterpartyMaxDistance: Float = 0.38
+    private static let maxCounterpartyClusters = 4
+
+    // Neural cosine-distance thresholds (`1 - cosineSimilarity`)
+    private static let neuralUserMaxDistance: Float = 0.44
+    private static let neuralOtherMinDistance: Float = 0.52
+    private static let neuralCallMicOtherMinDistance: Float = 0.56
+    private static let neuralSameClusterMaxDistance: Float = 0.46
+
+    // DSP timbre+pitch fallback distance thresholds
+    private static let dspUserMaxDistance: Float = 0.24
+    private static let dspOtherMinDistance: Float = 0.32
+    private static let dspCallMicOtherMinDistance: Float = 0.34
+    private static let dspSameClusterMaxDistance: Float = 0.26
 
     public var mode: SpeakerAttributionMode
+    public var isSystemAudioActive: Bool = false
     public private(set) var savedUserVoiceprint: EnrolledUserVoiceprint?
     public private(set) var userProfile: SpeakerVoiceProfile?
     public private(set) var counterpartyProfile: SpeakerVoiceProfile?
+    public private(set) var counterpartyClusters: [SpeakerVoiceProfile] = []
     public private(set) var userSampleCount: Int
     public private(set) var counterpartySampleCount: Int
 
     public init(
         mode: SpeakerAttributionMode = .autoFirstIsUser,
-        savedUserVoiceprint: EnrolledUserVoiceprint? = nil
+        savedUserVoiceprint: EnrolledUserVoiceprint? = nil,
+        isSystemAudioActive: Bool = false
     ) {
         self.mode = mode
+        self.isSystemAudioActive = isSystemAudioActive
         self.savedUserVoiceprint = savedUserVoiceprint
         if let saved = savedUserVoiceprint {
             self.userProfile = saved.profile
@@ -543,39 +783,60 @@ public struct SpeakerVoiceTracker: Equatable, Sendable {
             self.userSampleCount = 0
         }
         self.counterpartyProfile = nil
+        self.counterpartyClusters = []
         self.counterpartySampleCount = 0
     }
 
     public var isUsingSavedVoiceprint: Bool { savedUserVoiceprint != nil }
+    public var hasTrainedNeuralVoiceprint: Bool { savedUserVoiceprint?.profile.hasNeuralEmbedding == true }
     public var hasEnrolledUserVoice: Bool { userProfile != nil }
-    public var hasEnrolledCounterpartyVoice: Bool { counterpartyProfile != nil }
-    public var canSwapSpeakers: Bool { userProfile != nil || counterpartyProfile != nil }
+    public var hasEnrolledCounterpartyVoice: Bool { counterpartyProfile != nil || !counterpartyClusters.isEmpty }
+    public var canSwapSpeakers: Bool { userProfile != nil || counterpartyProfile != nil || !counterpartyClusters.isEmpty }
 
     /// Loads or clears a persistent user voiceprint.
-    /// When a voiceprint is loaded, any active counterparty profile that collides
-    /// acoustically (`distance < 0.22`) is cleared; when cleared to `nil`, all
-    /// profiles and counts are reset.
+    /// When a voiceprint is loaded, any active counterparty cluster/profile that collides
+    /// acoustically with the user is cleared; when cleared to `nil`, all profiles, clusters,
+    /// and counts are reset.
     public mutating func loadSavedVoiceprint(_ voiceprint: EnrolledUserVoiceprint?) {
         savedUserVoiceprint = voiceprint
         if let voiceprint {
             userProfile = voiceprint.profile
             userSampleCount = max(1, voiceprint.sampleCount)
-            if let other = counterpartyProfile,
-               SpeakerVoiceProfile.distance(other, voiceprint.profile) < Self.singleSpeakerSameThreshold {
-                counterpartyProfile = nil
-                counterpartySampleCount = 0
+            counterpartyClusters.removeAll { cluster in
+                let usingNeural = cluster.hasNeuralEmbedding && voiceprint.profile.hasNeuralEmbedding
+                let collisionThreshold = usingNeural ? Self.neuralUserMaxDistance : Self.dspUserMaxDistance
+                return SpeakerVoiceProfile.distance(cluster, voiceprint.profile) < collisionThreshold
+            }
+            if counterpartyClusters.isEmpty {
+                if let other = counterpartyProfile {
+                    let usingNeural = other.hasNeuralEmbedding && voiceprint.profile.hasNeuralEmbedding
+                    let collisionThreshold = usingNeural ? Self.neuralUserMaxDistance : Self.dspUserMaxDistance
+                    if SpeakerVoiceProfile.distance(other, voiceprint.profile) < collisionThreshold {
+                        counterpartyProfile = nil
+                        counterpartySampleCount = 0
+                    }
+                } else {
+                    counterpartySampleCount = 0
+                }
+            } else {
+                counterpartyProfile = counterpartyClusters.first
             }
         } else {
             userProfile = nil
             userSampleCount = 0
             counterpartyProfile = nil
+            counterpartyClusters = []
             counterpartySampleCount = 0
         }
     }
 
+    /// Classifies an incoming speech buffer from `source`, optionally carrying a neural speaker embedding.
     public mutating func classify(
+        source: AudioCaptureSource,
         samples: [Float],
-        sampleRate: Int = 16_000
+        sampleRate: Int = 16_000,
+        neuralEmbedding: [Float]? = nil,
+        neuralModelName: String? = nil
     ) -> SpeakerClassificationResult {
         if mode == .alwaysCounterparty {
             return SpeakerClassificationResult(
@@ -583,171 +844,201 @@ public struct SpeakerVoiceTracker: Equatable, Sendable {
                 justEnrolledUser: false,
                 justEnrolledCounterparty: false,
                 distanceToUser: nil,
-                distanceToCounterparty: nil
+                distanceToCounterparty: nil,
+                clusterLabel: "Counterparty"
             )
         }
-        let profile = SpeakerVoiceProfile.extract(from: samples, sampleRate: sampleRate)
-        return classify(profile: profile)
+        let profile = SpeakerVoiceProfile.withNeuralEmbedding(
+            from: samples,
+            sampleRate: sampleRate,
+            neuralEmbedding: neuralEmbedding,
+            neuralModelName: neuralModelName
+        )
+        return classify(source: source, profile: profile)
     }
 
-    public mutating func classify(profile: SpeakerVoiceProfile?) -> SpeakerClassificationResult {
+    /// Classifies an extracted voice profile using dual-world automatic diarization rules.
+    public mutating func classify(
+        source: AudioCaptureSource,
+        profile: SpeakerVoiceProfile?
+    ) -> SpeakerClassificationResult {
+        // 1. Solo test mode treats all incoming speech as counterparty.
         if mode == .alwaysCounterparty {
             return SpeakerClassificationResult(
                 role: .counterparty,
                 justEnrolledUser: false,
                 justEnrolledCounterparty: false,
                 distanceToUser: nil,
-                distanceToCounterparty: nil
+                distanceToCounterparty: nil,
+                clusterLabel: "Counterparty"
             )
         }
 
-        // Case 1: User voice has not been enrolled yet.
-        guard let userProf = userProfile else {
-            guard let profile else {
-                // First quiet/short utterance before any voiceprint exists follows
-                // "first speaker = user" without polluting userProfile.
-                if counterpartyProfile == nil {
-                    return SpeakerClassificationResult(
-                        role: .user,
-                        justEnrolledUser: false,
-                        justEnrolledCounterparty: false,
-                        distanceToUser: nil,
-                        distanceToCounterparty: nil
-                    )
-                }
+        // 2. Virtual call remote audio is 100% hardware-guaranteed .counterparty.
+        if source == .systemAudio {
+            if let profile {
+                let dUser = userProfile.map { SpeakerVoiceProfile.distance(profile, $0) }
+                let cluster = assignToCounterpartyCluster(profile)
                 return SpeakerClassificationResult(
-                    role: .unknown,
+                    role: .counterparty,
                     justEnrolledUser: false,
-                    justEnrolledCounterparty: false,
-                    distanceToUser: nil,
-                    distanceToCounterparty: nil
+                    justEnrolledCounterparty: cluster.isNewCluster,
+                    distanceToUser: dUser,
+                    distanceToCounterparty: cluster.distanceToCluster,
+                    clusterLabel: cluster.clusterLabel
                 )
             }
+            return SpeakerClassificationResult(
+                role: .counterparty,
+                justEnrolledUser: false,
+                justEnrolledCounterparty: false,
+                distanceToUser: nil,
+                distanceToCounterparty: nil,
+                clusterLabel: "Counterparty"
+            )
+        }
 
-            // If the user previously swapped speakers when only 1 voice was enrolled,
-            // counterpartyProfile is already populated while userProfile is nil.
-            if let otherProf = counterpartyProfile {
-                let dOther = SpeakerVoiceProfile.distance(profile, otherProf)
-                if dOther <= Self.singleSpeakerSameThreshold {
-                    counterpartyProfile = otherProf.blended(with: profile, alpha: Self.emaAlpha)
-                    counterpartySampleCount += 1
+        // 3. Microphone while system call audio is active: hardware channel separation makes
+        //    mic = .user unless a trained voiceprint clearly identifies a different room speaker.
+        if isSystemAudioActive {
+            if let userProf = userProfile, let profile {
+                let dUser = SpeakerVoiceProfile.distance(profile, userProf)
+                let usingNeural = userProf.hasNeuralEmbedding && profile.hasNeuralEmbedding
+                let roomOtherThreshold = usingNeural
+                    ? Self.neuralCallMicOtherMinDistance
+                    : Self.dspCallMicOtherMinDistance
+
+                if dUser >= roomOtherThreshold {
+                    let cluster = assignToCounterpartyCluster(profile)
                     return SpeakerClassificationResult(
                         role: .counterparty,
                         justEnrolledUser: false,
-                        justEnrolledCounterparty: false,
-                        distanceToUser: nil,
-                        distanceToCounterparty: dOther
+                        justEnrolledCounterparty: cluster.isNewCluster,
+                        distanceToUser: dUser,
+                        distanceToCounterparty: cluster.distanceToCluster,
+                        clusterLabel: cluster.clusterLabel
                     )
                 }
-                userProfile = profile
-                userSampleCount = 1
+
+                if savedUserVoiceprint == nil {
+                    userProfile = userProf.blended(with: profile, alpha: Self.emaAlpha)
+                }
+                userSampleCount += 1
                 return SpeakerClassificationResult(
                     role: .user,
-                    justEnrolledUser: true,
+                    justEnrolledUser: false,
                     justEnrolledCounterparty: false,
-                    distanceToUser: nil,
-                    distanceToCounterparty: dOther
+                    distanceToUser: dUser,
+                    distanceToCounterparty: nil,
+                    clusterLabel: nil
                 )
             }
 
-            userProfile = profile
-            userSampleCount = 1
             return SpeakerClassificationResult(
                 role: .user,
-                justEnrolledUser: true,
+                justEnrolledUser: false,
                 justEnrolledCounterparty: false,
                 distanceToUser: nil,
-                distanceToCounterparty: nil
+                distanceToCounterparty: nil,
+                clusterLabel: nil
             )
         }
 
-        // Case 2: User voice is already enrolled.
+        // 4. Real-world room (microphone only): verify strictly against user voiceprint;
+        //    never apply a blind "1st = You" auto-lock when untrained.
+        guard let userProf = userProfile else {
+            return SpeakerClassificationResult(
+                role: .unknown,
+                justEnrolledUser: false,
+                justEnrolledCounterparty: false,
+                distanceToUser: nil,
+                distanceToCounterparty: nil,
+                clusterLabel: nil
+            )
+        }
+
         guard let profile else {
             return SpeakerClassificationResult(
                 role: .unknown,
                 justEnrolledUser: false,
                 justEnrolledCounterparty: false,
                 distanceToUser: nil,
-                distanceToCounterparty: nil
+                distanceToCounterparty: nil,
+                clusterLabel: nil
             )
         }
 
         let dUser = SpeakerVoiceProfile.distance(profile, userProf)
+        let usingNeural = userProf.hasNeuralEmbedding && profile.hasNeuralEmbedding
+        let userMax = usingNeural ? Self.neuralUserMaxDistance : Self.dspUserMaxDistance
+        let otherMin = usingNeural ? Self.neuralOtherMinDistance : Self.dspOtherMinDistance
 
-        if let otherProf = counterpartyProfile {
-            let dOther = SpeakerVoiceProfile.distance(profile, otherProf)
-            if dUser + Self.dualSpeakerMargin < dOther && dUser <= Self.dualSpeakerUserMaxDistance {
+        if dUser <= userMax {
+            if savedUserVoiceprint == nil {
                 userProfile = userProf.blended(with: profile, alpha: Self.emaAlpha)
-                userSampleCount += 1
-                return SpeakerClassificationResult(
-                    role: .user,
-                    justEnrolledUser: false,
-                    justEnrolledCounterparty: false,
-                    distanceToUser: dUser,
-                    distanceToCounterparty: dOther
-                )
-            } else if dOther + Self.dualSpeakerMargin < dUser && dOther <= Self.dualSpeakerCounterpartyMaxDistance {
-                counterpartyProfile = otherProf.blended(with: profile, alpha: Self.emaAlpha)
-                counterpartySampleCount += 1
-                return SpeakerClassificationResult(
-                    role: .counterparty,
-                    justEnrolledUser: false,
-                    justEnrolledCounterparty: false,
-                    distanceToUser: dUser,
-                    distanceToCounterparty: dOther
-                )
-            } else {
-                return SpeakerClassificationResult(
-                    role: .unknown,
-                    justEnrolledUser: false,
-                    justEnrolledCounterparty: false,
-                    distanceToUser: dUser,
-                    distanceToCounterparty: dOther
-                )
             }
+            userSampleCount += 1
+            return SpeakerClassificationResult(
+                role: .user,
+                justEnrolledUser: false,
+                justEnrolledCounterparty: false,
+                distanceToUser: dUser,
+                distanceToCounterparty: nil,
+                clusterLabel: nil
+            )
+        } else if dUser >= otherMin {
+            let cluster = assignToCounterpartyCluster(profile)
+            return SpeakerClassificationResult(
+                role: .counterparty,
+                justEnrolledUser: false,
+                justEnrolledCounterparty: cluster.isNewCluster,
+                distanceToUser: dUser,
+                distanceToCounterparty: cluster.distanceToCluster,
+                clusterLabel: cluster.clusterLabel
+            )
         } else {
-            if dUser <= Self.singleSpeakerSameThreshold {
-                userProfile = userProf.blended(with: profile, alpha: Self.emaAlpha)
-                userSampleCount += 1
-                return SpeakerClassificationResult(
-                    role: .user,
-                    justEnrolledUser: false,
-                    justEnrolledCounterparty: false,
-                    distanceToUser: dUser,
-                    distanceToCounterparty: nil
-                )
-            } else if dUser >= Self.singleSpeakerNewCounterpartyThreshold {
-                counterpartyProfile = profile
-                counterpartySampleCount = 1
-                return SpeakerClassificationResult(
-                    role: .counterparty,
-                    justEnrolledUser: false,
-                    justEnrolledCounterparty: true,
-                    distanceToUser: dUser,
-                    distanceToCounterparty: nil
-                )
-            } else {
-                return SpeakerClassificationResult(
-                    role: .unknown,
-                    justEnrolledUser: false,
-                    justEnrolledCounterparty: false,
-                    distanceToUser: dUser,
-                    distanceToCounterparty: nil
-                )
-            }
+            return SpeakerClassificationResult(
+                role: .unknown,
+                justEnrolledUser: false,
+                justEnrolledCounterparty: false,
+                distanceToUser: dUser,
+                distanceToCounterparty: nil,
+                clusterLabel: nil
+            )
         }
     }
 
-    /// Swaps enrolled user and counterparty profiles and counts (e.g., if the
-    /// counterparty happened to speak first in `.autoFirstIsUser` mode).
+    public mutating func classify(
+        samples: [Float],
+        sampleRate: Int = 16_000
+    ) -> SpeakerClassificationResult {
+        classify(source: .microphone, samples: samples, sampleRate: sampleRate)
+    }
+
+    public mutating func classify(profile: SpeakerVoiceProfile?) -> SpeakerClassificationResult {
+        classify(source: .microphone, profile: profile)
+    }
+
+    /// Swaps enrolled user and primary counterparty profiles and counts.
     public mutating func swapSpeakers() {
         swap(&userProfile, &counterpartyProfile)
         swap(&userSampleCount, &counterpartySampleCount)
+        if let cp = counterpartyProfile {
+            if counterpartyClusters.isEmpty {
+                counterpartyClusters = [cp]
+            } else {
+                counterpartyClusters[0] = cp
+            }
+        } else {
+            counterpartyClusters = []
+        }
     }
 
-    /// Clears session counterparty state and restores any saved user voiceprint
-    /// (or clears user state when no saved voiceprint is loaded), preserving `mode`.
+    /// Clears session counterparty clusters/state and restores any saved user voiceprint
+    /// (or clears user state when no saved voiceprint is loaded), preserving `mode` and
+    /// `isSystemAudioActive`.
     public mutating func reset() {
+        counterpartyClusters = []
         counterpartyProfile = nil
         counterpartySampleCount = 0
         if let saved = savedUserVoiceprint {
@@ -757,5 +1048,177 @@ public struct SpeakerVoiceTracker: Equatable, Sendable {
             userProfile = nil
             userSampleCount = 0
         }
+    }
+
+    // MARK: - Private clustering helpers
+
+    private mutating func assignToCounterpartyCluster(
+        _ profile: SpeakerVoiceProfile
+    ) -> (clusterIndex: Int, clusterLabel: String, isNewCluster: Bool, distanceToCluster: Float?) {
+        if counterpartyClusters.isEmpty {
+            counterpartyClusters.append(profile)
+            counterpartyProfile = profile
+            counterpartySampleCount += 1
+            return (0, "Counterparty", true, nil)
+        }
+
+        var bestIdx = 0
+        var bestDist = SpeakerVoiceProfile.distance(profile, counterpartyClusters[0])
+        for idx in 1..<counterpartyClusters.count {
+            let d = SpeakerVoiceProfile.distance(profile, counterpartyClusters[idx])
+            if d < bestDist {
+                bestDist = d
+                bestIdx = idx
+            }
+        }
+
+        let usingNeural = counterpartyClusters[bestIdx].hasNeuralEmbedding && profile.hasNeuralEmbedding
+        let sameClusterThreshold = usingNeural
+            ? Self.neuralSameClusterMaxDistance
+            : Self.dspSameClusterMaxDistance
+
+        if bestDist <= sameClusterThreshold {
+            counterpartyClusters[bestIdx] = counterpartyClusters[bestIdx].blended(
+                with: profile,
+                alpha: Self.emaAlpha
+            )
+            counterpartyProfile = counterpartyClusters[bestIdx]
+            counterpartySampleCount += 1
+            let label = counterpartyClusters.count <= 1 ? "Counterparty" : "Counterparty \(bestIdx + 1)"
+            return (bestIdx, label, false, bestDist)
+        }
+
+        if counterpartyClusters.count < Self.maxCounterpartyClusters {
+            counterpartyClusters.append(profile)
+            let newIdx = counterpartyClusters.count - 1
+            counterpartyProfile = counterpartyClusters[newIdx]
+            counterpartySampleCount += 1
+            let label = counterpartyClusters.count <= 1 ? "Counterparty" : "Counterparty \(newIdx + 1)"
+            return (newIdx, label, true, bestDist)
+        }
+
+        // Already at max clusters: assign to the nearest existing cluster.
+        counterpartyClusters[bestIdx] = counterpartyClusters[bestIdx].blended(
+            with: profile,
+            alpha: Self.emaAlpha
+        )
+        counterpartyProfile = counterpartyClusters[bestIdx]
+        counterpartySampleCount += 1
+        return (bestIdx, "Counterparty \(bestIdx + 1)", false, bestDist)
+    }
+}
+
+/// Deduplicates laptop-speaker echo picked up by the microphone during virtual calls
+/// by comparing incoming mic transcripts against recent `.systemAudio` transcripts
+/// within a sliding time window (English + Bengali aware).
+public struct CallEchoDeduplicator: Equatable, Sendable {
+    public static let defaultWindowSeconds: TimeInterval = 3.0
+
+    private struct Entry: Equatable, Sendable {
+        let timestamp: Date
+        let normalized: String
+        let tokens: [String]
+    }
+
+    public let windowSeconds: TimeInterval
+    private var recentEntries: [Entry] = []
+
+    public init(windowSeconds: TimeInterval = defaultWindowSeconds) {
+        self.windowSeconds = max(0, windowSeconds)
+    }
+
+    public mutating func recordSystemAudioUtterance(_ text: String, at timestamp: Date = Date()) {
+        pruneExpired(at: timestamp)
+        let (normalized, tokens) = Self.normalizeAndTokenize(text)
+        guard !tokens.isEmpty else { return }
+        recentEntries.append(Entry(timestamp: timestamp, normalized: normalized, tokens: tokens))
+    }
+
+    public mutating func isLikelySystemAudioEcho(_ micTranscript: String, at timestamp: Date = Date()) -> Bool {
+        pruneExpired(at: timestamp)
+        let (micNormalized, micTokens) = Self.normalizeAndTokenize(micTranscript)
+        guard !micTokens.isEmpty else { return false }
+
+        for entry in recentEntries {
+            if micNormalized == entry.normalized {
+                return true
+            }
+            if micTokens.count >= 2 && !entry.tokens.isEmpty {
+                let common = Self.commonTokenCount(micTokens, entry.tokens)
+                let denom = min(micTokens.count, entry.tokens.count)
+                if denom > 0 && Double(common) / Double(denom) >= 0.60 {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    public mutating func reset() {
+        recentEntries.removeAll()
+    }
+
+    // MARK: - Private helpers
+
+    private mutating func pruneExpired(at timestamp: Date) {
+        recentEntries.removeAll { entry in
+            timestamp.timeIntervalSince(entry.timestamp) > windowSeconds
+        }
+    }
+
+    private static func normalizeAndTokenize(_ text: String) -> (normalized: String, tokens: [String]) {
+        let stripped = SpokenLanguageDetector.stripWhisperArtifacts(text)
+        let precomposed = stripped
+            .replacingOccurrences(of: "\u{2018}", with: "'")
+            .replacingOccurrences(of: "\u{2019}", with: "'")
+            .precomposedStringWithCanonicalMapping
+            .lowercased()
+
+        var out = String()
+        out.reserveCapacity(precomposed.count)
+        var lastWasSpace = true
+
+        for scalar in precomposed.unicodeScalars {
+            let v = scalar.value
+            let isBengali = (v >= 0x0980 && v <= 0x09FF)
+            let isWordChar = isBengali
+                || CharacterSet.alphanumerics.contains(scalar)
+                || scalar == "-"
+                || scalar == "'"
+                || scalar == "\u{200C}"
+                || scalar == "\u{200D}"
+            if isWordChar {
+                out.unicodeScalars.append(scalar)
+                lastWasSpace = false
+            } else if !lastWasSpace {
+                out.append(" ")
+                lastWasSpace = true
+            }
+        }
+        if out.last == " " {
+            out.removeLast()
+        }
+
+        let tokens = out
+            .split(separator: " ", omittingEmptySubsequences: true)
+            .map { String($0).trimmingCharacters(in: CharacterSet(charactersIn: "-'")) }
+            .filter { !$0.isEmpty }
+        return (tokens.joined(separator: " "), tokens)
+    }
+
+    private static func commonTokenCount(_ lhs: [String], _ rhs: [String]) -> Int {
+        var counts: [String: Int] = [:]
+        counts.reserveCapacity(rhs.count)
+        for token in rhs {
+            counts[token, default: 0] += 1
+        }
+        var common = 0
+        for token in lhs {
+            if let remaining = counts[token], remaining > 0 {
+                common += 1
+                counts[token] = remaining - 1
+            }
+        }
+        return common
     }
 }

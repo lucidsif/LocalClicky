@@ -69,17 +69,31 @@ final class SpeakerVoiceTrackerTests: XCTestCase {
         XCTAssertEqual(SpeakerRole.unknown.shortDisplayLabel, "Speaker")
 
         XCTAssertEqual(SpeakerAttributionMode.allCases, [.autoFirstIsUser, .alwaysCounterparty])
-        XCTAssertEqual(SpeakerAttributionMode.autoFirstIsUser.displayName, "Auto (1st = You)")
-        XCTAssertEqual(SpeakerAttributionMode.alwaysCounterparty.displayName, "All = Them (Solo test)")
-        XCTAssertEqual(SpeakerAttributionMode.autoFirstIsUser.shortLabel, "1st = You")
-        XCTAssertEqual(SpeakerAttributionMode.alwaysCounterparty.shortLabel, "All = Them")
-        XCTAssertFalse(SpeakerAttributionMode.autoFirstIsUser.hintText.isEmpty)
-        XCTAssertFalse(SpeakerAttributionMode.alwaysCounterparty.hintText.isEmpty)
+        XCTAssertEqual(SpeakerAttributionMode.autoFirstIsUser.rawValue, "autoFirstIsUser")
+        XCTAssertEqual(SpeakerAttributionMode.alwaysCounterparty.rawValue, "alwaysCounterparty")
+        XCTAssertEqual(SpeakerAttributionMode.autoFirstIsUser.displayName, "Automatic Diarization")
+        XCTAssertEqual(SpeakerAttributionMode.alwaysCounterparty.displayName, "Solo Test (All = Them)")
+        XCTAssertEqual(SpeakerAttributionMode.autoFirstIsUser.shortLabel, "Auto")
+        XCTAssertEqual(SpeakerAttributionMode.alwaysCounterparty.shortLabel, "Solo Test")
+        XCTAssertEqual(
+            SpeakerAttributionMode.autoFirstIsUser.hintText,
+            "Separates your voice (neural voiceprint + Zoom/Meet call audio) from other speakers automatically."
+        )
+        XCTAssertEqual(
+            SpeakerAttributionMode.alwaysCounterparty.hintText,
+            "Treats all incoming speech as the other speaker for desk role-play testing."
+        )
 
         for mode in SpeakerAttributionMode.allCases {
             let encoded = try JSONEncoder().encode(mode)
             let decoded = try JSONDecoder().decode(SpeakerAttributionMode.self, from: encoded)
             XCTAssertEqual(decoded, mode)
+        }
+
+        for source in [AudioCaptureSource.microphone, AudioCaptureSource.systemAudio] {
+            let encoded = try JSONEncoder().encode(source)
+            let decoded = try JSONDecoder().decode(AudioCaptureSource.self, from: encoded)
+            XCTAssertEqual(decoded, source)
         }
     }
 
@@ -137,110 +151,402 @@ final class SpeakerVoiceTrackerTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(differentSpeakerDist, 0.30)
     }
 
-    // MARK: - SpeakerVoiceTracker Lifecycle
+    // MARK: - Dual-World Automatic Diarization Lifecycle
 
-    func testSpeakerVoiceTrackerEnrollAlternateSwapAndResetLifecycle() {
-        let speakerA1 = synthesizeVoicedSpeech(f0Hz: 120, formantsHz: [500, 1500, 2500], amplitude: 0.25)
-        let speakerA2 = synthesizeVoicedSpeech(f0Hz: 123, formantsHz: [510, 1520, 2480], amplitude: 0.75)
-        let speakerB1 = synthesizeVoicedSpeech(f0Hz: 225, formantsHz: [750, 2100, 3100], amplitude: 0.45)
-        let speakerB2 = synthesizeVoicedSpeech(f0Hz: 220, formantsHz: [740, 2080, 3120], amplitude: 0.65)
+    func testUntrainedRealWorldRoomNeverBlindlyLocksFirstSpeakerAsUser() {
+        let speakerA = synthesizeVoicedSpeech(f0Hz: 120, formantsHz: [500, 1500, 2500], amplitude: 0.45)
+        let speakerB = synthesizeVoicedSpeech(f0Hz: 225, formantsHz: [750, 2100, 3100], amplitude: 0.50)
 
         var tracker = SpeakerVoiceTracker(mode: .autoFirstIsUser)
+        XCTAssertFalse(tracker.isSystemAudioActive)
         XCTAssertFalse(tracker.hasEnrolledUserVoice)
+        XCTAssertFalse(tracker.hasTrainedNeuralVoiceprint)
         XCTAssertFalse(tracker.hasEnrolledCounterpartyVoice)
         XCTAssertFalse(tracker.canSwapSpeakers)
 
-        // Quiet/empty first utterance follows "1st = You" without polluting userProfile
+        // Quiet/empty utterance stays .unknown
         let emptyFirst = tracker.classify(samples: [Float](repeating: 0, count: 8_000))
-        XCTAssertEqual(emptyFirst.role, .user)
+        XCTAssertEqual(emptyFirst.role, .unknown)
+        XCTAssertNil(emptyFirst.clusterLabel)
         XCTAssertFalse(emptyFirst.justEnrolledUser)
         XCTAssertFalse(tracker.hasEnrolledUserVoice)
 
-        // 1. First real speaker auto-enrolls as .user
-        let r1 = tracker.classify(samples: speakerA1)
-        XCTAssertEqual(r1.role, .user)
-        XCTAssertTrue(r1.justEnrolledUser)
-        XCTAssertFalse(r1.justEnrolledCounterparty)
-        XCTAssertTrue(tracker.hasEnrolledUserVoice)
-        XCTAssertFalse(tracker.hasEnrolledCounterpartyVoice)
-        XCTAssertTrue(tracker.canSwapSpeakers)
-        XCTAssertEqual(tracker.userSampleCount, 1)
-
-        // Same speaker at louder volume stays .user and increments sample count
-        let r2 = tracker.classify(samples: speakerA2)
-        XCTAssertEqual(r2.role, .user)
-        XCTAssertFalse(r2.justEnrolledUser)
-        XCTAssertEqual(tracker.userSampleCount, 2)
-
-        // 2. Second distinct speaker enrolls as .counterparty
-        let r3 = tracker.classify(samples: speakerB1)
-        XCTAssertEqual(r3.role, .counterparty)
-        XCTAssertFalse(r3.justEnrolledUser)
-        XCTAssertTrue(r3.justEnrolledCounterparty)
-        XCTAssertTrue(tracker.hasEnrolledCounterpartyVoice)
-        XCTAssertEqual(tracker.counterpartySampleCount, 1)
-
-        // 3. Subsequent alternating turns classify cleanly
-        let r4 = tracker.classify(samples: speakerA1)
-        XCTAssertEqual(r4.role, .user)
-        XCTAssertEqual(tracker.userSampleCount, 3)
-
-        let r5 = tracker.classify(samples: speakerB2)
-        XCTAssertEqual(r5.role, .counterparty)
-        XCTAssertEqual(tracker.counterpartySampleCount, 2)
-
-        // 4. swapSpeakers() flips user <-> counterparty profiles & counts
-        let prevUser = tracker.userProfile
-        let prevOther = tracker.counterpartyProfile
-        tracker.swapSpeakers()
-        XCTAssertEqual(tracker.userProfile, prevOther)
-        XCTAssertEqual(tracker.counterpartyProfile, prevUser)
-        XCTAssertEqual(tracker.userSampleCount, 2)
-        XCTAssertEqual(tracker.counterpartySampleCount, 3)
-
-        // After swap, Speaker B is now .user and Speaker A is .counterparty!
-        XCTAssertEqual(tracker.classify(samples: speakerB1).role, .user)
-        XCTAssertEqual(tracker.classify(samples: speakerA1).role, .counterparty)
-
-        // 5. reset() clears profiles and counts while preserving mode
-        tracker.reset()
+        // First real speaker in an untrained room NEVER locks as .user!
+        let r1 = tracker.classify(samples: speakerA)
+        XCTAssertEqual(r1.role, .unknown)
+        XCTAssertNil(r1.clusterLabel)
+        XCTAssertFalse(r1.justEnrolledUser)
         XCTAssertFalse(tracker.hasEnrolledUserVoice)
-        XCTAssertFalse(tracker.hasEnrolledCounterpartyVoice)
-        XCTAssertFalse(tracker.canSwapSpeakers)
-        XCTAssertEqual(tracker.userSampleCount, 0)
-        XCTAssertEqual(tracker.counterpartySampleCount, 0)
-        XCTAssertEqual(tracker.mode, .autoFirstIsUser)
+        XCTAssertNil(tracker.userProfile)
+
+        // Second speaker also stays .unknown until user trains their voiceprint
+        let r2 = tracker.classify(samples: speakerB)
+        XCTAssertEqual(r2.role, .unknown)
+        XCTAssertNil(r2.clusterLabel)
+        XCTAssertNil(tracker.userProfile)
+        XCTAssertTrue(tracker.counterpartyClusters.isEmpty)
     }
 
-    func testSwapSpeakersWhenOnlyOneSpeakerEnrolledMovesToCounterpartyAndEnrollsNextVoiceAsUser() {
-        let counterpartyVoice = synthesizeVoicedSpeech(f0Hz: 225, formantsHz: [750, 2100, 3100], amplitude: 0.5)
-        let userVoice = synthesizeVoicedSpeech(f0Hz: 120, formantsHz: [500, 1500, 2500], amplitude: 0.5)
+    func testNeuralVoiceprintHelpersMergeDistanceAndLegacyCodable() throws {
+        // l2Normalized & cosineSimilarity edge cases
+        XCTAssertNil(SpeakerVoiceProfile.l2Normalized([]))
+        XCTAssertNil(SpeakerVoiceProfile.l2Normalized([0, 0, 0, 0]))
+        XCTAssertEqual(SpeakerVoiceProfile.cosineSimilarity([], []), 0)
+        XCTAssertEqual(SpeakerVoiceProfile.cosineSimilarity([1, 0], [1, 0, 0]), 0)
 
-        var tracker = SpeakerVoiceTracker(mode: .autoFirstIsUser)
+        let norm = try XCTUnwrap(SpeakerVoiceProfile.l2Normalized([3, 4]))
+        XCTAssertEqual(norm[0], 0.6, accuracy: 1e-5)
+        XCTAssertEqual(norm[1], 0.8, accuracy: 1e-5)
+        XCTAssertEqual(SpeakerVoiceProfile.cosineSimilarity([3, 4], [6, 8]), 1.0, accuracy: 1e-5)
+        XCTAssertEqual(SpeakerVoiceProfile.cosineSimilarity([1, 0, 0], [0, 1, 0]), 0.0, accuracy: 1e-5)
 
-        // Counterparty accidentally spoke first and got enrolled as user
-        let first = tracker.classify(samples: counterpartyVoice)
-        XCTAssertEqual(first.role, .user)
-        XCTAssertTrue(first.justEnrolledUser)
+        // Quiet clip with neural embedding still constructs a valid neural profile
+        let quietSamples = [Float](repeating: 0, count: 2_048)
+        let quietNeural = try XCTUnwrap(
+            SpeakerVoiceProfile.withNeuralEmbedding(
+                from: quietSamples,
+                neuralEmbedding: [2.0, 0.0, 0.0, 0.0],
+                neuralModelName: "wespeaker_en_voxceleb_resnet34"
+            )
+        )
+        XCTAssertTrue(quietNeural.hasNeuralEmbedding)
+        XCTAssertEqual(quietNeural.timbreVector.count, 12)
+        XCTAssertEqual(quietNeural.activeFrameCount, 8)
+        XCTAssertEqual(quietNeural.neuralModelName, "wespeaker_en_voxceleb_resnet34")
+        XCTAssertEqual(try XCTUnwrap(quietNeural.neuralEmbedding)[0], 1.0, accuracy: 1e-5)
 
-        // User clicks Swap -> moves voice to counterpartyProfile and clears userProfile
-        tracker.swapSpeakers()
-        XCTAssertNil(tracker.userProfile)
-        XCTAssertNotNil(tracker.counterpartyProfile)
-        XCTAssertEqual(tracker.userSampleCount, 0)
-        XCTAssertEqual(tracker.counterpartySampleCount, 1)
+        // Quiet clip without neural embedding returns nil
+        XCTAssertNil(SpeakerVoiceProfile.withNeuralEmbedding(from: quietSamples, neuralEmbedding: nil))
 
-        // If counterparty speaks again before user speaks, stays .counterparty
-        let stillCounterparty = tracker.classify(samples: counterpartyVoice)
-        XCTAssertEqual(stillCounterparty.role, .counterparty)
-        XCTAssertNil(tracker.userProfile)
+        // Weighted merge of neural-only profiles + dimension mismatch ignored
+        let n1 = SpeakerVoiceProfile(
+            timbreVector: Array(repeating: 0, count: 12),
+            pitchSemitones: nil,
+            activeFrameCount: 30,
+            neuralEmbedding: [1, 0, 0, 0],
+            neuralModelName: "wespeaker-v1"
+        )
+        let n2 = SpeakerVoiceProfile(
+            timbreVector: Array(repeating: 0, count: 12),
+            pitchSemitones: nil,
+            activeFrameCount: 10,
+            neuralEmbedding: [0, 1, 0, 0],
+            neuralModelName: "wespeaker-v1"
+        )
+        let mismatchDim = SpeakerVoiceProfile(
+            timbreVector: Array(repeating: 0, count: 12),
+            pitchSemitones: nil,
+            activeFrameCount: 100,
+            neuralEmbedding: [0, 0, 1],
+            neuralModelName: "other-model"
+        )
+        let mergedNeural = try XCTUnwrap(SpeakerVoiceProfile.merge([n1, n2, mismatchDim]))
+        XCTAssertTrue(mergedNeural.hasNeuralEmbedding)
+        XCTAssertEqual(mergedNeural.neuralModelName, "wespeaker-v1")
+        XCTAssertEqual(mergedNeural.activeFrameCount, 40)
+        let emb = try XCTUnwrap(mergedNeural.neuralEmbedding)
+        // Weighted average is (0.75, 0.25, 0, 0), normalized -> (3/sqrt(10), 1/sqrt(10), 0, 0)
+        XCTAssertEqual(emb[0], 3.0 / sqrtf(10.0), accuracy: 1e-4)
+        XCTAssertEqual(emb[1], 1.0 / sqrtf(10.0), accuracy: 1e-4)
 
-        // When user speaks next, enrolls cleanly as .user!
-        let userTurn = tracker.classify(samples: userVoice)
+        // Neural cosine distance takes precedence over DSP timbre
+        let userSame = SpeakerVoiceProfile(
+            timbreVector: Array(repeating: 0, count: 12),
+            pitchSemitones: nil,
+            activeFrameCount: 20,
+            neuralEmbedding: [0.95, 0.31225, 0, 0]
+        )
+        let otherFar = SpeakerVoiceProfile(
+            timbreVector: Array(repeating: 0, count: 12),
+            pitchSemitones: nil,
+            activeFrameCount: 20,
+            neuralEmbedding: [0, 0, 1, 0]
+        )
+        XCTAssertLessThan(SpeakerVoiceProfile.distance(mergedNeural, userSame), 0.20)
+        XCTAssertGreaterThan(SpeakerVoiceProfile.distance(mergedNeural, otherFar), 0.65)
+
+        // Legacy DSP-only JSON without neuralEmbedding / neuralModelName decodes cleanly
+        let legacyProfileJSON = """
+        {
+          "timbreVector": [0.1, -0.1, 0.2, -0.2, 0.3, -0.3, 0.4, -0.4, 0.2, -0.2, 0.1, -0.1],
+          "pitchSemitones": 3.5,
+          "activeFrameCount": 42
+        }
+        """.data(using: .utf8)!
+        let decodedLegacy = try JSONDecoder().decode(SpeakerVoiceProfile.self, from: legacyProfileJSON)
+        XCTAssertEqual(decodedLegacy.activeFrameCount, 42)
+        XCTAssertEqual(decodedLegacy.pitchSemitones, 3.5)
+        XCTAssertNil(decodedLegacy.neuralEmbedding)
+        XCTAssertNil(decodedLegacy.neuralModelName)
+        XCTAssertFalse(decodedLegacy.hasNeuralEmbedding)
+    }
+
+    func testRealWorldRoomTrainedNeuralVoiceprintMultiSpeakerClusteringAndThresholds() throws {
+        // Basis vectors in 4D embedding space for crisp cosine distances:
+        // User = [1, 0, 0, 0]
+        // Same user utterance = [0.94, 0.34, 0, 0] -> cosSim ~ 0.94 -> dist ~ 0.06 (< 0.20)
+        // Borderline utterance = [0.52, 0.854, 0, 0] -> cosSim ~ 0.52 -> dist ~ 0.48 (in 0.44..0.52)
+        // Counterparty 1 = [0, 1, 0, 0] -> dist = 1.0 (> 0.65)
+        // Counterparty 2 = [0, 0, 1, 0] -> dist = 1.0 from both user and CP1
+        // Counterparty 3 = [0, 0, 0, 1]
+        // Counterparty 4 = [0, -1, 0, 0]
+        // Counterparty 5 = [0, 0, -1, 0] (tests 4-cluster cap)
+        let userVoice = synthesizeVoicedSpeech(f0Hz: 120, formantsHz: [500, 1500, 2500], amplitude: 0.45)
+        let userProfile = try XCTUnwrap(
+            SpeakerVoiceProfile.withNeuralEmbedding(
+                from: userVoice,
+                neuralEmbedding: [1, 0, 0, 0],
+                neuralModelName: "wespeaker"
+            )
+        )
+        let saved = EnrolledUserVoiceprint(profile: userProfile, sampleCount: 3)
+
+        var tracker = SpeakerVoiceTracker(mode: .autoFirstIsUser, savedUserVoiceprint: saved)
+        XCTAssertTrue(tracker.hasTrainedNeuralVoiceprint)
+        XCTAssertTrue(tracker.isUsingSavedVoiceprint)
+
+        // 1. Counterparty 1 speaks FIRST -> immediately .counterparty, NEVER locked as .user!
+        let cp1First = tracker.classify(
+            source: .microphone,
+            samples: userVoice,
+            neuralEmbedding: [0, 1, 0, 0],
+            neuralModelName: "wespeaker"
+        )
+        XCTAssertEqual(cp1First.role, .counterparty)
+        XCTAssertTrue(cp1First.justEnrolledCounterparty)
+        XCTAssertEqual(cp1First.clusterLabel, "Counterparty")
+        XCTAssertGreaterThan(try XCTUnwrap(cp1First.distanceToUser), 0.65)
+        XCTAssertEqual(tracker.counterpartyClusters.count, 1)
+
+        // 2. User speaks -> .user, and saved voiceprint stays anchored (no drift)
+        let userTurn = tracker.classify(
+            source: .microphone,
+            samples: userVoice,
+            neuralEmbedding: [0.94, 0.34, 0, 0],
+            neuralModelName: "wespeaker"
+        )
         XCTAssertEqual(userTurn.role, .user)
-        XCTAssertTrue(userTurn.justEnrolledUser)
-        XCTAssertNotNil(tracker.userProfile)
-        XCTAssertEqual(tracker.userSampleCount, 1)
+        XCTAssertNil(userTurn.clusterLabel)
+        XCTAssertLessThan(try XCTUnwrap(userTurn.distanceToUser), 0.20)
+        XCTAssertEqual(tracker.userProfile, userProfile)
+        XCTAssertEqual(tracker.userSampleCount, 4)
+
+        // 3. Borderline (~0.48 distance) -> .unknown
+        let borderline = tracker.classify(
+            source: .microphone,
+            samples: userVoice,
+            neuralEmbedding: [0.52, 0.854, 0, 0],
+            neuralModelName: "wespeaker"
+        )
+        XCTAssertEqual(borderline.role, .unknown)
+        XCTAssertNil(borderline.clusterLabel)
+        let borderlineDist = try XCTUnwrap(borderline.distanceToUser)
+        XCTAssertGreaterThan(borderlineDist, 0.44)
+        XCTAssertLessThan(borderlineDist, 0.52)
+
+        // 4. Second distinct Counterparty speaks -> "Counterparty 2"
+        let cp2Turn = tracker.classify(
+            source: .microphone,
+            samples: userVoice,
+            neuralEmbedding: [0, 0, 1, 0],
+            neuralModelName: "wespeaker"
+        )
+        XCTAssertEqual(cp2Turn.role, .counterparty)
+        XCTAssertTrue(cp2Turn.justEnrolledCounterparty)
+        XCTAssertEqual(cp2Turn.clusterLabel, "Counterparty 2")
+        XCTAssertEqual(tracker.counterpartyClusters.count, 2)
+
+        // 5. First Counterparty speaks again -> now labeled "Counterparty 1"
+        let cp1Again = tracker.classify(
+            source: .microphone,
+            samples: userVoice,
+            neuralEmbedding: [0.05, 0.99, 0, 0],
+            neuralModelName: "wespeaker"
+        )
+        XCTAssertEqual(cp1Again.role, .counterparty)
+        XCTAssertFalse(cp1Again.justEnrolledCounterparty)
+        XCTAssertEqual(cp1Again.clusterLabel, "Counterparty 1")
+        XCTAssertEqual(tracker.counterpartyClusters.count, 2)
+
+        // 6. Verify 4-cluster cap
+        _ = tracker.classify(source: .microphone, samples: userVoice, neuralEmbedding: [0, 0, 0, 1])
+        let cp4 = tracker.classify(source: .microphone, samples: userVoice, neuralEmbedding: [0, -1, 0, 0])
+        XCTAssertEqual(cp4.clusterLabel, "Counterparty 4")
+        XCTAssertEqual(tracker.counterpartyClusters.count, 4)
+
+        let cp5 = tracker.classify(source: .microphone, samples: userVoice, neuralEmbedding: [0, 0, -1, 0])
+        XCTAssertEqual(cp5.role, .counterparty)
+        XCTAssertFalse(cp5.justEnrolledCounterparty)
+        XCTAssertEqual(tracker.counterpartyClusters.count, 4)
+
+        // 7. reset() clears clusters while restoring saved user voiceprint
+        tracker.reset()
+        XCTAssertTrue(tracker.counterpartyClusters.isEmpty)
+        XCTAssertNil(tracker.counterpartyProfile)
+        XCTAssertEqual(tracker.counterpartySampleCount, 0)
+        XCTAssertEqual(tracker.userProfile, userProfile)
+        XCTAssertEqual(tracker.userSampleCount, 3)
+    }
+
+    func testVirtualCallHardwareSeparationAndPhysicalRoomSecondSpeakerDetection() throws {
+        let userVoice = synthesizeVoicedSpeech(f0Hz: 120, formantsHz: [500, 1500, 2500], amplitude: 0.45)
+        let otherVoice = synthesizeVoicedSpeech(f0Hz: 225, formantsHz: [750, 2100, 3100], amplitude: 0.50)
+
+        // Part A: Untrained user on a Zoom/Meet call (isSystemAudioActive = true)
+        var callTracker = SpeakerVoiceTracker(mode: .autoFirstIsUser, isSystemAudioActive: true)
+        XCTAssertTrue(callTracker.isSystemAudioActive)
+
+        // System audio is 100% hardware-guaranteed .counterparty (even with empty/nil profile)
+        let quietSys = callTracker.classify(source: .systemAudio, profile: nil)
+        XCTAssertEqual(quietSys.role, .counterparty)
+        XCTAssertEqual(quietSys.clusterLabel, "Counterparty")
+
+        // Remote callers on system audio cluster cleanly
+        let remote1 = callTracker.classify(
+            source: .systemAudio,
+            samples: otherVoice,
+            neuralEmbedding: [0, 1, 0, 0]
+        )
+        XCTAssertEqual(remote1.role, .counterparty)
+        XCTAssertEqual(remote1.clusterLabel, "Counterparty")
+
+        let remote2 = callTracker.classify(
+            source: .systemAudio,
+            samples: otherVoice,
+            neuralEmbedding: [0, 0, 1, 0]
+        )
+        XCTAssertEqual(remote2.role, .counterparty)
+        XCTAssertEqual(remote2.clusterLabel, "Counterparty 2")
+        XCTAssertEqual(callTracker.counterpartyClusters.count, 2)
+
+        // Microphone on a call automatically classifies as .user even with NO voiceprint trained!
+        let micUntrained = callTracker.classify(source: .microphone, samples: userVoice)
+        XCTAssertEqual(micUntrained.role, .user)
+        XCTAssertNil(micUntrained.clusterLabel)
+        XCTAssertNil(callTracker.userProfile)
+
+        // Part B: Trained voiceprint on a call catches a physically present 2nd room speaker on mic!
+        let trainedUser = try XCTUnwrap(
+            SpeakerVoiceProfile.withNeuralEmbedding(
+                from: userVoice,
+                neuralEmbedding: [1, 0, 0, 0],
+                neuralModelName: "wespeaker"
+            )
+        )
+        var trainedCallTracker = SpeakerVoiceTracker(
+            mode: .autoFirstIsUser,
+            savedUserVoiceprint: EnrolledUserVoiceprint(profile: trainedUser, sampleCount: 3),
+            isSystemAudioActive: true
+        )
+
+        // Even if the remote caller's voice sounded identical to user, .systemAudio is ALWAYS .counterparty
+        let sysAlwaysCounterparty = trainedCallTracker.classify(
+            source: .systemAudio,
+            samples: userVoice,
+            neuralEmbedding: [1, 0, 0, 0]
+        )
+        XCTAssertEqual(sysAlwaysCounterparty.role, .counterparty)
+
+        // User speaking on mic (even slightly off-axis, dist ~ 0.45 < 0.56) stays .user
+        let micUser = trainedCallTracker.classify(
+            source: .microphone,
+            samples: userVoice,
+            neuralEmbedding: [0.55, 0.835, 0, 0]
+        )
+        XCTAssertEqual(micUser.role, .user)
+
+        // Physically present colleague next to the user on mic (dist = 1.0 >= 0.56) -> .counterparty!
+        let micRoomOther = trainedCallTracker.classify(
+            source: .microphone,
+            samples: otherVoice,
+            neuralEmbedding: [0, 0, 1, 0]
+        )
+        XCTAssertEqual(micRoomOther.role, .counterparty)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(micRoomOther.distanceToUser), 0.56)
+    }
+
+    func testCallEchoDeduplicatorEnglishBengaliPartialAndExpiry() {
+        var dedup = CallEchoDeduplicator()
+        XCTAssertEqual(CallEchoDeduplicator.defaultWindowSeconds, 3.0)
+        let t0 = Date(timeIntervalSince1970: 1_750_000_000)
+
+        // Record English remote speaker utterance
+        dedup.recordSystemAudioUtterance(
+            "We should schedule a blood test before starting any herbal therapy.",
+            at: t0
+        )
+
+        // 1. Exact normalized match (ignoring case & punctuation) within 3 s -> echo
+        XCTAssertTrue(
+            dedup.isLikelySystemAudioEcho(
+                "we should schedule a blood test before starting any herbal therapy!",
+                at: t0.addingTimeInterval(0.8)
+            )
+        )
+
+        // 2. Partial clipped laptop-speaker echo (>= 60% token overlap) within 3 s -> echo
+        XCTAssertTrue(
+            dedup.isLikelySystemAudioEcho(
+                "blood test before starting herbal therapy",
+                at: t0.addingTimeInterval(1.5)
+            )
+        )
+
+        // 3. Genuine different user reply -> NOT an echo
+        XCTAssertFalse(
+            dedup.isLikelySystemAudioEcho(
+                "Actually I already completed my full lab panel last Tuesday.",
+                at: t0.addingTimeInterval(1.8)
+            )
+        )
+
+        // 4. Single-word non-exact reply -> NOT suppressed
+        XCTAssertFalse(
+            dedup.isLikelySystemAudioEcho(
+                "therapy",
+                at: t0.addingTimeInterval(1.9)
+            )
+        )
+
+        // 5. Bengali exact & partial echo within 3 s -> echo
+        let tBn = t0.addingTimeInterval(2.0)
+        dedup.recordSystemAudioUtterance(
+            "কোনো পরীক্ষা ছাড়া এই ওষুধ শুরু করা ঠিক নয়।",
+            at: tBn
+        )
+        XCTAssertTrue(
+            dedup.isLikelySystemAudioEcho(
+                "কোনো পরীক্ষা ছাড়া এই ওষুধ শুরু করা ঠিক নয়",
+                at: tBn.addingTimeInterval(0.6)
+            )
+        )
+        XCTAssertTrue(
+            dedup.isLikelySystemAudioEcho(
+                "পরীক্ষা ছাড়া ওষুধ শুরু করা",
+                at: tBn.addingTimeInterval(1.2)
+            )
+        )
+        XCTAssertFalse(
+            dedup.isLikelySystemAudioEcho(
+                "আমি গত সপ্তাহে ডাক্তারের কাছে গিয়েছিলাম।",
+                at: tBn.addingTimeInterval(1.4)
+            )
+        )
+
+        // 6. Expired (> 3 s after tBn) -> NOT an echo
+        XCTAssertFalse(
+            dedup.isLikelySystemAudioEcho(
+                "কোনো পরীক্ষা ছাড়া এই ওষুধ শুরু করা ঠিক নয়",
+                at: tBn.addingTimeInterval(3.5)
+            )
+        )
+
+        // 7. reset() clears active window
+        dedup.recordSystemAudioUtterance("Contract renewal is due Friday.", at: tBn.addingTimeInterval(4.0))
+        dedup.reset()
+        XCTAssertFalse(
+            dedup.isLikelySystemAudioEcho("Contract renewal is due Friday.", at: tBn.addingTimeInterval(4.5))
+        )
     }
 
     func testAlwaysCounterpartyModeNeverEnrollsUser() {
@@ -250,6 +556,7 @@ final class SpeakerVoiceTrackerTests: XCTestCase {
         let r1 = tracker.classify(samples: voice)
         let r2 = tracker.classify(samples: voice)
         XCTAssertEqual(r1.role, .counterparty)
+        XCTAssertEqual(r1.clusterLabel, "Counterparty")
         XCTAssertEqual(r2.role, .counterparty)
         XCTAssertFalse(r1.justEnrolledUser)
         XCTAssertFalse(r1.justEnrolledCounterparty)

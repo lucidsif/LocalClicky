@@ -12,8 +12,8 @@
       "sh",
       "mjs"
     ],
-    "analyzedAt": "2026-12-13T05:18:49.323Z",
-    "gitCommitHash": "512c998"
+    "analyzedAt": "2026-12-13T05:30:57.528Z",
+    "gitCommitHash": "82e2d9c"
   },
   "nodes": [
     {
@@ -37,9 +37,9 @@
       "name": "AGENTS.md",
       "filePath": "AGENTS.md",
       "layer": "config-docs",
-      "lines": 484,
+      "lines": 500,
       "exports": [],
-      "summary": "AGENTS.md (484 lines)",
+      "summary": "AGENTS.md (500 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -534,7 +534,7 @@
       "name": "ConversationalAdvocate.swift",
       "filePath": "Sources/LocalBrainKit/ConversationalAdvocate.swift",
       "layer": "routing-inference",
-      "lines": 1554,
+      "lines": 1559,
       "exports": [
         "AdvocatePreset",
         "AdvocateMode",
@@ -1615,16 +1615,18 @@
       "name": "SpeakerVoiceTracker.swift",
       "filePath": "Sources/LocalBrainKit/SpeakerVoiceTracker.swift",
       "layer": "routing-inference",
-      "lines": 762,
+      "lines": 1225,
       "exports": [
+        "AudioCaptureSource",
         "SpeakerRole",
         "SpeakerAttributionMode",
         "SpeakerVoiceProfile",
         "EnrolledUserVoiceprint",
         "SpeakerClassificationResult",
-        "SpeakerVoiceTracker"
+        "SpeakerVoiceTracker",
+        "CallEchoDeduplicator"
       ],
-      "summary": "SpeakerVoiceTracker.swift  LocalBrainKit   Pure, zero-dependency, sub-2 ms voiceprint extractor and two-speaker tracker  for Silent Conversational Advocate & Answer Cue. Distinguishes the user  (\"[You]\") from the counterparty (\"[Counterpart",
+      "summary": "SpeakerVoiceTracker.swift  LocalBrainKit   Pure, zero-dependency, dual-world automatic speaker diarization core for  Silent Conversational Advocate & Answer Cue:    - Real-world room: neural speaker embedding (with DSP 12-band Goertzel     ",
       "tags": [
         "routing-inference",
         "swift"
@@ -2223,7 +2225,7 @@
       "name": "CompanionManager.swift",
       "filePath": "Sources/LocalClicky/App/CompanionManager.swift",
       "layer": "app-shell-voice",
-      "lines": 6234,
+      "lines": 6353,
       "exports": [
         "CompanionVoiceState",
         "RecentTurnSummary",
@@ -2573,7 +2575,7 @@
       "name": "AdvocateOverlayWindow.swift",
       "filePath": "Sources/LocalClicky/Overlay/AdvocateOverlayWindow.swift",
       "layer": "vision-overlays-ui",
-      "lines": 1758,
+      "lines": 1736,
       "exports": [
         "AdvocateOverlayModel",
         "AdvocateHandDrawnGlyph",
@@ -2770,7 +2772,7 @@
       "name": "CompanionPanelView.swift",
       "filePath": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
       "layer": "vision-overlays-ui",
-      "lines": 3212,
+      "lines": 3266,
       "exports": [
         "PanelLayoutMetrics",
         "CompanionPanelView"
@@ -2857,13 +2859,13 @@
       "name": "AdvocateAudioListener.swift",
       "filePath": "Sources/LocalClicky/Voice/AdvocateAudioListener.swift",
       "layer": "app-shell-voice",
-      "lines": 543,
+      "lines": 600,
       "exports": [
         "AdvocateAudioSegment",
         "AdvocateAudioListenerError",
         "AdvocateAudioListener",
         "EngineController",
-        "CapturePipeline"
+        "AudioSegmentVADPipeline"
       ],
       "summary": "AdvocateAudioListener.swift  LocalClicky   100% local, zero-audio-output continuous microphone listener for silent  Conversational Advocate mode (tts_enabled = false). Completely independent  from push-to-talk dictation (`BuddyDictationMana",
       "tags": [
@@ -2985,6 +2987,23 @@
       "complexity": "high"
     },
     {
+      "id": "Sources/LocalClicky/Voice/SherpaSpeakerEmbeddingProvider.swift",
+      "type": "file",
+      "name": "SherpaSpeakerEmbeddingProvider.swift",
+      "filePath": "Sources/LocalClicky/Voice/SherpaSpeakerEmbeddingProvider.swift",
+      "layer": "app-shell-voice",
+      "lines": 201,
+      "exports": [
+        "SherpaSpeakerEmbeddingProvider"
+      ],
+      "summary": "SherpaSpeakerEmbeddingProvider.swift  LocalClicky   100% on-device neural speaker embedding extractor backed by sherpa-onnx  (e.g., 3D-Speaker CAM++ or WeSpeaker ResNet34). Produces L2-normalized  d-vectors from 16 kHz mono speech segments ",
+      "tags": [
+        "app-shell-voice",
+        "swift"
+      ],
+      "complexity": "medium"
+    },
+    {
       "id": "Sources/LocalClicky/Voice/SherpaWhisperTranscriptionProvider.swift",
       "type": "file",
       "name": "SherpaWhisperTranscriptionProvider.swift",
@@ -2997,6 +3016,24 @@
         "ModelFiles"
       ],
       "summary": "SherpaWhisperTranscriptionProvider.swift  LocalClicky   100% on-device multilingual speech-to-text backed by sherpa-onnx's offline  Whisper recognizer (CSherpaOnnx). Supports Bengali (\"bn\"), English (\"en\"),  and automatic language detection",
+      "tags": [
+        "app-shell-voice",
+        "swift"
+      ],
+      "complexity": "high"
+    },
+    {
+      "id": "Sources/LocalClicky/Voice/SystemAudioListener.swift",
+      "type": "file",
+      "name": "SystemAudioListener.swift",
+      "filePath": "Sources/LocalClicky/Voice/SystemAudioListener.swift",
+      "layer": "app-shell-voice",
+      "lines": 442,
+      "exports": [
+        "SystemAudioListener",
+        "StreamController"
+      ],
+      "summary": "SystemAudioListener.swift  LocalClicky   100% local, macOS 14+ ScreenCaptureKit system audio listener for Silent  Conversational Advocate mode. Captures remote call audio (Zoom, Meet, Teams,  etc., excluding LocalClicky itself) as 16 kHz mo",
       "tags": [
         "app-shell-voice",
         "swift"
@@ -3437,7 +3474,7 @@
       "name": "ConversationalAdvocateTests.swift",
       "filePath": "Tests/LocalBrainKitTests/ConversationalAdvocateTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 1525,
+      "lines": 1556,
       "exports": [
         "ConversationalAdvocateTests"
       ],
@@ -4452,7 +4489,7 @@
       "name": "SpeakerVoiceTrackerTests.swift",
       "filePath": "Tests/LocalBrainKitTests/SpeakerVoiceTrackerTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 476,
+      "lines": 783,
       "exports": [
         "SpeakerVoiceTrackerTests"
       ],
@@ -4691,7 +4728,7 @@
       "name": "build-app.sh",
       "filePath": "scripts/build-app.sh",
       "layer": "tests-harness-scripts",
-      "lines": 129,
+      "lines": 134,
       "exports": [],
       "summary": "build-app.sh — compile LocalClicky and assemble it into a runnable LocalClicky.app bundle (icon + Info.plist + resources + code signature).  Works with just the Xcode Command Line Tools — no full Xcode required, because LocalClicky has no h",
       "tags": [
@@ -4725,12 +4762,12 @@
       "name": "fetch-bengali-voice.sh",
       "filePath": "scripts/fetch-bengali-voice.sh",
       "layer": "tests-harness-scripts",
-      "lines": 273,
+      "lines": 313,
       "exports": [
         "usage",
         "install_dir_to_both_targets"
       ],
-      "summary": "fetch-bengali-voice.sh — download 100% on-device open-source Bengali neural TTS, multilingual offline Whisper STT, and optional Kokoro English neural TTS models from official k2-fsa/sherpa-onnx GitHub Releases into BOTH:   1. vendor/sherpa/",
+      "summary": "fetch-bengali-voice.sh — download 100% on-device open-source Bengali neural TTS, multilingual offline Whisper STT, neural speaker ID (CAM++), and optional Kokoro English neural TTS models from official k2-fsa/sherpa-onnx GitHub Releases int",
       "tags": [
         "tests-harness-scripts",
         "sh"
@@ -5879,6 +5916,18 @@
       "description": "references SpokenTextSanitizer"
     },
     {
+      "source": "Sources/LocalBrainKit/SpeakerVoiceTracker.swift",
+      "target": "Sources/LocalBrainKit/CustomSites.swift",
+      "type": "dependency",
+      "description": "references Entry"
+    },
+    {
+      "source": "Sources/LocalBrainKit/SpeakerVoiceTracker.swift",
+      "target": "Sources/LocalBrainKit/SpokenLanguage.swift",
+      "type": "dependency",
+      "description": "references SpokenLanguageDetector"
+    },
+    {
       "source": "Sources/LocalBrainKit/SpeechMarkScheduler.swift",
       "target": "Sources/LocalBrainKit/CustomSites.swift",
       "type": "dependency",
@@ -6432,15 +6481,15 @@
     },
     {
       "source": "Sources/LocalClicky/App/CompanionManager.swift",
-      "target": "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
+      "target": "Sources/LocalBrainKit/SpeakerVoiceTracker.swift",
       "type": "dependency",
-      "description": "references TurnHistoryExchange, TurnTargetPlanner, TurnPromptPlanner"
+      "description": "references EnrolledUserVoiceprint, CallEchoDeduplicator, SpeakerVoiceProfile"
     },
     {
       "source": "Sources/LocalClicky/App/CompanionManager.swift",
-      "target": "Sources/LocalBrainKit/SpeakerVoiceTracker.swift",
+      "target": "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
       "type": "dependency",
-      "description": "references EnrolledUserVoiceprint, SpeakerVoiceProfile, SpeakerVoiceTracker"
+      "description": "references TurnHistoryExchange, TurnTargetPlanner, TurnPromptPlanner"
     },
     {
       "source": "Sources/LocalClicky/App/CompanionManager.swift",
@@ -7098,12 +7147,6 @@
     },
     {
       "source": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
-      "target": "Sources/LocalBrainKit/SpeakerVoiceTracker.swift",
-      "type": "dependency",
-      "description": "references SpeakerAttributionMode, SpeakerVoiceTracker"
-    },
-    {
-      "source": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
       "target": "Sources/LocalClicky/Voice/BuddyDictationManager.swift",
       "type": "dependency",
       "description": "references BuddyPushToTalkShortcut, ShortcutOption"
@@ -7119,6 +7162,12 @@
       "target": "Sources/LocalBrainKit/ConversationRouter.swift",
       "type": "dependency",
       "description": "references Context"
+    },
+    {
+      "source": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
+      "target": "Sources/LocalBrainKit/InkPalette.swift",
+      "type": "dependency",
+      "description": "references InkPreset"
     },
     {
       "source": "Sources/LocalClicky/Panel/MenuBarPanelManager.swift",
@@ -7167,6 +7216,12 @@
       "target": "Sources/LocalClicky/Voice/BuddyAudioConversionSupport.swift",
       "type": "dependency",
       "description": "references BuddyPCM16AudioConverter, BuddyWAVFileBuilder"
+    },
+    {
+      "source": "Sources/LocalClicky/Voice/AdvocateAudioListener.swift",
+      "target": "Sources/LocalBrainKit/SpeakerVoiceTracker.swift",
+      "type": "dependency",
+      "description": "references AudioCaptureSource"
     },
     {
       "source": "Sources/LocalClicky/Voice/AppleSpeechTranscriptionProvider.swift",
@@ -7271,6 +7326,18 @@
       "description": "references SherpaWhisperTranscriptionProvider"
     },
     {
+      "source": "Sources/LocalClicky/Voice/SherpaSpeakerEmbeddingProvider.swift",
+      "target": "Sources/LocalBrainKit/SpeakerVoiceTracker.swift",
+      "type": "dependency",
+      "description": "references SpeakerVoiceProfile"
+    },
+    {
+      "source": "Sources/LocalClicky/Voice/SherpaSpeakerEmbeddingProvider.swift",
+      "target": "Sources/LocalClicky/Local/SherpaModelLocator.swift",
+      "type": "dependency",
+      "description": "references SherpaModelLocator"
+    },
+    {
       "source": "Sources/LocalClicky/Voice/SherpaWhisperTranscriptionProvider.swift",
       "target": "Sources/LocalBrainKit/SpokenLanguage.swift",
       "type": "dependency",
@@ -7293,6 +7360,12 @@
       "target": "Sources/LocalClicky/Voice/BuddyAudioConversionSupport.swift",
       "type": "dependency",
       "description": "references BuddyPCM16AudioConverter"
+    },
+    {
+      "source": "Sources/LocalClicky/Voice/SystemAudioListener.swift",
+      "target": "Sources/LocalClicky/Voice/AdvocateAudioListener.swift",
+      "type": "dependency",
+      "description": "references AdvocateAudioSegment, AudioSegmentVADPipeline"
     },
     {
       "source": "Sources/LocalClickyActions/AccessibilityActions.swift",
@@ -8984,7 +9057,7 @@
       "source": "Tests/LocalBrainKitTests/SpeakerVoiceTrackerTests.swift",
       "target": "Sources/LocalBrainKit/SpeakerVoiceTracker.swift",
       "type": "dependency",
-      "description": "references SpeakerRole, SpeakerAttributionMode, SpeakerVoiceProfile"
+      "description": "references SpeakerRole, SpeakerAttributionMode, AudioCaptureSource"
     },
     {
       "source": "Tests/LocalBrainKitTests/SpeakerVoiceTrackerTests.swift",
@@ -9164,7 +9237,9 @@
         "Sources/LocalClicky/Voice/BuddyTranscriptionProvider.swift",
         "Sources/LocalClicky/Voice/GlobalPushToTalkShortcutMonitor.swift",
         "Sources/LocalClicky/Voice/LocalSpeechServerTranscriptionProvider.swift",
-        "Sources/LocalClicky/Voice/SherpaWhisperTranscriptionProvider.swift"
+        "Sources/LocalClicky/Voice/SherpaSpeakerEmbeddingProvider.swift",
+        "Sources/LocalClicky/Voice/SherpaWhisperTranscriptionProvider.swift",
+        "Sources/LocalClicky/Voice/SystemAudioListener.swift"
       ]
     },
     {

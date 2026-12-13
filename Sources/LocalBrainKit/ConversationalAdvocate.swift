@@ -111,6 +111,7 @@ public struct AdvocateBrief: Equatable, Codable, Sendable {
     public var preset: AdvocatePreset
     public var mode: AdvocateMode
     public var speakerMode: SpeakerAttributionMode
+    public var captureSystemAudio: Bool
 
     public init(
         counterparty: String = "",
@@ -119,7 +120,8 @@ public struct AdvocateBrief: Equatable, Codable, Sendable {
         calloutLanguage: SpokenLanguageMode = .auto,
         preset: AdvocatePreset = .custom,
         mode: AdvocateMode = .coach,
-        speakerMode: SpeakerAttributionMode = .autoFirstIsUser
+        speakerMode: SpeakerAttributionMode = .autoFirstIsUser,
+        captureSystemAudio: Bool = true
     ) {
         self.counterparty = counterparty
         self.goal = goal
@@ -128,6 +130,7 @@ public struct AdvocateBrief: Equatable, Codable, Sendable {
         self.preset = preset
         self.mode = mode
         self.speakerMode = speakerMode
+        self.captureSystemAudio = captureSystemAudio
     }
 
     enum CodingKeys: String, CodingKey {
@@ -138,6 +141,7 @@ public struct AdvocateBrief: Equatable, Codable, Sendable {
         case preset
         case mode
         case speakerMode
+        case captureSystemAudio
     }
 
     public init(from decoder: Decoder) throws {
@@ -149,6 +153,7 @@ public struct AdvocateBrief: Equatable, Codable, Sendable {
         self.preset = try container.decodeIfPresent(AdvocatePreset.self, forKey: .preset) ?? .custom
         self.mode = try container.decodeIfPresent(AdvocateMode.self, forKey: .mode) ?? .coach
         self.speakerMode = try container.decodeIfPresent(SpeakerAttributionMode.self, forKey: .speakerMode) ?? .autoFirstIsUser
+        self.captureSystemAudio = try container.decodeIfPresent(Bool.self, forKey: .captureSystemAudio) ?? true
     }
 
     public var isConfigured: Bool {

@@ -1521,4 +1521,35 @@ final class ConversationalAdvocateTests: XCTestCase {
         XCTAssertEqual(state.activeCallouts.count, 3)
         XCTAssertTrue(state.activeCallouts.contains(where: { $0.id == medVerifyCard.id }))
     }
+
+    func testAdvocateBriefCaptureSystemAudioDefaultAndBackwardCompatibleDecoding() throws {
+        // Default captureSystemAudio is true
+        XCTAssertTrue(AdvocateBrief().captureSystemAudio)
+
+        // Legacy JSON without "captureSystemAudio" decodes cleanly with captureSystemAudio = true
+        let legacyJSON = """
+        {
+          "counterparty": "Doctor",
+          "goal": "Safe care",
+          "backgroundNotes": "",
+          "calloutLanguage": "auto",
+          "preset": "medical",
+          "mode": "coach",
+          "speakerMode": "autoFirstIsUser"
+        }
+        """.data(using: .utf8)!
+        let decodedLegacy = try JSONDecoder().decode(AdvocateBrief.self, from: legacyJSON)
+        XCTAssertTrue(decodedLegacy.captureSystemAudio)
+
+        // Explicit captureSystemAudio = false round-trips cleanly
+        let micOnlyBrief = AdvocateBrief(
+            counterparty: "Clinician",
+            goal: "Safe care",
+            captureSystemAudio: false
+        )
+        let encoded = try JSONEncoder().encode(micOnlyBrief)
+        let roundTripped = try JSONDecoder().decode(AdvocateBrief.self, from: encoded)
+        XCTAssertEqual(roundTripped, micOnlyBrief)
+        XCTAssertFalse(roundTripped.captureSystemAudio)
+    }
 }

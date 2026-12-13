@@ -192,6 +192,7 @@ final class CompanionManager: ObservableObject {
     @Published var advocateBackendOverride: InferenceBackend? = ModelPreferences.advocateBackendOverride
     @Published var advocateShortcut: BuddyPushToTalkShortcut.ShortcutOption = ModelPreferences.advocateShortcut
     @Published private(set) var isAdvocateActive: Bool = false
+    @Published private(set) var isAdvocateSystemAudioActive: Bool = false
     @Published private(set) var advocateClaimsLedger: [String] = []
     @Published private(set) var enrolledUserVoiceprint: EnrolledUserVoiceprint? = ModelPreferences.enrolledUserVoiceprint
     @Published private(set) var isEnrollingUserVoice: Bool = false
@@ -201,6 +202,9 @@ final class CompanionManager: ObservableObject {
     let advocateOverlayModel = AdvocateOverlayModel()
     private let advocateOverlayController = AdvocateOverlayWindowController()
     private let advocateAudioListener = AdvocateAudioListener()
+    private let systemAudioListener = SystemAudioListener()
+    private var callEchoDeduplicator = CallEchoDeduplicator()
+    private var advocateSystemAudioStartTask: Task<Void, Never>?
     private var advocateState = AdvocateSessionState()
     private var advocateEvaluationTask: Task<Void, Never>?
     private var advocatePendingSegments: [AdvocateAudioSegment] = []
@@ -208,16 +212,20 @@ final class CompanionManager: ObservableObject {
     private var advocateLevelCancellable: AnyCancellable?
     private var voiceEnrollmentSamples: [SpeakerVoiceProfile] = []
     private var voiceEnrollmentLevelCancellable: AnyCancellable?
+    private var voiceEnrollmentGeneration: Int = 0
     private var advocateLastEvaluationAt: Date?
     private var advocatePendingCoalescedText: String?
     private var advocateCoalesceFlushTask: Task<Void, Never>?
     private var advocateAnswerCueStreamGeneration: Int = 0
     private var advocateSpeakerTracker = SpeakerVoiceTracker(savedUserVoiceprint: ModelPreferences.enrolledUserVoiceprint)
-    private var lastAdvocateUserSkippedTranscript: String? = nil
-    private var advocatePendingRecoveredTranscript: String? = nil
     private var lastAdvocateEvaluatedSpeaker: SpeakerRole = .counterparty
+    private var lastAdvocateEvaluatedSpeakerLabel: String = SpeakerRole.counterparty.promptTag
     private static let advocateMinEvaluationIntervalSeconds: TimeInterval = 3.5
     private static let advocateFastCueIntervalSeconds: TimeInterval = 0.6
+
+    var isNeuralSpeakerIDInstalled: Bool { SherpaSpeakerEmbeddingProvider.isModelInstalled }
+    var neuralSpeakerIDModelName: String? { SherpaSpeakerEmbeddingProvider.modelDisplayName }
+    var hasTrainedNeuralVoiceprint: Bool { enrolledUserVoiceprint?.profile.hasNeuralEmbedding == true }
 
     var isBengaliSTTInstalled: Bool { SherpaWhisperTranscriptionProvider.isModelInstalled }
     var isBengaliTTSAvailable: Bool { speechSynthesizer.hasBengaliVoice }
@@ -3954,16 +3962,71 @@ final class CompanionManager: ObservableObject {
         advocateOverlayModel.onSelectSpeakerMode = { [weak self] mode in
             self?.setAdvocateSpeakerMode(mode)
         }
-        advocateOverlayModel.onSwapSpeakers = { [weak self] in
-            self?.swapAdvocateSpeakers()
-        }
     }
 
     private func syncAdvocateSpeakerOverlayState() {
         advocateOverlayModel.speakerMode = advocateBrief.speakerMode
         advocateOverlayModel.hasEnrolledUserVoice = advocateSpeakerTracker.hasEnrolledUserVoice
         advocateOverlayModel.hasSavedVoiceprint = (enrolledUserVoiceprint != nil)
-        advocateOverlayModel.canSwapSpeakers = advocateSpeakerTracker.canSwapSpeakers
+        advocateOverlayModel.isSystemAudioActive = isAdvocateSystemAudioActive
+        advocateOverlayModel.hasNeuralVoiceprint = hasTrainedNeuralVoiceprint
+    }
+
+    func setAdvocateCaptureSystemAudio(_ enabled: Bool) {
+        if advocateBrief.captureSystemAudio != enabled {
+            var updated = advocateBrief
+            updated.captureSystemAudio = enabled
+            setAdvocateBrief(updated)
+        }
+        guard isAdvocateActive else { return }
+        if enabled {
+            if hasScreenRecordingPermission {
+                startAdvocateSystemAudioCapture()
+            } else {
+                stopAdvocateSystemAudioCapture()
+                advocateOverlayModel.statusMessage = "Call audio requires Screen Recording permission — using Mic only"
+            }
+        } else {
+            stopAdvocateSystemAudioCapture()
+        }
+    }
+
+    private func startAdvocateSystemAudioCapture() {
+        advocateSystemAudioStartTask?.cancel()
+        advocateSystemAudioStartTask = Task { @MainActor [weak self] in
+            guard let self, self.isAdvocateActive, !Task.isCancelled else { return }
+            let started = await self.systemAudioListener.start(
+                onSegmentReady: { [weak self] segment in
+                    self?.handleAdvocateAudioSegment(segment)
+                },
+                onError: { [weak self] message in
+                    guard let self, self.isAdvocateActive else { return }
+                    self.isAdvocateSystemAudioActive = false
+                    self.advocateSpeakerTracker.isSystemAudioActive = false
+                    self.syncAdvocateSpeakerOverlayState()
+                    self.advocateOverlayModel.statusMessage = message
+                }
+            )
+            guard self.isAdvocateActive, !Task.isCancelled else {
+                if started {
+                    self.systemAudioListener.stop()
+                }
+                return
+            }
+            self.isAdvocateSystemAudioActive = started
+            self.advocateSpeakerTracker.isSystemAudioActive = started
+            self.syncAdvocateSpeakerOverlayState()
+        }
+    }
+
+    private func stopAdvocateSystemAudioCapture() {
+        advocateSystemAudioStartTask?.cancel()
+        advocateSystemAudioStartTask = nil
+        systemAudioListener.stop()
+        callEchoDeduplicator.reset()
+        isAdvocateSystemAudioActive = false
+        advocateSpeakerTracker.isSystemAudioActive = false
+        syncAdvocateSpeakerOverlayState()
     }
 
     private func formattedAdvocateBriefTitle(for brief: AdvocateBrief) -> String {
@@ -4008,11 +4071,17 @@ final class CompanionManager: ObservableObject {
         advocateSpeakerTracker.mode = mode
         syncAdvocateSpeakerOverlayState()
         if isAdvocateActive {
-            advocateOverlayModel.statusMessage = mode == .alwaysCounterparty
-                ? "Speaker ID: All speech treated as Them (Solo test)"
-                : (enrolledUserVoiceprint != nil
-                    ? "Speaker ID: Recognizing your trained voice"
-                    : "Speaker ID: First voice locks as You")
+            if mode == .alwaysCounterparty {
+                advocateOverlayModel.statusMessage = "Speaker ID: Solo test (All = Them)"
+            } else if isAdvocateSystemAudioActive {
+                advocateOverlayModel.statusMessage = "Speaker ID: Mic (You) + Call Audio (Them)"
+            } else if hasTrainedNeuralVoiceprint {
+                advocateOverlayModel.statusMessage = "Speaker ID: Neural voice recognition active"
+            } else if enrolledUserVoiceprint != nil {
+                advocateOverlayModel.statusMessage = "Speaker ID: Recognizing your trained voice"
+            } else {
+                advocateOverlayModel.statusMessage = "Speaker ID: Automatic speaker separation"
+            }
         }
     }
 
@@ -4030,6 +4099,11 @@ final class CompanionManager: ObservableObject {
             buddyDictationManager.cancelCurrentDictation(preserveDraftText: false)
         }
 
+        if SherpaSpeakerEmbeddingProvider.isModelInstalled {
+            SherpaSpeakerEmbeddingProvider.shared.warmUp()
+        }
+
+        voiceEnrollmentGeneration &+= 1
         let total = max(1, SpeakerVoiceTracker.enrollmentPrompts.count)
         voiceEnrollmentSamples = []
         voiceEnrollmentStep = 0
@@ -4050,6 +4124,7 @@ final class CompanionManager: ObservableObject {
                 },
                 onError: { [weak self] message in
                     guard let self else { return }
+                    self.voiceEnrollmentGeneration &+= 1
                     self.voiceEnrollmentLevelCancellable?.cancel()
                     self.voiceEnrollmentLevelCancellable = nil
                     self.voiceEnrollmentSamples.removeAll()
@@ -4061,6 +4136,7 @@ final class CompanionManager: ObservableObject {
             )
             isEnrollingUserVoice = true
         } catch {
+            voiceEnrollmentGeneration &+= 1
             voiceEnrollmentLevelCancellable?.cancel()
             voiceEnrollmentLevelCancellable = nil
             voiceEnrollmentSamples.removeAll()
@@ -4073,56 +4149,77 @@ final class CompanionManager: ObservableObject {
 
     private func handleVoiceEnrollmentSegment(_ segment: AdvocateAudioSegment) {
         guard isEnrollingUserVoice else { return }
+        let generation = voiceEnrollmentGeneration
 
-        guard let profile = SpeakerVoiceProfile.extract(
-            from: segment.floatSamples,
-            sampleRate: 16_000
-        ) else {
-            voiceEnrollmentStatus = "Too quiet or short — speak normally for ~2 seconds."
-            return
+        Task { @MainActor [weak self] in
+            guard let self, self.isEnrollingUserVoice, self.voiceEnrollmentGeneration == generation else { return }
+
+            let neuralResult: (embedding: [Float], modelName: String)?
+            if SherpaSpeakerEmbeddingProvider.isModelInstalled {
+                neuralResult = await SherpaSpeakerEmbeddingProvider.shared.extractEmbedding(
+                    from: segment.floatSamples,
+                    sampleRate: 16_000
+                )
+            } else {
+                neuralResult = nil
+            }
+
+            guard self.isEnrollingUserVoice, self.voiceEnrollmentGeneration == generation else { return }
+
+            guard let profile = SpeakerVoiceProfile.withNeuralEmbedding(
+                from: segment.floatSamples,
+                sampleRate: 16_000,
+                neuralEmbedding: neuralResult?.embedding,
+                neuralModelName: neuralResult?.modelName
+            ) else {
+                self.voiceEnrollmentStatus = "Too quiet or short — speak normally for ~2 seconds."
+                return
+            }
+
+            self.voiceEnrollmentSamples.append(profile)
+            self.voiceEnrollmentStep = self.voiceEnrollmentSamples.count
+
+            let total = SpeakerVoiceTracker.enrollmentPrompts.count
+            if self.voiceEnrollmentSamples.count < total {
+                self.voiceEnrollmentStatus = "Got phrase \(self.voiceEnrollmentSamples.count) of \(total). Now read phrase \(self.voiceEnrollmentSamples.count + 1)."
+                return
+            }
+
+            guard let merged = SpeakerVoiceProfile.merge(self.voiceEnrollmentSamples) else {
+                self.advocateAudioListener.stop()
+                self.voiceEnrollmentLevelCancellable?.cancel()
+                self.voiceEnrollmentLevelCancellable = nil
+                self.voiceEnrollmentSamples.removeAll()
+                self.isEnrollingUserVoice = false
+                self.voiceEnrollmentStep = 0
+                self.voiceEnrollmentAudioLevel = 0
+                self.voiceEnrollmentStatus = "Could not build voice profile — please try again."
+                return
+            }
+
+            let voiceprint = EnrolledUserVoiceprint(
+                profile: merged,
+                sampleCount: self.voiceEnrollmentSamples.count
+            )
+            ModelPreferences.enrolledUserVoiceprint = voiceprint
+            self.enrolledUserVoiceprint = voiceprint
+            self.advocateSpeakerTracker.loadSavedVoiceprint(voiceprint)
+            self.syncAdvocateSpeakerOverlayState()
+
+            self.advocateAudioListener.stop()
+            self.voiceEnrollmentLevelCancellable?.cancel()
+            self.voiceEnrollmentLevelCancellable = nil
+            self.voiceEnrollmentSamples.removeAll()
+            self.isEnrollingUserVoice = false
+            self.voiceEnrollmentAudioLevel = 0
+            let modeLabel = merged.hasNeuralEmbedding ? "Neural" : "Acoustic"
+            self.voiceEnrollmentStatus = "Voice trained (\(voiceprint.sampleCount) samples · \(modeLabel))"
         }
-
-        voiceEnrollmentSamples.append(profile)
-        voiceEnrollmentStep = voiceEnrollmentSamples.count
-
-        let total = SpeakerVoiceTracker.enrollmentPrompts.count
-        if voiceEnrollmentSamples.count < total {
-            voiceEnrollmentStatus = "Got phrase \(voiceEnrollmentSamples.count) of \(total). Now read phrase \(voiceEnrollmentSamples.count + 1)."
-            return
-        }
-
-        guard let merged = SpeakerVoiceProfile.merge(voiceEnrollmentSamples) else {
-            advocateAudioListener.stop()
-            voiceEnrollmentLevelCancellable?.cancel()
-            voiceEnrollmentLevelCancellable = nil
-            voiceEnrollmentSamples.removeAll()
-            isEnrollingUserVoice = false
-            voiceEnrollmentStep = 0
-            voiceEnrollmentAudioLevel = 0
-            voiceEnrollmentStatus = "Could not build voice profile — please try again."
-            return
-        }
-
-        let voiceprint = EnrolledUserVoiceprint(
-            profile: merged,
-            sampleCount: voiceEnrollmentSamples.count
-        )
-        ModelPreferences.enrolledUserVoiceprint = voiceprint
-        enrolledUserVoiceprint = voiceprint
-        advocateSpeakerTracker.loadSavedVoiceprint(voiceprint)
-        syncAdvocateSpeakerOverlayState()
-
-        advocateAudioListener.stop()
-        voiceEnrollmentLevelCancellable?.cancel()
-        voiceEnrollmentLevelCancellable = nil
-        voiceEnrollmentSamples.removeAll()
-        isEnrollingUserVoice = false
-        voiceEnrollmentAudioLevel = 0
-        voiceEnrollmentStatus = "Voice trained (\(voiceprint.sampleCount) samples · 100% local)"
     }
 
     func cancelUserVoiceEnrollment() {
         guard isEnrollingUserVoice else { return }
+        voiceEnrollmentGeneration &+= 1
         if !isAdvocateActive && !isLiveCompanionActive {
             advocateAudioListener.stop()
         }
@@ -4144,23 +4241,6 @@ final class CompanionManager: ObservableObject {
         advocateSpeakerTracker.loadSavedVoiceprint(nil)
         voiceEnrollmentStatus = nil
         syncAdvocateSpeakerOverlayState()
-    }
-
-    func swapAdvocateSpeakers() {
-        guard advocateSpeakerTracker.canSwapSpeakers else { return }
-        advocateSpeakerTracker.swapSpeakers()
-        advocateState.swapRecordedSpeakers()
-        syncAdvocateSpeakerOverlayState()
-        advocateOverlayModel.statusMessage = "Swapped speakers (You ↔ Them)"
-
-        if let skipped = lastAdvocateUserSkippedTranscript {
-            lastAdvocateUserSkippedTranscript = nil
-            let trimmed = skipped.trimmingCharacters(in: .whitespacesAndNewlines)
-            if isAdvocateActive, !trimmed.isEmpty {
-                advocatePendingRecoveredTranscript = trimmed
-                startAdvocateQueueDrainIfNeeded()
-            }
-        }
     }
 
     func setAdvocateBrief(_ brief: AdvocateBrief) {
@@ -4243,14 +4323,24 @@ final class CompanionManager: ObservableObject {
         advocateLastEvaluationAt = nil
         advocatePendingSegments.removeAll()
 
+        if SherpaSpeakerEmbeddingProvider.isModelInstalled {
+            SherpaSpeakerEmbeddingProvider.shared.warmUp()
+        }
+
+        advocateSystemAudioStartTask?.cancel()
+        advocateSystemAudioStartTask = nil
+        systemAudioListener.stop()
+        callEchoDeduplicator.reset()
+        isAdvocateSystemAudioActive = false
+
         advocateState = AdvocateSessionState(brief: advocateBrief)
         advocateClaimsLedger = []
         advocateSpeakerTracker.mode = advocateBrief.speakerMode
         advocateSpeakerTracker.loadSavedVoiceprint(enrolledUserVoiceprint)
         advocateSpeakerTracker.reset()
-        lastAdvocateUserSkippedTranscript = nil
-        advocatePendingRecoveredTranscript = nil
+        advocateSpeakerTracker.isSystemAudioActive = false
         lastAdvocateEvaluatedSpeaker = .counterparty
+        lastAdvocateEvaluatedSpeakerLabel = SpeakerRole.counterparty.promptTag
 
         advocateAnswerCueStreamGeneration &+= 1
         advocateOverlayModel.isListening = true
@@ -4270,18 +4360,19 @@ final class CompanionManager: ObservableObject {
         advocateOverlayModel.onSelectSpeakerMode = { [weak self] mode in
             self?.setAdvocateSpeakerMode(mode)
         }
-        advocateOverlayModel.onSwapSpeakers = { [weak self] in
-            self?.swapAdvocateSpeakers()
-        }
 
         advocateOverlayController.show(model: advocateOverlayModel)
 
         advocateLevelCancellable?.cancel()
-        advocateLevelCancellable = advocateAudioListener.$currentLevel
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] level in
-                self?.advocateOverlayModel.audioLevel = level
-            }
+        advocateLevelCancellable = Publishers.CombineLatest(
+            advocateAudioListener.$currentLevel,
+            systemAudioListener.$currentLevel
+        )
+        .map { max($0, $1) }
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self] level in
+            self?.advocateOverlayModel.audioLevel = level
+        }
 
         advocateExpiryTimer?.invalidate()
         advocateExpiryTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
@@ -4302,6 +4393,7 @@ final class CompanionManager: ObservableObject {
                 },
                 onError: { [weak self] message in
                     guard let self else { return }
+                    self.stopAdvocateSystemAudioCapture()
                     self.advocateOverlayModel.isListening = false
                     self.advocateOverlayModel.isEvaluating = false
                     self.advocateOverlayModel.statusMessage = message
@@ -4316,7 +4408,11 @@ final class CompanionManager: ObservableObject {
                 }
             )
             isAdvocateActive = true
+            if advocateBrief.captureSystemAudio && hasScreenRecordingPermission {
+                startAdvocateSystemAudioCapture()
+            }
         } catch {
+            stopAdvocateSystemAudioCapture()
             advocateOverlayModel.isListening = false
             advocateOverlayModel.isEvaluating = false
             advocateOverlayModel.statusMessage = error.localizedDescription
@@ -4335,6 +4431,12 @@ final class CompanionManager: ObservableObject {
         if !isLiveCompanionActive && !isEnrollingUserVoice {
             advocateAudioListener.stop()
         }
+        advocateSystemAudioStartTask?.cancel()
+        advocateSystemAudioStartTask = nil
+        systemAudioListener.stop()
+        callEchoDeduplicator.reset()
+        isAdvocateSystemAudioActive = false
+
         advocateEvaluationTask?.cancel()
         advocateEvaluationTask = nil
         advocateCoalesceFlushTask?.cancel()
@@ -4348,9 +4450,9 @@ final class CompanionManager: ObservableObject {
         advocateLevelCancellable = nil
         advocateAnswerCueStreamGeneration &+= 1
         advocateSpeakerTracker.reset()
-        lastAdvocateUserSkippedTranscript = nil
-        advocatePendingRecoveredTranscript = nil
+        advocateSpeakerTracker.isSystemAudioActive = false
         lastAdvocateEvaluatedSpeaker = .counterparty
+        lastAdvocateEvaluatedSpeakerLabel = SpeakerRole.counterparty.promptTag
         advocateOverlayController.hide()
         advocateOverlayModel.isListening = false
         advocateOverlayModel.isEvaluating = false
@@ -4364,13 +4466,14 @@ final class CompanionManager: ObservableObject {
         advocateCoalesceFlushTask?.cancel()
         advocateCoalesceFlushTask = nil
         advocatePendingCoalescedText = nil
+        callEchoDeduplicator.reset()
         advocateAnswerCueStreamGeneration &+= 1
         advocateSpeakerTracker.mode = advocateBrief.speakerMode
         advocateSpeakerTracker.loadSavedVoiceprint(enrolledUserVoiceprint)
         advocateSpeakerTracker.reset()
-        lastAdvocateUserSkippedTranscript = nil
-        advocatePendingRecoveredTranscript = nil
+        advocateSpeakerTracker.isSystemAudioActive = isAdvocateSystemAudioActive
         lastAdvocateEvaluatedSpeaker = .counterparty
+        lastAdvocateEvaluatedSpeakerLabel = SpeakerRole.counterparty.promptTag
         advocateState = AdvocateSessionState(brief: advocateBrief)
         advocateClaimsLedger = []
         advocateOverlayModel.streamingAnswerCue = nil
@@ -4425,17 +4528,7 @@ final class CompanionManager: ObservableObject {
     private func drainAdvocateSegmentQueue() async {
         defer { advocateEvaluationTask = nil }
         while isAdvocateActive && !Task.isCancelled {
-            if let recovered = advocatePendingRecoveredTranscript, !recovered.isEmpty {
-                advocatePendingRecoveredTranscript = nil
-                lastAdvocateEvaluatedSpeaker = .counterparty
-                let advocateBackend = advocateBackendOverride ?? roleBackend(for: .chat)
-                await evaluateAdvocateTranscript(
-                    recovered,
-                    advocateBackend: advocateBackend,
-                    speakerRole: .counterparty,
-                    appendTurn: false
-                )
-            } else if !advocatePendingSegments.isEmpty {
+            if !advocatePendingSegments.isEmpty {
                 let nextSegment = advocatePendingSegments.removeFirst()
                 await processAdvocateAudioSegment(nextSegment)
             } else if let pending = advocatePendingCoalescedText, !pending.isEmpty {
@@ -4454,7 +4547,8 @@ final class CompanionManager: ObservableObject {
                 await evaluateAdvocateTranscript(
                     pending,
                     advocateBackend: advocateBackend,
-                    speakerRole: lastAdvocateEvaluatedSpeaker
+                    speakerRole: lastAdvocateEvaluatedSpeaker,
+                    speakerLabel: lastAdvocateEvaluatedSpeakerLabel
                 )
             } else {
                 break
@@ -4481,12 +4575,35 @@ final class CompanionManager: ObservableObject {
         let transcript = rawTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !transcript.isEmpty else { return }
 
-        // On-device acoustic speaker identification: first speaker enrolls as You
-        // in `.autoFirstIsUser` mode so your own voice is recorded as context
-        // with 0 LLM calls and never triggers coaching against yourself.
+        // Deduplicate laptop speakerphone echo bleed when system call audio is active.
+        if segment.source == .systemAudio {
+            callEchoDeduplicator.recordSystemAudioUtterance(transcript, at: segment.capturedAt)
+        } else if segment.source == .microphone && isAdvocateSystemAudioActive {
+            if callEchoDeduplicator.isLikelySystemAudioEcho(transcript, at: segment.capturedAt) {
+                return
+            }
+        }
+
+        // Extract on-device neural speaker embedding when installed (unless Solo Test mode).
+        let neuralResult: (embedding: [Float], modelName: String)?
+        if SherpaSpeakerEmbeddingProvider.isModelInstalled && advocateBrief.speakerMode != .alwaysCounterparty {
+            neuralResult = await SherpaSpeakerEmbeddingProvider.shared.extractEmbedding(
+                from: segment.floatSamples,
+                sampleRate: 16_000
+            )
+            guard isAdvocateActive, !Task.isCancelled else { return }
+        } else {
+            neuralResult = nil
+        }
+
+        // Dual-world speaker attribution: hardware-separates Mic vs Call Audio
+        // and uses neural + acoustic speaker diarization for real-world rooms.
         let speakerResult = advocateSpeakerTracker.classify(
+            source: segment.source,
             samples: segment.floatSamples,
-            sampleRate: 16_000
+            sampleRate: 16_000,
+            neuralEmbedding: neuralResult?.embedding,
+            neuralModelName: neuralResult?.modelName
         )
         syncAdvocateSpeakerOverlayState()
 
@@ -4498,18 +4615,18 @@ final class CompanionManager: ObservableObject {
                     speakerRole: .user
                 )
             )
-            lastAdvocateUserSkippedTranscript = transcript
-            if speakerResult.justEnrolledUser {
-                advocateOverlayModel.statusMessage = "Voice locked (You): \"\(String(transcript.prefix(70)))\" — tap Swap if that was them"
-            } else {
-                advocateOverlayModel.statusMessage = "You: \(String(transcript.prefix(110)))"
-            }
+            advocateOverlayModel.statusMessage = "You: \(String(transcript.prefix(110)))"
             return
         }
 
-        lastAdvocateUserSkippedTranscript = nil
-        advocateOverlayModel.statusMessage = "\(speakerResult.role.shortDisplayLabel): \(String(transcript.prefix(110)))"
+        let displayPrefix = segment.source == .systemAudio
+            ? "Call"
+            : (speakerResult.clusterLabel ?? speakerResult.role.shortDisplayLabel)
+        let speakerLabel = speakerResult.clusterLabel ?? speakerResult.role.promptTag
+
+        advocateOverlayModel.statusMessage = "\(displayPrefix): \(String(transcript.prefix(110)))"
         lastAdvocateEvaluatedSpeaker = speakerResult.role
+        lastAdvocateEvaluatedSpeakerLabel = speakerLabel
 
         // Deterministic noise gate: 0 LLM calls on backchannels, filler, or repeats.
         guard AdvocateNoiseGate.shouldEvaluate(
@@ -4550,6 +4667,7 @@ final class CompanionManager: ObservableObject {
             combined,
             advocateBackend: advocateBackend,
             speakerRole: speakerResult.role,
+            speakerLabel: speakerLabel,
             forceAnswerCue: answerCueTurn
         )
     }
@@ -4558,6 +4676,7 @@ final class CompanionManager: ObservableObject {
         _ transcript: String,
         advocateBackend primaryBackend: InferenceBackend,
         speakerRole: SpeakerRole = .counterparty,
+        speakerLabel: String? = nil,
         forceAnswerCue: Bool = false,
         appendTurn: Bool = true
     ) async {
@@ -4569,7 +4688,7 @@ final class CompanionManager: ObservableObject {
         if appendTurn {
             advocateState.appendTurn(
                 AdvocateTranscriptTurn(
-                    speakerLabel: speakerRole.promptTag,
+                    speakerLabel: speakerLabel ?? speakerRole.promptTag,
                     text: transcript,
                     speakerRole: speakerRole
                 )

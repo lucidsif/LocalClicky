@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 #
 # fetch-bengali-voice.sh — download 100% on-device open-source Bengali neural TTS,
-# multilingual offline Whisper STT, and optional Kokoro English neural TTS models
-# from official k2-fsa/sherpa-onnx GitHub Releases into BOTH:
-#   1. vendor/sherpa/{voice-bn,asr-whisper,voice-kokoro}
-#   2. ~/Library/Application Support/LocalClicky/sherpa/{voice-bn,asr-whisper,voice-kokoro}
+# multilingual offline Whisper STT, neural speaker ID (CAM++), and optional Kokoro
+# English neural TTS models from official k2-fsa/sherpa-onnx GitHub Releases into BOTH:
+#   1. vendor/sherpa/{voice-bn,asr-whisper,speaker-id,voice-kokoro}
+#   2. ~/Library/Application Support/LocalClicky/sherpa/{voice-bn,asr-whisper,speaker-id,voice-kokoro}
 #
 # Installing into Application Support lets an already-installed
 # /Applications/LocalClicky.app pick up the models immediately without a rebuild,
@@ -12,6 +12,7 @@
 #
 # Usage:
 #   ./scripts/fetch-bengali-voice.sh
+#   ./scripts/fetch-bengali-voice.sh --speaker-id-only
 #   ./scripts/fetch-bengali-voice.sh --kokoro
 #   ./scripts/fetch-bengali-voice.sh --kokoro-only
 #   ./scripts/fetch-bengali-voice.sh --whisper=small
@@ -28,6 +29,7 @@ APP_SUPPORT_SHERPA_DST="$HOME/Library/Application Support/LocalClicky/sherpa"
 WHISPER_MODEL="${WHISPER_MODEL:-turbo}"
 INSTALL_TTS=1
 INSTALL_STT=1
+INSTALL_SPEAKER_ID=1
 FETCH_KOKORO="${FETCH_KOKORO:-0}"
 
 usage() {
@@ -37,6 +39,8 @@ Usage: fetch-bengali-voice.sh [options]
 Options:
   --tts-only                  Install only Bengali neural TTS (vits-coqui-bn-custom_female)
   --stt-only                  Install only offline Whisper STT
+  --speaker-id                Also install neural speaker ID model (3D-Speaker CAM++, enabled by default)
+  --speaker-id-only           Install only neural speaker ID model (3D-Speaker CAM++)
   --whisper=MODEL             Whisper model size: turbo (default), small, medium, or base
   --kokoro                    Also install optional Kokoro English neural TTS (kokoro-en-v0_19)
   --kokoro-only               Install only optional Kokoro English neural TTS (kokoro-en-v0_19)
@@ -53,11 +57,24 @@ while [ $# -gt 0 ]; do
     --tts-only)
       INSTALL_TTS=1
       INSTALL_STT=0
+      INSTALL_SPEAKER_ID=0
       shift
       ;;
     --stt-only)
       INSTALL_TTS=0
       INSTALL_STT=1
+      INSTALL_SPEAKER_ID=0
+      shift
+      ;;
+    --speaker-id)
+      INSTALL_SPEAKER_ID=1
+      shift
+      ;;
+    --speaker-id-only)
+      INSTALL_TTS=0
+      INSTALL_STT=0
+      FETCH_KOKORO=0
+      INSTALL_SPEAKER_ID=1
       shift
       ;;
     --kokoro)
@@ -67,6 +84,7 @@ while [ $# -gt 0 ]; do
     --kokoro-only)
       INSTALL_TTS=0
       INSTALL_STT=0
+      INSTALL_SPEAKER_ID=0
       FETCH_KOKORO=1
       shift
       ;;
@@ -102,8 +120,8 @@ case "$WHISPER_MODEL" in
     ;;
 esac
 
-if [ "$INSTALL_TTS" -eq 0 ] && [ "$INSTALL_STT" -eq 0 ] && [ "$FETCH_KOKORO" -eq 0 ]; then
-  echo "error: nothing to install (cannot combine --tts-only and --stt-only)" >&2
+if [ "$INSTALL_TTS" -eq 0 ] && [ "$INSTALL_STT" -eq 0 ] && [ "$FETCH_KOKORO" -eq 0 ] && [ "$INSTALL_SPEAKER_ID" -eq 0 ]; then
+  echo "error: nothing to install (cannot combine mutually exclusive --*-only flags)" >&2
   exit 1
 fi
 
@@ -115,6 +133,9 @@ TTS_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/${TT
 
 WHISPER_ARCHIVE_NAME="sherpa-onnx-whisper-${WHISPER_MODEL}"
 WHISPER_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/${WHISPER_ARCHIVE_NAME}.tar.bz2"
+
+SPEAKER_ID_MODEL_NAME="3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx"
+SPEAKER_ID_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/${SPEAKER_ID_MODEL_NAME}"
 
 KOKORO_ARCHIVE_NAME="kokoro-en-v0_19"
 KOKORO_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/${KOKORO_ARCHIVE_NAME}.tar.bz2"
@@ -227,6 +248,25 @@ if [ "$INSTALL_STT" -eq 1 ]; then
   INSTALLED_SUMMARY+=("Whisper STT (${WHISPER_ARCHIVE_NAME}, ${STT_SIZE}):")
   INSTALLED_SUMMARY+=("  - $REPO_SHERPA_DST/asr-whisper")
   INSTALLED_SUMMARY+=("  - $APP_SUPPORT_SHERPA_DST/asr-whisper")
+fi
+
+if [ "$INSTALL_SPEAKER_ID" -eq 1 ]; then
+  echo "==> Downloading neural speaker ID model (${SPEAKER_ID_MODEL_NAME})…"
+  SPEAKER_ID_STAGE="$TMP/speaker-id-stage"
+  mkdir -p "$SPEAKER_ID_STAGE"
+  curl -L --fail --progress-bar "$SPEAKER_ID_URL" -o "$SPEAKER_ID_STAGE/$SPEAKER_ID_MODEL_NAME"
+
+  if [ ! -s "$SPEAKER_ID_STAGE/$SPEAKER_ID_MODEL_NAME" ]; then
+    echo "error: downloaded speaker ID model is empty: $SPEAKER_ID_MODEL_NAME" >&2
+    exit 1
+  fi
+
+  echo "==> Installing neural speaker ID model into vendor/sherpa/speaker-id and Application Support…"
+  install_dir_to_both_targets "$SPEAKER_ID_STAGE" "speaker-id"
+  SPEAKER_ID_SIZE="$(du -sh "$REPO_SHERPA_DST/speaker-id" | awk '{print $1}')"
+  INSTALLED_SUMMARY+=("Neural Speaker ID (${SPEAKER_ID_MODEL_NAME}, ${SPEAKER_ID_SIZE}):")
+  INSTALLED_SUMMARY+=("  - $REPO_SHERPA_DST/speaker-id")
+  INSTALLED_SUMMARY+=("  - $APP_SUPPORT_SHERPA_DST/speaker-id")
 fi
 
 if [ "$FETCH_KOKORO" -eq 1 ]; then

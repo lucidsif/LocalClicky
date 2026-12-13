@@ -11,6 +11,7 @@
 import AVFoundation
 import Combine
 import Foundation
+import LocalBrainKit
 
 struct AdvocateAudioSegment: Sendable {
     /// 16 kHz mono 16-bit PCM WAV payload ready for `LocalSpeechServerClient.transcribe`.
@@ -18,6 +19,22 @@ struct AdvocateAudioSegment: Sendable {
     /// 16 kHz mono samples normalized to `[-1, 1]` ready for in-process `SherpaWhisperTranscriptionProvider`.
     let floatSamples: [Float]
     let durationSeconds: TimeInterval
+    let source: AudioCaptureSource
+    let capturedAt: Date
+
+    init(
+        wavData: Data,
+        floatSamples: [Float],
+        durationSeconds: TimeInterval,
+        source: AudioCaptureSource = .microphone,
+        capturedAt: Date = Date()
+    ) {
+        self.wavData = wavData
+        self.floatSamples = floatSamples
+        self.durationSeconds = durationSeconds
+        self.source = source
+        self.capturedAt = capturedAt
+    }
 }
 
 enum AdvocateAudioListenerError: LocalizedError {
@@ -143,7 +160,8 @@ final class AdvocateAudioListener: ObservableObject {
         onSegmentReady: @escaping @MainActor (AdvocateAudioSegment) -> Void,
         onError: @escaping @MainActor (String) -> Void
     ) throws {
-        let pipeline = CapturePipeline(
+        let pipeline = AudioSegmentVADPipeline(
+            source: .microphone,
             targetSampleRate: Self.targetSampleRate,
             targetSampleRateInt: Self.targetSampleRateInt,
             speechStartRMSThreshold: Self.speechStartRMSThreshold,
@@ -232,7 +250,7 @@ private extension AdvocateAudioListener {
         private let lock = NSLock()
         private let audioEngine = AVAudioEngine()
         private var hasInstalledTap = false
-        private var activePipeline: CapturePipeline?
+        private var activePipeline: AudioSegmentVADPipeline?
         private var configObserver: NSObjectProtocol?
 
         var isEngineRunning: Bool {
@@ -242,7 +260,7 @@ private extension AdvocateAudioListener {
         }
 
         func start(
-            pipeline: CapturePipeline,
+            pipeline: AudioSegmentVADPipeline,
             onConfigurationChange: @escaping @Sendable () -> Void
         ) throws {
             lock.lock()
@@ -326,217 +344,256 @@ private extension AdvocateAudioListener {
 
 // MARK: - Thread-Safe Energy + Silence-Hang VAD Pipeline
 
-private extension AdvocateAudioListener {
-    final class CapturePipeline: @unchecked Sendable {
-        private let lock = NSLock()
-        private let converter: BuddyPCM16AudioConverter
-        private let sampleRate: Double
-        private let sampleRateInt: Int
+internal final class AudioSegmentVADPipeline: @unchecked Sendable {
+    private let lock = NSLock()
+    private let source: AudioCaptureSource
+    private let converter: BuddyPCM16AudioConverter
+    private let sampleRate: Double
+    private let sampleRateInt: Int
 
-        private let speechStartRMSThreshold: Float
-        private let speechContinueRMSThreshold: Float
-        private let minimumNonSilenceRMS: Float
+    private let speechStartRMSThreshold: Float
+    private let speechContinueRMSThreshold: Float
+    private let minimumNonSilenceRMS: Float
 
-        private let preRollMaxBytes: Int
-        private let minSpeechSamples: Int
-        private let silenceHangSamples: Int
-        private let maxUtteranceSamples: Int
-        private let minClipSamples: Int
+    private let preRollMaxBytes: Int
+    private let minSpeechSamples: Int
+    private let silenceHangSamples: Int
+    private let maxUtteranceSamples: Int
+    private let minClipSamples: Int
 
-        private let onLevelUpdate: @Sendable (CGFloat) -> Void
-        private let onSegmentReady: @Sendable (AdvocateAudioSegment) -> Void
+    private let onLevelUpdate: @Sendable (CGFloat) -> Void
+    private let onSegmentReady: @Sendable (AdvocateAudioSegment) -> Void
 
-        private var isInvalidated = false
-        private var preRollPCMData = Data()
-        private var activeUtterancePCMData = Data()
-        private var isInSpeech = false
-        private var speechSampleCount = 0
-        private var trailingSilenceSampleCount = 0
-        private var lastLevelDispatchTime: CFAbsoluteTime = 0
+    private var isInvalidated = false
+    private var preRollPCMData = Data()
+    private var activeUtterancePCMData = Data()
+    private var isInSpeech = false
+    private var speechSampleCount = 0
+    private var trailingSilenceSampleCount = 0
+    private var lastLevelDispatchTime: CFAbsoluteTime = 0
 
-        private static let bytesPerSample = MemoryLayout<Int16>.size
-        private static let levelDispatchIntervalSeconds: CFAbsoluteTime = 0.045
+    private static let bytesPerSample = MemoryLayout<Int16>.size
+    private static let levelDispatchIntervalSeconds: CFAbsoluteTime = 0.045
 
-        init(
-            targetSampleRate: Double,
-            targetSampleRateInt: Int,
-            speechStartRMSThreshold: Float,
-            speechContinueRMSThreshold: Float,
-            minimumNonSilenceRMS: Float,
-            preRollDurationSeconds: TimeInterval,
-            minSpeechDurationSeconds: TimeInterval,
-            silenceHangDurationSeconds: TimeInterval,
-            maxUtteranceDurationSeconds: TimeInterval,
-            minClipDurationSeconds: TimeInterval,
-            onLevelUpdate: @escaping @Sendable (CGFloat) -> Void,
-            onSegmentReady: @escaping @Sendable (AdvocateAudioSegment) -> Void
-        ) {
-            self.converter = BuddyPCM16AudioConverter(targetSampleRate: targetSampleRate)
-            self.sampleRate = targetSampleRate
-            self.sampleRateInt = targetSampleRateInt
-            self.speechStartRMSThreshold = speechStartRMSThreshold
-            self.speechContinueRMSThreshold = speechContinueRMSThreshold
-            self.minimumNonSilenceRMS = minimumNonSilenceRMS
-            self.preRollMaxBytes = Int((preRollDurationSeconds * targetSampleRate).rounded()) * Self.bytesPerSample
-            self.minSpeechSamples = Int((minSpeechDurationSeconds * targetSampleRate).rounded())
-            self.silenceHangSamples = Int((silenceHangDurationSeconds * targetSampleRate).rounded())
-            self.maxUtteranceSamples = Int((maxUtteranceDurationSeconds * targetSampleRate).rounded())
-            self.minClipSamples = Int((minClipDurationSeconds * targetSampleRate).rounded())
-            self.onLevelUpdate = onLevelUpdate
-            self.onSegmentReady = onSegmentReady
-        }
+    init(
+        source: AudioCaptureSource = .microphone,
+        targetSampleRate: Double = 16_000,
+        targetSampleRateInt: Int = 16_000,
+        speechStartRMSThreshold: Float = 0.018,
+        speechContinueRMSThreshold: Float = 0.010,
+        minimumNonSilenceRMS: Float = 0.003,
+        preRollDurationSeconds: TimeInterval = 0.25,
+        minSpeechDurationSeconds: TimeInterval = 0.45,
+        silenceHangDurationSeconds: TimeInterval = 1.10,
+        maxUtteranceDurationSeconds: TimeInterval = 14.0,
+        minClipDurationSeconds: TimeInterval = 0.40,
+        onLevelUpdate: @escaping @Sendable (CGFloat) -> Void,
+        onSegmentReady: @escaping @Sendable (AdvocateAudioSegment) -> Void
+    ) {
+        self.source = source
+        self.converter = BuddyPCM16AudioConverter(targetSampleRate: targetSampleRate)
+        self.sampleRate = targetSampleRate
+        self.sampleRateInt = targetSampleRateInt
+        self.speechStartRMSThreshold = speechStartRMSThreshold
+        self.speechContinueRMSThreshold = speechContinueRMSThreshold
+        self.minimumNonSilenceRMS = minimumNonSilenceRMS
+        self.preRollMaxBytes = Int((preRollDurationSeconds * targetSampleRate).rounded()) * Self.bytesPerSample
+        self.minSpeechSamples = Int((minSpeechDurationSeconds * targetSampleRate).rounded())
+        self.silenceHangSamples = Int((silenceHangDurationSeconds * targetSampleRate).rounded())
+        self.maxUtteranceSamples = Int((maxUtteranceDurationSeconds * targetSampleRate).rounded())
+        self.minClipSamples = Int((minClipDurationSeconds * targetSampleRate).rounded())
+        self.onLevelUpdate = onLevelUpdate
+        self.onSegmentReady = onSegmentReady
+    }
 
-        func invalidate() {
-            lock.lock()
-            isInvalidated = true
-            preRollPCMData.removeAll(keepingCapacity: false)
-            activeUtterancePCMData.removeAll(keepingCapacity: false)
-            isInSpeech = false
-            speechSampleCount = 0
-            trailingSilenceSampleCount = 0
+    func invalidate() {
+        lock.lock()
+        isInvalidated = true
+        preRollPCMData.removeAll(keepingCapacity: false)
+        activeUtterancePCMData.removeAll(keepingCapacity: false)
+        isInSpeech = false
+        speechSampleCount = 0
+        trailingSilenceSampleCount = 0
+        lock.unlock()
+    }
+
+    /// Converts an `AVAudioPCMBuffer` (from `AVAudioEngine`) to 16 kHz mono Int16 PCM
+    /// and feeds the shared hysteresis RMS VAD pipeline.
+    func process(buffer: AVAudioPCMBuffer) {
+        lock.lock()
+        if isInvalidated {
             lock.unlock()
+            return
         }
 
-        func process(buffer: AVAudioPCMBuffer) {
-            var finalizedPCMData: Data?
-            var levelToReport: CGFloat?
+        guard let pcm16Chunk = converter.convertToPCM16Data(from: buffer),
+              !pcm16Chunk.isEmpty else {
+            lock.unlock()
+            return
+        }
 
-            lock.lock()
-            if isInvalidated {
-                lock.unlock()
-                return
-            }
+        let outcome = ingestPCM16Locked(pcm16Chunk)
+        lock.unlock()
 
-            guard let pcm16Chunk = converter.convertToPCM16Data(from: buffer),
-                  !pcm16Chunk.isEmpty else {
-                lock.unlock()
-                return
-            }
+        dispatchOutcome(outcome)
+    }
 
-            let chunkSampleCount = pcm16Chunk.count / Self.bytesPerSample
-            guard chunkSampleCount > 0 else {
-                lock.unlock()
-                return
-            }
+    /// Directly feeds 16 kHz mono little-endian Int16 PCM data (e.g. from `SystemAudioListener`)
+    /// through the shared hysteresis RMS VAD pipeline.
+    func process(pcm16Data: Data) {
+        guard !pcm16Data.isEmpty else { return }
 
-            let chunkRMS = Self.rmsLevel(ofPCM16Data: pcm16Chunk)
+        lock.lock()
+        if isInvalidated {
+            lock.unlock()
+            return
+        }
 
-            let now = CFAbsoluteTimeGetCurrent()
-            if now - lastLevelDispatchTime >= Self.levelDispatchIntervalSeconds {
-                lastLevelDispatchTime = now
-                levelToReport = min(max(CGFloat(chunkRMS) * 10.2, 0), 1)
-            }
+        let outcome = ingestPCM16Locked(pcm16Data)
+        lock.unlock()
 
-            if !isInSpeech {
-                if chunkRMS > speechStartRMSThreshold {
-                    isInSpeech = true
-                    activeUtterancePCMData.removeAll(keepingCapacity: true)
-                    activeUtterancePCMData.append(preRollPCMData)
-                    activeUtterancePCMData.append(pcm16Chunk)
-                    preRollPCMData.removeAll(keepingCapacity: true)
-                    speechSampleCount = chunkSampleCount
-                    trailingSilenceSampleCount = 0
-                } else {
-                    appendPreRollLocked(pcm16Chunk)
-                }
-            } else {
+        dispatchOutcome(outcome)
+    }
+
+    private struct IngestOutcome {
+        let stillValid: Bool
+        let levelToReport: CGFloat?
+        let finalizedPCMData: Data?
+    }
+
+    private func ingestPCM16Locked(_ pcm16Chunk: Data) -> IngestOutcome {
+        let chunkSampleCount = pcm16Chunk.count / Self.bytesPerSample
+        guard chunkSampleCount > 0 else {
+            return IngestOutcome(stillValid: !isInvalidated, levelToReport: nil, finalizedPCMData: nil)
+        }
+
+        var finalizedPCMData: Data?
+        var levelToReport: CGFloat?
+
+        let chunkRMS = Self.rmsLevel(ofPCM16Data: pcm16Chunk)
+
+        let now = CFAbsoluteTimeGetCurrent()
+        if now - lastLevelDispatchTime >= Self.levelDispatchIntervalSeconds {
+            lastLevelDispatchTime = now
+            levelToReport = min(max(CGFloat(chunkRMS) * 10.2, 0), 1)
+        }
+
+        if !isInSpeech {
+            if chunkRMS > speechStartRMSThreshold {
+                isInSpeech = true
+                activeUtterancePCMData.removeAll(keepingCapacity: true)
+                activeUtterancePCMData.append(preRollPCMData)
                 activeUtterancePCMData.append(pcm16Chunk)
+                preRollPCMData.removeAll(keepingCapacity: true)
+                speechSampleCount = chunkSampleCount
+                trailingSilenceSampleCount = 0
+            } else {
+                appendPreRollLocked(pcm16Chunk)
+            }
+        } else {
+            activeUtterancePCMData.append(pcm16Chunk)
 
-                if chunkRMS > speechContinueRMSThreshold {
-                    speechSampleCount += chunkSampleCount
-                    trailingSilenceSampleCount = 0
-                } else {
-                    trailingSilenceSampleCount += chunkSampleCount
+            if chunkRMS > speechContinueRMSThreshold {
+                speechSampleCount += chunkSampleCount
+                trailingSilenceSampleCount = 0
+            } else {
+                trailingSilenceSampleCount += chunkSampleCount
+            }
+
+            let totalSamples = activeUtterancePCMData.count / Self.bytesPerSample
+
+            if totalSamples >= maxUtteranceSamples {
+                // Forced mid-stream flush for long uninterrupted monologues.
+                if speechSampleCount >= minSpeechSamples && totalSamples >= minClipSamples {
+                    finalizedPCMData = activeUtterancePCMData
                 }
-
-                let totalSamples = activeUtterancePCMData.count / Self.bytesPerSample
-
-                if totalSamples >= maxUtteranceSamples {
-                    // Forced mid-stream flush for long uninterrupted monologues.
-                    if speechSampleCount >= minSpeechSamples && totalSamples >= minClipSamples {
-                        finalizedPCMData = activeUtterancePCMData
-                    }
-                    resetActiveUtteranceLocked()
-                } else if trailingSilenceSampleCount >= silenceHangSamples {
-                    // Utterance ended after silence hang; emit only if real speech lasted >= 0.45 s.
-                    if speechSampleCount >= minSpeechSamples && totalSamples >= minClipSamples {
-                        finalizedPCMData = activeUtterancePCMData
-                    }
-                    resetActiveUtteranceLocked()
+                resetActiveUtteranceLocked()
+            } else if trailingSilenceSampleCount >= silenceHangSamples {
+                // Utterance ended after silence hang; emit only if real speech lasted >= 0.45 s.
+                if speechSampleCount >= minSpeechSamples && totalSamples >= minClipSamples {
+                    finalizedPCMData = activeUtterancePCMData
                 }
-            }
-
-            let stillValid = !isInvalidated
-            lock.unlock()
-
-            guard stillValid else { return }
-
-            if let levelToReport {
-                onLevelUpdate(levelToReport)
-            }
-
-            if let finalizedPCMData,
-               let segment = buildSegment(from: finalizedPCMData) {
-                onSegmentReady(segment)
+                resetActiveUtteranceLocked()
             }
         }
 
-        private func appendPreRollLocked(_ chunk: Data) {
-            preRollPCMData.append(chunk)
-            if preRollPCMData.count > preRollMaxBytes {
-                let overflow = preRollPCMData.count - preRollMaxBytes
-                // Keep alignment to 16-bit PCM sample boundaries.
-                let alignedOverflow = overflow - (overflow % Self.bytesPerSample)
-                if alignedOverflow > 0 {
-                    preRollPCMData.removeFirst(alignedOverflow)
-                }
+        return IngestOutcome(
+            stillValid: !isInvalidated,
+            levelToReport: levelToReport,
+            finalizedPCMData: finalizedPCMData
+        )
+    }
+
+    private func dispatchOutcome(_ outcome: IngestOutcome) {
+        guard outcome.stillValid else { return }
+
+        if let levelToReport = outcome.levelToReport {
+            onLevelUpdate(levelToReport)
+        }
+
+        if let finalizedPCMData = outcome.finalizedPCMData,
+           let segment = buildSegment(from: finalizedPCMData) {
+            onSegmentReady(segment)
+        }
+    }
+
+    private func appendPreRollLocked(_ chunk: Data) {
+        preRollPCMData.append(chunk)
+        if preRollPCMData.count > preRollMaxBytes {
+            let overflow = preRollPCMData.count - preRollMaxBytes
+            // Keep alignment to 16-bit PCM sample boundaries.
+            let alignedOverflow = overflow - (overflow % Self.bytesPerSample)
+            if alignedOverflow > 0 {
+                preRollPCMData.removeFirst(alignedOverflow)
             }
         }
+    }
 
-        private func resetActiveUtteranceLocked() {
-            isInSpeech = false
-            activeUtterancePCMData.removeAll(keepingCapacity: true)
-            speechSampleCount = 0
-            trailingSilenceSampleCount = 0
-        }
+    private func resetActiveUtteranceLocked() {
+        isInSpeech = false
+        activeUtterancePCMData.removeAll(keepingCapacity: true)
+        speechSampleCount = 0
+        trailingSilenceSampleCount = 0
+    }
 
-        private func buildSegment(from pcm16Data: Data) -> AdvocateAudioSegment? {
-            let sampleCount = pcm16Data.count / Self.bytesPerSample
-            guard sampleCount >= minClipSamples else { return nil }
+    private func buildSegment(from pcm16Data: Data) -> AdvocateAudioSegment? {
+        let sampleCount = pcm16Data.count / Self.bytesPerSample
+        guard sampleCount >= minClipSamples else { return nil }
 
-            let overallRMS = Self.rmsLevel(ofPCM16Data: pcm16Data)
-            guard overallRMS >= minimumNonSilenceRMS else { return nil }
+        let overallRMS = Self.rmsLevel(ofPCM16Data: pcm16Data)
+        guard overallRMS >= minimumNonSilenceRMS else { return nil }
 
-            let floatSamples = BuddyPCM16AudioConverter.floatSamples(fromPCM16Data: pcm16Data)
-            let wavData = BuddyWAVFileBuilder.buildWAVData(
-                fromPCM16MonoAudio: pcm16Data,
-                sampleRate: sampleRateInt
-            )
-            let durationSeconds = Double(sampleCount) / sampleRate
+        let floatSamples = BuddyPCM16AudioConverter.floatSamples(fromPCM16Data: pcm16Data)
+        let wavData = BuddyWAVFileBuilder.buildWAVData(
+            fromPCM16MonoAudio: pcm16Data,
+            sampleRate: sampleRateInt
+        )
+        let durationSeconds = Double(sampleCount) / sampleRate
 
-            return AdvocateAudioSegment(
-                wavData: wavData,
-                floatSamples: floatSamples,
-                durationSeconds: durationSeconds
-            )
-        }
+        return AdvocateAudioSegment(
+            wavData: wavData,
+            floatSamples: floatSamples,
+            durationSeconds: durationSeconds,
+            source: source,
+            capturedAt: Date()
+        )
+    }
 
-        private static func rmsLevel(ofPCM16Data pcm16Data: Data) -> Float {
-            let sampleCount = pcm16Data.count / bytesPerSample
-            guard sampleCount > 0 else { return 0 }
+    private static func rmsLevel(ofPCM16Data pcm16Data: Data) -> Float {
+        let sampleCount = pcm16Data.count / bytesPerSample
+        guard sampleCount > 0 else { return 0 }
 
-            var summedSquares: Double = 0
-            pcm16Data.withUnsafeBytes { rawBuffer in
-                for index in 0..<sampleCount {
-                    let raw = rawBuffer.loadUnaligned(
-                        fromByteOffset: index * bytesPerSample,
-                        as: Int16.self
-                    )
-                    let normalized = Double(Int16(littleEndian: raw)) / 32768.0
-                    summedSquares += normalized * normalized
-                }
+        var summedSquares: Double = 0
+        pcm16Data.withUnsafeBytes { rawBuffer in
+            for index in 0..<sampleCount {
+                let raw = rawBuffer.loadUnaligned(
+                    fromByteOffset: index * bytesPerSample,
+                    as: Int16.self
+                )
+                let normalized = Double(Int16(littleEndian: raw)) / 32768.0
+                summedSquares += normalized * normalized
             }
-            return Float(sqrt(summedSquares / Double(sampleCount)))
         }
+        return Float(sqrt(summedSquares / Double(sampleCount)))
     }
 }

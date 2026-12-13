@@ -52,7 +52,11 @@ Run the bundled download script to install 100% offline `sherpa-onnx` models fro
 
 ```bash
 # Default: Whisper large-v3-turbo (lean int8) + Bengali neural TTS (vits-coqui-bn-custom_female)
+#          + Neural Speaker ID (3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx, ~29 MB)
 ./scripts/fetch-bengali-voice.sh
+
+# Install only the neural speaker ID model (3D-Speaker CAM++, ~29 MB)
+./scripts/fetch-bengali-voice.sh --speaker-id-only
 
 # Also install Kokoro-82M English neural TTS upgrade (kokoro-en-v0_19)
 ./scripts/fetch-bengali-voice.sh --kokoro
@@ -66,8 +70,8 @@ Run the bundled download script to install 100% offline `sherpa-onnx` models fro
 
 The script installs models into **both** locations and strips macOS quarantine attributes automatically:
 
-1. `vendor/sherpa/{voice-bn,asr-whisper,voice-kokoro}` — picked up by `swift run` and bundled by `scripts/build-app.sh`.
-2. `~/Library/Application Support/LocalClicky/sherpa/{voice-bn,asr-whisper,voice-kokoro}` — picked up immediately by an already-installed `/Applications/LocalClicky.app` with no rebuild required (`SpeechSynthesisCoordinator.reloadOptionalVoices()`).
+1. `vendor/sherpa/{voice-bn,asr-whisper,speaker-id,voice-kokoro}` — picked up by `swift run` and bundled by `scripts/build-app.sh`.
+2. `~/Library/Application Support/LocalClicky/sherpa/{voice-bn,asr-whisper,speaker-id,voice-kokoro}` — picked up immediately by an already-installed `/Applications/LocalClicky.app` with no rebuild required (`SpeechSynthesisCoordinator.reloadOptionalVoices()`).
 
 ### Graceful Bengali Text Fallback
 
@@ -119,7 +123,7 @@ The silent overlay listens passively to live conversations (calls, interviews, m
 
 ### 3 Silent Overlay Modes (`AdvocateMode`)
 
-All three modes share the same audio-only pipeline (`AdvocateAudioListener` + Whisper STT), toggle shortcut (`Option + Shift + Space`, configurable), zero audio output, zero screenshots, screen-share invisibility, EN + বাংলা support, and full 3-backend parity. Switch modes with **1 click** either in `CompanionPanelView` or directly inside the floating `AdvocateOverlayWindow` status pill:
+All three modes share the same audio-only pipeline (`AdvocateAudioListener` mic + optional `SystemAudioListener` `ScreenCaptureKit` call audio through the shared `AudioSegmentVADPipeline` + Whisper STT), toggle shortcut (`Option + Shift + Space`, configurable), zero audio output, zero screenshots, screen-share invisibility, EN + বাংলা support, and full 3-backend parity. Switch modes with **1 click** either in `CompanionPanelView` or directly inside the floating `AdvocateOverlayWindow` status pill:
 
 | Mode (`AdvocateMode`) | Pill Label | Purpose |
 |---|---|---|
@@ -135,7 +139,7 @@ All three modes share the same audio-only pipeline (`AdvocateAudioListener` + Wh
 | **Continuous Live Companion** | `Shift + Control + Space` (toggle) | `localClicky.liveCompanionShortcut` | Hands-free two-way conversation + optional on-demand screen/page watching |
 | **Silent Overlay (Coach / Answer Cue / Both)** | `Option + Shift + Space` (toggle) | `localClicky.advocateShortcut` | Press once to start silent live listening; press again (or click **Stop** on the pill) to stop |
 
-The silent overlay uses its own independent `AVAudioEngine` (`AdvocateAudioListener`), completely separate from push-to-talk dictation (`BuddyDictationManager`).
+The silent overlay uses its own independent `AVAudioEngine` (`AdvocateAudioListener`) plus optional macOS 14+ `ScreenCaptureKit` system audio capture (`SystemAudioListener`), completely separate from push-to-talk dictation (`BuddyDictationManager`).
 
 ### Pre-Brief Setup, Presets & Local Personal Facts
 
@@ -147,7 +151,7 @@ Before (or while) toggling the overlay on, configure an `AdvocateBrief` in the m
   - `Negotiation / Sales` — spots pressure tactics, hidden fees, vague promises, and contradictions against earlier numbers.
   - `Technical / Review` — catches unstated assumptions, architectural trade-offs, security risks, and contradictions.
   - `Custom` — blank brief tailored to any meeting.
-- **Brief fields:** Counterparty (*who you're speaking with*), Goal (*what you want protected or verified*), Background Notes (*context, budget, constraints, history*), and Callout Language (`Auto (EN + বাংলা)`, `English`, or `বাংলা`).
+- **Brief fields:** Counterparty (*who you're speaking with*), Goal (*what you want protected or verified*), Background Notes (*context, budget, constraints, history*), Callout Language (`Auto (EN + বাংলা)`, `English`, or `বাংলা`), and **`Capture call audio (Zoom / Meet)`** (`AdvocateBrief.captureSystemAudio`, default `true`, capturing remote call audio via `ScreenCaptureKit` alongside the mic).
 - **Local Personal Facts (`ModelPreferences.personalQuickFacts`):** Optional on-device cheat sheet (e.g., work history years, health notes, medications, bio, key dates) stored strictly in local `UserDefaults` (`localClicky.personalQuickFacts`)—never sent to any cloud and structured cleanly to swap or augment with a local Second Brain later.
   - **Strict grounding rule:** General and technical questions are answered from model knowledge; personal questions are answered **strictly from Personal Facts, Background Notes, and Recent Turns** and never fabricate missing dates, work history, or medical details (reporting `"Not in your notes"` when absent).
 
@@ -166,27 +170,43 @@ Every live Answer Cue picks the smartest tactical conversational move first and 
 | `ASK_BACK` (`.askBack`) | `ASK BACK` | Sky | Flip a clarifying question back before answering |
 | `REFRAME` (`.reframe`) | `REFRAME / DEFER` | Sky | Reframe a trap premise or defer cleanly without getting boxed in |
 
-### On-Device Acoustic Speaker Identification, Persistent Voice Enrollment & User-Only Loyalty Guard
+### Dual-World Automatic Speaker Diarization, Neural Voiceprints & User-Only Loyalty Guard
 
-To ensure the silent overlay only critiques or answers the **other person**—never your own voice—LocalClicky performs zero-dependency, language-agnostic (EN + বাংলা) acoustic speaker tracking (`SpeakerVoiceTracker` / `SpeakerVoiceProfile`, `Sources/LocalBrainKit/SpeakerVoiceTracker.swift`) directly on the 16 kHz mic buffer (`< 2 ms` CPU via 12-band Goertzel vocal-formant timbre + normalized autocorrelation F0 pitch):
+To ensure the silent overlay only critiques or answers the **other person**—never your own voice—across both remote calls and in-person rooms, LocalClicky runs **Dual-World Automatic Speaker Diarization** (`SystemAudioListener`, `SherpaSpeakerEmbeddingProvider`, `SpeakerVoiceTracker`, and `CallEchoDeduplicator`), completely replacing the earlier manual `"1st = You"` lock and `"Swap You ↔ Them"` button:
 
-- **Persistent User Voice Enrollment (`EnrolledUserVoiceprint`, `SpeakerVoiceProfile.merge`):** Run the guided 3-phrase voice calibration right inside the Silent Advocate panel (**`Train My Voice (3 phrases)`**, featuring a live mic level meter plus 1-click **`Retrain`** and **`Clear`**). The merged voiceprint is stored 100% locally in `UserDefaults` (`ModelPreferences.enrolledUserVoiceprint` / `localClicky.enrolledUserVoiceprint`)—never sent to any cloud—and pre-loads `SpeakerVoiceTracker` from second zero so a counterparty speaking first is immediately recognized as **`[Counterparty]`** (displayed as **`My Voice · Trained`** in the floating HUD pill).
+#### 1. Virtual World (Zoom, Google Meet, Teams, FaceTime, Browser Calls) — `SystemAudioListener` (`ScreenCaptureKit`)
+
+- **Dual-channel capture:** Alongside the microphone (`AdvocateAudioListener`), `SystemAudioListener` (`Sources/LocalClicky/Voice/SystemAudioListener.swift`) captures remote call audio via macOS 14+ **`ScreenCaptureKit`** (`capturesAudio = true`, `excludesCurrentProcessAudio = true`, `16 kHz` mono) through the shared **`AudioSegmentVADPipeline`** (`1.10 s` silence hang, `14 s` max utterance). Toggleable via **`Capture call audio (Zoom / Meet)`** (`AdvocateBrief.captureSystemAudio`, default `true`).
+- **Hardware-exact separation:** `System Audio` (`.systemAudio`) is classified directly as **`[Counterparty]`** (even when wearing headphones where the mic never hears the remote side), while `Mic` (`.microphone`) is classified as **`[You]`** (unless a trained voiceprint detects a distinct second physical room speaker on the mic).
+- **Speakerphone echo deduplication (`CallEchoDeduplicator`):** When you aren't wearing headphones and remote call audio bleeds out of your laptop speakers into the mic, `CallEchoDeduplicator` (`3.0 s` EN + বাংলা token-overlap filter) automatically drops the duplicate mic bleed before it can pollute `[You]` turns or trigger double evaluations.
+
+#### 2. Real World (In-Person Room / Device Microphone) — `SherpaSpeakerEmbeddingProvider` + `SpeakerVoiceTracker`
+
+- **On-device neural speaker embeddings (`SherpaSpeakerEmbeddingProvider`):** Wraps `sherpa-onnx`'s built-in `SherpaOnnxSpeakerEmbeddingExtractor` (`3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx` / `wespeaker_*.onnx`, ~29 MB CPU, `< 15 ms`, language-agnostic EN + বাংলা). Installed into `sherpa/speaker-id/` by `./scripts/fetch-bengali-voice.sh` (or `./scripts/fetch-bengali-voice.sh --speaker-id-only`) and bundled automatically by `scripts/build-app.sh`.
+- **Persistent 3-Phrase Voice Enrollment (`EnrolledUserVoiceprint`, `SpeakerVoiceProfile.merge`):** Run the guided 3-phrase voice calibration inside the Silent Advocate panel (**`Train My Voice (3 phrases)`**, with a live mic level meter plus 1-click **`Retrain`** and **`Clear`**). The merged enrollment saves **both** the L2-normalized neural speaker embedding and the zero-dependency `< 2 ms` 12-band Goertzel formant + F0 pitch DSP fallback 100% locally in `UserDefaults` (`ModelPreferences.enrolledUserVoiceprint` / `localClicky.enrolledUserVoiceprint`)—never sent to any cloud.
+- **Multi-speaker room clustering:** Automatically clusters multiple distinct physical room counterparties (**`[Counterparty]`**, **`[Counterparty 2]`**, … up to **4** speakers) while logging your matched voice as `[You]` into `rollingTurns` with **0 LLM calls**.
+
+#### 3. Automatic Diarization Modes, HUD Pill & User-Only Loyalty Rule
+
 - **Two attribution modes (`SpeakerAttributionMode`, switchable in both `CompanionPanelView` and the floating `AdvocateOverlayWindow` status pill):**
-  - **`Auto (1st = You)`** *(default)*: Uses your saved voiceprint when trained (`My Voice · Trained`), or gracefully falls back to auto-enrolling the first speaker as **`You`** when untrained. Subsequent utterances matching `You` are logged as `[You]` into `rollingTurns` with **0 LLM calls**—preserving full two-sided conversation context without ever critiquing or answering your own speech. Distinct voices enroll/classify as **`[Counterparty]`**, and borderline utterances are tagged **`[Speaker (unverified)]`**.
-  - **`All = Them (Solo test)`**: Treats all incoming speech as the counterparty for solo testing or noisy single-speaker environments.
-- **1-click `Swap You ↔ Them` recovery:** If untrained and the counterparty happened to speak first, clicking **`Swap You ↔ Them`** in the floating HUD pill swaps the enrolled voiceprints and recorded turn labels (`swapRecordedSpeakers`) and immediately evaluates any just-skipped first utterance.
-- **User-Only Loyalty Rule (`AdvocatePromptBuilder`):** Both Coach and Answer Cue prompts explicitly label turns `[You]` / `[Counterparty]` / `[Speaker (unverified)]` and enforce strict loyalty to `[You]`—advocating exclusively for `[You]`, never arguing for or coaching the counterparty, and emitting `noop` / `NOOP` if an utterance is from `[You]`.
+  - **`Automatic Diarization`** *(default)*: Combines `ScreenCaptureKit` call-channel separation with your trained neural/DSP voiceprint—with **no blind `"1st = You"` lock and no `"Swap You ↔ Them"` button**. Matched `[You]` utterances log context with **0 LLM calls**; distinct voices classify as `[Counterparty]` / `[Counterparty 2]`…. If you haven't trained your voice yet and are on mic-only audio, speech stays tagged **`[Speaker (unverified)]`** under the strict User-Only Loyalty Rule rather than mistakenly locking a counterparty as `You`.
+  - **`Solo Test (All = Them)`**: Treats all incoming speech as the counterparty for desk role-play testing or noisy single-speaker environments.
+- **Live diarization status pill:** Automatically reflects the active hardware and voiceprint state—**`Mic + Call · Neural ID`**, **`Mic + Call · Diarized`**, **`Neural Voice ID`**, **`Voice ID · Trained`**, **`Mic Only · Train Voice`**, or **`Solo Test (All = Them)`**.
+- **User-Only Loyalty Rule (`AdvocatePromptBuilder`):** Both Coach and Answer Cue prompts explicitly label turns `[You]` / `[Counterparty]` (`[Counterparty 2]`…) / `[Speaker (unverified)]` and enforce strict loyalty to `[You]`—advocating exclusively for `[You]`, never arguing for or coaching the counterparty, and emitting `noop` / `NOOP` on `[You]` utterances.
 
 ### 4-Stage Real-Time Pipeline
 
 ```
-Live Mic (16 kHz mono)
+Live Mic (16 kHz mono, AdvocateAudioListener)
+  + Optional System Call Audio (16 kHz mono, SystemAudioListener / ScreenCaptureKit)
   │
-  ▼  Stage 1: Continuous VAD + Acoustic Speaker ID + Local STT
-     (AdvocateAudioListener + SpeakerVoiceTracker)
+  ▼  Stage 1: Shared VAD + Dual-World Speaker Diarization + Local STT
+     (AudioSegmentVADPipeline + SherpaSpeakerEmbeddingProvider + SpeakerVoiceTracker)
      RMS hysteresis (start 0.018 / continue 0.010), 250 ms pre-roll,
      450 ms min speech, 1.10 s silence hang, 14 s max forced flush;
-     < 2 ms Goertzel + F0 voiceprint tags [You] / [Counterparty] / [Speaker (unverified)]
+     Hardware channel (.systemAudio = [Counterparty], .microphone = [You]) +
+     < 15 ms CAM++ neural embeddings (DSP fallback) cluster up to 4 room speakers;
+     CallEchoDeduplicator (3.0 s EN + বাংলা token-overlap) drops speakerphone echo bleed
   │
   ▼  Stage 2: Deterministic EN/BN Noise Gate & Question Detector (AdvocateNoiseGate)
      Zero-LLM filter: strips Whisper tags ([BLANK_AUDIO], etc.), drops
@@ -240,7 +260,7 @@ Every substantive utterance is evaluated with a compact single-object JSON contr
 - **100% silent (`tts_enabled = false`):** Advocate never invokes TTS or plays audio—coaching is purely visual.
 - **Non-activating:** Floating panel never steals keyboard focus from Zoom, Google Meet, browsers, or notes.
 - **Invisible on screen shares:** Sets `window.sharingType = .none`, keeping the status pill and coaching cards hidden from screen sharing and screen capture tools.
-- **Hand-drawn visual grammar, wider readable stack & live pill:** Renders a compact dark-glass status pill (listening indicator, live audio level, 1-click `Coach` / `Answer` / `Both` mode switcher, `My Voice · Trained` / `Auto (1st = You)` / `All = Them` attribution status & toggle, 1-click `Swap You ↔ Them` button, claims count, Stop/Clear controls) and up to **5** callout or streaming Answer Cue cards inside a **`388 pt`** untruncated stack that auto-scrolls when cards exceed screen height, featuring Rough/Excalidraw-style double-pass animated ink glyphs (`checkmark`, `warning_box`, `underline`, `question_callout`, `answer_card`), boxed `FOR YOU` reasoning + `SAY TO THEM` sections, tactical `AnswerCueMove` color badges, and wavy ask-prompt underlines (`Respects Reduce Motion`).
+- **Hand-drawn visual grammar, wider readable stack & live pill:** Renders a compact dark-glass status pill (listening indicator, live audio level, 1-click `Coach` / `Answer` / `Both` mode switcher, automatic diarization status & Solo Test toggle pill showing `Mic + Call · Neural ID`, `Mic + Call · Diarized`, `Neural Voice ID`, `Voice ID · Trained`, `Mic Only · Train Voice`, or `Solo Test (All = Them)`, claims count, Stop/Clear controls) and up to **5** callout or streaming Answer Cue cards inside a **`388 pt`** untruncated stack that auto-scrolls when cards exceed screen height, featuring Rough/Excalidraw-style double-pass animated ink glyphs (`checkmark`, `warning_box`, `underline`, `question_callout`, `answer_card`), boxed `FOR YOU` reasoning + `SAY TO THEM` sections, tactical `AnswerCueMove` color badges, and wavy ask-prompt underlines (`Respects Reduce Motion`).
 
 ### Full 3-Backend Parity
 

@@ -108,9 +108,10 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   default**: whenever `activeBackend == .piMaple`, `Auto` STT and TTS resolve strictly to
   `.onDeviceCPU` (`0%` Studio load), while every engine remains explicitly pickable. Run
   `scripts/fetch-bengali-voice.sh` to install default `whisper-large-v3-turbo` +
-  `vits-coqui-bn-custom_female` (plus optional `--kokoro` for Kokoro English TTS). Shared DRY
+  `vits-coqui-bn-custom_female` + CAM++ neural speaker ID (`3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx`,
+  or `--speaker-id-only`, plus optional `--kokoro` for Kokoro English TTS). Shared DRY
   voice/network/failover helpers keep these paths unified: `SherpaModelLocator` (single model
-  discovery path for Whisper/Piper/Bengali VITS/Kokoro), `SequentialWAVAudioPlayer` (shared WAV
+  discovery path for Whisper/Piper/Bengali VITS/Kokoro/Speaker ID), `SequentialWAVAudioPlayer` (shared WAV
   playback queue for Piper and Speech Server TTS), `PiSecurityPolicy.isLoopbackURL` (shared
   loopback/port guard across Studio Broker and Speech Server), and
   `TurnPromptPlanner.supportsTextOnlyBusyFailover`. See `docs/VOICE-AND-ADVOCATE.md`.
@@ -126,6 +127,7 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
 - **Silent Real-Time Conversational Advocate & Answer Cue**: 3 silent audio-only overlay modes
   (`AdvocateMode`: `Coach` | `Answer Cue` | `Both`, 1-click switchable in both `CompanionPanelView`
   and the floating `AdvocateOverlayWindow` status pill) sharing one pipeline (`AdvocateAudioListener`
+  mic + optional `SystemAudioListener` `ScreenCaptureKit` call audio through `AudioSegmentVADPipeline`
   + fixed Whisper STT), one decoupled start/stop toggle shortcut (default `option + shift + space`,
   configurable via `ModelPreferences.advocateShortcut`), zero audio output (`tts_enabled = false`),
   zero screenshots (`0` images), screen-share invisibility (`sharingType = .none`), full bilingual
@@ -165,27 +167,41 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
     General/technical questions answer from model knowledge; personal questions answer **strictly
     from Personal Facts / Background Notes / Recent Turns** and never fabricate missing dates or
     medical details (`"Not in your notes"`).
-  - **On-Device Acoustic Speaker ID, Persistent Voice Enrollment & User-Only Loyalty Guard
-    (`SpeakerVoiceTracker` / `SpeakerVoiceProfile`, `EnrolledUserVoiceprint`,
-    `SpeakerAttributionMode`, `AdvocatePromptBuilder`):** zero-dependency, language-agnostic
-    (EN + বাংলা) DSP voiceprint extraction (`< 2 ms` CPU, 12-band Goertzel vocal-formant timbre +
-    normalized autocorrelation F0 pitch) straight from the 16 kHz mic buffer. Supports optional
-    **3-phrase persistent user voice training** inside the Silent Advocate panel (`Train My Voice
-    (3 phrases)` with live mic level meter, 1-click `Retrain`, and `Clear`), merged via
-    `SpeakerVoiceProfile.merge` and stored 100% locally in `UserDefaults`
-    (`ModelPreferences.enrolledUserVoiceprint` / `localClicky.enrolledUserVoiceprint`). When
-    trained, `SpeakerVoiceTracker` pre-loads the voiceprint from second zero so a counterparty
-    speaking first is immediately recognized as `[Counterparty]` (`My Voice · Trained` in the
-    HUD pill). When untrained, it gracefully falls back to `Auto (1st = You)` (first speaker
-    enrolls as `You`; matching utterances log `[You]` into `rollingTurns` with **0 LLM calls**,
-    distinct voices classify as `[Counterparty]`, borderline utterances as `[Speaker
-    (unverified)]`) with a 1-click `Swap You ↔ Them` pill button that flips voiceprints +
-    recorded labels (`swapRecordedSpeakers`) and immediately evaluates any just-skipped first
-    utterance, plus `All = Them (Solo test)` for solo testing or noisy environments. Both Coach
-    and Answer Cue prompts label turns `[You]`/`[Counterparty]`/`[Speaker (unverified)]` and
-    enforce a strict User-Only Loyalty Rule (advocate exclusively for `[You]`, never coach/argue
-    for the counterparty, and emit `noop`/`NOOP` on `[You]` utterances). See
-    `docs/VOICE-AND-ADVOCATE.md`.
+  - **Dual-World Automatic Speaker Diarization, Neural Voiceprints & User-Only Loyalty Guard
+    (`SystemAudioListener`, `SherpaSpeakerEmbeddingProvider`, `SpeakerVoiceTracker` /
+    `SpeakerVoiceProfile`, `EnrolledUserVoiceprint`, `CallEchoDeduplicator`,
+    `SpeakerAttributionMode`, `AdvocatePromptBuilder`):** completely replaces the manual
+    `"1st = You"` heuristic and `"Swap You ↔ Them"` HUD button across both virtual calls and
+    in-person rooms:
+    - *Virtual World (Zoom, Google Meet, Teams, FaceTime, browser calls):* `SystemAudioListener`
+      captures remote system call audio alongside the mic via macOS 14+ `ScreenCaptureKit`
+      (`capturesAudio = true`, `excludesCurrentProcessAudio = true`, `16 kHz` mono) through the
+      shared `AudioSegmentVADPipeline` (`1.10 s` hang, `14 s` max utterance), toggleable via
+      `Capture call audio (Zoom / Meet)` (`AdvocateBrief.captureSystemAudio`, default `true`).
+      Provides hardware-exact separation (`System Audio` = `[Counterparty]` even on headphones;
+      `Mic` = `[You]` unless a trained voiceprint detects a distinct second physical room speaker
+      on the mic), while `CallEchoDeduplicator` (`3.0 s` EN + বাংলা token-overlap filter) drops
+      laptop-speaker echo bleed picked up by the mic when not wearing headphones.
+    - *Real World (In-person room / device microphone):* `SherpaSpeakerEmbeddingProvider` wraps
+      `sherpa-onnx`'s built-in neural `SherpaOnnxSpeakerEmbeddingExtractor`
+      (`3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx` / `wespeaker_*.onnx`, ~29 MB CPU,
+      `< 15 ms`, language-agnostic EN + বাংলা; fetched via `./scripts/fetch-bengali-voice.sh` or
+      `--speaker-id-only` into `sherpa/speaker-id/` and bundled by `scripts/build-app.sh`).
+      3-phrase voice training (`Train My Voice (3 phrases)` with live mic level meter, 1-click
+      `Retrain`, and `Clear`) saves **both** the neural embedding and `< 2 ms` 12-band Goertzel
+      formant + F0 pitch DSP fallback locally in `UserDefaults`
+      (`ModelPreferences.enrolledUserVoiceprint` / `localClicky.enrolledUserVoiceprint`, merged via
+      `SpeakerVoiceProfile.merge`) and automatically clusters multiple room counterparties
+      (`Counterparty`, `Counterparty 2`, … up to 4).
+    - *Automatic diarization pill & User-Only Loyalty Rule:* Replaces `"1st = You"` /
+      `"Swap You ↔ Them"` with an automatic diarization status pill (`Mic + Call · Neural ID`,
+      `Mic + Call · Diarized`, `Neural Voice ID`, `Voice ID · Trained`, `Mic Only · Train Voice`,
+      or `Solo Test (All = Them)`). Matched `[You]` utterances log into `rollingTurns` with **0 LLM
+      calls**; untrained mic-only speech stays `[Speaker (unverified)]` under the strict User-Only
+      Loyalty Rule instead of blindly locking a counterparty as `You`. Both Coach and Answer Cue
+      prompts label turns `[You]` / `[Counterparty]` (`[Counterparty 2]`…) / `[Speaker
+      (unverified)]`, advocate exclusively for `[You]`, and emit `noop`/`NOOP` on `[You]`
+      utterances. See `docs/VOICE-AND-ADVOCATE.md`.
 - **Self-Introspection**: `SelfIntrospectionIntent` detects questions about LocalClicky itself
   (shortcuts, modes, active engine/voice stack, capabilities, or why T3 Maple behaves differently
   on vision vs pointing) and `LocalClickySelfGuide` injects a live runtime snapshot of configured
@@ -422,7 +438,7 @@ See `docs/ARCHITECTURE.md` for the full pipeline.
 | `Sources/LocalClicky/Actions/ClickActionExecutor.swift`, `DriveInputExecutor.swift` | Posts tagged foreground clicks (`ClickActionExecutor`) and tagged foreground typing, key combos, and scroll (`DriveInputExecutor`). |
 | `Sources/LocalBrainKit/SpokenLanguage.swift` | Bilingual EN + Bengali (বাংলা) mode (`SpokenLanguageMode`), explicit STT/TTS engine preferences (`VoiceSTTPreference`, `VoiceTTSPreference`) with Maple‑mode `.onDeviceCPU` `Auto` resolution, script/Banglish/switch detection (`SpokenLanguageDetector`, 3-turn sticky context, one-off translation separation, `detectSpeechLanguage` `>= 25%` Bengali-letter threshold), and dual-boundary Bengali Unicode prompt enforcement (`responseLanguageInstruction` + `appendingUserTurnLanguageReminder`). |
 | `Sources/LocalBrainKit/LocalSpeechServerClient.swift` | Loopback‑only HTTP client (`127.0.0.1:8301` default, blocking T3 ports `3773`/`3774`) for the shared Mac Studio speech sidecar (`GET /health`, `POST /v1/audio/transcriptions`, `POST /v1/audio/speech`). |
-| `Sources/LocalBrainKit/ConversationalAdvocate.swift`, `SpeakerVoiceTracker.swift` | Pure 4‑stage Silent Real‑Time Conversational Advocate & Answer Cue core: `AdvocateMode` (`Coach` \| `Answer Cue` \| `Both`), `AdvocatePreset`/`AdvocateBrief`, `AnswerCueMove` (6 tactical moves), `AdvocateEvaluation` (with dedicated `reasoning` for `FOR YOU` vs. `ask_prompt` `SAY TO THEM`), EN/BN `AdvocateNoiseGate` (backchannels + `looksLikeQuestion`), on-device acoustic speaker ID & persistent voice enrollment (`SpeakerVoiceTracker` / `SpeakerVoiceProfile.merge` / `EnrolledUserVoiceprint`, `< 2 ms` 12-band Goertzel + F0 pitch, `SpeakerAttributionMode`, `swapRecordedSpeakers`), bounded 12‑turn / 24‑claim `AdvocateSessionState` (5 s cooldown, 60 s ephemeral lifetime, pinning for `caution`/`contradiction`/`high`/medium+high `verify`/`answer`, max 5 cards), 0‑image `AdvocatePromptBuilder` (with local Personal Facts grounding & User-Only Loyalty Rule), lenient JSON `AdvocateResponseParser`, and token-by-token `AnswerCueStreamParser` / `StreamingAnswerCue`. |
+| `Sources/LocalBrainKit/ConversationalAdvocate.swift`, `SpeakerVoiceTracker.swift` | Pure 4‑stage Silent Real‑Time Conversational Advocate & Answer Cue core: `AdvocateMode` (`Coach` \| `Answer Cue` \| `Both`), `AdvocatePreset`/`AdvocateBrief` (including `captureSystemAudio`, default `true`), `AnswerCueMove` (6 tactical moves), `AdvocateEvaluation` (with dedicated `reasoning` for `FOR YOU` vs. `ask_prompt` `SAY TO THEM`), EN/BN `AdvocateNoiseGate` (backchannels + `looksLikeQuestion`), Dual-World automatic speaker diarization (`AudioCaptureSource`, `SpeakerVoiceTracker` / `SpeakerVoiceProfile.merge` / `EnrolledUserVoiceprint` storing neural embedding + `< 2 ms` DSP fallback, multi-speaker room clustering up to 4 counterparties, `CallEchoDeduplicator` `3.0 s` EN + বাংলা echo bleed filter, `SpeakerAttributionMode`), bounded 12‑turn / 24‑claim `AdvocateSessionState` (5 s cooldown, 60 s ephemeral lifetime, pinning for `caution`/`contradiction`/`high`/medium+high `verify`/`answer`, max 5 cards), 0‑image `AdvocatePromptBuilder` (with local Personal Facts grounding & User-Only Loyalty Rule), lenient JSON `AdvocateResponseParser`, and token-by-token `AnswerCueStreamParser` / `StreamingAnswerCue`. |
 | `Sources/LocalBrainKit/LiveCompanion.swift` | Pure Tap-to-Toggle dictation (`DictationTriggerMode`) and Continuous Live Companion core: `LiveCompanionEchoGate` (`0.55 s` post-speech guard) and `LiveCompanionPolicy` (EN/BN stop-command detection, filler gating, and on-demand screen-watching hint). |
 | `Sources/LocalBrainKit/LocalClickySelfGuide.swift` | Pure self-introspection detector (`SelfIntrospectionIntent`) and live runtime capability/shortcut/limitation prompt builder (`LocalClickySelfGuide`, `LocalClickyRuntimeCapabilities`) across all 3 engines. |
 | `Sources/LocalBrainKit/SpokenTextSegmenter.swift` | Splits a streaming answer into speakable sentences on `.`/`!`/`?` and Bengali dari (`।`), skipping `[POINT]` tags (`SpokenTextSanitizer` expands email addresses and standalone domains, caps chunks at `150` chars, preserves `U+0980..U+09FF` and conjunct joiners, and `prepareForBengaliVITS` normalizes Bengali `৭`/`৯`, ASCII `0–9`, and unsupported ASCII punctuation for `vits-coqui-bn-custom_female`). |
@@ -438,7 +454,7 @@ See `docs/ARCHITECTURE.md` for the full pipeline.
 | `Sources/LocalClicky/Local/SpeechSynthesizing.swift` | TTS protocol + coordinator (Piper, Apple fallback) + streaming progress. |
 | `Sources/LocalClicky/Local/AppleSpeechSynthesisClient.swift` | Fallback on‑device TTS. |
 | `Sources/LocalClicky/Browser/BrowserActionExecutor.swift` | Opens planned URLs in the default browser (navigation only). |
-| `Sources/LocalClicky/Voice/*` | Push‑to‑talk + Apple Speech STT pipeline. |
+| `Sources/LocalClicky/Voice/*` | Push‑to‑talk + Apple Speech / Whisper STT pipeline, `AdvocateAudioListener` (`AudioSegmentVADPipeline` mic VAD), `SystemAudioListener` (macOS 14+ `ScreenCaptureKit` 16 kHz mono call audio capture), and `SherpaSpeakerEmbeddingProvider` (on-device `sherpa-onnx` neural speaker embedding extractor). |
 | `Sources/LocalClicky/Overlay/OverlayWindow.swift` | Blue cursor overlay (the signature feature), with the cursor outline. |
 | `Sources/LocalClicky/Overlay/InkTrailModel.swift` | Live ink: samples the overlay's 16 ms poll while the keys are held (no event tap), draws per screen, holds 1.5 s then fades the group. |
 | `Sources/LocalClicky/Panel/*` | Menu‑bar panel UI. |
