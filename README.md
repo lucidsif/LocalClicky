@@ -171,7 +171,7 @@ scripts/release.sh            # build + DMG + publish the GitHub Release (mainta
   / stop** (tap-toggle) to tap once to start listening and tap again to send. LocalClicky
   transcribes on-device, screenshots your current screen when relevant, asks your local
   model, speaks the answer, and flies the blue cursor to point when needed.
-- **Continuous Live Companion (`Option + Command + Space`):** press once to start
+- **Continuous Live Companion (`Shift + Control + Space`):** press once to start
   hands-free two-way voice conversation (and optionally watch your screen or open Safari
   page on demand, with `0` idle LLM calls while silent) with automatic echo gating and
   EN/BN spoken stop commands (*"stop live mode"*, *"লাইভ মোড বন্ধ করো"*); press again or
@@ -422,7 +422,7 @@ For multi-step workflows across macOS apps and browser pages, LocalClicky runs o
 Computer Use pipeline across **Studio Broker**, **T3 Pi**, and text-only **T3 Maple**:
 
 - **Built directly into Talk & Live Companion (no separate shortcut):** just speak naturally
-  on Talk (**Control + Option**) or Continuous Live Companion (**Option + Command + Space**)
+  on Talk (**Control + Option**) or Continuous Live Companion (**Shift + Control + Space**)
   — e.g., *"do this for me"*, *"do that for me"*, *"go ahead and …"*, *"fill out …"*,
   *"type … into …"*, *"sign in to …"*, *"download … from …"*, *"upload … to …"*,
   *"drive …"*, or multi-step chains like *"open Safari and search …"* / *"open Notes and

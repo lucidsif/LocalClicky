@@ -117,7 +117,7 @@ final class LocalClickySelfGuideTests: XCTestCase {
             dictationTriggerModeName: "Hold to talk",
             driveShortcut: "shift + control + space",
             advocateShortcut: "option + shift + space",
-            liveCompanionShortcut: "option + cmd + space",
+            liveCompanionShortcut: "shift + control + space",
             isAdvocateActive: false,
             isLiveCompanionActive: true,
             liveCompanionWatchScreen: true,
@@ -139,8 +139,7 @@ final class LocalClickySelfGuideTests: XCTestCase {
         // Live shortcuts & mode states.
         XCTAssertTrue(block.contains("ctrl + option"))
         XCTAssertTrue(block.contains("Hold to talk"))
-        XCTAssertTrue(block.contains("option + cmd + space"))
-        XCTAssertTrue(block.contains("active, screen watch on"))
+        XCTAssertTrue(block.contains("Live Companion: shift + control + space (active, screen watch on)"))
         XCTAssertTrue(block.contains("option + shift + space"))
         XCTAssertTrue(block.contains("shift + control + space"))
         XCTAssertTrue(block.contains("Escape"))
@@ -259,7 +258,7 @@ final class LocalClickySelfGuideTests: XCTestCase {
             activeBackend: .studioBroker,
             talkShortcut: "ctrl + option",
             driveShortcut: nil,
-            liveCompanionShortcut: "option + cmd + space"
+            liveCompanionShortcut: "shift + control + space"
         )
 
         XCTAssertNil(state.driveShortcut)
@@ -267,7 +266,7 @@ final class LocalClickySelfGuideTests: XCTestCase {
 
         XCTAssertTrue(
             block.contains(
-                "Computer Use / Drive: built directly into Talk (ctrl + option) and Continuous Live Companion (option + cmd + space) — no separate shortcut needed; just say 'do this for me', 'go ahead and …', or 'open Safari and …'."
+                "Computer Use / Drive: built directly into Talk (ctrl + option) and Continuous Live Companion (shift + control + space) — no separate shortcut needed; just say 'do this for me', 'go ahead and …', or 'open Safari and …'."
             ),
             block
         )
@@ -277,6 +276,7 @@ final class LocalClickySelfGuideTests: XCTestCase {
 
         // Empty / whitespace driveShortcut also falls back to built-in description.
         let emptyShortcutState = LocalClickyRuntimeCapabilities(driveShortcut: "   ")
+        XCTAssertEqual(emptyShortcutState.liveCompanionShortcut, "shift + control + space")
         let emptyBlock = LocalClickySelfGuide.promptBlock(for: emptyShortcutState)
         XCTAssertTrue(emptyBlock.contains("built directly into Talk"))
         XCTAssertTrue(emptyBlock.contains("no separate shortcut needed"))

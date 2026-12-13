@@ -272,12 +272,12 @@ enum ModelPreferences {
         set { UserDefaults.standard.set(newValue.rawValue, forKey: dictationTriggerModeKey) }
     }
 
-    /// Universal toggle hotkey for Continuous Live Companion. Defaults to `option + cmd + space`.
+    /// Universal toggle hotkey for Continuous Live Companion. Defaults to `shift + control + space`.
     static var liveCompanionShortcut: BuddyPushToTalkShortcut.ShortcutOption {
         get {
             UserDefaults.standard.string(forKey: liveCompanionShortcutKey)
                 .flatMap(BuddyPushToTalkShortcut.ShortcutOption.init(rawValue:))
-                ?? .optionCommandSpace
+                ?? .shiftControlSpace
         }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: liveCompanionShortcutKey) }
     }

@@ -89,7 +89,7 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
 - **Tap-to-Toggle Dictation & Continuous Live Companion**: `DictationTriggerMode` lets users
   switch `Ctrl + Option` between `Hold` (`Hold to talk`, default) and `Tap toggle` (`Press to
   start / stop`) in **Voice & Language**. **Continuous Live Companion** (toggle shortcut
-  `Option + Command + Space`, configurable) runs hands-free two-way voice by reusing
+  `Shift + Control + Space`, configurable) runs hands-free two-way voice by reusing
   `AdvocateAudioListener` + `SherpaWhisperTranscriptionProvider.shared` + `LiveCompanionEchoGate`
   (`0.55 s` post-speech guard) + `LiveCompanionPolicy` (EN/BN stop commands & filler gate) +
   on-demand screen/Safari watching (`0` idle LLM calls — screen/page context is captured only
@@ -287,7 +287,7 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   voice (`AgentNarration`). Caps in `AgentCaps` (a cold Chrome launch gets `pageLoadColdSeconds`). Details and plan deviations:
   `docs/ARCHITECTURE.md`, "Computer use: play a video".
 - **Unified Computer Use & Drive mode**: built directly into Talk (`Ctrl + Option`, Hold or
-  Tap toggle) and Continuous Live Companion (`Option + Command + Space`) with no separate Drive
+  Tap toggle) and Continuous Live Companion (`Shift + Control + Space`) with no separate Drive
   shortcut required. Natural voice triggers classified by `ComputerUseIntent`
   (`ConversationRoute.computerUse` — e.g. `"do this for me"`, `"do that for me"`,
   `"go ahead and …"`, `"fill out …"`, `"type … into …"`, `"sign in to …"`, `"download … from …"`,

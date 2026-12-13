@@ -645,7 +645,7 @@ and text-only **T3 Maple** (`AgentAction`, `ActionAdapter`, `RiskGate`, `SendGua
 
 - **Built directly into Talk & Live Companion (no separate shortcut):** natural voice
   requests spoken via Talk (`Control + Option`, Hold or Tap toggle) or Continuous Live
-  Companion (`Option + Command + Space`) — classified as `ConversationRoute.computerUse` by
+  Companion (`Shift + Control + Space`) — classified as `ConversationRoute.computerUse` by
   `ComputerUseIntent` (including *"do this for me"*, *"do that for me"*, *"go ahead and …"*,
   *"fill out …"*, *"type … into …"*, *"sign in to …"*, *"download … from …"*, *"upload … to …"*,
   *"drive …"*, and multi-step chains like *"open Safari and search …"*) — route directly into
@@ -800,7 +800,7 @@ without interrupting the conversation or leaking onto screen shares (see
 - **Activation & pre-brief (`ModelPreferences`, `AdvocateBrief`, `AdvocatePreset`):**
   - Controlled by an independent start/stop toggle shortcut (default `Option + Shift + Space`,
     configurable via `ModelPreferences.advocateShortcut`), completely separate from Talk
-    (`Control + Option`) and Continuous Live Companion (`Option + Command + Space`).
+    (`Control + Option`) and Continuous Live Companion (`Shift + Control + Space`).
   - Users pre-brief counterparty, goal, optional background notes, and callout language from
     presets (`Medical / Practitioner`, `Negotiation / Sales`, `Technical / Review`, `Custom`).
 - **Continuous VAD listening (`Sources/LocalClicky/Voice/AdvocateAudioListener.swift`):**
@@ -845,7 +845,7 @@ LocalClicky supports both flexible Talk activation and a hands-free continuous c
     `Tap toggle` / `Press to start / stop`) and wired in `VoiceSessionController`, allowing
     `Control + Option` to either record while held or toggle recording on/off with single taps.
 - **Continuous Live Companion (`LiveCompanion.swift`, `Sources/LocalClicky/Overlay/LiveCompanionOverlayWindow.swift`):**
-  - Activated via its own conflict-free toggle shortcut (default `Option + Command + Space`,
+  - Activated via its own conflict-free toggle shortcut (default `Shift + Control + Space`,
     configurable via `ModelPreferences.liveCompanionShortcut`).
   - Reuses `AdvocateAudioListener` for continuous 16 kHz VAD capture and
     `SherpaWhisperTranscriptionProvider.shared` (or loopback Speech Server per STT preference) for

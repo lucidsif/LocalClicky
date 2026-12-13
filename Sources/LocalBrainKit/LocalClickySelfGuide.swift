@@ -49,7 +49,7 @@ public struct LocalClickyRuntimeCapabilities: Equatable, Sendable {
         dictationTriggerModeName: String = "Hold to talk",
         driveShortcut: String? = nil,
         advocateShortcut: String = "option + shift + space",
-        liveCompanionShortcut: String = "option + cmd + space",
+        liveCompanionShortcut: String = "shift + control + space",
         isAdvocateActive: Bool = false,
         isLiveCompanionActive: Bool = false,
         liveCompanionWatchScreen: Bool = false,

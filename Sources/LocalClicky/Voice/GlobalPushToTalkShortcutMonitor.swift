@@ -195,7 +195,7 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
         guard let raw = UserDefaults.standard.string(forKey: Self.liveCompanionShortcutDefaultsKey),
               let updated = BuddyPushToTalkShortcut.ShortcutOption(rawValue: raw) else {
             if !hasExplicitLiveCompanionShortcutOverride {
-                let fallback: BuddyPushToTalkShortcut.ShortcutOption = .optionCommandSpace
+                let fallback: BuddyPushToTalkShortcut.ShortcutOption = .shiftControlSpace
                 let changed = fallback != liveCompanionShortcutOption
                 liveCompanionShortcutOption = fallback
                 if isLiveCompanionShortcutPressed && (changed || liveCompanionShortcutConflicts(fallback)) {
@@ -217,7 +217,7 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
     private static func storedLiveCompanionShortcut() -> BuddyPushToTalkShortcut.ShortcutOption {
         UserDefaults.standard.string(forKey: liveCompanionShortcutDefaultsKey)
             .flatMap(BuddyPushToTalkShortcut.ShortcutOption.init(rawValue:))
-            ?? .optionCommandSpace
+            ?? .shiftControlSpace
     }
 
     private func liveCompanionShortcutConflicts(_ option: BuddyPushToTalkShortcut.ShortcutOption) -> Bool {
