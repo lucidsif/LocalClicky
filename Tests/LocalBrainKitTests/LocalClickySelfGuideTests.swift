@@ -92,6 +92,8 @@ final class LocalClickySelfGuideTests: XCTestCase {
             "how do i use git rebase?",
             "how do i start a docker container?",
             "fix the bug in LocalClickySelfGuide.swift",
+            "type hello into the search box",
+            "can you type hello into the search box?",
             "ভিসকোডে কপি করার শর্টকাট কি?"
         ]
 
@@ -304,5 +306,41 @@ final class LocalClickySelfGuideTests: XCTestCase {
         XCTAssertTrue(block.contains("Chat history notch"))
         XCTAssertTrue(block.contains("top-center notch"))
         XCTAssertTrue(block.contains("Pin, Copy, Clear"))
+    }
+
+    func testDualTextChatSelfIntrospectionAndPromptBlock() {
+        let queries = [
+            "can i type a text chat message to you?",
+            "how do i use text chat?",
+            "can i type a message to you?",
+            "how do i type a message?",
+            "how do i type to you?",
+            "where do i find the chat box?",
+            "what is the shortcut for text chat?"
+        ]
+        for query in queries {
+            XCTAssertTrue(
+                SelfIntrospectionIntent.isAskingAboutLocalClicky(query),
+                "Expected self-introspection = true for: \(query)"
+            )
+        }
+
+        let negatives = [
+            "type hello into the search box",
+            "can you type hello into the search box?",
+            "open slack and type a message to bob"
+        ]
+        for query in negatives {
+            XCTAssertFalse(
+                SelfIntrospectionIntent.isAskingAboutLocalClicky(query),
+                "Expected self-introspection = false for: \(query)"
+            )
+        }
+
+        let block = LocalClickySelfGuide.promptBlock(for: LocalClickyRuntimeCapabilities())
+        XCTAssertTrue(block.contains("top-center notch"))
+        XCTAssertTrue(block.contains("type text messages directly"))
+        XCTAssertTrue(block.contains("Speak toggle"))
+        XCTAssertTrue(block.contains("Accessibility coordinate grounding"))
     }
 }

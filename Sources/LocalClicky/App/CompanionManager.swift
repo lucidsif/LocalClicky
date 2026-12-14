@@ -203,6 +203,13 @@ final class CompanionManager: ObservableObject {
             updateChatHistoryNotchVisibility()
         }
     }
+    @Published var speakTextChatReplies: Bool = ModelPreferences.speakTextChatReplies {
+        didSet {
+            guard speakTextChatReplies != oldValue else { return }
+            ModelPreferences.speakTextChatReplies = speakTextChatReplies
+            chatHistoryNotchModel.speakTypedReplies = speakTextChatReplies
+        }
+    }
     let chatHistoryNotchModel = ChatHistoryNotchModel()
     private let chatHistoryNotchController = ChatHistoryNotchWindowController()
     private var chatHistoryCopyResetTask: Task<Void, Never>?
@@ -578,6 +585,11 @@ final class CompanionManager: ObservableObject {
         showChatHistoryNotch = enabled
     }
 
+    func setSpeakTextChatReplies(_ enabled: Bool) {
+        guard enabled != speakTextChatReplies else { return }
+        speakTextChatReplies = enabled
+    }
+
     private func updateChatHistoryNotchVisibility() {
         if showChatHistoryNotch {
             syncChatHistoryNotchStatus()
@@ -651,6 +663,40 @@ final class CompanionManager: ObservableObject {
             self.chatHistoryNotchModel.copiedAllRecently = false
             self.syncChatHistoryNotchEntries()
         }
+
+        chatHistoryNotchModel.onSubmitText = { [weak self] text in
+            self?.sendTypedChatMessage(text)
+        }
+
+        chatHistoryNotchModel.onStopResponding = { [weak self] in
+            guard let self else { return }
+            self.pendingKeepFromPill = false
+            self.currentResponseTask?.cancel()
+            self.currentResponseTask = nil
+            self.currentResponseIdentifier = nil
+            self.speechSynthesizer.stopPlayback()
+            self.cancelPendingMarks()
+            self.setActivityStatus(nil)
+            if !self.buddyDictationManager.isDictationInProgress {
+                self.voiceState = .idle
+                self.scheduleTransientHideIfNeeded()
+            }
+            self.syncChatHistoryNotchStatus()
+        }
+
+        chatHistoryNotchModel.onToggleSpeakTypedReplies = { [weak self] in
+            guard let self else { return }
+            self.setSpeakTextChatReplies(!self.speakTextChatReplies)
+        }
+
+        chatHistoryNotchModel.onToggleVoiceFromNotch = { [weak self] in
+            guard let self else { return }
+            if self.voiceState == .listening || self.buddyDictationManager.isDictationInProgress {
+                self.handleTalkShortcutReleased()
+            } else {
+                self.handleTalkShortcutPressed()
+            }
+        }
     }
 
     private func syncChatHistoryNotchEntries() {
@@ -701,6 +747,25 @@ final class CompanionManager: ObservableObject {
         }
         if chatHistoryNotchModel.statusTone != desiredTone {
             chatHistoryNotchModel.statusTone = desiredTone
+        }
+
+        let isRespondingNow =
+            currentResponseTask != nil
+            || voiceState == .processing
+            || voiceState == .responding
+            || isDriving
+            || (isLiveCompanionActive && (liveCompanionOverlayModel.isThinking || liveCompanionOverlayModel.isSpeaking))
+        if chatHistoryNotchModel.isResponding != isRespondingNow {
+            chatHistoryNotchModel.isResponding = isRespondingNow
+        }
+
+        let isListeningNow = (voiceState == .listening)
+        if chatHistoryNotchModel.isListeningVoice != isListeningNow {
+            chatHistoryNotchModel.isListeningVoice = isListeningNow
+        }
+
+        if chatHistoryNotchModel.speakTypedReplies != speakTextChatReplies {
+            chatHistoryNotchModel.speakTypedReplies = speakTextChatReplies
         }
     }
 
@@ -1942,10 +2007,54 @@ final class CompanionManager: ObservableObject {
 
     // MARK: - AI Response Pipeline (fully local)
 
+    /// Submits a typed message from the Chat History notch composer through the
+    /// exact same local router and inference pipeline as voice turns, honoring
+    /// `speakTextChatReplies` (silent by default) and tagging the turn `.text`.
+    func sendTypedChatMessage(_ rawText: String) {
+        guard let normalized = ChatHistoryStore.normalizeTypedInput(rawText) else { return }
+
+        speechSynthesizer.stopPlayback()
+        cancelPendingMarks()
+        overlaySceneCoordinator.cancelScheduledMarksClear()
+        sketchExpiryTask?.cancel()
+        sketchExpiryTask = nil
+        overlaySceneCoordinator.clearAssistantMarksNow()
+        clearDetectedElementLocation()
+        dismissSideText()
+        lastResponseLatencyDescription = nil
+        cancelPendingClick()
+
+        pendingSelectionTask?.cancel()
+        if hasAccessibilityPermission {
+            pendingSelectionTask = Task { await SelectedTextReader.readFrontmostSelection() }
+        } else {
+            pendingSelectionTask = nil
+        }
+
+        lastTranscript = normalized
+        beginTurnTimer()
+        turnTimer?.mark(.transcriptFinal)
+        if chatHistoryNotchController.isVisible {
+            chatHistoryNotchController.expandForActiveResponse()
+        }
+        sendTranscriptToLocalModel(
+            transcript: normalized,
+            fromLiveCompanion: false,
+            speakAloud: speakTextChatReplies,
+            inputSource: .text
+        )
+    }
+
     /// Captures a screenshot, sends it with the transcript to the local vision
-    /// model, plays the spoken answer via on-device TTS, and — if the model
-    /// returned a [POINT:x,y] tag — flies the blue cursor to that element.
-    private func sendTranscriptToLocalModel(transcript: String, fromLiveCompanion: Bool = false) {
+    /// model, plays the spoken answer via on-device TTS (when `speakAloud` is true),
+    /// and — if the model returned a [POINT:x,y] tag — flies the blue cursor to that element.
+    private func sendTranscriptToLocalModel(
+        transcript: String,
+        fromLiveCompanion: Bool = false,
+        speakAloud: Bool = true,
+        inputSource: ChatInputSource? = nil
+    ) {
+        let resolvedInputSource: ChatInputSource = inputSource ?? (fromLiveCompanion ? .liveCompanion : .voice)
         // While a run waits for its yes, whatever was said is the answer, not a new turn.
         if let run = mediaAgentRun, run.isAsking {
             run.answer(ConsentAnswer.parse(transcript) ?? .no)
@@ -1970,9 +2079,15 @@ final class CompanionManager: ObservableObject {
                         if self.currentResponseIdentifier == responseIdentifier {
                             self.currentResponseTask = nil
                             self.currentResponseIdentifier = nil
+                            self.syncChatHistoryNotchStatus()
                         }
                     }
-                    await self.startDraftRun(pending.withService(service), transcript: transcript)
+                    await self.startDraftRun(
+                        pending.withService(service),
+                        transcript: transcript,
+                        speakAloud: speakAloud,
+                        inputSource: resolvedInputSource
+                    )
                     self.settleAfterAction()
                 }
                 return
@@ -2034,6 +2149,7 @@ final class CompanionManager: ObservableObject {
                     currentResponseTask = nil
                     currentResponseIdentifier = nil
                     setActivityStatus(nil)
+                    syncChatHistoryNotchStatus()
                 }
                 if fromLiveCompanion {
                     if speechSynthesizer.isPlaying {
@@ -2105,27 +2221,30 @@ final class CompanionManager: ObservableObject {
                         user: transcript,
                         assistant: confirmation,
                         routeLabel: "Language",
-                        isLiveCompanion: fromLiveCompanion
+                        isLiveCompanion: fromLiveCompanion,
+                        inputSource: resolvedInputSource
                     )
                     lastSpokenAnswer = confirmation
                     previousTurnUsedScreen = false
-                    voiceState = .responding
-                    do {
-                        try await speechSynthesizer.speakText(confirmation)
-                    } catch is CancellationError {
-                        return
-                    } catch {
-                        print("⚠️ TTS error during language switch confirmation: \(error)")
-                    }
-                    if !Task.isCancelled {
-                        presentBengaliVoiceFallbackTextIfNeeded(
-                            spokenText: confirmation,
-                            responseLanguage: standaloneSwitch
-                        )
-                    }
-                    if fromLiveCompanion {
-                        await drainLiveCompanionSpeechIfNeeded()
-                        liveCompanionEchoGate.recordSpeechEnded()
+                    if speakAloud {
+                        voiceState = .responding
+                        do {
+                            try await speechSynthesizer.speakText(confirmation)
+                        } catch is CancellationError {
+                            return
+                        } catch {
+                            print("⚠️ TTS error during language switch confirmation: \(error)")
+                        }
+                        if !Task.isCancelled {
+                            presentBengaliVoiceFallbackTextIfNeeded(
+                                spokenText: confirmation,
+                                responseLanguage: standaloneSwitch
+                            )
+                        }
+                        if fromLiveCompanion {
+                            await drainLiveCompanionSpeechIfNeeded()
+                            liveCompanionEchoGate.recordSpeechEnded()
+                        }
                     }
                     settleAfterAction()
                     return
@@ -2136,14 +2255,24 @@ final class CompanionManager: ObservableObject {
                     claimedPressCapture?.task.cancel()
                     if ConsentAnswer.parse(transcript) == .no {
                         pendingDriveFollowUp = nil
-                        await speakReply("okay, i stopped.", for: transcript)
+                        await speakReply(
+                            "okay, i stopped.",
+                            for: transcript,
+                            speakAloud: speakAloud,
+                            inputSource: resolvedInputSource
+                        )
                         if fromLiveCompanion {
                             liveCompanionEchoGate.recordSpeechEnded()
                         }
                         settleAfterAction()
                         return
                     }
-                    await handleDriveTranscript(transcript, fromLiveCompanion: fromLiveCompanion)
+                    await handleDriveTranscript(
+                        transcript,
+                        fromLiveCompanion: fromLiveCompanion,
+                        speakAloud: speakAloud,
+                        inputSource: resolvedInputSource
+                    )
                     settleAfterAction()
                     return
                 }
@@ -2152,17 +2281,29 @@ final class CompanionManager: ObservableObject {
                 // copying the last answer) are handled before any screenshot —
                 // they're actions, not questions, and each is structurally safe.
                 if route == .browserCommand {
-                    await handleBrowserCommand(transcript: transcript)
+                    await handleBrowserCommand(
+                        transcript: transcript,
+                        speakAloud: speakAloud,
+                        inputSource: resolvedInputSource
+                    )
                     settleAfterAction()
                     return
                 }
                 if route == .openApp {
-                    await handleOpenAppCommand(transcript: transcript)
+                    await handleOpenAppCommand(
+                        transcript: transcript,
+                        speakAloud: speakAloud,
+                        inputSource: resolvedInputSource
+                    )
                     settleAfterAction()
                     return
                 }
                 if route == .copyLastAnswer {
-                    await handleCopyLastAnswer()
+                    await handleCopyLastAnswer(
+                        transcript: transcript,
+                        speakAloud: speakAloud,
+                        inputSource: resolvedInputSource
+                    )
                     settleAfterAction()
                     return
                 }
@@ -2170,7 +2311,8 @@ final class CompanionManager: ObservableObject {
                     await handleShowTextCommand(
                         transcript: transcript,
                         selectedText: selectedText,
-                        responseLanguage: responseLanguage
+                        responseLanguage: responseLanguage,
+                        inputSource: resolvedInputSource
                     )
                     settleAfterAction()
                     return
@@ -2192,43 +2334,75 @@ final class CompanionManager: ObservableObject {
                         selectedText: selectedText,
                         inkPackage: inkPackage,
                         browserPage: browserPage,
-                        responseLanguage: responseLanguage
+                        responseLanguage: responseLanguage,
+                        speakAloud: speakAloud,
+                        inputSource: resolvedInputSource
                     )
                     settleAfterAction()
                     return
                 }
                 if route == .setTimer {
-                    await handleSetTimer(transcript: transcript)
+                    await handleSetTimer(
+                        transcript: transcript,
+                        speakAloud: speakAloud,
+                        inputSource: resolvedInputSource
+                    )
                     settleAfterAction()
                     return
                 }
                 if route == .spotify {
-                    await handleSpotifyCommand(transcript: transcript)
+                    await handleSpotifyCommand(
+                        transcript: transcript,
+                        speakAloud: speakAloud,
+                        inputSource: resolvedInputSource
+                    )
                     settleAfterAction()
                     return
                 }
                 if route == .playMedia {
-                    await handlePlayMedia(transcript: transcript)
+                    await handlePlayMedia(
+                        transcript: transcript,
+                        speakAloud: speakAloud,
+                        inputSource: resolvedInputSource
+                    )
                     settleAfterAction()
                     return
                 }
                 if route == .draftEmail {
-                    await handleDraftEmail(transcript: transcript)
+                    await handleDraftEmail(
+                        transcript: transcript,
+                        speakAloud: speakAloud,
+                        inputSource: resolvedInputSource
+                    )
                     settleAfterAction()
                     return
                 }
                 if route == .bearNote {
-                    await handleBearNote(transcript: transcript)
+                    await handleBearNote(
+                        transcript: transcript,
+                        speakAloud: speakAloud,
+                        inputSource: resolvedInputSource
+                    )
                     settleAfterAction()
                     return
                 }
                 if route == .refuseSend {
-                    await speakReply(SendGuard.refusalLine, for: transcript)
+                    await speakReply(
+                        SendGuard.refusalLine,
+                        for: transcript,
+                        speakAloud: speakAloud,
+                        inputSource: resolvedInputSource
+                    )
                     settleAfterAction()
                     return
                 }
                 if route == .clearMarks || (visualStageWindowManager.isShowing && VisualStageIntent.wantsClose(transcript)) {
-                    await handleClearMarks(drawnAtPress: drawnAtPress)
+                    await handleClearMarks(
+                        drawnAtPress: drawnAtPress,
+                        transcript: transcript,
+                        speakAloud: speakAloud,
+                        inputSource: resolvedInputSource
+                    )
                     settleAfterAction()
                     return
                 }
@@ -2239,19 +2413,31 @@ final class CompanionManager: ObservableObject {
                         responseIdentifier: responseIdentifier,
                         timer: timer,
                         startedAt: inferenceStartedAt,
-                        responseLanguage: responseLanguage
+                        responseLanguage: responseLanguage,
+                        speakAloud: speakAloud,
+                        inputSource: resolvedInputSource
                     )
                     settleAfterAction()
                     return
                 }
                 if route == .computerUse {
                     claimedPressCapture?.task.cancel()
-                    await handleDriveTranscript(transcript, fromLiveCompanion: fromLiveCompanion)
+                    await handleDriveTranscript(
+                        transcript,
+                        fromLiveCompanion: fromLiveCompanion,
+                        speakAloud: speakAloud,
+                        inputSource: resolvedInputSource
+                    )
                     settleAfterAction()
                     return
                 }
                 if route == .keepSketch || route == .undoSketch || route == .describeSketch {
-                    await handleSketchCanvasCommand(route)
+                    await handleSketchCanvasCommand(
+                        route,
+                        transcript: transcript,
+                        speakAloud: speakAloud,
+                        inputSource: resolvedInputSource
+                    )
                     settleAfterAction()
                     return
                 }
@@ -2269,7 +2455,15 @@ final class CompanionManager: ObservableObject {
                 // Kept from the start: asked for in the request, or extending a kept sketch.
                 let sketchKeptFromStart = wantsExtend || sketchRequest?.keep == true
                 if wantsExtend, !sketchCanvas.beginExtend() {
-                    await speakOnly(SketchLimits.nothingDrawnSentence)
+                    if !speakAloud {
+                        recordConversationExchange(
+                            user: transcript,
+                            assistant: SketchLimits.nothingDrawnSentence,
+                            routeLabel: "Sketch",
+                            inputSource: resolvedInputSource
+                        )
+                    }
+                    await speakOnly(SketchLimits.nothingDrawnSentence, speakAloud: speakAloud)
                     settleAfterAction()
                     return
                 }
@@ -2350,7 +2544,9 @@ final class CompanionManager: ObservableObject {
                         selectedText: selectedText,
                         inkPackage: nil,
                         browserPage: browserPage,
-                        responseLanguage: responseLanguage
+                        responseLanguage: responseLanguage,
+                        speakAloud: speakAloud,
+                        inputSource: resolvedInputSource
                     )
                     settleAfterAction()
                     return
@@ -2533,7 +2729,12 @@ final class CompanionManager: ObservableObject {
                     case .refuse(let msg):
                         claimedPressCapture?.task.cancel()
                         streamSideText(msg, holdSeconds: 5, autoDismiss: true)
-                        await speakReply(msg, for: transcript)
+                        await speakReply(
+                            msg,
+                            for: transcript,
+                            speakAloud: speakAloud,
+                            inputSource: resolvedInputSource
+                        )
                         settleAfterAction()
                         return
                     }
@@ -2572,12 +2773,27 @@ final class CompanionManager: ObservableObject {
                 if wantsSketch, let mapping = activeSketchMapping {
                     // A figure with a template is drawn and spoken by the app, with no model call.
                     if !wantsExtend, let plan = sketchPlan(for: transcript, in: mapping) {
-                        await showSketch(plan, transcript: transcript, mapping: mapping, timer: timer)
+                        await showSketch(
+                            plan,
+                            transcript: transcript,
+                            mapping: mapping,
+                            timer: timer,
+                            speakAloud: speakAloud,
+                            inputSource: resolvedInputSource
+                        )
                         settleAfterAction()
                         return
                     }
                     if wantsExtend, !SketchLimits.freeformEnabled {
-                        await speakOnly(SketchLimits.cannotExtendSentence)
+                        if !speakAloud {
+                            recordConversationExchange(
+                                user: transcript,
+                                assistant: SketchLimits.cannotExtendSentence,
+                                routeLabel: "Sketch",
+                                inputSource: resolvedInputSource
+                            )
+                        }
+                        await speakOnly(SketchLimits.cannotExtendSentence, speakAloud: speakAloud)
                         settleAfterAction()
                         return
                     }
@@ -2662,10 +2878,22 @@ final class CompanionManager: ObservableObject {
                 defer { sentenceContinuation.finish() }
 
                 let speakingTask = Task { @MainActor [weak self] in
+                    var emittedSilentSketchStep = false
                     for await sentence in sentenceStream {
                         if Task.isCancelled { break }
                         guard let self else { break }
                         self.setActivityStatus(nil)
+                        if !speakAloud {
+                            if let clipID = sentence.clipID {
+                                if wantsSketch && emittedSilentSketchStep {
+                                    try? await Task.sleep(nanoseconds: 150_000_000)
+                                    if Task.isCancelled { break }
+                                }
+                                self.markScheduler?.clipStarted(id: clipID)
+                                if wantsSketch { emittedSilentSketchStep = true }
+                            }
+                            continue
+                        }
                         if fromLiveCompanion && self.isLiveCompanionActive {
                             self.liveCompanionOverlayModel.isThinking = false
                             self.liveCompanionOverlayModel.isSpeaking = true
@@ -2793,7 +3021,8 @@ final class CompanionManager: ObservableObject {
                     routeLabel: inferenceTurnLabel,
                     backendShortName: resolvedTarget.backend.shortName,
                     modelName: resolvedTarget.modelId,
-                    isLiveCompanion: fromLiveCompanion
+                    isLiveCompanion: fromLiveCompanion,
+                    inputSource: resolvedInputSource
                 )
                 activeStreamingHistoryID = historyTurnID
                 syncChatHistoryNotchEntries()
@@ -3097,7 +3326,7 @@ final class CompanionManager: ObservableObject {
                 // Wait until every sentence has been synthesized and queued, then
                 // reflect that we're speaking.
                 await speakingTask.value
-                if !Task.isCancelled {
+                if speakAloud && !Task.isCancelled {
                     presentBengaliVoiceFallbackTextIfNeeded(
                         spokenText: trimmedSpoken,
                         responseLanguage: responseLanguage
@@ -3114,7 +3343,7 @@ final class CompanionManager: ObservableObject {
                         try? await Task.sleep(nanoseconds: 25_000_000)
                     }
                 }
-                if !spokenText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if speakAloud && !spokenText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     voiceState = .responding
                 }
                 if fromLiveCompanion && isLiveCompanionActive {
@@ -3147,8 +3376,19 @@ final class CompanionManager: ObservableObject {
                 print("⚠️ Inference error: \(error.localizedDescription)")
                 if error.isProviderOrModelIssue { refreshProviders() }
                 let reason = speakableInferenceError(error, backend: inferenceTurnBackend)
+                if !speakAloud {
+                    recordConversationExchange(
+                        user: transcript,
+                        assistant: reason,
+                        routeLabel: inferenceTurnLabel,
+                        backendShortName: inferenceTurnBackend.shortName,
+                        modelName: inferenceTurnModelId,
+                        isLiveCompanion: fromLiveCompanion,
+                        inputSource: resolvedInputSource
+                    )
+                }
                 streamSideText(reason, holdSeconds: 6, autoDismiss: true)
-                speakErrorFallback(reason: reason, backend: inferenceTurnBackend)
+                speakErrorFallback(reason: reason, backend: inferenceTurnBackend, speakAloud: speakAloud)
             } catch {
                 if let streamingID = activeStreamingHistoryID {
                     chatHistoryStore.cancelStreamingTurn(id: streamingID)
@@ -3163,7 +3403,18 @@ final class CompanionManager: ObservableObject {
                     startedAt: inferenceStartedAt
                 )
                 print("⚠️ Companion response error: \(error)")
-                speakErrorFallback(backend: inferenceTurnBackend)
+                if !speakAloud {
+                    recordConversationExchange(
+                        user: transcript,
+                        assistant: "\(inferenceTurnBackend.displayName) hiccuped. give it another try.",
+                        routeLabel: inferenceTurnLabel,
+                        backendShortName: inferenceTurnBackend.shortName,
+                        modelName: inferenceTurnModelId,
+                        isLiveCompanion: fromLiveCompanion,
+                        inputSource: resolvedInputSource
+                    )
+                }
+                speakErrorFallback(backend: inferenceTurnBackend, speakAloud: speakAloud)
             }
 
             if !Task.isCancelled {
@@ -3177,7 +3428,11 @@ final class CompanionManager: ObservableObject {
     /// them in the default browser, then speaking a short confirmation. Every
     /// action is plain navigation (reversible, nothing destructive), so it runs
     /// without a confirmation prompt — the executor can't do anything riskier.
-    private func handleBrowserCommand(transcript: String) async {
+    private func handleBrowserCommand(
+        transcript: String,
+        speakAloud: Bool = true,
+        inputSource: ChatInputSource = .voice
+    ) async {
         let plan = BrowserCommandPlanner.plan(for: transcript, customSites: ModelPreferences.customSites)
         if plan.isUnderstood {
             let opened = BrowserActionExecutor.execute(plan)
@@ -3187,10 +3442,12 @@ final class CompanionManager: ObservableObject {
         recordConversationExchange(
             user: transcript,
             assistant: plan.spokenSummary,
-            routeLabel: "Browser"
+            routeLabel: "Browser",
+            inputSource: inputSource
         )
         previousTurnUsedScreen = false
 
+        guard speakAloud else { return }
         voiceState = .responding
         do { try await speechSynthesizer.speakText(plan.spokenSummary) }
         catch { print("⚠️ TTS error during browser command: \(error)") }
@@ -3214,8 +3471,14 @@ final class CompanionManager: ObservableObject {
     /// Draws a template sketch and speaks its one sentence. Every mark closes before the
     /// sentence is queued, so all of them show when that clip starts (SpeechMarkScheduler);
     /// the figure then holds SketchTiming.holdSeconds after the speech, or stays when the words kept it.
-    private func showSketch(_ plan: SketchPlan, transcript: String,
-                            mapping: ScreenMapping, timer: TurnTimer?) async {
+    private func showSketch(
+        _ plan: SketchPlan,
+        transcript: String,
+        mapping: ScreenMapping,
+        timer: TurnTimer?,
+        speakAloud: Bool = true,
+        inputSource: ChatInputSource = .voice
+    ) async {
         let scheduler = SpeechMarkSchedulerBox<ScheduledSketchItem>(firstClipID: nextClipIDBase)
         nextClipIDBase += 100_000
         let request = SketchIntent.parse(transcript)
@@ -3243,13 +3506,17 @@ final class CompanionManager: ObservableObject {
         // The history holds a neutral note, not the sentence: a later chat turn recites a sentence it finds there
         // for a drawing that is gone. lastSpokenAnswer keeps the real sentence for "copy your answer".
         let note = plan.drawings.isEmpty ? "(could not draw that)" : SketchHistory.note(for: request?.figure ?? .freeform("something"))
-        recordConversationExchange(user: transcript, assistant: note, routeLabel: "Sketch")
+        recordConversationExchange(user: transcript, assistant: note, routeLabel: "Sketch", inputSource: inputSource)
         lastSpokenAnswer = plan.spokenSentence
         previousTurnUsedScreen = false
 
-        voiceState = .responding
-        do { try await speechSynthesizer.speakText(plan.spokenSentence, clipID: clipID) }
-        catch { print("⚠️ TTS error during sketch: \(error)") }
+        if speakAloud {
+            voiceState = .responding
+            do { try await speechSynthesizer.speakText(plan.spokenSentence, clipID: clipID) }
+            catch { print("⚠️ TTS error during sketch: \(error)") }
+        } else {
+            scheduler.clipStarted(id: clipID)
+        }
     }
 
     // MARK: - The sketch record (SketchCanvas): keep, undo, describe, clear
@@ -3259,7 +3526,8 @@ final class CompanionManager: ObservableObject {
                                                                 .extendSketch, .clearMarks]
 
     /// Speaks one sentence and nothing else.
-    private func speakOnly(_ sentence: String) async {
+    private func speakOnly(_ sentence: String, speakAloud: Bool = true) async {
+        guard speakAloud else { return }
         voiceState = .responding
         do { try await speechSynthesizer.speakText(sentence) }
         catch { print("⚠️ TTS error: \(error)") }
@@ -3375,7 +3643,12 @@ final class CompanionManager: ObservableObject {
     }
 
     /// "keep it", "undo that", "describe the sketch": answered from the record with no model call.
-    private func handleSketchCanvasCommand(_ route: ConversationRoute) async {
+    private func handleSketchCanvasCommand(
+        _ route: ConversationRoute,
+        transcript: String? = nil,
+        speakAloud: Bool = true,
+        inputSource: ChatInputSource = .voice
+    ) async {
         let sentence: String
         switch route {
         case .keepSketch:
@@ -3408,7 +3681,10 @@ final class CompanionManager: ObservableObject {
         default:
             sentence = sketchCanvas.describe() ?? SketchLimits.nothingDrawnSentence
         }
-        await speakOnly(sentence)
+        if let transcript, !speakAloud {
+            recordConversationExchange(user: transcript, assistant: sentence, routeLabel: "Sketch", inputSource: inputSource)
+        }
+        await speakOnly(sentence, speakAloud: speakAloud)
     }
 
     /// "clear that": takes down what the assistant drew and says so. A key press already
@@ -3416,7 +3692,12 @@ final class CompanionManager: ObservableObject {
     /// there were marks when the key went down. With nothing drawn (the sketch's 20 s hold
     /// already ended) it says so, and the turn does not fall through to chat. A kept sketch
     /// goes too: this is how it is removed.
-    private func handleClearMarks(drawnAtPress: Bool) async {
+    private func handleClearMarks(
+        drawnAtPress: Bool,
+        transcript: String? = nil,
+        speakAloud: Bool = true,
+        inputSource: ChatInputSource = .voice
+    ) async {
         let cleared = drawnAtPress || assistantMarks.isShowing || markScheduler?.hasPending == true
             || keptMarks.isShowing || !sketchCanvas.isEmpty || visualStageWindowManager.isShowing
         overlaySceneCoordinator.cancelScheduledMarksClear()
@@ -3424,8 +3705,13 @@ final class CompanionManager: ObservableObject {
         overlaySceneCoordinator.clearAssistantMarksNow()
         clearSketchCanvas()
         visualStageWindowManager.hide()
+        let confirmation = cleared ? "cleared." : SketchLimits.nothingDrawnSentence
+        if let transcript, !speakAloud {
+            recordConversationExchange(user: transcript, assistant: confirmation, routeLabel: "Sketch", inputSource: inputSource)
+        }
+        guard speakAloud else { return }
         voiceState = .responding
-        do { try await speechSynthesizer.speakText(cleared ? "cleared." : SketchLimits.nothingDrawnSentence) }
+        do { try await speechSynthesizer.speakText(confirmation) }
         catch { print("⚠️ TTS error during clear: \(error)") }
     }
 
@@ -3436,7 +3722,9 @@ final class CompanionManager: ObservableObject {
         responseIdentifier: UUID,
         timer: TurnTimer?,
         startedAt: Date,
-        responseLanguage: SpokenLanguage = .english
+        responseLanguage: SpokenLanguage = .english,
+        speakAloud: Bool = true,
+        inputSource: ChatInputSource = .voice
     ) async {
         let stageTitle = VisualStageIntent.title(from: transcript)
         let is3D = VisualStageIntent.wants3D(transcript)
@@ -3490,6 +3778,7 @@ final class CompanionManager: ObservableObject {
                 if Task.isCancelled { break }
                 guard let self else { break }
                 self.setActivityStatus(nil)
+                guard speakAloud else { continue }
                 self.voiceState = .responding
                 do {
                     try await self.speechSynthesizer.speakText(line)
@@ -3592,7 +3881,8 @@ final class CompanionManager: ObservableObject {
                     routeLabel: stageLabel,
                     backendShortName: turnMetrics.backend.shortName,
                     modelName: turnMetrics.modelId,
-                    latencyMs: Int(turnMetrics.totalMs.rounded())
+                    latencyMs: Int(turnMetrics.totalMs.rounded()),
+                    inputSource: inputSource
                 )
                 if !parsed.narration.isEmpty {
                     lastSpokenAnswer = parsed.narration
@@ -3605,11 +3895,22 @@ final class CompanionManager: ObservableObject {
                     speechSynthesizer.stopPlayback()
                 }
                 previousTurnUsedScreen = false
-                speechContinuation.yield("i could not build that animation right now.")
+                let failureLine = "i could not build that animation right now."
+                if !speakAloud {
+                    recordConversationExchange(
+                        user: transcript,
+                        assistant: failureLine,
+                        routeLabel: stageLabel,
+                        backendShortName: turnBackend.shortName,
+                        modelName: turnModelId,
+                        inputSource: inputSource
+                    )
+                }
+                speechContinuation.yield(failureLine)
             }
             speechContinuation.finish()
             await speakingTask.value
-            if !Task.isCancelled && !parsedNarration.isEmpty {
+            if speakAloud && !Task.isCancelled && !parsedNarration.isEmpty {
                 presentBengaliVoiceFallbackTextIfNeeded(
                     spokenText: parsedNarration,
                     responseLanguage: responseLanguage
@@ -3631,15 +3932,35 @@ final class CompanionManager: ObservableObject {
             print("⚠️ Visual stage error: \(error.localizedDescription)")
             if error.isProviderOrModelIssue { refreshProviders() }
             let reason = speakableInferenceError(error, backend: turnBackend)
+            if !speakAloud {
+                recordConversationExchange(
+                    user: transcript,
+                    assistant: reason,
+                    routeLabel: stageLabel,
+                    backendShortName: turnBackend.shortName,
+                    modelName: turnModelId,
+                    inputSource: inputSource
+                )
+            }
             streamSideText(reason, holdSeconds: 6, autoDismiss: true)
-            speakErrorFallback(reason: reason, backend: turnBackend)
+            speakErrorFallback(reason: reason, backend: turnBackend, speakAloud: speakAloud)
         } catch {
             visualStageWindowManager.hide()
             speechContinuation.finish()
             speakingTask.cancel()
             recordFailedTurn(label: stageLabel, backend: turnBackend, modelId: turnModelId, startedAt: startedAt)
             print("⚠️ Visual stage error: \(error)")
-            speakErrorFallback(backend: turnBackend)
+            if !speakAloud {
+                recordConversationExchange(
+                    user: transcript,
+                    assistant: "\(turnBackend.displayName) hiccuped. give it another try.",
+                    routeLabel: stageLabel,
+                    backendShortName: turnBackend.shortName,
+                    modelName: turnModelId,
+                    inputSource: inputSource
+                )
+            }
+            speakErrorFallback(backend: turnBackend, speakAloud: speakAloud)
         }
     }
 
@@ -3676,7 +3997,11 @@ final class CompanionManager: ObservableObject {
     /// same words (so "launch youtube", which has no app, still opens the site),
     /// and only then says it couldn't find it. Launching an installed app is as
     /// safe as double-clicking it in Finder.
-    private func handleOpenAppCommand(transcript: String) async {
+    private func handleOpenAppCommand(
+        transcript: String,
+        speakAloud: Bool = true,
+        inputSource: ChatInputSource = .voice
+    ) async {
         let spokenName = AppCommandPlanner.appLaunchName(from: transcript) ?? transcript
         let summary: String
 
@@ -3697,9 +4022,10 @@ final class CompanionManager: ObservableObject {
             }
         }
 
-        recordConversationExchange(user: transcript, assistant: summary, routeLabel: "App")
+        recordConversationExchange(user: transcript, assistant: summary, routeLabel: "App", inputSource: inputSource)
         previousTurnUsedScreen = false
 
+        guard speakAloud else { return }
         voiceState = .responding
         do { try await speechSynthesizer.speakText(summary) }
         catch { print("⚠️ TTS error during app command: \(error)") }
@@ -3707,7 +4033,11 @@ final class CompanionManager: ObservableObject {
 
     /// Copies the companion's last real spoken answer to the system clipboard.
     /// Useful right after asking it to write, translate, or summarize something.
-    private func handleCopyLastAnswer() async {
+    private func handleCopyLastAnswer(
+        transcript: String? = nil,
+        speakAloud: Bool = true,
+        inputSource: ChatInputSource = .voice
+    ) async {
         let summary: String
         if let answer = lastSpokenAnswer, !answer.isEmpty {
             let pasteboard = NSPasteboard.general
@@ -3719,7 +4049,11 @@ final class CompanionManager: ObservableObject {
             summary = "i don't have an answer to copy yet. ask me something first."
         }
 
+        if let transcript, !speakAloud {
+            recordConversationExchange(user: transcript, assistant: summary, routeLabel: "Clipboard", inputSource: inputSource)
+        }
         previousTurnUsedScreen = false
+        guard speakAloud else { return }
         voiceState = .responding
         do { try await speechSynthesizer.speakText(summary) }
         catch { print("⚠️ TTS error during clipboard command: \(error)") }
@@ -3731,7 +4065,8 @@ final class CompanionManager: ObservableObject {
     private func handleShowTextCommand(
         transcript: String,
         selectedText: SelectedTextSnapshot? = nil,
-        responseLanguage: SpokenLanguage = .english
+        responseLanguage: SpokenLanguage = .english,
+        inputSource: ChatInputSource = .voice
     ) async {
         voiceState = .processing
         defer { setActivityStatus(nil) }
@@ -3801,7 +4136,8 @@ final class CompanionManager: ObservableObject {
             routeLabel: "Text",
             backendShortName: turnBackend.shortName,
             modelName: turnModelId,
-            latencyMs: turnLatencyMs
+            latencyMs: turnLatencyMs,
+            inputSource: inputSource
         )
         lastSpokenAnswer = answer
         // The user explicitly asked for the answer *in text*, so this turn is
@@ -3832,7 +4168,8 @@ final class CompanionManager: ObservableObject {
         backendShortName: String? = nil,
         modelName: String? = nil,
         latencyMs: Int? = nil,
-        isLiveCompanion: Bool = false
+        isLiveCompanion: Bool = false,
+        inputSource: ChatInputSource? = nil
     ) {
         _ = chatHistoryStore.appendCompletedTurn(
             userText: user,
@@ -3841,7 +4178,8 @@ final class CompanionManager: ObservableObject {
             backendShortName: backendShortName,
             modelName: modelName,
             latencyMs: latencyMs,
-            isLiveCompanion: isLiveCompanion
+            isLiveCompanion: isLiveCompanion,
+            inputSource: inputSource
         )
         syncChatHistoryNotchEntries()
     }
@@ -4032,7 +4370,9 @@ final class CompanionManager: ObservableObject {
         selectedText: SelectedTextSnapshot? = nil,
         inkPackage: InkTurnPackage? = nil,
         browserPage: BrowserPageSnapshot? = nil,
-        responseLanguage: SpokenLanguage? = nil
+        responseLanguage: SpokenLanguage? = nil,
+        speakAloud: Bool = true,
+        inputSource: ChatInputSource = .voice
     ) async {
         voiceState = .processing
 
@@ -4045,7 +4385,9 @@ final class CompanionManager: ObservableObject {
                 await synthesizeAndSpeakWebAnswer(
                     transcript: transcript,
                     results: report,
-                    responseLanguage: responseLanguage
+                    responseLanguage: responseLanguage,
+                    speakAloud: speakAloud,
+                    inputSource: inputSource
                 )
                 return
             }
@@ -4137,7 +4479,9 @@ final class CompanionManager: ObservableObject {
                     results: nil,
                     extraContext: extraContext,
                     browserPage: browserPage,
-                    responseLanguage: responseLanguage
+                    responseLanguage: responseLanguage,
+                    speakAloud: speakAloud,
+                    inputSource: inputSource
                 )
                 return
             }
@@ -4145,6 +4489,10 @@ final class CompanionManager: ObservableObject {
             dismissSideText()
             previousTurnUsedScreen = false
             let message = "i couldn't reach the web just now — check your connection and try again."
+            if !speakAloud {
+                recordConversationExchange(user: transcript, assistant: message, routeLabel: "Web", inputSource: inputSource)
+                return
+            }
             voiceState = .responding
             do { try await speechSynthesizer.speakText(message) }
             catch { print("⚠️ TTS error during web-reach: \(error)") }
@@ -4156,19 +4504,23 @@ final class CompanionManager: ObservableObject {
             results: trimmedResults,
             extraContext: extraContext,
             browserPage: browserPage,
-            responseLanguage: responseLanguage
+            responseLanguage: responseLanguage,
+            speakAloud: speakAloud,
+            inputSource: inputSource
         )
     }
 
     /// Has the local text model synthesize a spoken answer grounded only in the
     /// fetched web/weather results (and, when present, the open browser webpage),
-    /// then speaks it. Shared by the weather, general-search, and page+web paths.
+    /// then speaks it (when `speakAloud` is true). Shared by the weather, general-search, and page+web paths.
     private func synthesizeAndSpeakWebAnswer(
         transcript: String,
         results: String?,
         extraContext: String? = nil,
         browserPage: BrowserPageSnapshot? = nil,
-        responseLanguage: SpokenLanguage? = nil
+        responseLanguage: SpokenLanguage? = nil,
+        speakAloud: Bool = true,
+        inputSource: ChatInputSource = .voice
     ) async {
         defer { setActivityStatus(nil) }
         var answer = ""
@@ -4271,6 +4623,18 @@ final class CompanionManager: ObservableObject {
                 ? "i couldn't pull an answer from that page."
                 : "i found some pages but couldn't pull an answer out of them."
             let message = failureMessage ?? fallbackEmpty
+            if !speakAloud {
+                recordConversationExchange(
+                    user: transcript,
+                    assistant: message,
+                    routeLabel: turnLabel,
+                    backendShortName: turnBackend.shortName,
+                    modelName: turnModelId,
+                    latencyMs: turnLatencyMs,
+                    inputSource: inputSource
+                )
+                return
+            }
             voiceState = .responding
             do { try await speechSynthesizer.speakText(message) }
             catch { print("⚠️ TTS error during web-reach: \(error)") }
@@ -4282,9 +4646,11 @@ final class CompanionManager: ObservableObject {
             routeLabel: turnLabel,
             backendShortName: turnBackend.shortName,
             modelName: turnModelId,
-            latencyMs: turnLatencyMs
+            latencyMs: turnLatencyMs,
+            inputSource: inputSource
         )
         lastSpokenAnswer = answer
+        guard speakAloud else { return }
         voiceState = .responding
         do { try await speechSynthesizer.speakText(answer) }
         catch { print("⚠️ TTS error during web-reach: \(error)") }
@@ -4300,10 +4666,18 @@ final class CompanionManager: ObservableObject {
 
     /// Starts an in-app countdown timer and confirms it out loud. The timer
     /// announces itself when it finishes (see `timerService.onTimerFinished`).
-    private func handleSetTimer(transcript: String) async {
+    private func handleSetTimer(
+        transcript: String,
+        speakAloud: Bool = true,
+        inputSource: ChatInputSource = .voice
+    ) async {
         previousTurnUsedScreen = false
         guard let request = ComputerActionPlanner.timerRequest(from: transcript) else {
             let message = "tell me how long, like set a timer for five minutes."
+            if !speakAloud {
+                recordConversationExchange(user: transcript, assistant: message, routeLabel: "Timer", inputSource: inputSource)
+                return
+            }
             voiceState = .responding
             do { try await speechSynthesizer.speakText(message) } catch {}
             return
@@ -4311,7 +4685,8 @@ final class CompanionManager: ObservableObject {
         timerService.startTimer(seconds: request.seconds, spokenDuration: request.spokenDuration)
         print("⏲️ Timer: set for \(request.seconds)s (\(request.spokenDuration))")
         let message = "okay, timer set for \(request.spokenDuration). i'll let you know when it's done."
-        recordConversationExchange(user: transcript, assistant: message, routeLabel: "Timer")
+        recordConversationExchange(user: transcript, assistant: message, routeLabel: "Timer", inputSource: inputSource)
+        guard speakAloud else { return }
         voiceState = .responding
         do { try await speechSynthesizer.speakText(message) }
         catch { print("⚠️ TTS error during timer: \(error)") }
@@ -4319,13 +4694,18 @@ final class CompanionManager: ObservableObject {
 
     /// Starts a "go to youtube and play X" run and returns at once: the run lives on its own task
     /// and adds its own history entry when it ends.
-    private func handlePlayMedia(transcript: String) async {
+    private func handlePlayMedia(
+        transcript: String,
+        speakAloud: Bool = true,
+        inputSource: ChatInputSource = .voice
+    ) async {
         previousTurnUsedScreen = false
         guard let intent = AgentTaskPlanner.mediaIntent(from: transcript) else { return }
         switch intent {
         case .needsQuery:
             let message = AgentNarration.needsQueryLine
-            recordConversationExchange(user: transcript, assistant: message, routeLabel: "Media")
+            recordConversationExchange(user: transcript, assistant: message, routeLabel: "Media", inputSource: inputSource)
+            guard speakAloud else { return }
             voiceState = .responding
             do { try await speechSynthesizer.speakText(message) }
             catch { print("⚠️ TTS error during play-media: \(error)") }
@@ -4336,6 +4716,7 @@ final class CompanionManager: ObservableObject {
                 request: request,
                 keyDowns: voiceSessionController.keyDownPublisher,
                 speak: { [weak self] line in
+                    guard speakAloud else { return }
                     do { try await self?.speechSynthesizer.speakText(line) }
                     catch { print("⚠️ TTS error during play-media run: \(error)") }
                 })
@@ -4343,17 +4724,23 @@ final class CompanionManager: ObservableObject {
             run.start { [weak self] finalState in
                 guard let self else { return }
                 let line = AgentNarration.line(for: finalState, query: request.query)
-                self.recordConversationExchange(user: transcript, assistant: line, routeLabel: "Media")
+                self.recordConversationExchange(user: transcript, assistant: line, routeLabel: "Media", inputSource: inputSource)
                 self.lastSpokenAnswer = line
             }
         }
     }
 
-    /// Speaks one fixed reply and records the turn.
-    private func speakReply(_ message: String, for transcript: String) async {
+    /// Speaks one fixed reply (when `speakAloud` is true) and records the turn.
+    private func speakReply(
+        _ message: String,
+        for transcript: String,
+        speakAloud: Bool = true,
+        inputSource: ChatInputSource = .voice
+    ) async {
         previousTurnUsedScreen = false
-        recordConversationExchange(user: transcript, assistant: message)
+        recordConversationExchange(user: transcript, assistant: message, inputSource: inputSource)
         lastSpokenAnswer = message
+        guard speakAloud else { return }
         voiceState = .responding
         do { try await speechSynthesizer.speakText(message) }
         catch { print("⚠️ TTS error during reply: \(error)") }
@@ -4361,18 +4748,32 @@ final class CompanionManager: ObservableObject {
 
     /// "draft an email to X in gmail ...": opens a draft in the background, never sends. With no service
     /// named it asks which and keeps the request for the next turn.
-    private func handleDraftEmail(transcript: String) async {
+    private func handleDraftEmail(
+        transcript: String,
+        speakAloud: Bool = true,
+        inputSource: ChatInputSource = .voice
+    ) async {
         previousTurnUsedScreen = false
         guard let request = EmailDraftPlanner.request(from: transcript) else { return }
         guard request.service != nil else {
             pendingDraftRequest = request
-            await speakReply(DraftNarration.line(for: .handoff(.needsService)), for: transcript)
+            await speakReply(
+                DraftNarration.line(for: .handoff(.needsService)),
+                for: transcript,
+                speakAloud: speakAloud,
+                inputSource: inputSource
+            )
             return
         }
-        await startDraftRun(request, transcript: transcript)
+        await startDraftRun(request, transcript: transcript, speakAloud: speakAloud, inputSource: inputSource)
     }
 
-    private func startDraftRun(_ request: EmailDraftRequest, transcript: String) async {
+    private func startDraftRun(
+        _ request: EmailDraftRequest,
+        transcript: String,
+        speakAloud: Bool = true,
+        inputSource: ChatInputSource = .voice
+    ) async {
         previousTurnUsedScreen = false
         draftAgentRun?.interrupt()
         draftAgentRun?.dismiss()
@@ -4395,6 +4796,7 @@ final class CompanionManager: ObservableObject {
             model: draftModelId,
             contextWindow: ctx,
             speak: { [weak self] line in
+                guard speakAloud else { return }
                 do { try await self?.speechSynthesizer.speakText(line) }
                 catch { print("⚠️ TTS error during draft run: \(error)") }
             },
@@ -4410,7 +4812,8 @@ final class CompanionManager: ObservableObject {
                 assistant: line,
                 routeLabel: "Draft",
                 backendShortName: draftBackend.shortName,
-                modelName: draftModelId.isEmpty ? nil : draftModelId
+                modelName: draftModelId.isEmpty ? nil : draftModelId,
+                inputSource: inputSource
             )
             self.lastSpokenAnswer = line
             if draftBackend == .piT3 || draftBackend == .piMaple {
@@ -5875,7 +6278,13 @@ final class CompanionManager: ObservableObject {
         isDriving = false
     }
 
-    private func handleDriveTranscript(_ transcript: String, fromLiveCompanion: Bool = false) async {
+    private func handleDriveTranscript(
+        _ transcript: String,
+        fromLiveCompanion: Bool = false,
+        speakAloud: Bool = true,
+        inputSource: ChatInputSource? = nil
+    ) async {
+        let resolvedInputSource = inputSource ?? (fromLiveCompanion ? .liveCompanion : .voice)
         let trimmed = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             settleAfterAction()
@@ -5912,7 +6321,7 @@ final class CompanionManager: ObservableObject {
             )
             let msg = "\(driveBackend.displayName) isn't ready: \(status.reason ?? "unavailable")"
             streamSideText(msg, holdSeconds: 6, autoDismiss: true)
-            await speakReply(msg, for: trimmed)
+            await speakReply(msg, for: trimmed, speakAloud: speakAloud, inputSource: resolvedInputSource)
             if fromLiveCompanion {
                 liveCompanionEchoGate.recordSpeechEnded()
             }
@@ -5947,7 +6356,7 @@ final class CompanionManager: ObservableObject {
                 accessibilityAvailable: accessibilityAvailable
             )
             streamSideText(reason, holdSeconds: 6, autoDismiss: true)
-            await speakReply(reason, for: trimmed)
+            await speakReply(reason, for: trimmed, speakAloud: speakAloud, inputSource: resolvedInputSource)
             if fromLiveCompanion {
                 liveCompanionEchoGate.recordSpeechEnded()
             }
@@ -5964,7 +6373,9 @@ final class CompanionManager: ObservableObject {
             isVisionCapable: isVisionCapable,
             executionMode: executionMode,
             accessibilityAvailable: accessibilityAvailable,
-            fromLiveCompanion: fromLiveCompanion
+            fromLiveCompanion: fromLiveCompanion,
+            speakAloud: speakAloud,
+            inputSource: resolvedInputSource
         )
     }
 
@@ -5977,8 +6388,11 @@ final class CompanionManager: ObservableObject {
         isVisionCapable: Bool,
         executionMode: DriveExecutionMode,
         accessibilityAvailable: Bool,
-        fromLiveCompanion: Bool = false
+        fromLiveCompanion: Bool = false,
+        speakAloud: Bool = true,
+        inputSource: ChatInputSource? = nil
     ) {
+        let resolvedInputSource = inputSource ?? (fromLiveCompanion ? .liveCompanion : .voice)
         previousTurnUsedScreen = false
         mediaAgentRun?.interrupt(.pushToTalk)
         mediaAgentRun?.dismiss()
@@ -6013,6 +6427,7 @@ final class CompanionManager: ObservableObject {
             timeoutChoice: ModelPreferences.driveCardTimeout,
             keyDowns: voiceSessionController.keyDownFlagsPublisher,
             speak: { [weak self] line in
+                guard speakAloud else { return }
                 do { try await self?.speechSynthesizer.speakText(line) }
                 catch { print("⚠️ TTS error during drive run: \(error)") }
                 if fromLiveCompanion || self?.isLiveCompanionActive == true {
@@ -6055,7 +6470,8 @@ final class CompanionManager: ObservableObject {
                 backendShortName: driveBackend.shortName,
                 modelName: model,
                 latencyMs: Int((Date().timeIntervalSince(driveStartedAt) * 1000).rounded()),
-                isLiveCompanion: fromLiveCompanion
+                isLiveCompanion: fromLiveCompanion,
+                inputSource: resolvedInputSource
             )
             self.lastSpokenAnswer = endBody
             self.refreshWorkerStates()
@@ -6069,20 +6485,28 @@ final class CompanionManager: ObservableObject {
     }
 
     /// "write a note in bear: ...": opens Bear's own link in the background and says so.
-    private func handleBearNote(transcript: String) async {
+    private func handleBearNote(
+        transcript: String,
+        speakAloud: Bool = true,
+        inputSource: ChatInputSource = .voice
+    ) async {
         guard let request = BearNotePlanner.request(from: transcript) else { return }
         if request.text.isEmpty {
-            await speakReply(BearNotePlanner.askTextLine, for: transcript)
+            await speakReply(BearNotePlanner.askTextLine, for: transcript, speakAloud: speakAloud, inputSource: inputSource)
             return
         }
         let opened = await BrowserActionExecutor.openInApp(
             url: BearNotePlanner.url(for: request), bundleIdentifier: BearNotePlanner.bundleIdentifier, activates: false)
         let message = opened ? BearNotePlanner.addedLine : BearNotePlanner.failedLine
-        await speakReply(message, for: transcript)
+        await speakReply(message, for: transcript, speakAloud: speakAloud, inputSource: inputSource)
     }
 
     /// Controls the Spotify desktop app for an explicit "… on spotify" command.
-    private func handleSpotifyCommand(transcript: String) async {
+    private func handleSpotifyCommand(
+        transcript: String,
+        speakAloud: Bool = true,
+        inputSource: ChatInputSource = .voice
+    ) async {
         previousTurnUsedScreen = false
         guard let action = ComputerActionPlanner.spotifyAction(from: transcript) else { return }
 
@@ -6105,7 +6529,8 @@ final class CompanionManager: ObservableObject {
             }
         }
         print("🎵 Spotify: \(action) → \(outcome)")
-        recordConversationExchange(user: transcript, assistant: message, routeLabel: "Spotify")
+        recordConversationExchange(user: transcript, assistant: message, routeLabel: "Spotify", inputSource: inputSource)
+        guard speakAloud else { return }
         voiceState = .responding
         do { try await speechSynthesizer.speakText(message) }
         catch { print("⚠️ TTS error during spotify: \(error)") }
@@ -6518,9 +6943,14 @@ final class CompanionManager: ObservableObject {
         )
     }
 
-    /// Speaks a short on-device error line when an engine can't answer.
+    /// Speaks a short on-device error line when an engine can't answer (when `speakAloud` is true).
     /// `reason` is the real cause when the backend reported one.
-    private func speakErrorFallback(reason: String? = nil, backend: InferenceBackend? = nil) {
+    private func speakErrorFallback(
+        reason: String? = nil,
+        backend: InferenceBackend? = nil,
+        speakAloud: Bool = true
+    ) {
+        guard speakAloud else { return }
         let targetBackend = backend ?? activeBackend
         let utterance: String
         if let reason {

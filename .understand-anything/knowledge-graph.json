@@ -12,8 +12,8 @@
       "sh",
       "mjs"
     ],
-    "analyzedAt": "2026-12-13T18:34:12.496Z",
-    "gitCommitHash": "7bb348d"
+    "analyzedAt": "2026-12-14T02:06:01.445Z",
+    "gitCommitHash": "69c42f0"
   },
   "nodes": [
     {
@@ -37,9 +37,9 @@
       "name": "AGENTS.md",
       "filePath": "AGENTS.md",
       "layer": "config-docs",
-      "lines": 570,
+      "lines": 583,
       "exports": [],
-      "summary": "AGENTS.md (570 lines)",
+      "summary": "AGENTS.md (583 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -52,9 +52,9 @@
       "name": "README.md",
       "filePath": "README.md",
       "layer": "config-docs",
-      "lines": 600,
+      "lines": 612,
       "exports": [],
-      "summary": "README.md (600 lines)",
+      "summary": "README.md (612 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -67,9 +67,9 @@
       "name": "ARCHITECTURE.md",
       "filePath": "docs/ARCHITECTURE.md",
       "layer": "config-docs",
-      "lines": 1079,
+      "lines": 1096,
       "exports": [],
-      "summary": "docs/ARCHITECTURE.md (1079 lines)",
+      "summary": "docs/ARCHITECTURE.md (1096 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -408,8 +408,9 @@
       "name": "ChatHistory.swift",
       "filePath": "Sources/LocalBrainKit/ChatHistory.swift",
       "layer": "routing-inference",
-      "lines": 311,
+      "lines": 376,
       "exports": [
+        "ChatInputSource",
         "ChatHistoryEntry",
         "ChatHistoryStore"
       ],
@@ -1031,7 +1032,7 @@
       "name": "LocalClickySelfGuide.swift",
       "filePath": "Sources/LocalBrainKit/LocalClickySelfGuide.swift",
       "layer": "routing-inference",
-      "lines": 561,
+      "lines": 572,
       "exports": [
         "LocalClickyRuntimeCapabilities",
         "SelfIntrospectionIntent",
@@ -2263,7 +2264,7 @@
       "name": "CompanionManager.swift",
       "filePath": "Sources/LocalClicky/App/CompanionManager.swift",
       "layer": "app-shell-voice",
-      "lines": 7008,
+      "lines": 7438,
       "exports": [
         "CompanionVoiceState",
         "RecentTurnSummary",
@@ -2507,7 +2508,7 @@
       "name": "ModelPreferences.swift",
       "filePath": "Sources/LocalClicky/Local/ModelPreferences.swift",
       "layer": "app-shell-voice",
-      "lines": 528,
+      "lines": 540,
       "exports": [
         "ModelPreferences"
       ],
@@ -2673,7 +2674,7 @@
       "name": "ChatHistoryNotchWindow.swift",
       "filePath": "Sources/LocalClicky/Overlay/ChatHistoryNotchWindow.swift",
       "layer": "vision-overlays-ui",
-      "lines": 1064,
+      "lines": 1441,
       "exports": [
         "ChatHistoryNotchModel",
         "StatusTone",
@@ -2681,7 +2682,7 @@
         "ChatHistoryNotchPanel",
         "ChatHistoryNotchWindowController"
       ],
-      "summary": "ChatHistoryNotchWindow.swift  LocalClicky   Hey Clicky-style slim top-center Chat History notch HUD.  Rests flush against the top-center below the macOS menu bar (`visibleFrame.maxY`),  expands smoothly on hover into a scrollable conversati",
+      "summary": "ChatHistoryNotchWindow.swift  LocalClicky   Hey Clicky-style slim top-center Chat History notch HUD.  Rests flush against the top-center below the macOS menu bar (`visibleFrame.maxY`),  expands smoothly on hover or click into a scrollable d",
       "tags": [
         "vision-overlays-ui",
         "swift"
@@ -3449,7 +3450,7 @@
       "name": "ChatHistoryTests.swift",
       "filePath": "Tests/LocalBrainKitTests/ChatHistoryTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 203,
+      "lines": 322,
       "exports": [
         "ChatHistoryTests"
       ],
@@ -3458,7 +3459,7 @@
         "tests-harness-scripts",
         "swift"
       ],
-      "complexity": "medium"
+      "complexity": "high"
     },
     {
       "id": "Tests/LocalBrainKitTests/ChatTurnHeaderTests.swift",
@@ -4017,7 +4018,7 @@
       "name": "LocalClickySelfGuideTests.swift",
       "filePath": "Tests/LocalBrainKitTests/LocalClickySelfGuideTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 309,
+      "lines": 347,
       "exports": [
         "LocalClickySelfGuideTests"
       ],
@@ -7117,13 +7118,19 @@
       "source": "Sources/LocalClicky/Overlay/ChatHistoryNotchWindow.swift",
       "target": "Sources/LocalBrainKit/ChatHistory.swift",
       "type": "dependency",
-      "description": "references ChatHistoryEntry"
+      "description": "references ChatHistoryEntry, ChatHistoryStore"
     },
     {
       "source": "Sources/LocalClicky/Overlay/ChatHistoryNotchWindow.swift",
       "target": "Sources/LocalClicky/Design/DesignSystem.swift",
       "type": "dependency",
       "description": "references Colors"
+    },
+    {
+      "source": "Sources/LocalClicky/Overlay/ChatHistoryNotchWindow.swift",
+      "target": "Sources/LocalClicky/Local/ModelPreferences.swift",
+      "type": "dependency",
+      "description": "references ModelPreferences"
     },
     {
       "source": "Sources/LocalClicky/Overlay/CompanionResponseOverlay.swift",

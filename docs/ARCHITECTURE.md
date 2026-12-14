@@ -954,14 +954,15 @@ own shortcuts, modes, active engines, voice stack, or engine-specific limitation
 memorizing documentation (see [`docs/SHORTCUTS-AND-CAPABILITIES.md`](SHORTCUTS-AND-CAPABILITIES.md)):
 
 - **`SelfIntrospectionIntent`** detects meta-questions about LocalClicky (shortcuts, hotkeys,
-  capabilities, active backend/voice setup, Maple vision/pointing differences, Advocate/Live
+  capabilities, text chat & top-center notch usage like *"can I type to you?"* / *"how do I use
+  text chat?"*, active backend/voice setup, Maple vision/pointing differences, Advocate/Live
   Companion usage) while returning `false` on ordinary world, code, screen, 3D, or third-party app
   turns so normal turns incur zero prompt token overhead.
 - **`LocalClickySelfGuide`** formats a compact, grounded system block from a live
   `LocalClickyRuntimeCapabilities` snapshot (current remapped shortcuts, Talk trigger mode,
-  per-role backends, STT/TTS preferences, Bengali install availability, Chat History notch state,
-  and drawing/web toggles) and injects it across all three engines (**Studio Broker**, **T3 Pi**,
-  and **T3 Maple**, `0` images).
+  per-role backends, STT/TTS preferences, Bengali install availability, Chat History notch &
+  click-to-type text chat guidance, and drawing/web toggles) and injects it across all three
+  engines (**Studio Broker**, **T3 Pi**, and **T3 Maple**, `0` images).
 
 ## Cross-Harness Worker Pre-Warming, RPC Caching & Language Parity
 
@@ -984,15 +985,18 @@ across turns:
   propagate `responseLanguage` (English / Bengali) cleanly across Studio Broker, T3 Pi, and T3
   Maple, matching normal turns and Show Text.
 
-## Top-Center Chat History Notch HUD
+## Top-Center Chat History Notch HUD (Dual Text + Voice Chat)
 
-LocalClicky provides a Hey Clicky–style slim top-center pull-down conversation drawer split cleanly
-between pure `LocalBrainKit` state and an AppKit/SwiftUI overlay:
+LocalClicky provides a slim top-center pull-down conversation drawer and live text/voice composer
+split cleanly between pure `LocalBrainKit` state and an AppKit/SwiftUI overlay:
 
 - **Pure bounded history core (`Sources/LocalBrainKit/ChatHistory.swift`):**
-  - `ChatHistoryEntry` captures each turn's user utterance, live-updating assistant reply, route
-    label, backend/model badge metadata, latency in milliseconds, timestamp, streaming state, and
-    Live Companion flag.
+  - `ChatHistoryEntry` captures each turn's user utterance, `ChatInputSource` (`.voice`, `.text`,
+    `.liveCompanion`, with backward-compatible decoding rendering `"You"`, `"You · Typed"`, and
+    `"You · Live"` badges), live-updating assistant reply, route label, backend/model badge
+    metadata, latency in milliseconds, timestamp, and streaming state.
+  - `ChatHistoryStore.normalizeTypedInput(_:)` trims and normalizes typed composer input before
+    dispatching it into the turn pipeline.
   - `ChatHistoryStore` retains up to **`50`** display turns (`maxDisplayEntries`) for the notch UI
     and clipboard export while slicing only the last **`10`** completed exchanges
     (`maxPromptContextExchanges`) for LLM prompt history via `promptExchanges()`.
@@ -1000,22 +1004,35 @@ between pure `LocalBrainKit` state and an AppKit/SwiftUI overlay:
     `[POINT]`, `[SHAPE]`, `[HIGHLIGHT]`, `[MOTION]`, and `[STEP]` control tags (including partial
     trailing tags mid-stream) and collapses excess blank lines while preserving English and Bengali
     Unicode.
-- **Non-activating top-center notch overlay (`Sources/LocalClicky/Overlay/ChatHistoryNotchWindow.swift`):**
-  - `ChatHistoryNotchPanel` (`.nonactivatingPanel`, `canBecomeKey = false`, `sharingType = .none`
-    so it never steals focus and stays invisible to screen shares/screenshots) is managed by
-    `ChatHistoryNotchWindowController` and renders `ChatHistoryNotchView` driven by
-    `ChatHistoryNotchModel`.
+- **Focus-safe dual text + voice notch overlay (`Sources/LocalClicky/Overlay/ChatHistoryNotchWindow.swift`):**
+  - `ChatHistoryNotchPanel` uses `.nonactivatingPanel`, `canBecomeKey = true`,
+    `becomesKeyOnlyIfNeeded = true`, `canBecomeMain = false`, and `sharingType = .none` (screen-share
+    and screenshot invisible), managed by `ChatHistoryNotchWindowController` and rendering
+    `ChatHistoryNotchView` driven by `ChatHistoryNotchModel`.
+  - Hovering, scrolling, or clicking `Copy`, `Copy All`, `Pin`, or `Clear` never steals focus from
+    Safari, Xcode, or Zoom; clicking the collapsed top-center pill or the bottom composer bar
+    focuses the text field immediately (`Escape` or clicking outside resigns key cleanly).
   - Rests as a slim **`176 × 24` pt** dark-glass pill with a flat top edge flush with
-    `screen.visibleFrame.maxY` directly below the macOS menu bar / MacBook hardware notch.
-  - Expands smoothly on hover (**`70 ms`** open intent, **`340 ms`** grace close) into a
-    **`468 pt`-wide** scrollable dark-glass dropdown with live-streaming reply bubbles, distinct
-    `You` / `LocalClicky` cards, engine/route/latency/timestamp badges, per-message **`Copy`**,
-    **`Copy All`**, **`Pin`**, and **`Clear`**. Multi-monitor positioning locks onto
-    `anchoredScreen` while expanded or pinned so moving the pointer across displays does not jump
-    the drawer.
+    `screen.visibleFrame.maxY` directly below the macOS menu bar / MacBook hardware notch, and
+    expands smoothly on hover (**`70 ms`** open intent, **`340 ms`** grace close) or click into a
+    **`468 pt`-wide** scrollable dark-glass dropdown with live-streaming reply bubbles, source-tagged
+    `You` / `You · Typed` / `You · Live` and `LocalClicky` cards, engine/route/latency/timestamp
+    badges, per-message **`Copy`**, **`Copy All`**, **`Pin`**, and **`Clear`**. Auto-collapse is
+    suppressed while pinned, focused, holding unsent draft text, or streaming a response, and
+    multi-monitor positioning locks onto `anchoredScreen` while expanded or pinned.
+  - **Bottom composer bar & unified pipeline (`CompanionManager.swift`):** includes a compact
+    **Mic** button (start/stop voice right from the notch), **TextField** (`Return` sends, `Escape`
+    blurs), **Speak Aloud** toggle (`ModelPreferences.speakTextChatReplies`, **silent by default**
+    for typed turns so quiet rooms/meetings stay silent, 1-click toggleable), and **Send / Stop**.
+    Typed turns run through the exact same unified `CompanionManager` pipeline across **Studio
+    Broker**, **T3 Pi**, and **T3 Maple** (Chat, Screen/OCR, Safari/Browser Page Q&A,
+    Pointing/Clicking, 2D Sketch, 3D Visual Stage, Web Lookup, Computer Use/Drive, Drafts, Bear
+    Notes, Spotify, Timers, Bengali/English, and Self-Introspection).
 - **Configuration & self-introspection:** toggled via `ModelPreferences.showChatHistoryNotch`
-  (**"Top-center chat history notch"** in **Overlay & Drawing**, default **ON**) and surfaced by
-  `LocalClickySelfGuide` (*"how do I see my chat history?"*).
+  (**"Top-center chat history notch"** in **Overlay & Drawing**, default **ON**) and
+  `ModelPreferences.speakTextChatReplies` (default **OFF** / silent), and surfaced by
+  `LocalClickySelfGuide` (*"can I type to you?"*, *"how do I use text chat?"*, *"how do I see my
+  chat history?"*).
 
 ## Measured on this dev machine (M2, 16 GB)
 

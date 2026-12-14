@@ -238,12 +238,13 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
       (unverified)]`, advocate exclusively for `[You]` and enrolled `[Our Side · ...]` allies, and
       emit `NOOP` on our-side utterances. See `docs/VOICE-AND-ADVOCATE.md`.
 - **Self-Introspection**: `SelfIntrospectionIntent` detects questions about LocalClicky itself
-  (shortcuts, modes, active engine/voice stack, capabilities, or how text-only backends like T3
+  (shortcuts, modes, text chat / Chat History notch such as `"can I type to you?"` / `"how do I
+  use text chat?"`, active engine/voice stack, capabilities, or how text-only backends like T3
   Maple handle vision and pointing via on-device OCR + AX) and `LocalClickySelfGuide` injects a
-  live runtime snapshot of configured shortcuts, per-role backends, capabilities, and engine notes
-  (accurately reporting `AX + On-device Apple Vision OCR (text-only model)` for Pointing when no
-  vision model is active) into the prompt across all 3 engines (`0` images, zero token overhead on
-  normal turns). See `docs/SHORTCUTS-AND-CAPABILITIES.md`.
+  live runtime snapshot of configured shortcuts, per-role backends, capabilities, notch/text-chat
+  usage, and engine notes (accurately reporting `AX + On-device Apple Vision OCR (text-only model)`
+  for Pointing when no vision model is active) into the prompt across all 3 engines (`0` images,
+  zero token overhead on normal turns). See `docs/SHORTCUTS-AND-CAPABILITIES.md`.
 - **Actions (all deterministic + structurally safe)**:
   - **Browser**: `BrowserCommandPlanner` (NL → known URLs) + `BrowserActionExecutor`
     (`NSWorkspace.open`). Navigation only — can't click/submit/send.
@@ -313,24 +314,36 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   status pill beside the blue cursor spinner in `BlueCursorView` and in
   `CompanionPanelView`'s header + live activity strip, with distinct local
   (`LOCAL`, blue) vs online (`WEB`, amber) styling.
-- **Top-center Chat History notch**: `ChatHistoryStore` / `ChatHistoryEntry`
-  (`Sources/LocalBrainKit/ChatHistory.swift`) retain up to `50` display turns
-  (`maxDisplayEntries`) with live streaming updates stripped of `<think>` /
-  `[POINT]` / `[SHAPE]` / `[HIGHLIGHT]` / `[MOTION]` / `[STEP]` tags via
-  `sanitizeDisplayText`, route/backend/model/latency metadata, and clipboard export,
-  while slicing the last `10` completed exchanges for LLM prompt history
+- **Top-center Chat History notch (dual text + voice chat)**: `ChatHistoryStore` /
+  `ChatHistoryEntry` (`Sources/LocalBrainKit/ChatHistory.swift`) retain up to `50` display
+  turns (`maxDisplayEntries`) with `ChatInputSource` (`.voice`, `.text`, `.liveCompanion`,
+  backward-compatible decoding → `"You"`, `"You · Typed"`, `"You · Live"` badges),
+  `ChatHistoryStore.normalizeTypedInput(_:)` for trimming/normalizing typed input, live
+  streaming updates stripped of `<think>` / `[POINT]` / `[SHAPE]` / `[HIGHLIGHT]` / `[MOTION]` /
+  `[STEP]` tags via `sanitizeDisplayText`, route/backend/model/latency metadata, and clipboard
+  export, while slicing the last `10` completed exchanges for LLM prompt history
   (`promptExchanges()`). `ChatHistoryNotchWindow.swift` (`ChatHistoryNotchModel`,
   `ChatHistoryNotchView`, `ChatHistoryNotchPanel`, `ChatHistoryNotchWindowController`)
   renders a slim `176 × 24` pt dark-glass pill with a flat top edge flush with
   `screen.visibleFrame.maxY` directly below the menu bar / MacBook hardware notch;
-  hovering (`70 ms` open intent, `340 ms` grace close) smoothly expands it into a
-  `468 pt`-wide scrollable dropdown (`NSPanel`, `.nonactivatingPanel`,
-  `canBecomeKey = false`, `sharingType = .none` screen-share invisible, multi-monitor
-  aware with anchored screen lock while open/pinned) with live streaming reply
-  bubbles, `You` / `LocalClicky` bubbles, engine/route/latency/timestamp badges,
-  per-message `Copy`, `Copy All`, `Pin`, and `Clear`. Toggleable via
+  hovering (`70 ms` open intent, `340 ms` grace close) or clicking expands it into a
+  `468 pt`-wide scrollable dropdown with a bottom **text + voice composer bar** (compact
+  **Mic** toggle, **TextField** with `Return` send / `Escape` blur, **Speak Aloud** toggle
+  backed by `ModelPreferences.speakTextChatReplies` — **silent by default** for typed turns —
+  and **Send / Stop** button) dispatching typed turns through the exact same unified
+  `CompanionManager` pipeline across Studio Broker, T3 Pi, and T3 Maple (Chat, Screen/OCR,
+  Safari/Browser Page Q&A, Pointing/Clicking, 2D Sketch, 3D Visual Stage, Web Lookup, Computer
+  Use/Drive, Drafts, Bear Notes, Spotify, Timers, Bengali/English, Self-Introspection).
+  `ChatHistoryNotchPanel` uses focus-safe `.nonactivatingPanel` + `canBecomeKey = true` +
+  `becomesKeyOnlyIfNeeded = true` + `canBecomeMain = false` (plus `sharingType = .none`
+  screen-share invisibility and multi-monitor anchored screen lock while open/pinned):
+  hovering, scrolling, or clicking `Copy`/`Copy All`/`Pin`/`Clear` never steals focus from
+  Safari/Xcode/Zoom, while clicking the collapsed pill or composer focuses the text field
+  (`Escape` or clicking outside resigns key cleanly), and auto-collapse is suppressed while
+  pinned, focused, holding unsent draft text, or streaming. Toggleable via
   `ModelPreferences.showChatHistoryNotch` (`"Top-center chat history notch"` in
-  **Overlay & Drawing**, default `true`) and surfaced by `LocalClickySelfGuide`.
+  **Overlay & Drawing**, default `true`) and surfaced by `LocalClickySelfGuide`
+  (`"can I type to you?"` / `"how do I use text chat?"` / `"how do I see my chat history?"`).
 - **Sketches**: with drawing on, `DrawingRouting` sends "draw tic tac toe on the screen"
   to `.screenSketch` (and "clear that" to `.clearMarks`) before the mark patterns.
   `SketchIntent.parse` reads the figure, placement (nine regions), size and tic tac toe
@@ -490,7 +503,7 @@ See `docs/ARCHITECTURE.md` for the full pipeline.
 | `Sources/LocalBrainKit/ConversationRouter.swift` | Per‑turn routing: clipboard / app‑launch / browser command vs screen vs text (with page-first routing for open browser pages). |
 | `Sources/LocalBrainKit/BrowserPageContext.swift` | Pure full-page browser Q&A core: `BrowserPageSnapshot`, `BrowserPageIntent` (explicit page reference, named browser matching, ambient check filter, supplemental web search, live-gap enrichment cues), `BrowserPageContext` (supported browser detection, ambient overlap check `hasRelevantOverlap`, 12,000-char relevance excerpter, injection-safe untrusted-data `promptBlock`, page/page+web system prompts, and grounded `webSearchQuery`). |
 | `Sources/LocalBrainKit/TurnActivityStatus.swift` | Pure live turn activity model and formatting helpers (`TurnActivityKind`, `TurnActivityStatus`) rendered beside the blue cursor spinner in `BlueCursorView` and in `CompanionPanelView`'s header + activity strip (`LOCAL` vs online `WEB` styling). |
-| `Sources/LocalBrainKit/ChatHistory.swift` | Pure bounded conversation history store (`ChatHistoryEntry`, `ChatHistoryStore`): up to `50` display turns with live streaming updates, `sanitizeDisplayText` stripping `<think>`/`[POINT]`/`[SHAPE]`/`[HIGHLIGHT]`/`[MOTION]`/`[STEP]` tags, route/backend/model/latency metadata, clipboard export, and `promptExchanges()` slicing the last `10` completed exchanges for LLM context. |
+| `Sources/LocalBrainKit/ChatHistory.swift` | Pure bounded conversation history store (`ChatInputSource`, `ChatHistoryEntry`, `ChatHistoryStore`): up to `50` display turns with backward-compatible `.voice`/`.text`/`.liveCompanion` source tagging (`"You"` / `"You · Typed"` / `"You · Live"`), `normalizeTypedInput(_:)`, live streaming updates, `sanitizeDisplayText` stripping `<think>`/`[POINT]`/`[SHAPE]`/`[HIGHLIGHT]`/`[MOTION]`/`[STEP]` tags, route/backend/model/latency metadata, clipboard export, and `promptExchanges()` slicing the last `10` completed exchanges for LLM context. |
 | `Sources/LocalBrainKit/Ink*.swift`, `ScreenMapping.swift`, `GestureSummary.swift`, `AccessibilitySummary.swift` | Ink in, all pure and unit‑tested: `InkPalette` (presets and the resolved three‑pass style, timings, cursor outline), `InkStroke` (jiggle, dwells reported at 0.35 s, marks split at 0.6 s), `AccessibilityTreeWalk` (bounded window walk + link address lookup), `InkTurn` (analyse + composite + close‑up), `InkRouting` (ink forces a screen turn), `InkAccessibilityGrid` (AX probe points), `ScreenMapping` (pixel / display / global / CG spaces). Ink out: `SpeechMarkScheduler` times each mark to the clip that speaks its sentence (`SpeechSynthesizing.onClipStart`). |
 | `Sources/LocalBrainKit/PointingFollowUp.swift`, `PointSnap.swift` | Pure and unit-tested: the follow-up object of a pointing turn, and the snap decisions (title bar of a window, label match of a control) in Core Graphics points. The window and Accessibility reads are `Sources/LocalClicky/Capture/PointSnapper.swift`. |
 | `Sources/LocalBrainKit/InkTurnPolicy.swift`, `PointingTarget.swift`, `Sketch.swift` | Pure and unit‑tested: naming vs explain for an ink turn (`InkQuestion`), whether a pointing request names a window, and the sketch turn (`SketchIntent`, `ClearMarksIntent`, `SketchTemplate`, `SketchLimits`, `SketchTiming`), the step sketch and its record (`SketchPrompts.swift`, `SketchSteps.swift`, `SketchLabel.swift`, `SketchCanvas.swift`; a new file because `LocalPrompts.swift` is pinned). The prompts `inkExplain`, `windowTargetLine` and `screenSketchResponse` are pinned by sha256 in the tests; clicky-eval pins the same strings. |
@@ -518,14 +531,14 @@ See `docs/ARCHITECTURE.md` for the full pipeline.
 | `Sources/LocalClicky/App/CompanionManager.swift` | Central state machine; answer pipeline + actions (browser/app/clipboard/give‑text/web‑reach) + per‑role backend/model selection + blue side‑text (intro/joke) + streaming TTS. |
 | `Sources/LocalClicky/App/LocalClickyApp.swift` | Menu‑bar app entry point. |
 | `Sources/LocalClicky/Actions/LocalAppLauncher.swift` | Resolves a spoken app name to an installed app (Launch Services + Applications scan) and opens it. |
-| `Sources/LocalClicky/Local/ModelPreferences.swift` | Persists per‑role engine overrides, Studio Broker URL, Maple working directory, model/profile selections, and local Silent Advocate prefs (including `enrolledAllyVoiceprints` with one-time migration from legacy `enrolledUserVoiceprint`). |
+| `Sources/LocalClicky/Local/ModelPreferences.swift` | Persists per‑role engine overrides, Studio Broker URL, Maple working directory, model/profile selections, Chat History notch & text-chat speech prefs (`showChatHistoryNotch`, `speakTextChatReplies`), and local Silent Advocate prefs (including `enrolledAllyVoiceprints` with one-time migration from legacy `enrolledUserVoiceprint`). |
 | `Sources/LocalClicky/Local/PiperSpeechSynthesisClient.swift` | Neural Piper/Kokoro/Bengali VITS TTS via sherpa‑onnx C API (in‑process, resident model) with tighter English Piper VITS variance (`noise_scale = 0.45`, `noise_scale_w = 0.45`) and runaway + collapsed-clip fallback guards. |
 | `Sources/LocalClicky/Local/SpeechSynthesizing.swift` | TTS protocol + coordinator (Piper, Apple fallback) + streaming progress. |
 | `Sources/LocalClicky/Local/AppleSpeechSynthesisClient.swift` | Fallback on‑device TTS. |
 | `Sources/LocalClicky/Browser/BrowserActionExecutor.swift` | Opens planned URLs in the default browser (navigation only). |
 | `Sources/LocalClicky/Voice/*` | Push‑to‑talk + Apple Speech / Whisper STT pipeline, `AdvocateAudioListener` (`AudioSegmentVADPipeline` mic VAD), `SystemAudioListener` (macOS 14+ `ScreenCaptureKit` 16 kHz mono call audio capture), and `SherpaSpeakerEmbeddingProvider` (on-device `sherpa-onnx` neural speaker embedding extractor). |
 | `Sources/LocalClicky/Overlay/OverlayWindow.swift` | Blue cursor overlay (the signature feature), with the cursor outline. |
-| `Sources/LocalClicky/Overlay/ChatHistoryNotchWindow.swift` | Slim top-center dark-glass Chat History notch HUD (`ChatHistoryNotchModel`, `ChatHistoryNotchView`, `ChatHistoryNotchPanel`, `ChatHistoryNotchWindowController`): `176 × 24` pt pill flush with `screen.visibleFrame.maxY`, `70 ms` hover-open / `340 ms` grace-close expansion into a `468 pt` scrollable drawer (`.nonactivatingPanel`, `canBecomeKey = false`, `sharingType = .none`, multi-monitor screen lock while open/pinned, live streaming replies, `Copy`, `Copy All`, `Pin`, `Clear`). |
+| `Sources/LocalClicky/Overlay/ChatHistoryNotchWindow.swift` | Slim top-center dark-glass dual Text + Voice Chat History notch HUD (`ChatHistoryNotchModel`, `ChatHistoryNotchView`, `ChatHistoryNotchPanel`, `ChatHistoryNotchWindowController`): `176 × 24` pt pill flush with `screen.visibleFrame.maxY`, `70 ms` hover-open / `340 ms` grace-close or click-to-type expansion into a `468 pt` scrollable drawer with bottom composer bar (`Mic`, `Return`-to-send/`Escape`-to-blur `TextField`, silent-by-default `Speak Aloud` toggle, `Send`/`Stop`), focus-safe `.nonactivatingPanel` (`canBecomeKey = true`, `becomesKeyOnlyIfNeeded = true`, `canBecomeMain = false`), `sharingType = .none`, multi-monitor screen lock, auto-collapse suppression while pinned/focused/drafting/streaming, live streaming replies, `Copy`, `Copy All`, `Pin`, `Clear`. |
 | `Sources/LocalClicky/Overlay/InkTrailModel.swift` | Live ink: samples the overlay's 16 ms poll while the keys are held (no event tap), draws per screen, holds 1.5 s then fades the group. |
 | `Sources/LocalClicky/Panel/*` | Menu‑bar panel UI. |
 | `Sources/LocalClicky/Capture/CompanionScreenCaptureUtility.swift` | ScreenCaptureKit screenshots. |

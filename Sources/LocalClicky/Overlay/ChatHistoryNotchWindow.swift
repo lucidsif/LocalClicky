@@ -4,9 +4,11 @@
 //
 //  Hey Clicky-style slim top-center Chat History notch HUD.
 //  Rests flush against the top-center below the macOS menu bar (`visibleFrame.maxY`),
-//  expands smoothly on hover into a scrollable conversation drawer with 1-click
-//  copy, Copy All, Pin, and Clear controls, and stays non-activating (`canBecomeKey = false`)
-//  and invisible to screen shares (`sharingType = .none`).
+//  expands smoothly on hover or click into a scrollable dual text + voice conversation
+//  drawer with 1-click copy, Copy All, Pin, Clear, and inline composer controls, stays
+//  non-activating (`becomesKeyOnlyIfNeeded = true` so hover/scroll/buttons never steal
+//  focus while clicking the text field focuses cleanly), and stays invisible to screen
+//  shares (`sharingType = .none`).
 //
 
 import AppKit
@@ -36,6 +38,12 @@ final class ChatHistoryNotchModel: ObservableObject {
     @Published var copiedEntryID: UUID? = nil
     @Published var copiedUserEntryID: UUID? = nil
     @Published var copiedAllRecently: Bool = false
+    @Published var composerText: String = ""
+    @Published var isComposerFocused: Bool = false
+    @Published var focusRequestToken: Int = 0
+    @Published var speakTypedReplies: Bool = ModelPreferences.speakTextChatReplies
+    @Published var isResponding: Bool = false
+    @Published var isListeningVoice: Bool = false
 
     var onCopyEntry: (@MainActor (ChatHistoryEntry) -> Void)?
     var onCopyUserText: (@MainActor (ChatHistoryEntry) -> Void)?
@@ -43,6 +51,12 @@ final class ChatHistoryNotchModel: ObservableObject {
     var onClearHistory: (@MainActor () -> Void)?
     var onHoverChanged: (@MainActor (Bool) -> Void)?
     var onTogglePin: (@MainActor () -> Void)?
+    var onSubmitText: (@MainActor (String) -> Void)?
+    var onStopResponding: (@MainActor () -> Void)?
+    var onToggleSpeakTypedReplies: (@MainActor () -> Void)?
+    var onToggleVoiceFromNotch: (@MainActor () -> Void)?
+    var onComposerFocusChanged: (@MainActor (Bool) -> Void)?
+    var onClickCollapsedPill: (@MainActor () -> Void)?
 
     init(
         entries: [ChatHistoryEntry] = [],
@@ -65,10 +79,12 @@ final class ChatHistoryNotchModel: ObservableObject {
 
 private enum ChatHistoryNotchPalette {
     static let emerald = Color(hex: "#34D399")
+    static let coral = Color(hex: "#F87171")
     static let violet = Color(hex: "#A78BFA")
     static let sky = Color(hex: "#38BDF8")
     static let idleSlateBlue = Color(hex: "#7DA6D8")
     static let glassFill = Color(red: 13.0 / 255.0, green: 18.0 / 255.0, blue: 28.0 / 255.0)
+    static let composerFieldFill = Color(red: 10.0 / 255.0, green: 14.0 / 255.0, blue: 22.0 / 255.0)
     static let assistantCardFill = Color(red: 22.0 / 255.0, green: 29.0 / 255.0, blue: 43.0 / 255.0)
     static let userCardFill = DS.Colors.blue700.opacity(0.30)
 
@@ -101,12 +117,14 @@ struct ChatHistoryNotchView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
+    @FocusState private var composerFieldFocused: Bool
+    @State private var handledFocusRequestToken: Int = 0
 
     static let collapsedWidth: CGFloat = 176
     static let collapsedHeight: CGFloat = 24
     static let expandedWidth: CGFloat = 468
-    static let minExpandedHeight: CGFloat = 190
-    static let maxExpandedHeight: CGFloat = 440
+    static let minExpandedHeight: CGFloat = 216
+    static let maxExpandedHeight: CGFloat = 480
 
     private static let bottomAnchorID = "chat-history-notch-bottom-anchor"
 
@@ -208,7 +226,7 @@ struct ChatHistoryNotchView: View {
         )
         .contentShape(pillShape)
         .onTapGesture {
-            model.onTogglePin?()
+            model.onClickCollapsedPill?()
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Chat history notch, \(collapsedStatusLabel)")
@@ -242,6 +260,12 @@ struct ChatHistoryNotchView: View {
             } else {
                 messagesScrollView
             }
+
+            Rectangle()
+                .fill(Color.white.opacity(0.08))
+                .frame(height: 0.75)
+
+            composerBar
         }
         .frame(width: Self.expandedWidth)
         .frame(maxHeight: .infinity, alignment: .top)
@@ -260,6 +284,11 @@ struct ChatHistoryNotchView: View {
         )
         .clipShape(drawerShape)
         .contentShape(drawerShape)
+        .onChange(of: model.isExpanded) { _, expanded in
+            if !expanded && composerFieldFocused {
+                composerFieldFocused = false
+            }
+        }
     }
 
     private var drawerHeader: some View {
@@ -409,7 +438,7 @@ struct ChatHistoryNotchView: View {
                 .font(.system(size: 20, weight: .medium))
                 .foregroundColor(DS.Colors.textTertiary)
 
-            Text("No messages yet — hold Ctrl+Option or start Live Companion to talk.")
+            Text("Ask by voice (Ctrl+Option) or type below — answers stream here.")
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundColor(DS.Colors.textSecondary)
                 .multilineTextAlignment(.center)
@@ -417,7 +446,209 @@ struct ChatHistoryNotchView: View {
                 .padding(.horizontal, 28)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(.vertical, 24)
+        .padding(.vertical, 20)
+    }
+
+    // MARK: - Bottom Dual Text + Voice Composer Bar
+
+    private var canSubmitComposer: Bool {
+        ChatHistoryStore.normalizeTypedInput(model.composerText) != nil
+    }
+
+    private func submitComposer() {
+        guard let normalized = ChatHistoryStore.normalizeTypedInput(model.composerText) else {
+            return
+        }
+        model.composerText = ""
+        model.onSubmitText?(normalized)
+    }
+
+    private func blurComposer() {
+        composerFieldFocused = false
+        if model.isComposerFocused {
+            model.isComposerFocused = false
+        }
+        model.onComposerFocusChanged?(false)
+    }
+
+    private var composerBar: some View {
+        let fieldShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+
+        return HStack(spacing: 7) {
+            // 1. Voice mic trigger (left)
+            Button {
+                model.onToggleVoiceFromNotch?()
+            } label: {
+                Image(systemName: "mic.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(
+                        model.isListeningVoice
+                            ? ChatHistoryNotchPalette.emerald
+                            : DS.Colors.textSecondary
+                    )
+                    .frame(width: 28, height: 28)
+                    .background(
+                        Circle()
+                            .fill(
+                                model.isListeningVoice
+                                    ? ChatHistoryNotchPalette.emerald.opacity(0.20)
+                                    : Color.white.opacity(0.06)
+                            )
+                            .overlay(
+                                Circle()
+                                    .stroke(
+                                        model.isListeningVoice
+                                            ? ChatHistoryNotchPalette.emerald.opacity(0.55)
+                                            : Color.white.opacity(0.09),
+                                        lineWidth: 0.75
+                                    )
+                            )
+                    )
+                    .shadow(
+                        color: model.isListeningVoice
+                            ? ChatHistoryNotchPalette.emerald.opacity(0.45)
+                            : .clear,
+                        radius: model.isListeningVoice ? 5 : 0
+                    )
+            }
+            .buttonStyle(.plain)
+            .help("Start or stop voice input (Ctrl+Option)")
+            .accessibilityLabel(model.isListeningVoice ? "Stop voice input" : "Start voice input")
+
+            // 2. Text input field (center)
+            TextField("Message LocalClicky…", text: $model.composerText)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
+                .foregroundColor(DS.Colors.textPrimary)
+                .focused($composerFieldFocused)
+                .onSubmit {
+                    submitComposer()
+                }
+                .onExitCommand {
+                    blurComposer()
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(
+                    fieldShape
+                        .fill(ChatHistoryNotchPalette.composerFieldFill)
+                        .overlay(
+                            fieldShape
+                                .stroke(
+                                    composerFieldFocused
+                                        ? DS.Colors.blue400.opacity(contrast == .increased ? 0.95 : 0.70)
+                                        : (contrast == .increased
+                                            ? DS.Colors.borderStrong
+                                            : Color.white.opacity(0.11)),
+                                    lineWidth: composerFieldFocused ? 1.1 : 0.75
+                                )
+                        )
+                )
+                .shadow(
+                    color: composerFieldFocused ? DS.Colors.blue500.opacity(0.22) : .clear,
+                    radius: composerFieldFocused ? 4 : 0
+                )
+
+            // 3. Speak-aloud toggle (right, next to Send)
+            Button {
+                model.onToggleSpeakTypedReplies?()
+            } label: {
+                Image(systemName: model.speakTypedReplies ? "speaker.wave.2.fill" : "speaker.slash")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundColor(
+                        model.speakTypedReplies
+                            ? ChatHistoryNotchPalette.sky
+                            : DS.Colors.textTertiary
+                    )
+                    .frame(width: 26, height: 26)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(
+                                model.speakTypedReplies
+                                    ? ChatHistoryNotchPalette.sky.opacity(0.16)
+                                    : Color.white.opacity(0.05)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .stroke(
+                                        model.speakTypedReplies
+                                            ? ChatHistoryNotchPalette.sky.opacity(0.38)
+                                            : Color.white.opacity(0.08),
+                                        lineWidth: 0.65
+                                    )
+                            )
+                    )
+            }
+            .buttonStyle(.plain)
+            .help(
+                model.speakTypedReplies
+                    ? "Typed replies speak aloud (click for silent)"
+                    : "Typed replies silent (click to speak aloud)"
+            )
+            .accessibilityLabel(
+                model.speakTypedReplies ? "Mute typed replies" : "Speak typed replies aloud"
+            )
+
+            // 4. Send / Stop button (far right)
+            if model.isResponding {
+                Button {
+                    model.onStopResponding?()
+                } label: {
+                    Image(systemName: "stop.circle.fill")
+                        .font(.system(size: 21, weight: .semibold))
+                        .foregroundColor(ChatHistoryNotchPalette.coral)
+                        .frame(width: 26, height: 26)
+                }
+                .buttonStyle(.plain)
+                .help("Stop generating")
+                .accessibilityLabel("Stop generating")
+            } else {
+                Button {
+                    submitComposer()
+                } label: {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.system(size: 21, weight: .semibold))
+                        .foregroundColor(
+                            canSubmitComposer
+                                ? DS.Colors.blue400
+                                : DS.Colors.textTertiary.opacity(0.45)
+                        )
+                        .frame(width: 26, height: 26)
+                }
+                .buttonStyle(.plain)
+                .disabled(!canSubmitComposer)
+                .help("Send message (Return)")
+                .accessibilityLabel("Send message")
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(height: 44)
+        .onAppear {
+            if model.focusRequestToken != handledFocusRequestToken {
+                handledFocusRequestToken = model.focusRequestToken
+                DispatchQueue.main.async {
+                    composerFieldFocused = true
+                }
+            }
+        }
+        .onChange(of: composerFieldFocused) { _, focused in
+            if model.isComposerFocused != focused {
+                model.isComposerFocused = focused
+            }
+            model.onComposerFocusChanged?(focused)
+        }
+        .onChange(of: model.isComposerFocused) { _, focused in
+            if composerFieldFocused != focused {
+                composerFieldFocused = focused
+            }
+        }
+        .onChange(of: model.focusRequestToken) { _, newValue in
+            handledFocusRequestToken = newValue
+            DispatchQueue.main.async {
+                composerFieldFocused = true
+            }
+        }
     }
 
     private var messagesScrollView: some View {
@@ -480,6 +711,17 @@ struct ChatHistoryNotchView: View {
         }
     }
 
+    private func userSourceLabel(for entry: ChatHistoryEntry) -> String {
+        switch entry.inputSource {
+        case .liveCompanion:
+            return "You · Live"
+        case .text:
+            return "You · Typed"
+        case .voice:
+            return "You"
+        }
+    }
+
     private func userBubble(for entry: ChatHistoryEntry) -> some View {
         let isCopied = model.copiedUserEntryID == entry.id
 
@@ -488,7 +730,7 @@ struct ChatHistoryNotchView: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text(entry.isLiveCompanion ? "You · Live" : "You")
+                    Text(userSourceLabel(for: entry))
                         .font(.system(size: 9.5, weight: .semibold))
                         .foregroundColor(DS.Colors.blue300)
 
@@ -709,6 +951,7 @@ final class ChatHistoryNotchPanel: NSPanel {
             defer: false
         )
         isFloatingPanel = true
+        becomesKeyOnlyIfNeeded = true
         level = .statusBar
         hidesOnDeactivate = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
@@ -722,7 +965,7 @@ final class ChatHistoryNotchPanel: NSPanel {
         isReleasedWhenClosed = false
     }
 
-    override var canBecomeKey: Bool { false }
+    override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 }
 
@@ -772,7 +1015,10 @@ final class ChatHistoryNotchWindowController {
 
     private var entriesCountCancellable: AnyCancellable?
     private var expandedCancellable: AnyCancellable?
+    private var composerFocusedCancellable: AnyCancellable?
+    private var respondingCancellable: AnyCancellable?
     private var screenObserver: NSObjectProtocol?
+    private var resignKeyObserver: NSObjectProtocol?
 
     private var hoverOpenTask: Task<Void, Never>?
     private var hoverCloseTask: Task<Void, Never>?
@@ -784,6 +1030,9 @@ final class ChatHistoryNotchWindowController {
 
     deinit {
         if let observer = screenObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        if let observer = resignKeyObserver {
             NotificationCenter.default.removeObserver(observer)
         }
     }
@@ -826,6 +1075,7 @@ final class ChatHistoryNotchWindowController {
         self.hostingView = hosting
         observeModelIfNeeded(model)
         installScreenChangeObserverIfNeeded()
+        installResignKeyObserver(for: newPanel)
         newPanel.orderFrontRegardless()
     }
 
@@ -840,17 +1090,29 @@ final class ChatHistoryNotchWindowController {
         entriesCountCancellable = nil
         expandedCancellable?.cancel()
         expandedCancellable = nil
+        composerFocusedCancellable?.cancel()
+        composerFocusedCancellable = nil
+        respondingCancellable?.cancel()
+        respondingCancellable = nil
 
         if let observer = screenObserver {
             NotificationCenter.default.removeObserver(observer)
             screenObserver = nil
         }
+        if let observer = resignKeyObserver {
+            NotificationCenter.default.removeObserver(observer)
+            resignKeyObserver = nil
+        }
 
         observedModel?.isHovering = false
+        observedModel?.isComposerFocused = false
         observedModel?.isExpanded = false
         observedModel = nil
         anchoredScreen = nil
 
+        if panel?.isKeyWindow == true {
+            panel?.resignKey()
+        }
         panel?.orderOut(nil)
         panel?.contentView = nil
         panel = nil
@@ -862,7 +1124,29 @@ final class ChatHistoryNotchWindowController {
         positionPanel()
     }
 
-    // MARK: - Hover & Pin State Machine
+    /// Expands the notch drawer (when visible) so a freshly submitted typed turn
+    /// stays visible while its reply streams in.
+    func expandForActiveResponse() {
+        guard let model = observedModel, isVisible else { return }
+        hoverCloseTask?.cancel()
+        hoverCloseTask = nil
+        hoverOpenTask?.cancel()
+        hoverOpenTask = nil
+        if !model.isExpanded {
+            anchoredScreen = resolveTargetScreen(for: model)
+            model.isExpanded = true
+            positionPanel()
+        }
+    }
+
+    // MARK: - Hover, Focus & Pin State Machine
+
+    private func shouldStayExpanded(for model: ChatHistoryNotchModel) -> Bool {
+        model.isPinned
+            || model.isComposerFocused
+            || !model.composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || model.isResponding
+    }
 
     private func bindCallbacks(on model: ChatHistoryNotchModel) {
         model.onHoverChanged = { [weak self] hovering in
@@ -871,6 +1155,12 @@ final class ChatHistoryNotchWindowController {
         model.onTogglePin = { [weak self] in
             self?.togglePin()
         }
+        model.onComposerFocusChanged = { [weak self] focused in
+            self?.handleComposerFocusChanged(focused)
+        }
+        model.onClickCollapsedPill = { [weak self] in
+            self?.handleClickCollapsedPill()
+        }
     }
 
     private func observeModelIfNeeded(_ model: ChatHistoryNotchModel) {
@@ -878,6 +1168,8 @@ final class ChatHistoryNotchWindowController {
         observedModel = model
         entriesCountCancellable?.cancel()
         expandedCancellable?.cancel()
+        composerFocusedCancellable?.cancel()
+        respondingCancellable?.cancel()
 
         entriesCountCancellable = model.$entries
             .map(\.count)
@@ -893,6 +1185,26 @@ final class ChatHistoryNotchWindowController {
             .sink { [weak self] _ in
                 self?.positionPanel()
             }
+
+        composerFocusedCancellable = model.$isComposerFocused
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] focused in
+                self?.handleComposerFocusChanged(focused)
+            }
+
+        respondingCancellable = model.$isResponding
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] responding in
+                guard let self, let model = self.observedModel else { return }
+                if responding {
+                    self.hoverCloseTask?.cancel()
+                    self.hoverCloseTask = nil
+                } else if model.isExpanded, !self.shouldStayExpanded(for: model), !self.isMouseInsidePanel() {
+                    self.scheduleGraceClose()
+                }
+            }
     }
 
     private func installScreenChangeObserverIfNeeded() {
@@ -906,6 +1218,67 @@ final class ChatHistoryNotchWindowController {
                 self?.refreshLayout()
             }
         }
+    }
+
+    private func installResignKeyObserver(for targetPanel: ChatHistoryNotchPanel) {
+        if let observer = resignKeyObserver {
+            NotificationCenter.default.removeObserver(observer)
+            resignKeyObserver = nil
+        }
+        resignKeyObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didResignKeyNotification,
+            object: targetPanel,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, let model = self.observedModel else { return }
+                if model.isComposerFocused {
+                    model.isComposerFocused = false
+                }
+                if model.isExpanded, !self.shouldStayExpanded(for: model), !self.isMouseInsidePanel() {
+                    self.scheduleGraceClose()
+                }
+            }
+        }
+    }
+
+    private func handleComposerFocusChanged(_ focused: Bool) {
+        guard let model = observedModel else { return }
+        if focused {
+            hoverCloseTask?.cancel()
+            hoverCloseTask = nil
+            hoverOpenTask?.cancel()
+            hoverOpenTask = nil
+            if !model.isExpanded {
+                anchoredScreen = resolveTargetScreen(for: model)
+                model.isExpanded = true
+                positionPanel()
+            }
+            panel?.makeKey()
+        } else {
+            if panel?.isKeyWindow == true {
+                panel?.resignKey()
+            }
+            if model.isExpanded, !shouldStayExpanded(for: model), !isMouseInsidePanel() {
+                scheduleGraceClose()
+            }
+        }
+    }
+
+    private func handleClickCollapsedPill() {
+        guard let model = observedModel else { return }
+        hoverCloseTask?.cancel()
+        hoverCloseTask = nil
+        hoverOpenTask?.cancel()
+        hoverOpenTask = nil
+        if !model.isExpanded {
+            anchoredScreen = resolveTargetScreen(for: model)
+            model.isExpanded = true
+            positionPanel()
+        }
+        panel?.orderFrontRegardless()
+        panel?.makeKey()
+        model.focusRequestToken &+= 1
     }
 
     private func handleHoverChanged(_ hovering: Bool) {
@@ -944,7 +1317,7 @@ final class ChatHistoryNotchWindowController {
             hoverOpenTask?.cancel()
             hoverOpenTask = nil
 
-            guard model.isExpanded, !model.isPinned else { return }
+            guard model.isExpanded, !shouldStayExpanded(for: model) else { return }
             scheduleGraceClose()
         }
     }
@@ -962,24 +1335,28 @@ final class ChatHistoryNotchWindowController {
                 model.isExpanded = true
             }
             positionPanel()
-        } else if !isMouseInsidePanel() {
+        } else if !shouldStayExpanded(for: model), !isMouseInsidePanel() {
             scheduleGraceClose()
         }
     }
 
     private func scheduleGraceClose() {
+        guard let model = observedModel, !shouldStayExpanded(for: model) else { return }
         hoverCloseTask?.cancel()
         hoverCloseTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: Self.hoverCloseGraceNanoseconds)
             guard let self, !Task.isCancelled else { return }
             self.hoverCloseTask = nil
-            guard let model = self.observedModel, !model.isPinned else { return }
+            guard let model = self.observedModel, !self.shouldStayExpanded(for: model) else { return }
             if self.isMouseInsidePanel() {
                 self.isPointerHovering = true
                 if !model.isHovering { model.isHovering = true }
                 return
             }
             if model.isExpanded {
+                if self.panel?.isKeyWindow == true {
+                    self.panel?.resignKey()
+                }
                 model.isExpanded = false
                 self.positionPanel()
             }
@@ -1013,8 +1390,8 @@ final class ChatHistoryNotchWindowController {
     }
 
     private func resolveTargetScreen(for model: ChatHistoryNotchModel) -> NSScreen? {
-        // Keep the anchored monitor locked while expanded or pinned so the drawer never jumps mid-read.
-        if (model.isExpanded || model.isPinned),
+        // Keep the anchored monitor locked while expanded or actively held open so the drawer never jumps.
+        if (model.isExpanded || shouldStayExpanded(for: model)),
            let anchored = anchoredScreen,
            NSScreen.screens.contains(where: { $0 == anchored }) {
             return anchored
@@ -1050,11 +1427,11 @@ final class ChatHistoryNotchWindowController {
         let desired: CGFloat
         switch model.entries.count {
         case 0:
-            desired = 190
+            desired = 216
         case 1:
-            desired = 248
+            desired = 296
         case 2:
-            desired = 340
+            desired = 388
         default:
             desired = ChatHistoryNotchView.maxExpandedHeight
         }

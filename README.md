@@ -69,7 +69,7 @@ Key feature references:
 | Animated sketches & visual stage | — | **smooth hand-drawn 120 FPS sketches + 100% offline 2D/3D interactive SVG/WebGL1/Canvas2D stage (`window.LCInk` & `window.LC3D`)** |
 | Text-to-speech | ElevenLabs (cloud) | **configurable local TTS: Studio Speech Server (`svara-tts`), on-device CPU neural (`Kokoro-82M` / Piper / `vits-coqui-bn-custom_female`), or Apple Voice (`Auto` defaults to on-device CPU in Maple mode)** |
 | Silent Advocate & Answer Cue | — | **toggleable (`Option + Shift + Space`) 3-mode silent overlay (`Coach` \| `Answer Cue` \| `Both`): Claims Ledger coaching, live-streaming talking points with 6 tactical moves (`ANSWER`, `STAY SILENT`, `PAUSE`, `SLOW DOWN`, `ASK BACK`, `REFRAME`), local Personal Facts, 100% silent & screen-share-invisible across all 3 backends** |
-| Top-center Chat History notch | — | **slim dark-glass pull-down notch (`176 × 24` pt) flush below the menu bar that expands on hover into a scrollable 50-turn live-streaming transcript with `Copy`, `Copy All`, `Pin`, and `Clear` (non-activating & screen-share-invisible)** |
+| Top-center Chat History notch (text + voice) | — | **slim dark-glass pull-down notch (`176 × 24` pt) flush below the menu bar: hover for a 50-turn live-streaming transcript (`Copy`, `Copy All`, `Pin`, `Clear`, `You` / `You · Typed` / `You · Live` badges) or click to type directly through the unified pipeline with Mic, silent-by-default Speak Aloud toggle, and Send/Stop (focus-safe `.nonactivatingPanel` & screen-share-invisible)** |
 | Per-role routing & profiles | — | **mix engines per role (`chat`, `vision`, `grounding`, `drive`) + custom `ModelProfile`s** |
 | Open apps / browser / clipboard | — | **deterministic, on-device actions** |
 | Computer use & Drive mode | none | **unified `Vision + AX` (Studio Broker / T3 Pi) & text-only `AX-only` (`pi-maple`, 0 screenshots) built directly into Talk & Live Companion on natural voice triggers** |
@@ -253,15 +253,27 @@ scripts/release.sh            # build + DMG + publish the GitHub Release (mainta
   `Reading circled area…`, or `Searching the web…` — with distinct **LOCAL** (blue)
   vs **WEB** (amber) badges so you always know what it is doing and whether a step
   is on-device or online.
-- **Top-center Chat History notch:** a slim dark-glass pill (`176 × 24` pt) sits flush
-  directly below the macOS menu bar / MacBook notch and expands smoothly on hover into
-  a `468 pt`-wide scrollable conversation dropdown showing what you said and
-  LocalClicky's live-streaming replies (up to 50 turns, stripped of internal thinking and
-  control tags, with engine/route/latency/timestamp badges, per-message **Copy**,
-  **Copy All**, **Pin**, and **Clear**). It never steals focus (`canBecomeKey = false`),
-  stays invisible to screen shares (`sharingType = .none`), and can be toggled anytime
-  via **Top-center chat history notch** in **Overlay & Drawing** (default **ON** — or
-  ask *"how do I see my chat history?"*).
+- **Top-center Chat History notch (text + voice chat):** a slim dark-glass pill
+  (`176 × 24` pt) sits flush directly below the macOS menu bar / MacBook notch.
+  Hover to open a `468 pt`-wide scrollable 50-turn transcript showing live-streaming
+  replies (stripped of internal thinking and control tags, with `You` / `You · Typed` /
+  `You · Live` source badges, engine/route/latency/timestamp badges, per-message
+  **Copy**, **Copy All**, **Pin**, and **Clear**), or **click the collapsed pill or
+  bottom composer bar to type messages directly** alongside `Control + Option` voice
+  and Continuous Live Companion. Typed messages run through the **exact same unified
+  pipeline** across **Studio Broker**, **T3 Pi**, and **T3 Maple** (Chat, Screen/OCR,
+  Safari/Browser Page Q&A, Pointing/Clicking, 2D Sketch, 3D Visual Stage, Web Lookup,
+  Computer Use/Drive, Drafts, Bear Notes, Spotify, Timers, Bengali/English, and
+  Self-Introspection). The composer bar includes a compact **Mic** button, **TextField**
+  (`Return` sends, `Escape` blurs), **Speak Aloud** toggle (**silent by default** when
+  typed so meetings/quiet rooms stay quiet, 1-click toggleable), and **Send / Stop**.
+  Focus-safe click-to-type (`.nonactivatingPanel`, `canBecomeKey = true`,
+  `becomesKeyOnlyIfNeeded = true`, `canBecomeMain = false`) ensures hovering, scrolling,
+  or clicking `Copy`/`Pin`/`Clear` never steals focus from Safari, Xcode, or Zoom;
+  auto-collapse pauses while pinned, focused, holding unsent draft text, or streaming.
+  Excluded from screen shares (`sharingType = .none`) and toggleable anytime via
+  **Top-center chat history notch** in **Overlay & Drawing** (default **ON** — or ask
+  *"can I type to you?"* / *"how do I see my chat history?"*).
 - **Ask anything else** (no screenshot needed): *"what's 12 times 8?"*, *"write me
   a haiku about tabs"*, follow-ups like *"now add two to that."*
 - **Mark the screen and ask** (hold the keys and draw a circle, a line or a scribble

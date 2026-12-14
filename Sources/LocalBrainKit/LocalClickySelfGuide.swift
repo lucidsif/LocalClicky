@@ -154,7 +154,8 @@ public enum SelfIntrospectionIntent {
         "push to talk", "tap to talk", "hold to talk", "press to start",
         "talking to you", "talk to you", "speak to you",
         "clear marks", "clear sketch",
-        "chat history", "conversation history", "see my history", "top notch", "history notch"
+        "chat history", "conversation history", "see my history", "top notch", "history notch",
+        "type a message", "type to you", "text chat", "chat box"
     ]
 
     private static let howToPrefixes: [String] = [
@@ -163,7 +164,7 @@ public enum SelfIntrospectionIntent {
 
     private static let howToYouCues: [String] = [
         "make you", "get you to", "have you", "ask you to", "tell you to",
-        "speak to you", "talk to you", "chat with you", "use you"
+        "speak to you", "talk to you", "chat with you", "type to you", "use you"
     ]
 
     private static let howToModeTargets: [String] = [
@@ -174,7 +175,8 @@ public enum SelfIntrospectionIntent {
         "maple mode", "pi maple", "t3 maple", "studio broker", "t3 pi", "pi t3",
         "localclicky", "local clicky",
         "draw in 3d", "sketch in 3d", "3d stage", "3d mode", "2d sketch", "keep a sketch",
-        "chat history", "conversation history", "see my history", "top notch", "history notch"
+        "chat history", "conversation history", "see my history", "top notch", "history notch",
+        "type a message", "type to you", "text chat", "chat box"
     ]
 
     private static let directRuntimeAndCapabilityPhrases: [String] = [
@@ -227,6 +229,15 @@ public enum SelfIntrospectionIntent {
         "is bengali available",
         "is bengali voice installed",
         "do you have a bengali voice",
+        // Dual text chat capability
+        "can i type to you",
+        "can i type a message to you",
+        "can i type a text chat",
+        "can i text chat",
+        "can i use text chat",
+        "do you have text chat",
+        "do you have a chat box",
+        "do you support text chat",
         // 3D / Drive / SendGuard capability
         "can you draw in 3d",
         "can you sketch in 3d",
@@ -524,9 +535,9 @@ public enum LocalClickySelfGuide {
         - 2D sketch: "sketch ..." / "draw ..." (force 2D: "in 2D" / "flat diagram").
         - 3D WebGL stage: offline streaming 3D ("in 3D" / "3D model of ..."; auto for mechanical/anatomical/geometric).
         - Drive / Computer Use: multi-step (Vision+AX on Studio/Pi; AX-only on Maple); SendGuard blocks Send/Delete.
-        - Silent Advocate: audio-only, screen-share-invisible HUD (sharingType=.none); Coach (Claims Ledger), Answer Cue (streaming talking points + Personal Facts), Both.
+        - Silent Advocate: audio-only, sharingType=.none HUD; Coach (Claims Ledger), Answer Cue (Personal Facts), Both.
         - Live Companion: hands-free voice + screen watching with echo gating.
-        - Chat history notch: hover the slim top-center notch below the menu bar for live & past chat history (Pin, Copy, Clear).
+        - Chat history notch: hover or click the top-center notch below the menu bar to view chat or type text messages directly (Pin, Copy, Clear, Speak toggle).
         - Docs: docs/SHORTCUTS-AND-CAPABILITIES.md, docs/VOICE-AND-ADVOCATE.md.
 
         Honest Limitations:

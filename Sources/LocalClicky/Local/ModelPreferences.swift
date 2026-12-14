@@ -41,6 +41,7 @@ enum ModelPreferences {
     static let liveCompanionShortcutKey = "localClicky.liveCompanionShortcut"
     static let liveCompanionWatchScreenKey = "localClicky.liveCompanionWatchScreen"
     static let showChatHistoryNotchKey = "localClicky.showChatHistoryNotch"
+    static let speakTextChatRepliesKey = "localClicky.speakTextChatReplies"
     static let defaultMapleWorkingDirectory = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
         .appendingPathComponent("code/LocalClicky", isDirectory: true).path
     static let defaultMaxScreenshotEdge = 1440
@@ -369,6 +370,17 @@ enum ModelPreferences {
                 : UserDefaults.standard.bool(forKey: showChatHistoryNotchKey)
         }
         set { UserDefaults.standard.set(newValue, forKey: showChatHistoryNotchKey) }
+    }
+
+    /// Whether replies to messages typed in the Chat History notch are spoken aloud via TTS.
+    /// Defaults to `false` so typing in a meeting or quiet room never plays audio unexpectedly.
+    static var speakTextChatReplies: Bool {
+        get {
+            UserDefaults.standard.object(forKey: speakTextChatRepliesKey) == nil
+                ? false
+                : UserDefaults.standard.bool(forKey: speakTextChatRepliesKey)
+        }
+        set { UserDefaults.standard.set(newValue, forKey: speakTextChatRepliesKey) }
     }
 
     static var driveBackend: InferenceBackend {

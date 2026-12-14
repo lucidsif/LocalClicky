@@ -9,6 +9,13 @@
 
 import Foundation
 
+/// How the user supplied a chat history turn.
+public enum ChatInputSource: String, Codable, Equatable, Sendable {
+    case voice
+    case text
+    case liveCompanion
+}
+
 /// A single user/assistant turn displayed in the Chat History notch and optionally
 /// fed back as bounded conversation context on subsequent LLM turns.
 public struct ChatHistoryEntry: Identifiable, Equatable, Codable, Sendable {
@@ -22,6 +29,21 @@ public struct ChatHistoryEntry: Identifiable, Equatable, Codable, Sendable {
     public var latencyMs: Int?
     public var isStreaming: Bool
     public let isLiveCompanion: Bool
+    public let inputSource: ChatInputSource
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case timestamp
+        case userText
+        case assistantText
+        case routeLabel
+        case backendShortName
+        case modelName
+        case latencyMs
+        case isStreaming
+        case isLiveCompanion
+        case inputSource
+    }
 
     public init(
         id: UUID = UUID(),
@@ -33,7 +55,8 @@ public struct ChatHistoryEntry: Identifiable, Equatable, Codable, Sendable {
         modelName: String? = nil,
         latencyMs: Int? = nil,
         isStreaming: Bool = false,
-        isLiveCompanion: Bool = false
+        isLiveCompanion: Bool = false,
+        inputSource: ChatInputSource? = nil
     ) {
         self.id = id
         self.timestamp = timestamp
@@ -45,6 +68,24 @@ public struct ChatHistoryEntry: Identifiable, Equatable, Codable, Sendable {
         self.latencyMs = latencyMs
         self.isStreaming = isStreaming
         self.isLiveCompanion = isLiveCompanion
+        self.inputSource = inputSource ?? (isLiveCompanion ? .liveCompanion : .voice)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(UUID.self, forKey: .id)
+        self.timestamp = try container.decode(Date.self, forKey: .timestamp)
+        self.userText = try container.decode(String.self, forKey: .userText)
+        self.assistantText = try container.decode(String.self, forKey: .assistantText)
+        self.routeLabel = try container.decode(String.self, forKey: .routeLabel)
+        self.backendShortName = try container.decodeIfPresent(String.self, forKey: .backendShortName)
+        self.modelName = try container.decodeIfPresent(String.self, forKey: .modelName)
+        self.latencyMs = try container.decodeIfPresent(Int.self, forKey: .latencyMs)
+        self.isStreaming = try container.decode(Bool.self, forKey: .isStreaming)
+        let live = try container.decode(Bool.self, forKey: .isLiveCompanion)
+        self.isLiveCompanion = live
+        self.inputSource = try container.decodeIfPresent(ChatInputSource.self, forKey: .inputSource)
+            ?? (live ? .liveCompanion : .voice)
     }
 }
 
@@ -131,6 +172,26 @@ public struct ChatHistoryStore: Equatable, Sendable {
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// Normalizes typed chat input from the top-center notch: converts CRLF/CR to LF,
+    /// trims outer whitespace/newlines, collapses 3+ consecutive newlines to 2, and
+    /// returns `nil` if the trimmed result is empty.
+    public static func normalizeTypedInput(_ raw: String) -> String? {
+        var text = raw
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+
+        let fullRange = NSRange(text.startIndex..., in: text)
+        text = excessBlankLinesRegex.stringByReplacingMatches(
+            in: text,
+            options: [],
+            range: fullRange,
+            withTemplate: "\n\n"
+        )
+        return text.isEmpty ? nil : text
+    }
+
     @discardableResult
     public mutating func beginStreamingTurn(
         userText: String,
@@ -138,6 +199,7 @@ public struct ChatHistoryStore: Equatable, Sendable {
         backendShortName: String? = nil,
         modelName: String? = nil,
         isLiveCompanion: Bool = false,
+        inputSource: ChatInputSource? = nil,
         timestamp: Date = Date()
     ) -> UUID {
         let entry = ChatHistoryEntry(
@@ -150,7 +212,8 @@ public struct ChatHistoryStore: Equatable, Sendable {
             modelName: modelName,
             latencyMs: nil,
             isStreaming: true,
-            isLiveCompanion: isLiveCompanion
+            isLiveCompanion: isLiveCompanion,
+            inputSource: inputSource
         )
         entries.append(entry)
         trimToMaxDisplayEntries()
@@ -222,6 +285,7 @@ public struct ChatHistoryStore: Equatable, Sendable {
         modelName: String? = nil,
         latencyMs: Int? = nil,
         isLiveCompanion: Bool = false,
+        inputSource: ChatInputSource? = nil,
         timestamp: Date = Date()
     ) -> UUID {
         let entry = ChatHistoryEntry(
@@ -234,7 +298,8 @@ public struct ChatHistoryStore: Equatable, Sendable {
             modelName: modelName,
             latencyMs: latencyMs,
             isStreaming: false,
-            isLiveCompanion: isLiveCompanion
+            isLiveCompanion: isLiveCompanion,
+            inputSource: inputSource
         )
         entries.append(entry)
         trimToMaxDisplayEntries()

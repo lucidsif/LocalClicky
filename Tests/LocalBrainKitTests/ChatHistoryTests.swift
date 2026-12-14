@@ -198,5 +198,124 @@ final class ChatHistoryTests: XCTestCase {
         let data = try JSONEncoder().encode(original)
         let decoded = try JSONDecoder().decode(ChatHistoryEntry.self, from: data)
         XCTAssertEqual(decoded, original)
+        XCTAssertEqual(decoded.inputSource, .liveCompanion)
+    }
+
+    func testChatInputSourceDefaultsExplicitValuesAndLegacyJSONDecoding() throws {
+        // Explicit & default inputSource on ChatHistoryEntry.
+        let defaultVoice = ChatHistoryEntry(userText: "spoken question")
+        XCTAssertEqual(defaultVoice.inputSource, .voice)
+
+        let defaultLive = ChatHistoryEntry(userText: "live question", isLiveCompanion: true)
+        XCTAssertEqual(defaultLive.inputSource, .liveCompanion)
+
+        let explicitText = ChatHistoryEntry(
+            userText: "typed question",
+            assistantText: "typed answer",
+            inputSource: .text
+        )
+        XCTAssertEqual(explicitText.inputSource, .text)
+        let encodedText = try JSONEncoder().encode(explicitText)
+        let decodedText = try JSONDecoder().decode(ChatHistoryEntry.self, from: encodedText)
+        XCTAssertEqual(decodedText, explicitText)
+        XCTAssertEqual(decodedText.inputSource, .text)
+
+        // Backward-compatible decoding of legacy JSON payloads missing `inputSource`.
+        func decodeWithoutInputSource(_ entry: ChatHistoryEntry) throws -> ChatHistoryEntry {
+            let encoded = try JSONEncoder().encode(entry)
+            guard var json = try JSONSerialization.jsonObject(with: encoded) as? [String: Any] else {
+                XCTFail("Expected JSON dictionary")
+                return entry
+            }
+            json.removeValue(forKey: "inputSource")
+            let legacyData = try JSONSerialization.data(withJSONObject: json)
+            return try JSONDecoder().decode(ChatHistoryEntry.self, from: legacyData)
+        }
+
+        let legacyVoice = try decodeWithoutInputSource(
+            ChatHistoryEntry(userText: "legacy voice", assistantText: "ok", isLiveCompanion: false)
+        )
+        XCTAssertEqual(legacyVoice.inputSource, .voice)
+
+        let legacyLive = try decodeWithoutInputSource(
+            ChatHistoryEntry(userText: "legacy live", assistantText: "ok", isLiveCompanion: true)
+        )
+        XCTAssertEqual(legacyLive.inputSource, .liveCompanion)
+    }
+
+    func testNormalizeTypedInput() {
+        XCTAssertNil(ChatHistoryStore.normalizeTypedInput(""))
+        XCTAssertNil(ChatHistoryStore.normalizeTypedInput("   \t \n \r\n  "))
+
+        XCTAssertEqual(
+            ChatHistoryStore.normalizeTypedInput("  hello world  "),
+            "hello world"
+        )
+        XCTAssertEqual(
+            ChatHistoryStore.normalizeTypedInput("  আজকের আবহাওয়া কেমন?  \r\n"),
+            "আজকের আবহাওয়া কেমন?"
+        )
+        XCTAssertEqual(
+            ChatHistoryStore.normalizeTypedInput("line 1\r\nline 2\rline 3"),
+            "line 1\nline 2\nline 3"
+        )
+        XCTAssertEqual(
+            ChatHistoryStore.normalizeTypedInput("para 1\r\n\r\n\r\n\r\npara 2"),
+            "para 1\n\npara 2"
+        )
+        XCTAssertEqual(
+            ChatHistoryStore.normalizeTypedInput("para 1\n\npara 2"),
+            "para 1\n\npara 2"
+        )
+        XCTAssertEqual(
+            ChatHistoryStore.normalizeTypedInput("first\n  \n\t\n\nsecond"),
+            "first\n\nsecond"
+        )
+    }
+
+    func testMixedVoiceAndTypedInterleavedTurnsInPromptExchanges() {
+        var store = ChatHistoryStore()
+
+        store.appendCompletedTurn(
+            userText: "What is on screen?",
+            assistantText: "Safari is open.",
+            routeLabel: "Screen",
+            inputSource: .voice
+        )
+        let typedId = store.beginStreamingTurn(
+            userText: "Summarize the second paragraph",
+            routeLabel: "Page",
+            backendShortName: "T3 Maple",
+            inputSource: .text
+        )
+        XCTAssertEqual(store.latestEntry?.inputSource, .text)
+        store.finishStreamingTurn(
+            id: typedId,
+            finalText: "It explains the rate limits.",
+            latencyMs: 180
+        )
+        store.appendCompletedTurn(
+            userText: "বাংলায় বলো",
+            assistantText: "এটি রেট লিমিট ব্যাখ্যা করে।",
+            routeLabel: "Chat",
+            isLiveCompanion: true
+        )
+        // An in-flight typed turn should NOT appear in promptExchanges() yet.
+        _ = store.beginStreamingTurn(
+            userText: "Follow up question",
+            routeLabel: "Chat",
+            inputSource: .text
+        )
+
+        XCTAssertEqual(store.entries.map(\.inputSource), [.voice, .text, .liveCompanion, .text])
+
+        let exchanges = store.promptExchanges()
+        XCTAssertEqual(exchanges.count, 3)
+        XCTAssertEqual(exchanges[0].userTranscript, "What is on screen?")
+        XCTAssertEqual(exchanges[0].assistantResponse, "Safari is open.")
+        XCTAssertEqual(exchanges[1].userTranscript, "Summarize the second paragraph")
+        XCTAssertEqual(exchanges[1].assistantResponse, "It explains the rate limits.")
+        XCTAssertEqual(exchanges[2].userTranscript, "বাংলায় বলো")
+        XCTAssertEqual(exchanges[2].assistantResponse, "এটি রেট লিমিট ব্যাখ্যা করে।")
     }
 }
