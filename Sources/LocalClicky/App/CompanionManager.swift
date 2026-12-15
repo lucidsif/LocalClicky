@@ -401,6 +401,16 @@ final class CompanionManager: ObservableObject {
     /// on screen.
     private var previousTurnUsedScreen = false
 
+    /// Most recent zero-LLM desktop scroll command, enabling short follow-ups
+    /// like "keep scrolling" / "more" / "scroll further" within the repeat window.
+    private var lastDesktopScroll: DesktopScrollRepeatState?
+
+    /// Cached user-supplied App/Site `SKILL.md` spatial hints loaded from
+    /// `~/Library/Application Support/LocalClicky/app-skills`.
+    private var cachedUserAppSkills: [AppSkillHint] = []
+    private var userAppSkillsLoadedAt: Date?
+    private static let userAppSkillsRefreshInterval: TimeInterval = 30
+
     /// The currently running AI response task, if any. Cancelled when the user
     /// speaks again so a new response can begin immediately.
     private var currentResponseTask: Task<Void, Never>?
@@ -2220,7 +2230,8 @@ final class CompanionManager: ObservableObject {
                         previousTurnUsedScreen: previousTurnUsedScreen,
                         hasConversationHistory: !conversationHistory.isEmpty,
                         previousTurnWasPointing: previousTurnWasPointing,
-                        customSites: ModelPreferences.customSites
+                        customSites: ModelPreferences.customSites,
+                        hasRecentDesktopScroll: lastDesktopScroll?.isValid(at: Date().timeIntervalSinceReferenceDate) ?? false
                     ),
                     hasUsableInk: inkPackage != nil,
                     drawingEnabled: drawingEnabled,
@@ -2313,9 +2324,20 @@ final class CompanionManager: ObservableObject {
                     return
                 }
 
-                // Deterministic action requests (browser nav, launching an app,
-                // copying the last answer) are handled before any screenshot —
-                // they're actions, not questions, and each is structurally safe.
+                // Deterministic action requests (desktop shortcuts/scroll/screenshot,
+                // browser nav, launching an app, copying the last answer) are handled
+                // before any screenshot — zero LLM calls, structurally safe.
+                if route == .desktopCommand {
+                    claimedPressCapture?.task.cancel()
+                    await handleDesktopCommand(
+                        transcript: transcript,
+                        fromLiveCompanion: fromLiveCompanion,
+                        speakAloud: speakAloud,
+                        inputSource: resolvedInputSource
+                    )
+                    settleAfterAction()
+                    return
+                }
                 if route == .browserCommand {
                     await handleBrowserCommand(
                         transcript: transcript,
@@ -2841,6 +2863,21 @@ final class CompanionManager: ObservableObject {
                 if SelfIntrospectionIntent.isAskingAboutLocalClicky(transcript) {
                     turnEnvironmentContext += "\n\n" + LocalClickySelfGuide.promptBlock(for: currentRuntimeCapabilities())
                 }
+                let activeApp = activeForegroundApplication()
+                let turnFrontBundleID = browserPage?.bundleIdentifier ?? activeApp?.bundleIdentifier
+                var turnPageHost = BrowserPageContext.normalizedHost(from: browserPage?.url)
+                if turnPageHost == nil,
+                   (useScreen || wantsGrounding),
+                   hasAccessibilityPermission,
+                   let bundleID = turnFrontBundleID,
+                   BrowserPageContext.isSupportedBrowser(bundleIdentifier: bundleID),
+                   let pid = activeApp?.processIdentifier,
+                   pid != 0,
+                   let pageURL = await ActionBackends.current().pageState(pid: pid)?.pageURL {
+                    turnPageHost = BrowserPageContext.normalizedHost(from: pageURL)
+                }
+                let turnUserAppSkills = loadedUserAppSkills()
+
                 let plannedPrompt = TurnPromptPlanner.build(
                     TurnPromptInput(
                         transcript: transcript,
@@ -2879,7 +2916,10 @@ final class CompanionManager: ObservableObject {
                         screenAppName: fallbackScreenAppName,
                         browserPage: browserPage,
                         textGroundingBlock: fallbackTextGroundingBlock,
-                        responseLanguage: responseLanguage
+                        responseLanguage: responseLanguage,
+                        frontBundleID: turnFrontBundleID,
+                        pageHost: turnPageHost,
+                        extraAppSkills: turnUserAppSkills
                     )
                 )
                 let inkCloseUpAttached = plannedPrompt.inkCloseUpAttached
@@ -3501,6 +3541,179 @@ final class CompanionManager: ObservableObject {
                 voiceState = .idle
                 scheduleTransientHideIfNeeded()
             }
+        }
+    }
+
+    /// Returns the frontmost non-LocalClicky application, falling back to the
+    /// topmost normal-layer on-screen window when LocalClicky's own panel or notch
+    /// currently has focus.
+    private func activeForegroundApplication() -> NSRunningApplication? {
+        let selfPID = ProcessInfo.processInfo.processIdentifier
+        if let frontApp = NSWorkspace.shared.frontmostApplication,
+           frontApp.processIdentifier != selfPID {
+            return frontApp
+        }
+        guard let windowList = CGWindowListCopyWindowInfo(
+            [.optionOnScreenOnly, .excludeDesktopElements],
+            kCGNullWindowID
+        ) as? [[String: Any]] else {
+            return nil
+        }
+        for entry in windowList {
+            guard (entry[kCGWindowLayer as String] as? Int) == 0,
+                  let pidNumber = entry[kCGWindowOwnerPID as String] as? NSNumber else {
+                continue
+            }
+            let ownerPID = pid_t(pidNumber.int32Value)
+            guard ownerPID != selfPID else { continue }
+            if let alpha = entry[kCGWindowAlpha as String] as? Double, alpha <= 0.01 {
+                continue
+            }
+            if let runningApp = NSRunningApplication(processIdentifier: ownerPID) {
+                return runningApp
+            }
+        }
+        return nil
+    }
+
+    /// Loads and caches user-supplied `SKILL.md` spatial hints from
+    /// `~/Library/Application Support/LocalClicky/app-skills`.
+    private func loadedUserAppSkills() -> [AppSkillHint] {
+        let now = Date()
+        if let loadedAt = userAppSkillsLoadedAt,
+           now.timeIntervalSince(loadedAt) < Self.userAppSkillsRefreshInterval {
+            return cachedUserAppSkills
+        }
+        userAppSkillsLoadedAt = now
+        guard let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+            .first?
+            .appendingPathComponent("LocalClicky/app-skills", isDirectory: true) else {
+            cachedUserAppSkills = []
+            return []
+        }
+        cachedUserAppSkills = AppSkillRegistry.loadUserSkills(from: dir)
+        return cachedUserAppSkills
+    }
+
+    /// Executes a deterministic zero-LLM desktop command (tab switching, browser
+    /// back/forward, zoom, scroll + repeat, cursor double/right click, or copying
+    /// a screenshot to the clipboard).
+    private func handleDesktopCommand(
+        transcript: String,
+        fromLiveCompanion: Bool = false,
+        speakAloud: Bool = true,
+        inputSource: ChatInputSource = .voice
+    ) async {
+        let now = Date().timeIntervalSinceReferenceDate
+        guard let command = DesktopCommandPlanner.plan(
+            transcript: transcript,
+            lastScroll: lastDesktopScroll,
+            now: now
+        ) else {
+            let fallback = "i didn't catch which desktop command you wanted."
+            recordConversationExchange(
+                user: transcript,
+                assistant: fallback,
+                routeLabel: "Desktop",
+                isLiveCompanion: fromLiveCompanion,
+                inputSource: inputSource
+            )
+            previousTurnUsedScreen = false
+            await speakOnly(fallback, speakAloud: speakAloud)
+            if fromLiveCompanion && speakAloud {
+                await drainLiveCompanionSpeechIfNeeded()
+                liveCompanionEchoGate.recordSpeechEnded()
+            }
+            return
+        }
+
+        let summary: String
+        switch command {
+        case .nextTab, .previousTab, .selectTab, .goBack, .goForward, .zoomIn, .zoomOut, .resetZoom:
+            if !WindowPositionManager.hasAccessibilityPermission() {
+                summary = "i need accessibility permission to send shortcuts. enable localclicky in system settings."
+            } else if let combo = command.keyCombo {
+                let keyCombo = KeyCombo(combo)
+                let pressed = await Task.detached(priority: .userInitiated) {
+                    DriveInputExecutor.press(keyCombo)
+                }.value
+                summary = pressed ? command.spokenConfirmation : "i couldn't send that shortcut."
+            } else {
+                summary = "i couldn't map that shortcut."
+            }
+
+        case .scroll(let direction, let amount):
+            if !WindowPositionManager.hasAccessibilityPermission() {
+                summary = "i need accessibility permission to scroll. enable localclicky in system settings."
+            } else {
+                let cgPoint = ClickActionExecutor.cgGlobalPoint(fromAppKitGlobalPoint: NSEvent.mouseLocation)
+                await Task.detached(priority: .userInitiated) {
+                    DriveInputExecutor.scroll(direction, amount: amount, atCGGlobalPoint: cgPoint)
+                }.value
+                lastDesktopScroll = DesktopScrollRepeatState(
+                    direction: direction,
+                    amount: amount,
+                    recordedAt: Date().timeIntervalSinceReferenceDate
+                )
+                summary = command.spokenConfirmation
+            }
+
+        case .doubleClickAtCursor:
+            if !WindowPositionManager.hasAccessibilityPermission() {
+                summary = "i need accessibility permission to click. enable localclicky in system settings."
+            } else {
+                let cgPoint = ClickActionExecutor.cgGlobalPoint(fromAppKitGlobalPoint: NSEvent.mouseLocation)
+                await Task.detached(priority: .userInitiated) {
+                    DriveInputExecutor.doubleClick(atCGGlobalPoint: cgPoint)
+                }.value
+                summary = command.spokenConfirmation
+            }
+
+        case .rightClickAtCursor:
+            if !WindowPositionManager.hasAccessibilityPermission() {
+                summary = "i need accessibility permission to right-click. enable localclicky in system settings."
+            } else {
+                let cgPoint = ClickActionExecutor.cgGlobalPoint(fromAppKitGlobalPoint: NSEvent.mouseLocation)
+                await Task.detached(priority: .userInitiated) {
+                    DriveInputExecutor.rightClick(atCGGlobalPoint: cgPoint)
+                }.value
+                summary = command.spokenConfirmation
+            }
+
+        case .copyScreenshot:
+            if !hasScreenRecordingPermission {
+                summary = "i need screen recording permission to copy a screenshot."
+            } else {
+                do {
+                    let captured = try await CompanionScreenCaptureUtility.captureCursorScreenCGImage()
+                    let nsImage = NSImage(cgImage: captured.cgImage, size: captured.pointSize)
+                    let pasteboard = NSPasteboard.general
+                    pasteboard.clearContents()
+                    let wrote = pasteboard.writeObjects([nsImage])
+                    summary = wrote ? command.spokenConfirmation : "i couldn't copy the screenshot to your clipboard."
+                } catch {
+                    print("⚠️ Desktop screenshot copy failed: \(error)")
+                    summary = "i couldn't capture the screen right now."
+                }
+            }
+        }
+
+        recordConversationExchange(
+            user: transcript,
+            assistant: summary,
+            routeLabel: "Desktop",
+            isLiveCompanion: fromLiveCompanion,
+            inputSource: inputSource
+        )
+        previousTurnUsedScreen = false
+
+        guard speakAloud else { return }
+        voiceState = .responding
+        do { try await speechSynthesizer.speakText(summary) }
+        catch { print("⚠️ TTS error during desktop command: \(error)") }
+        if fromLiveCompanion {
+            await drainLiveCompanionSpeechIfNeeded()
+            liveCompanionEchoGate.recordSpeechEnded()
         }
     }
 

@@ -245,7 +245,8 @@ public enum LiveCompanionPolicy {
              .draftEmail,
              .bearNote,
              .refuseSend,
-             .computerUse:
+             .computerUse,
+             .desktopCommand:
             return false
         }
     }

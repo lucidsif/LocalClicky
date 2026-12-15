@@ -283,6 +283,9 @@ public struct TurnPromptInput: Equatable, Sendable {
     public let browserPage: BrowserPageSnapshot?
     public let textGroundingBlock: String?
     public let responseLanguage: SpokenLanguage
+    public let frontBundleID: String?
+    public let pageHost: String?
+    public let extraAppSkills: [AppSkillHint]
 
     public init(
         transcript: String,
@@ -310,7 +313,10 @@ public struct TurnPromptInput: Equatable, Sendable {
         screenAppName: String? = nil,
         browserPage: BrowserPageSnapshot? = nil,
         textGroundingBlock: String? = nil,
-        responseLanguage: SpokenLanguage = .english
+        responseLanguage: SpokenLanguage = .english,
+        frontBundleID: String? = nil,
+        pageHost: String? = nil,
+        extraAppSkills: [AppSkillHint] = []
     ) {
         self.transcript = transcript
         self.groundingTranscript = groundingTranscript ?? transcript
@@ -338,6 +344,9 @@ public struct TurnPromptInput: Equatable, Sendable {
         self.browserPage = browserPage
         self.textGroundingBlock = textGroundingBlock
         self.responseLanguage = responseLanguage
+        self.frontBundleID = frontBundleID
+        self.pageHost = pageHost
+        self.extraAppSkills = extraAppSkills
     }
 }
 
@@ -533,6 +542,21 @@ public enum TurnPromptPlanner {
            let customSystem = input.customSystemPrompt?.trimmingCharacters(in: .whitespacesAndNewlines),
            !customSystem.isEmpty {
             systemWithContext += "\n\n" + customSystem
+        }
+        let isInkDescribe = input.inkPlan?.kind == .naming
+        let isScreenOrGroundingTurn = !input.wantsSketch && !isInkDescribe && (
+            wantsGrounding
+            || effectiveScreenshotData != nil
+            || hasPageQA
+            || input.mapleTextOnlyFallbackFromScreen
+        )
+        if isScreenOrGroundingTurn,
+           let appSkillBlock = AppSkillRegistry.promptBlock(
+               bundleID: input.frontBundleID,
+               pageHost: input.pageHost,
+               extraSkills: input.extraAppSkills
+           ) {
+            systemWithContext += "\n\n" + appSkillBlock
         }
         if (!wantsGrounding || hasTextGrounding) && !input.wantsSketch && input.inkPlan?.kind != .naming {
             systemWithContext = SpokenLanguageDetector.appendingResponseLanguageInstruction(

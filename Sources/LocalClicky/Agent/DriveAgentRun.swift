@@ -156,10 +156,35 @@ final class DriveAgentRun: AgentWorld {
             screen: NSScreen.main ?? NSScreen.screens.first
         )
 
-        let systemPrompt = ComputerUsePrompts.systemPrompt(task: task, mode: executionMode)
+        let appSkillsDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+            .first?
+            .appendingPathComponent("LocalClicky/app-skills", isDirectory: true)
+        let userAppSkills = appSkillsDir.map { AppSkillRegistry.loadUserSkills(from: $0) } ?? []
+        let initialApp = resolveTargetApplication(ownPid: ProcessInfo.processInfo.processIdentifier)
+        let initialBundleID = initialApp?.bundleIdentifier
+        let initialPid = initialApp?.processIdentifier ?? 0
+
         runTask = Task { [weak self] in
             guard let self else { return }
-            let end = await AgentLoop(world: self, caps: caps, model: model).run(
+            var initialHost = taskHost
+            if (initialHost?.isEmpty ?? true),
+               initialPid != 0,
+               let bundleID = initialBundleID,
+               Self.isBrowser(bundleIdentifier: bundleID),
+               let pageURL = await self.backend.pageState(pid: initialPid)?.pageURL {
+                initialHost = RiskGate.host(of: pageURL)
+            }
+            let appSkillHint = AppSkillRegistry.promptBlock(
+                bundleID: initialBundleID,
+                pageHost: initialHost,
+                extraSkills: userAppSkills
+            )
+            let systemPrompt = ComputerUsePrompts.systemPrompt(
+                task: task,
+                mode: self.executionMode,
+                appSkillHint: appSkillHint
+            )
+            let end = await AgentLoop(world: self, caps: self.caps, model: self.model).run(
                 task: task,
                 foreground: foreground,
                 taskHost: taskHost,
@@ -599,6 +624,62 @@ final class DriveAgentRun: AgentWorld {
             return .confirmed
         }
 
+        let isMutatingAction: Bool
+        switch action {
+        case .click, .clickRef, .doubleClick, .rightClick, .type, .typeRef,
+             .key, .scroll, .scrollAt, .openApp, .openURL:
+            isMutatingAction = true
+        case .wait, .askUser, .done:
+            isMutatingAction = false
+        }
+
+        let ownPid = ProcessInfo.processInfo.processIdentifier
+        let preActionPid: pid_t = lastFrontPid > 0
+            ? lastFrontPid
+            : (resolveTargetApplication(ownPid: ownPid)?.processIdentifier ?? 0)
+        let baselineSignature: String?
+        let baselineWindowIDs: Set<CGWindowID>
+        if isMutatingAction, preActionPid > 0 {
+            baselineSignature = await backend.currentAXSignature(pid: preActionPid)
+            baselineWindowIDs = AXBackend.currentLayer0WindowIDs(for: preActionPid)
+        } else {
+            baselineSignature = nil
+            baselineWindowIDs = []
+        }
+
+        let effect = await performAction(action, target: target, foreground: foreground)
+        guard isMutatingAction, effect != .noop, !interrupted() else {
+            return effect
+        }
+
+        let postActionPid: pid_t
+        switch action {
+        case .openApp, .openURL:
+            postActionPid = resolveTargetApplication(ownPid: ownPid)?.processIdentifier ?? preActionPid
+        default:
+            postActionPid = preActionPid
+        }
+
+        if postActionPid > 0 {
+            _ = await backend.waitUntilSettled(
+                pid: postActionPid,
+                baselineSignature: baselineSignature,
+                baselineWindowIDs: baselineWindowIDs
+            )
+        } else {
+            switch action {
+            case .openApp:
+                await interruptibleSleep(seconds: Self.appLaunchSettleSeconds)
+            case .openURL:
+                await interruptibleSleep(seconds: Self.urlOpenSettleSeconds)
+            default:
+                break
+            }
+        }
+        return effect
+    }
+
+    private func performAction(_ action: AgentAction, target: AgentTarget?, foreground: Bool) async -> ActionEffect {
         switch action {
         case .click, .clickRef:
             if let targetLabel = target?.label, !SendGuard.mayPress(label: targetLabel) {
@@ -750,21 +831,13 @@ final class DriveAgentRun: AgentWorld {
 
         case .openApp(let name):
             let launched = LocalAppLauncher.launchApp(named: name, activates: foreground)
-            if launched != nil {
-                await interruptibleSleep(seconds: Self.appLaunchSettleSeconds)
-                return .unverifiable
-            }
-            return .noop
+            return launched != nil ? .unverifiable : .noop
 
         case .openURL(let raw):
             guard let validURL = DriveTask.webAddress(raw) else { return .noop }
             let plan = BrowserPlan(actions: [BrowserAction(url: validURL, label: raw)], spokenSummary: "")
             let opened = BrowserActionExecutor.execute(plan, activates: foreground)
-            if opened > 0 {
-                await interruptibleSleep(seconds: Self.urlOpenSettleSeconds)
-                return .unverifiable
-            }
-            return .noop
+            return opened > 0 ? .unverifiable : .noop
 
         case .wait(let seconds):
             await interruptibleSleep(seconds: max(0, min(seconds, 30)))

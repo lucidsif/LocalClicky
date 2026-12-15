@@ -78,5 +78,10 @@ let package = Package(
             dependencies: ["LocalBrainKit"],
             path: "Tests/LocalBrainKitTests"
         ),
+        .testTarget(
+            name: "LocalClickyActionsTests",
+            dependencies: ["LocalClickyActions", "LocalBrainKit"],
+            path: "Tests/LocalClickyActionsTests"
+        ),
     ]
 )

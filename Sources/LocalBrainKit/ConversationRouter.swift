@@ -94,6 +94,10 @@ public enum ConversationRoute: Equatable, Sendable {
     /// "open safari and search for flights and click the first result"). Handled by the unified
     /// AgentLoop / Drive runner across Studio Broker, T3 Pi, and text-only T3 Maple.
     case computerUse
+    /// Deterministic single-shot desktop shortcut, scroll, bare cursor click, or
+    /// screenshot-to-clipboard command ("next tab", "tab 3", "go back", "zoom in",
+    /// "scroll down a bit", "double click", "right click", "copy screenshot").
+    case desktopCommand
 }
 
 public enum ConversationRouter {
@@ -116,19 +120,24 @@ public enum ConversationRouter {
         public let previousTurnWasPointing: Bool
         /// The user's own spoken site names (CustomSites); a name in the words makes "open <name>" a browser open.
         public let customSites: [String: String]
+        /// True when a desktop scroll command succeeded recently (within `DesktopScrollRepeatState.ttlSeconds`),
+        /// allowing bare repeat phrases like "a little more" to route to `.desktopCommand`.
+        public var hasRecentDesktopScroll: Bool
 
         public init(visionModeSelected: Bool,
                     screenAvailable: Bool,
                     previousTurnUsedScreen: Bool,
                     hasConversationHistory: Bool,
                     previousTurnWasPointing: Bool = false,
-                    customSites: [String: String] = [:]) {
+                    customSites: [String: String] = [:],
+                    hasRecentDesktopScroll: Bool = false) {
             self.visionModeSelected = visionModeSelected
             self.screenAvailable = screenAvailable
             self.previousTurnUsedScreen = previousTurnUsedScreen
             self.hasConversationHistory = hasConversationHistory
             self.previousTurnWasPointing = previousTurnWasPointing
             self.customSites = customSites
+            self.hasRecentDesktopScroll = hasRecentDesktopScroll
         }
     }
 
@@ -163,6 +172,13 @@ public enum ConversationRouter {
         let isComputerUse = ComputerUseIntent.wantsComputerUse(text)
         let referencesWebPage = BrowserPageIntent.explicitlyReferencesWebPage(text)
         let wantsPageWithWeb = referencesWebPage && BrowserPageIntent.wantsSupplementalWebSearch(text)
+        let isDesktopCommand = DesktopCommandPlanner.plan(
+            transcript: transcript,
+            lastScroll: context.hasRecentDesktopScroll
+                ? DesktopScrollRepeatState(direction: .down, amount: 3, recordedAt: 0)
+                : nil,
+            now: 0
+        ) != nil
         if !isPointingQuestion || isComputerUse {
             //    a3) "search X on my computer" / "google X" — search in the browser.
             //        Checked before web-reach so an explicit "google the weather"
@@ -196,9 +212,21 @@ public enum ConversationRouter {
             //       Checked before the browser so explicit app phrasing isn't read
             //       as a website (e.g. "launch spotify" opens the app, not the site).
             if AppCommandPlanner.isAppLaunch(text) { return .openApp }
+            //    b2) Single-shot desktop shortcut / scroll / screenshot commands
+            //        ("next tab", "tab 3", "go back", "zoom in", "scroll down a bit",
+            //        "copy screenshot"). Checked before `isBrowserCommand` so "go to tab 3"
+            //        is not misread as a web open, while "new tab" / "open a new tab" return
+            //        `nil` from `DesktopCommandPlanner` and stay `.browserCommand`.
+            if isDesktopCommand { return .desktopCommand }
             //    c) "open a new tab and go to gmail" — navigate the browser.
             if !referencesWebPage, isBrowserCommand(text, customSites: context.customSites) { return .browserCommand }
         }
+        // Bare cursor commands ("double click", "double click here", "right click",
+        // "right click here") and "select the third tab" set `isClickCommand` above;
+        // `SendGuard` already refused any Send target, and named targets return `nil`
+        // from `DesktopCommandPlanner`, so safe bare cursor actions route here before
+        // falling into `.screenClick` or `.text`.
+        if isDesktopCommand { return .desktopCommand }
 
         // 2) No screen this turn (text-only mode, or no permission) → text path.
         guard context.visionModeSelected, context.screenAvailable else { return .text }
@@ -312,8 +340,8 @@ public enum ConversationRouter {
     /// clipboard. Tightly phrased (it must reference the answer or name the
     /// clipboard) so an on-screen "copy this file" never triggers it.
     static func wantsCopyLastAnswer(_ text: String) -> Bool {
-        // "... clipboard" paired with a copy/save verb.
-        if text.contains("clipboard"),
+        // "... clipboard" paired with a copy/save verb — except explicit screenshot copies.
+        if text.contains("clipboard"), !text.contains("screenshot"), !text.contains("copy screen"),
            text.contains("copy") || text.contains("put ") || text.contains("save")
             || text.contains("stick ") || text.contains("add ") {
             return true

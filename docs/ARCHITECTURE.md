@@ -9,11 +9,12 @@ is HTTP to a local Ollama server on `127.0.0.1:11434`.
 | Target | Kind | Role |
 |---|---|---|
 | `LocalBrainKit` | library | The no‑UI "brain": Ollama client (installed‑model listing, capability detection, streaming model `pull`), format‑robust `[POINT]` parser, prompts, model config + roles, conversation router, spoken‑text segmenter, browser‑ and app‑command planners, `HardwareAdvisor` + `AutotuneBridge` (hardware‑aware model recommendation), and `WebReachTool` (the opt‑in web lookup). Pure logic, unit‑testable, no AppKit. |
-| `LocalClickyActions` | library | The action layer for computer use: reads a web page through Accessibility, presses/sets values in the background, and harvests reading-ordered interactive elements (`AXBackend.interactiveElements(pid:budget:)`, skipping `AXSecureTextField` subtrees) for `[e1]..[eN]` refs. `ActionBackend` is the protocol, `AXBackend` the one backend. Depends on `LocalBrainKit`; links `ApplicationServices`. See [Computer use](#computer-use-play-a-video) and [Unified cross-backend Computer Use & Drive mode](#unified-cross-backend-computer-use--drive-mode). |
+| `LocalClickyActions` | library | Pure-Swift Accessibility action layer for computer use: zero-scroll web page reading, background `AXPress`/value setting, and fast reading-ordered interactive element harvesting (`AXBackend.interactiveElements(pid:budget:)` backed by 17-attr single-IPC `AXSnapshotReadCache` with pre-read `AXSecureFieldGate`, `AXWrapperPolicy`, bounded `AXLabelSynthesizer`, 1-IPC `AXStaleLabelGuard`, PID+startTime `AXElectronEnabler`, and `AXSettlePoller`). `ActionBackend` is the protocol, `AXBackend` the core backend. Depends on `LocalBrainKit`; links `ApplicationServices`. See [Computer use](#computer-use-play-a-video) and [Unified cross-backend Computer Use & Drive mode](#unified-cross-backend-computer-use--drive-mode). |
 | `CSherpaOnnx` | C target | Thin module exposing the sherpa‑onnx C API (neural TTS) to Swift. Implementations come from the vendored dylib the app links. |
 | `LocalClicky` | executable (app) | The menu‑bar SwiftUI/AppKit app: overlay, panel, capture, push‑to‑talk, neural voice, browser executor, `CompanionManager`. |
-| `localbrain-harness` | executable (CLI) | Runs the full local pipeline against the real models, headless, for verification. |
-| `LocalBrainKitTests` | tests | Pointing‑parser unit tests (XCTest; needs Xcode to run, or use `--selftest`). |
+| `localbrain-harness` | executable (CLI) | Runs the full local pipeline against the real models, headless, for verification (`--selftest`, `--drive-sim`, `--cua-bench`, `--visual-probe`, `--probe-browser-page`). |
+| `LocalBrainKitTests` | tests | `LocalBrainKit` unit tests (`1,347` tests covering pointing/grounding, Drive/batching/loop guards, desktop commands, app skills, voice, Advocate, routing, and safety). |
+| `LocalClickyActionsTests` | tests | `LocalClickyActions` deterministic offline unit tests (`24` tests covering `AXSnapshotReadCache`, `AXSecureFieldGate`, `AXWrapperPolicy`, `AXLabelSynthesizer`, `AXStaleLabelGuard`, `AXElectronEnabler`, and `AXSettlePoller`). |
 
 ## The answer pipeline
 
@@ -639,9 +640,12 @@ The plans live in `docs/plans/`, which stays in the local checkout and is not pu
 
 Multi-step Computer Use runs through a single shared pipeline across **Studio Broker**, **T3 Pi**,
 and text-only **T3 Maple** (`AgentAction`, `ActionAdapter`, `RiskGate`, `SendGuard`, `AgentLoop`,
-`DriveMode`, `DriveCards`, `ComputerUseRefIndex`, `ComputerUseRouting`,
-`AXBackend.interactiveElements`, `DriveAgentRun`, `CompanionManager`, `CompanionPanelView`). See
-`docs/plans/computer-use-unified-plan.md` for the design record.
+`DriveLoopGuard`, `CropZoomGeometry`, `AppSkillRegistry`, `SelectionContext`, `DriveMode`,
+`DriveCards`, `ComputerUseRefIndex`, `ComputerUseRouting`, `AXBackend.interactiveElements`,
+`DriveAgentRun`, `CompanionManager`, `CompanionPanelView`). See
+`docs/plans/computer-use-unified-plan.md` for the design record and
+[`docs/benchmarks/cua-hybrid-baseline.md`](benchmarks/cua-hybrid-baseline.md) for the offline
+BEFORE vs. AFTER benchmark (`swift run localbrain-harness --cua-bench`).
 
 - **Built directly into Talk & Live Companion (no separate shortcut):** natural voice
   requests spoken via Talk (`Control + Option`, Hold or Tap toggle) or Continuous Live
@@ -651,33 +655,78 @@ and text-only **T3 Maple** (`AgentAction`, `ActionAdapter`, `RiskGate`, `SendGua
   *"drive …"*, and multi-step chains like *"open Safari and search …"*) — route directly into
   `CompanionManager.handleDriveTranscript` → `DriveAgentRun` → `AgentLoop` → `RiskGate` +
   `SendGuard`. `ComputerUseIntent` is deliberately conservative so it never steals single-shot
-  deterministic routes (`openApp`, `browserCommand`, `draftEmail`, `bearNote`, `playMedia`,
-  pointing, sketches, or Visual Stage).
+  deterministic routes (`desktopCommand`, `openApp`, `browserCommand`, `draftEmail`, `bearNote`,
+  `playMedia`, pointing, sketches, or Visual Stage).
+- **First-class `Holo-3.1-35B-A3B` & modern grounding support:**
+  - `LocalModels` recognizes `holo` and `qwen3.6` as vision models with `[0, 1000]` normalized
+    pointing coordinates and exposes `isDedicatedGroundingModel` covering **Holo**, **UI-TARS**,
+    **OS-Atlas**, **UGround**, **ShowUI**, **Aria-UI**, and **GTA1**. `SelectionContext` prefers
+    dedicated grounding models on pointing/grounding turns and runs them at `temperature: 0.0`.
+  - `ActionAdapter` supports `coordinateRange = 0...1000`, Qwen3.5/Holo XML
+    `<tool_call><function=...>`, direct tool names (`{"name":"click",...}`), 4-element
+    `[x1,y1,x2,y2]` bbox centers, `.clickRef`/`.typeRef`, `double_click`, `right_click`, targeted
+    `scrollAt`, and `"submit": true` expansion to `[type, .key("return")]`; `PointingTagParser`
+    adds Holo JSON/XML/point fallbacks.
+  - `OpenAICompatClient` enforces zero-redirect localhost hardening via `NoRedirectDelegate` and
+    reassembles streamed SSE `delta.tool_calls` chunks.
 - **Execution modes (`DriveExecutionMode`):** `DriveModelGuard.executionMode(...)` and
   `allowsComputerUse(...)` resolve the selected Drive model/profile on any backend to:
   - **`.visionAndAX`** (vision-capable Studio Broker / T3 Pi models): sends both the ScreenCaptureKit
     JPEG and the indexed `[e1]..[eN]` Accessibility table (`DriveSettings.maxSummaryCharacters` =
     1500), preferring fast background-safe `click_ref`/`type_ref` and falling back to coordinate
-    `click(x,y)` on unlabeled or canvas UI.
+    `click(x,y)` (with conditional 2-pass `CropZoomGeometry` localization using 32 px stride
+    rounding for Holo/Qwen3.5 when AX hit/snap misses) on unlabeled or canvas UI.
   - **`.accessibilityOnly`** (text-only models such as `pi-maple`, when Accessibility permission is
     granted): skips screenshot capture (`0` images), expands the AX ref budget to
     `DriveSettings.maxTextOnlySummaryCharacters` (3600), and drives macOS apps and browser pages
     via `[e1]..[eN]` refs plus `open_app`, `open_url`, `key`, `scroll`, `wait`, `ask_user`, and
     `done`.
   `CompanionPanelView` lets the user select either `Vision + AX` or `AX-only` models for Drive.
-- **Indexed Accessibility refs (`[e1]..[eN]`):** on each `observe()` step,
-  `AXBackend.interactiveElements(pid:budget:)` traverses the focused window and any browser
-  `AXWebArea` while skipping `AXSecureTextField` subtrees. `ComputerUseRefFormatter` builds a
-  deterministic reading-order index (`[e1]..[eN]`) and computes per-step diffs. `AgentAction` and
-  `ActionAdapter` add `.clickRef(ref:label:)` and `.typeRef(ref:text:into:)` alongside existing
-  coordinate/keyboard/navigation actions, and `DriveAgentRun` resolves refs directly to their live
-  `AXUIElement` handles (preferring background `AXPress`/`AXValue`, falling back to focused typing
-  when `!canSetValue` or foreground).
-- **Safety & verification:** `RiskGate` evaluates `.clickRef`/`.typeRef` with the same `SendGuard`,
+- **Multi-action batching, loop guard & self-correction:**
+  - Models may emit multi-action batches (`{"actions":[...]}` up to **`6` actions/turn**, cutting
+    LLM round-trips by **`-60%`** on a 5-step task), while `AgentLoop` enforces strict per-action
+    `RiskGate`, `SendGuard`, `needsForeground`, `targetUnchanged`, and takeover checks so any
+    risky or Send action halts the batch immediately.
+  - `DriveLoopGuard` tracks clock-masked & ref-stripped `normalizeScreenSignature` snapshots to
+    catch stuck repeats, 2-/3-cycle oscillation, scoped click caps, and empty-scroll reverse
+    hints; `ComputerUseRefFormatter.diffSummary` uses the same clock/ref normalization (`0/4`
+    false diffs on clock ticks and shifted `[eN]` refs).
+  - Invalid replies return specific `ParseError.modelFeedback` self-correction strings in the
+    rolling **`historySteps = 6`** turn history.
+- **Pure-Swift `AXBackend` acceleration (`Sources/LocalClickyActions/`):**
+  - `AXSnapshotReadCache` batches 17 attributes into a single IPC call
+    (`AXUIElementCopyMultipleAttributeValues`) with a strict pre-read `AXSecureFieldGate` that
+    excludes `AXValue`, `AXSelectedText`, and `AXFocused` from batch reads and skips
+    `AXSecureTextField` subtrees.
+  - `AXWrapperPolicy` skips 0-depth anonymous web wrappers (`maxPhysicalDepth = 48`) so deep DOM
+    trees stay shallow and readable; `AXLabelSynthesizer` synthesizes missing labels with bounded
+    traversal (`depth <= 3, visited <= 24, fragments <= 4`, skipping `AXSecureTextField` subtrees);
+    `AXStaleLabelGuard` runs a 1-IPC live stale-label check immediately before `AXPress`.
+  - `AXElectronEnabler` keys assistive activation by `(PID, startTime)` with a **`3.0 s`** backoff
+    on `.apiDisabled`/`.cannotComplete`, and `AXSettlePoller` (`30 ms` poll / `150 ms` stability /
+    `500 ms` no-change fast exit / `2500 ms` cap + layer-0 `CGWindowList` diff) replaces fixed
+    post-action Drive sleeps. Verified offline by `Tests/LocalClickyActionsTests` (`24` tests).
+  - **Why pure-Swift `AXBackend` (vs. external browser daemons):** LocalClicky keeps pure-Swift
+    `AXBackend` as its core engine so there is zero TCC permission split across helper binaries
+    and full parity across **Safari**, **Chromium**, and **native macOS desktop apps**, while
+    still allowing optional vetted `vercel-labs/agent-browser` CDP tooling for Chromium-specific
+    workflows.
+- **App/Site `SKILL.md` spatial hints (`AppSkillRegistry`):** 10 built-in skills (**Xcode**,
+  **Safari**, **Chrome**, **Finder**, **Mail**, **Gmail**, **GitHub**, **Slack**, **Figma**,
+  **Terminal**) plus user overrides in
+  `~/Library/Application Support/LocalClicky/app-skills/*/SKILL.md` (host > bundleID priority,
+  capped at `<= 3,500` chars) are injected on screen, pointing, and Drive turns across **Studio
+  Broker**, **T3 Pi**, and **T3 Maple** — leaving pinned `inkDescribe` byte-for-byte untouched.
+- **Safety, controls & sleep hygiene:** `RiskGate` evaluates every action with `SendGuard`,
   payment/delete refusal, blocked-app checks, shell/AppleScript refusal (`ActionAdapter.refusedChannels`),
   and first-action / submit / cross-app / foreground consent card rules (`DriveRunPanel`,
-  `CardKeyGuard`, `InputInterlock`). `swift run localbrain-harness --drive-sim` runs 12
-  deterministic headless checks covering both `Vision + AX` and text-only `AX-only` Maple runs.
+  `CardKeyGuard`). Users can enable global **`Drive dry-run (plan only)`** mode and tune mouse
+  takeover sensitivity via `InputInterlock.InterlockSensitivity` (**`Sensitive`** `5 pt` /
+  **`Standard`** `12 pt` / **`Drift-tolerant`** `16 pt`, `64 pt` cap), while
+  `NSWorkspace.willSleepNotification` tears down active audio cleanly before macOS sleeps.
+  `swift run localbrain-harness --drive-sim` runs 12 deterministic headless checks covering both
+  `Vision + AX` and text-only `AX-only` Maple runs, and `swift run localbrain-harness --cua-bench`
+  verifies all 5 offline benchmark suites (`docs/benchmarks/cua-hybrid-baseline.md`).
 
 ## Choosing your models
 
@@ -700,9 +749,15 @@ and safe:
 
 ## Actions
 
-Three kinds of spoken command are handled **deterministically** (no pixel‑clicking,
-no model JSON), each structurally incapable of anything destructive:
+Four kinds of spoken command are handled **deterministically** (no model JSON, `0` LLM calls),
+each structurally incapable of anything destructive:
 
+- **Desktop commands** — `DesktopCommandPlanner` (pure, in `LocalBrainKit`, route
+  `.desktopCommand`) resolves instant (`< 15 ms`, `0` LLM calls) desktop actions: tab switching
+  (`next tab`, `previous tab`, `tab 1..9`), navigation (`go back`, `go forward`), zoom
+  (`zoom in`, `zoom out`, `reset zoom`), scrolling + `15 s` stateful `"a little more"` repeat
+  (armed strictly after a confirmed local scroll), bare `double click` / `right click` at the
+  cursor, and `copy screenshot` — with strict non-hijack and `SendGuard` safety.
 - **Browser** — `BrowserCommandPlanner` (pure, in `LocalBrainKit`) maps "open a new
   tab, go to my gmail, and open up a draft" to concrete URLs via a known‑site table
   (a draft → Gmail's real compose URL); `BrowserActionExecutor` opens them with

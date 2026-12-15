@@ -27,7 +27,8 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
 - **Targets**: `LocalBrainKit` (no‑UI brain), `LocalClickyActions` (Accessibility
   action layer), `CSherpaOnnx` (C shim for the neural
   TTS runtime), `LocalClicky` (menu‑bar app), `localbrain-harness` (headless
-  verification CLI), `LocalBrainKitTests`.
+  verification CLI), `LocalBrainKitTests`, `LocalClickyActionsTests` (`24`
+  deterministic offline tests for `LocalClickyActions`).
 - **App type**: menu‑bar only (`LSUIElement=true`), not sandboxed (needs
   Accessibility + Screen Recording).
 - **Inference**: three local engines behind `InferenceProvider`
@@ -36,7 +37,9 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   - **Studio Broker** (default) over loopback OpenAI‑compatible HTTP at
     `http://127.0.0.1:8895/v1` (`OpenAICompatClient.swift`, filtering
     `audio_tts`/`audio_stt`/`embedding` models, classifying turns via `X-Clicky-Turn`,
-    and forwarding `chat_template_kwargs: {"enable_thinking": ...}` from `thinkingLevel`).
+    forwarding `chat_template_kwargs: {"enable_thinking": ...}` from `thinkingLevel`,
+    zero-redirect `NoRedirectDelegate` localhost hardening, and SSE `delta.tool_calls`
+    assembly).
   - **T3 Pi** via a warm `~/.local/bin/pi-t3 --mode rpc --no-session --no-tools --no-skills`
     JSON‑RPC worker (`PiHarnessClient.swift`, `PiProcessTransport.swift`).
   - **T3 Maple** via a warm `~/.local/bin/pi-maple --mode rpc --no-session --no-tools --no-skills`
@@ -64,9 +67,12 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   `ModelProfile` (`ModelProfileStore`). `ModelCreatorSheet` creates and manages local
   role profiles (system prompt, thinking level, screenshot edge cap) across all three
   engines. Vision/grounding roles prefer vision-capable models (`supportsVision`, with
-  `LocalModels.visionModelIdMarkers` covering modern VLM families including `qwen2-vl`,
-  `qwen2.5-vl`, `qwen-vl`, `ui-tars`, `molmo`, `smolvlm`, `phi-4-multimodal`, `glm-4.6v`,
-  `glm-5v`, and `LocalModels.isLikelyGroundingCapable` for grounding); when a backend has
+  `LocalModels.visionModelIdMarkers` covering modern VLM families including `holo`, `qwen3.6`,
+  `qwen2-vl`, `qwen2.5-vl`, `qwen-vl`, `ui-tars`, `molmo`, `smolvlm`, `phi-4-multimodal`,
+  `glm-4.6v`, `glm-5v`, `[0, 1000]` normalized pointing coordinate detection,
+  `LocalModels.isDedicatedGroundingModel` covering Holo, UI-TARS, OS-Atlas, UGround, ShowUI,
+  Aria-UI, and GTA1, `LocalModels.isLikelyGroundingCapable`, `SelectionContext` grounding
+  preference, and `temperature: 0.0` for dedicated grounders); when a backend has
   text models but no vision-flagged models (e.g., `pi-maple` today, or text-only Studio
   Broker / T3 Pi), `CompanionPanelView.perRoleEngineAndModelRow` shows `On-device OCR + Page AX`
   for Vision and `AX + On-device OCR` for Pointing with a working dropdown offering `Auto`
@@ -79,6 +85,11 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   `showText` ("give me X in text" → concise blue side‑text) / `webReach` (opt‑in
   internet) / `computerUse` (multi-step interactive workflows via `ComputerUseIntent`,
   routed into the shared Drive runner without stealing single-shot deterministic routes) /
+  `desktopCommand` (`DesktopCommandPlanner` — instant `< 15 ms`, `0` LLM calls: tab switching
+  `next tab` / `previous tab` / `tab 1..9`, navigation `go back` / `go forward`, zoom
+  `zoom in` / `zoom out` / `reset zoom`, scrolling + 15 s stateful `"a little more"` repeat
+  strictly after a confirmed local scroll, bare `double click` / `right click`, and
+  `copy screenshot`, with strict non-hijack & `SendGuard` safety) /
   `openApp` / `browserCommand` (deterministic actions) vs `screen`
   (describe, vision model) vs `screenPoint` (point, grounding model) vs `text`. A
   pointing question ("where do I click to open settings") is detected first so the
@@ -246,11 +257,19 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   for Pointing when no vision model is active) into the prompt across all 3 engines (`0` images,
   zero token overhead on normal turns). See `docs/SHORTCUTS-AND-CAPABILITIES.md`.
 - **Actions (all deterministic + structurally safe)**:
+  - **Desktop commands** (`DesktopCommandPlanner`, route `.desktopCommand`): instant
+    (`< 15 ms`, `0` LLM calls) tab switching (`next tab`, `previous tab`, `tab 1..9`),
+    navigation (`go back`, `go forward`), zoom (`zoom in`, `zoom out`, `reset zoom`),
+    scrolling + 15 s stateful `"a little more"` repeat (strictly after a confirmed local
+    scroll), bare `double click` / `right click`, and `copy screenshot` — with strict
+    non-hijack & `SendGuard` safety.
   - **Browser**: `BrowserCommandPlanner` (NL → known URLs) + `BrowserActionExecutor`
     (`NSWorkspace.open`). Navigation only — can't click/submit/send.
   - **App launch**: `AppCommandPlanner` (NL → app name, pure) + `LocalAppLauncher`
     (Launch Services + a scan of the Applications folders → opens an installed app).
   - **Clipboard**: "copy your answer" writes the last spoken answer to `NSPasteboard`.
+  - **Sleep safety**: `NSWorkspace.willSleepNotification` tears down active audio capture
+    and playback cleanly before macOS sleeps.
 - **Ink turns**: `InkTurnPolicy` splits a describe turn with ink into *naming* ("what
   is this?", the measured `inkDescribe` request, header `ink-describe`, no history or
   Accessibility block) and *explain* (everything else about the marked area, prompt
@@ -412,12 +431,18 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   sequentially via non-mutating **blueprint-wireframe → solid PBR materialize** (plus tip-to-tail
   3D curves/vectors and staggered labels) synced to virtual time (`Pause`/`0.5×`/`1×`/`2×`, with
   `Replay` always replaying progressive draw-in from 0%).
-- **Pointing**: on a `.screenPoint` turn the grounding model emits a tag —
-  `[POINT:x,y:label]`, qwen2.5‑vl's attribute form `[POINT x="x" y="y"]`, or a bare
-  box — which `PointingTagParser` reduces to a center point in screenshot‑pixel
-  space; `CompanionManager` maps that to a global AppKit coordinate; `BlueCursorView`
-  animates the cursor. Unchanged overlay. (Use a directive prompt — `screenPointResponse`
-  — to keep the tag‑return rate high; the conversational prompt drops it ~half the time.)
+- **Pointing**: on a `.screenPoint` turn the grounding model (preferring dedicated
+  grounders via `SelectionContext` at `temperature: 0.0`, with `[0, 1000]` normalized
+  coordinates for `Holo-3.1-35B-A3B`, `Qwen3.6` / `Qwen3.5`, `UI-TARS`, `OS-Atlas`,
+  `UGround`, `ShowUI`, `Aria-UI`, `GTA1`) emits a tag —
+  `[POINT:x,y:label]`, qwen2.5‑vl's attribute form `[POINT x="x" y="y"]`, Holo JSON/XML/point
+  fallbacks, or a bare box — which `PointingTagParser` reduces to a center point in
+  screenshot‑pixel space; `CompanionManager` maps that to a global AppKit coordinate;
+  `BlueCursorView` animates the cursor. Unchanged overlay. (Use a directive prompt —
+  `screenPointResponse` — to keep the tag‑return rate high; the conversational prompt drops
+  it ~half the time.) When AX hit/snap misses on dense UIs, conditional 2-pass
+  `CropZoomGeometry` localization (32 px stride rounding for Holo/Qwen3.5) refines the
+  target without wasting a second pass on easy hits.
   A request that names a window or app (`PointingTarget`) gets `windowTargetLine` after
   the user's words; the system prompt is unchanged. Grounding turns send no history. The
   article is optional and bar, box, input, composer, search bar and sidebar are control
@@ -439,6 +464,12 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   `PointSnapper`, `BlueCursorView`, `scheduleRealClick`, and `lastPointingDiagnostic` run
   identically across vision and text-only models. Vision-capable models continue using native
   vision pointing automatically.
+  **App/Site `SKILL.md` spatial hints (`AppSkillRegistry`):** 10 built-in app/site skills
+  (Xcode, Safari, Chrome, Finder, Mail, Gmail, GitHub, Slack, Figma, Terminal) plus user
+  overrides in `~/Library/Application Support/LocalClicky/app-skills/*/SKILL.md` (host >
+  bundleID priority, capped at `<= 3,500` chars) are injected on screen, pointing, and Drive
+  turns across Studio Broker, T3 Pi, and T3 Maple — leaving pinned `inkDescribe` byte-for-byte
+  untouched.
 - **Email drafts and Bear notes**: "draft an email to X in gmail saying ...", natural "hey, email <address/name> ...", and
   "send an email to <address/name> ..." (`EmailDraftPlanner`, route `.draftEmail`) alongside
   "write a note in bear: ..." (`BearNotePlanner`, route `.bearNote`) are checked first in `ConversationRouter.route`. A
@@ -468,20 +499,43 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   `"upload … to …"`, `"drive …"`, and multi-step chains like `"open Safari and search …"`,
   never stealing single-shot deterministic routes) feed directly into
   `handleDriveTranscript` → `AgentLoop` → `DriveAgentRun` → `RiskGate` + `SendGuard`
-  (`docs/plans/computer-use-unified-plan.md`). `DriveModelGuard.executionMode(...)` /
+  (`docs/plans/computer-use-unified-plan.md`, benchmarked in
+  `docs/benchmarks/cua-hybrid-baseline.md`). `DriveModelGuard.executionMode(...)` /
   `allowsComputerUse(...)` selects `DriveExecutionMode`: `.visionAndAX` on vision-capable
   backends (Studio Broker / T3 Pi: screenshot + `[e1]..[eN]` AX refs, `DriveSettings.maxSummaryCharacters` = 1500)
   or `.accessibilityOnly` on text-only backends (`pi-maple`: `0` images, AX refs up to
   `DriveSettings.maxTextOnlySummaryCharacters` = 3600 + `open_app`/`open_url`/`key`/`scroll`/
   `wait`/`ask_user`/`done`). Each step harvests reading-ordered indexed Accessibility refs
-  (`[e1]..[eN]` via `AXBackend.interactiveElements(pid:budget:)` + `ComputerUseRefFormatter`
-  with per-step diff, skipping `AXSecureTextField` subtrees), parses one action (`ActionAdapter`
-  → `AgentAction`, including additive `.clickRef(ref:label:)` and `.typeRef(ref:text:into:)`),
-  judges it with `RiskGate` + `SendGuard` (refuse / ask / allow, never shell/AppleScript or
-  blocked system apps), asks consent on `DriveRunPanel` (with `CardKeyGuard` and
+  (`[e1]..[eN]` via `AXBackend.interactiveElements(pid:budget:)` + clock/ref-normalized
+  `ComputerUseRefFormatter.diffSummary` with `0/4` false diffs, backed by pure-Swift
+  `AXSnapshotReadCache` 17-attr single-IPC batch reads with strict pre-read `AXSecureFieldGate`
+  excluding `AXValue`/`AXSelectedText`/`AXFocused`, `AXWrapperPolicy` 0-depth anonymous web
+  wrapper skipping + `maxPhysicalDepth = 48`, bounded `AXLabelSynthesizer`
+  `depth <= 3, visited <= 24, fragments <= 4` skipping `AXSecureTextField` subtrees, 1-IPC
+  `AXStaleLabelGuard` before `AXPress`, PID+startTime `AXElectronEnabler` with `3.0 s`
+  `.apiDisabled`/`.cannotComplete` backoff, and `AXSettlePoller` `30 ms` poll / `150 ms`
+  stability / `500 ms` no-change fast exit / `2500 ms` cap + layer-0 `CGWindowList` diff
+  replacing fixed Drive sleeps). `ActionAdapter` parses single actions or multi-action batches
+  (`{"actions":[...]}` up to `6` actions/turn — `-60%` LLM round-trips on a 5-step task) across
+  `coordinateRange = 0...1000`, Qwen3.5/Holo XML `<tool_call><function=...>`, direct tool names
+  `{"name":"click",...}`, 4-element `[x1,y1,x2,y2]` bbox centers, `.clickRef`/`.typeRef`,
+  `double_click`, `right_click`, targeted `scrollAt`, and `"submit": true` expansion to
+  `[type, .key("return")]`, returning specific `ParseError.modelFeedback` self-correction with
+  `historySteps = 6`. `DriveLoopGuard` detects stuck repeats, 2-/3-cycle oscillation, scoped
+  click caps, and empty-scroll reverse hints using clock-masked & ref-stripped
+  `normalizeScreenSignature`; conditional 2-pass `CropZoomGeometry` (32 px stride rounding for
+  Holo/Qwen3.5) refines clicks when AX hit/snap misses; `AppSkillRegistry` injects matching
+  app/site `SKILL.md` spatial hints. Every action in a batch is judged individually by
+  `RiskGate` + `SendGuard` (refuse / ask / allow, never shell/AppleScript or blocked system
+  apps), enforces `needsForeground`, `targetUnchanged`, and takeover checks, supports global
+  `Drive dry-run (plan only)` mode, asks consent on `DriveRunPanel` (with `CardKeyGuard` and
   `DriveSettings.timeoutChoices`), and executes in the background via `AXBackend` or, after
   foreground consent / `"in the foreground"`, via `ClickActionExecutor` and `DriveInputExecutor`
-  (tagged with `InputInterlock.agentEventTag`, stopped by user keys or 12 pt mouse travel).
+  (tagged with `InputInterlock.agentEventTag`, stopped by user keys or mouse travel per
+  `InputInterlock.InterlockSensitivity`: `Sensitive` 5 pt / `Standard` 12 pt / `Drift-tolerant`
+  16 pt + 64 pt cap). LocalClicky intentionally keeps pure-Swift `AXBackend` as its core
+  engine (zero TCC permission split, Safari + native desktop app parity), while allowing
+  optional vetted `vercel-labs/agent-browser` CDP tooling for Chromium-specific workflows.
 
 See `docs/ARCHITECTURE.md` for the full pipeline.
 
@@ -491,13 +545,17 @@ See `docs/ARCHITECTURE.md` for the full pipeline.
 |---|---|
 | `Sources/LocalBrainKit/InferenceProvider.swift` | Shared `InferenceProvider` protocol, `InferenceBackend` enum, `ProviderCatalog`, `ModelProfile`, and `ModelProfileStore`. |
 | `Sources/LocalBrainKit/PiHarnessClient.swift` | JSON‑RPC client (`PiJSONLFramer`, `PiSecurityPolicy`) for warm `pi-t3` and `pi-maple` subprocesses, with proactive `prewarm()`, warm-session `(provider, modelId)` / `thinkingLevel` RPC caching, and live-worker `cachedVersion` reuse in `probe()`. |
-| `Sources/LocalBrainKit/OpenAICompatClient.swift` | Loopback OpenAI‑compatible streaming client for Studio Broker (`127.0.0.1:8895/v1`) with `/v1/models` filtering and `chat_template_kwargs` (`enable_thinking`) forwarding from `thinkingLevel`. |
+| `Sources/LocalBrainKit/OpenAICompatClient.swift` | Loopback OpenAI‑compatible streaming client for Studio Broker (`127.0.0.1:8895/v1`) with `/v1/models` filtering, `chat_template_kwargs` (`enable_thinking`) forwarding, zero-redirect `NoRedirectDelegate` localhost hardening, and SSE `delta.tool_calls` assembly. |
 | `Sources/LocalClicky/Local/PiProcessTransport.swift` | App-layer lifecycle manager (`PiHarnessRuntime`) for warm `pi-t3` / `pi-maple` workers and quit-time shutdown. |
 | `Sources/LocalClicky/Panel/ModelCreatorSheet.swift` | UI sheet for creating and managing local `ModelProfile` entries across Studio Broker, T3 Pi, and T3 Maple. |
 | `Sources/LocalClicky/Agent/AgentSessionSupport.swift` | Shared UI positioning (`AgentCardMargins`), VoiceOver, and foreground-interlock helpers across agent runs. |
 | `Sources/LocalClicky/App/VoiceSessionController.swift` | Coordinates Talk (`Hold` / `Tap toggle`) shortcut transitions, audio power updates, and dictation lifecycle for `CompanionManager`. |
 | `Sources/LocalClicky/App/OverlaySceneCoordinator.swift` | Manages multi-monitor cursor overlay windows, transient fade-out, assistant marks, and kept-sketch windows for `CompanionManager`. |
-| `Sources/LocalBrainKit/PointingTag.swift` | Parses `[POINT:…]` / bounding boxes → a single center point. |
+| `Sources/LocalBrainKit/PointingTag.swift` | Parses `[POINT:…]`, Holo JSON/XML/point fallbacks, and bounding boxes → a single center point. |
+| `Sources/LocalBrainKit/CropZoomGeometry.swift` | Conditional 2-pass crop-zoom localization (32 px stride rounding for Holo/Qwen3.5) when AX hit/snap misses. |
+| `Sources/LocalBrainKit/SelectionContext.swift` | Per-role model selection context prioritizing dedicated grounding models (`temperature: 0.0`) on pointing/grounding turns. |
+| `Sources/LocalBrainKit/DesktopCommandPlanner.swift` | Instant zero-LLM desktop command planner (`.desktopCommand`: tabs, back/forward, zoom, scroll + 15 s stateful `"a little more"` repeat, bare double/right click, copy screenshot) with strict non-hijack & `SendGuard` safety. |
+| `Sources/LocalBrainKit/AppSkillRegistry.swift` | 10 built-in app/site `SKILL.md` spatial hints (Xcode, Safari, Chrome, Finder, Mail, Gmail, GitHub, Slack, Figma, Terminal) + user overrides in `~/Library/Application Support/LocalClicky/app-skills/*/SKILL.md` (host > bundleID priority, `<= 3,500` chars) across all 3 engines. |
 | `Sources/LocalBrainKit/TextGroundingContext.swift` | Zero-image coordinate grounding core (`OCRTextBox`, `TextGroundingAXElement`, `TextGroundingContext.promptBlock`, `TextGroundingContext.pointSystemPrompt`) enabling `.screenPoint`, `.screenClick`, and point-then-draw marks (`Point→AX+OCR` / `Click→AX+OCR` / `Draw→AX+OCR`) on text-only models across all 3 engines. |
 | `Sources/LocalBrainKit/LocalPrompts.swift` | System prompts (with LocalClicky identity) for screen / text / onboarding. |
 | `Sources/LocalBrainKit/ConversationRouter.swift` | Per‑turn routing: clipboard / app‑launch / browser command vs screen vs text (with page-first routing for open browser pages). |
@@ -514,8 +572,8 @@ See `docs/ARCHITECTURE.md` for the full pipeline.
 | `Sources/LocalClicky/Overlay/SketchControlsPillWindow.swift` | Floating non-activating dark-glass hover controls pill (`Pause`/`Play`, `Replay`, `Keep`, `Esc`) positioned below unkept conceptual sketches. |
 | `Sources/LocalBrainKit/PointThenDraw.swift` | Circle and arrow requests are drawn by the app from the grounding model's `[POINT]` (point route prompt), not from a model-written SHAPE tag: ring radius from the Accessibility frame under the point (at most 300 x 120 pt) else a named default, arrow tail toward the side with more room. Line, curve, polygon and highlight keep the shape-tag route, and `defaults write … drawCircleArrowWithModelShapeTags -bool YES` sends circle and arrow back to it for the eval. Placeholder radius and arrow length are set from DEV. The model's copy of the ink has a 3 px core floor (`InkTurn.minimumCoreWidthInImagePixels`) and its close-up is cut from the clean capture. |
 | `Sources/LocalBrainKit/AgentTaskPlanner.swift`, `AgentRun.swift`, `MediaRun{Machine,Driver}.swift`, `MediaResultPicker.swift`, `MediaPlaybackCheck.swift`, `AgentNarration.swift`, `ConsentAnswer.swift`, `InputInterlock.swift`, `WebPageReading.swift`, `AttemptGate.swift`, `WebContentAccess.swift`, `YouTubeSearchResults.swift`, `EmailDraftPlanner.swift`, `ComposeTarget.swift`, `SpelledAddress.swift`, `StrictURLEncoder.swift`, `DraftWriter.swift`, `DraftPrompts.swift`, `DraftRun.swift`, `LabelMap.swift`, `BearNotePlanner.swift`, `SendGuard.swift` | Computer use (and email drafts, Bear notes, the send guard), pure and unit‑tested: trigger, caps and step record, the state machine and its driver (`MediaRunWorld` is the seam), result picker, playback checks, fixed narration, spoken yes/no, takeover rules, page-reading decisions. |
-| `Sources/LocalBrainKit/AgentAction.swift`, `ActionAdapter.swift`, `RiskGate.swift`, `AgentLoop.swift`, `DriveMode.swift`, `DriveCards.swift`, `ComputerUseRefIndex.swift`, `ComputerUseRouting.swift` | Unified Computer Use & Drive mode core, pure and unit‑tested: action enum (including `.clickRef(ref:label:)` and `.typeRef(ref:text:into:)`), JSON/Qwen reply parser, risk gate, step loop (`AgentWorld`), `DriveExecutionMode` (`.visionAndAX` vs `.accessibilityOnly`) via `DriveModelGuard.executionMode`/`allowsComputerUse`, `[e1]..[eN]` reading-order AX index & diff (`ComputerUseRefFormatter`, skipping `AXSecureTextField`), multi-step voice intent (`ComputerUseIntent` → `.computerUse`), and card/VoiceOver/app-voice wording. |
-| `Sources/LocalClickyActions/{ActionBackend,AccessibilityActions}.swift` | `ActionBackend` protocol (`WebPageDocument`, `readWebPage`), `ActionBackends.current()`, and `AXBackend` (zero-scroll full-page `AXWebArea` reading with `AXSecureTextField` exclusion, Chrome links/buttons + background `AXPress`, and `interactiveElements(pid:budget:)` reading-ordered interactive AX harvest). |
+| `Sources/LocalBrainKit/AgentAction.swift`, `ActionAdapter.swift`, `RiskGate.swift`, `AgentLoop.swift`, `DriveLoopGuard.swift`, `DriveMode.swift`, `DriveCards.swift`, `ComputerUseRefIndex.swift`, `ComputerUseRouting.swift` | Unified Computer Use & Drive mode core, pure and unit‑tested: action enum (`.clickRef`, `.typeRef`, `double_click`, `right_click`, targeted `scrollAt`), `ActionAdapter` (`coordinateRange = 0...1000`, Qwen3.5/Holo XML `<tool_call><function=...>`, direct tool names, 4-element bbox centers, `"submit": true` expansion, multi-action `{"actions":[...]}` batches up to 6 actions/turn, specific `ParseError.modelFeedback`), `DriveLoopGuard` (clock-masked & ref-stripped `normalizeScreenSignature`, stuck-repeat, 2-/3-cycle oscillation, scoped click cap, empty-scroll reverse hint), risk gate, step loop (`AgentWorld`, `historySteps = 6`, global `Drive dry-run`), `DriveExecutionMode` (`.visionAndAX` vs `.accessibilityOnly`), clock/ref-normalized `[e1]..[eN]` AX index & diff (`ComputerUseRefFormatter.diffSummary`, skipping `AXSecureTextField`), multi-step voice intent (`ComputerUseIntent` → `.computerUse`), `InputInterlock.InterlockSensitivity` presets, and card/VoiceOver/app-voice wording. |
+| `Sources/LocalClickyActions/{ActionBackend,AccessibilityActions,AXSnapshotReadCache,AXLabelAndStaleGuard,AXElectronEnabler,AXSettlePoller}.swift` | Pure-Swift `ActionBackend` / `AXBackend`: zero-scroll full-page `AXWebArea` reading, `AXSnapshotReadCache` (17-attr single-IPC `AXUIElementCopyMultipleAttributeValues` with pre-read `AXSecureFieldGate` excluding `AXValue`/`AXSelectedText`/`AXFocused`), `AXWrapperPolicy` (0-depth anonymous web wrapper skip, `maxPhysicalDepth = 48`), bounded `AXLabelSynthesizer` (`depth <= 3, visited <= 24, fragments <= 4`, skipping `AXSecureTextField`), 1-IPC `AXStaleLabelGuard` before `AXPress`, PID+startTime `AXElectronEnabler` (`3.0 s` `.apiDisabled`/`.cannotComplete` backoff), and `AXSettlePoller` (`30 ms` poll / `150 ms` stability / `500 ms` no-change fast exit / `2500 ms` cap + layer-0 `CGWindowList` diff). Tested by `Tests/LocalClickyActionsTests` (`24` offline tests). |
 | `Sources/LocalClicky/Agent/*` | `MediaAgentRun` (the app's `MediaRunWorld`: Chrome, consent, interlocks), `DraftAgentRun` and `DraftRunPanel` (the app's `DraftRunWorld` and its card), `DriveAgentRun` and `DriveRunPanel` (the app's `AgentWorld` and step/consent card for drive mode), `YouTubeDirectSearch` (the search-page fetch), `AgentRunPanel` (step card, consent question), `GhostPointerWindow` (faint click‑through arrow). |
 | `Sources/LocalClicky/Actions/ClickActionExecutor.swift`, `DriveInputExecutor.swift` | Posts tagged foreground clicks (`ClickActionExecutor`) and tagged foreground typing, key combos, and scroll (`DriveInputExecutor`). |
 | `Sources/LocalBrainKit/SpokenLanguage.swift` | Bilingual EN + Bengali (বাংলা) mode (`SpokenLanguageMode`), explicit STT/TTS engine preferences (`VoiceSTTPreference`, `VoiceTTSPreference`) with Maple‑mode `.onDeviceCPU` `Auto` resolution, script/Banglish/switch detection (`SpokenLanguageDetector`, 3-turn sticky context, one-off translation separation, `detectSpeechLanguage` `>= 25%` Bengali-letter threshold), and dual-boundary Bengali Unicode prompt enforcement (`responseLanguageInstruction` + `appendingUserTurnLanguageReminder`). |
@@ -526,7 +584,7 @@ See `docs/ARCHITECTURE.md` for the full pipeline.
 | `Sources/LocalBrainKit/SpokenTextSegmenter.swift` | Splits a streaming answer into speakable sentences on `.`/`!`/`?` and Bengali dari (`।`), skipping `[POINT]` tags (`SpokenTextSanitizer` expands email addresses and standalone domains, caps chunks at `150` chars, preserves `U+0980..U+09FF` and conjunct joiners, and `prepareForBengaliVITS` normalizes Bengali `৭`/`৯`, ASCII `0–9`, and unsupported ASCII punctuation for `vits-coqui-bn-custom_female`). |
 | `Sources/LocalBrainKit/BrowserCommandPlanner.swift`, `CustomSites.swift` | Maps a spoken command → concrete browser URLs (known‑site table, Gmail compose, plus the user's own `ModelPreferences.customSites` name → address table, empty by default, tried first). |
 | `Sources/LocalBrainKit/AppCommandPlanner.swift` | Pure NL → app‑name extraction + deterministic install‑name matching (used by the launcher and unit‑tested). |
-| `Sources/LocalBrainKit/LocalModels.swift` | Default backend (`.studioBroker`), `ModelRole`, per‑role context windows, `visionModelIdMarkers`, `isLikelyGroundingCapable`. |
+| `Sources/LocalBrainKit/LocalModels.swift` | Default backend (`.studioBroker`), `ModelRole`, per‑role context windows, `visionModelIdMarkers` (`holo`, `qwen3.6`, etc.), `[0, 1000]` normalized pointing detection, `isDedicatedGroundingModel` (Holo, UI-TARS, OS-Atlas, UGround, ShowUI, Aria-UI, GTA1), `isLikelyGroundingCapable`. |
 | `Sources/LocalBrainKit/WebReachTool.swift` | The one opt‑in cloud call: web read + search via Jina Reader (`r.jina.ai`). |
 | `Sources/LocalClicky/App/CompanionManager.swift` | Central state machine; answer pipeline + actions (browser/app/clipboard/give‑text/web‑reach) + per‑role backend/model selection + blue side‑text (intro/joke) + streaming TTS. |
 | `Sources/LocalClicky/App/LocalClickyApp.swift` | Menu‑bar app entry point. |
@@ -545,8 +603,9 @@ See `docs/ARCHITECTURE.md` for the full pipeline.
 | `Sources/LocalClicky/Capture/InkTurnPreparer.swift`, `AccessibilityHarvester.swift` | At key up: composite the ink onto the press‑time JPEG, cut the close‑up, harvest AX elements under the ink (200 ms budget, off main). |
 | `Sources/LocalClicky/Capture/ScreenTextRecognizer.swift` | 100% on‑device Apple Vision OCR (`VNRecognizeTextRequest`) on `InkTurn.tightOCRRect` (plus nearby crop context), full‑screen OCR fallback (`Ink→OCR` / `Screen→OCR`), and `recognizeTextBoxes` (top-left screenshot pixel coordinates for `TextGroundingContext`). |
 | `Sources/localbrain-harness/main.swift` | Headless end‑to‑end verification CLI. |
-| `docs/SHORTCUTS-AND-CAPABILITIES.md` | Complete reference for keyboard shortcuts, conflict rules, per-engine capability/limitation matrix, voice triggers, and self-introspection. |
+| `docs/SHORTCUTS-AND-CAPABILITIES.md` | Complete reference for keyboard shortcuts, conflict rules, per-engine capability/limitation matrix, voice triggers, zero-LLM desktop commands, app/site skills, and self-introspection. |
 | `docs/VOICE-AND-ADVOCATE.md` | Guide to multilingual EN/বাংলা voice, configurable local STT/TTS stack, Maple-mode `0%` Studio default, and Silent Conversational Advocate. |
+| `docs/benchmarks/cua-hybrid-baseline.md` | Offline BEFORE vs. AFTER benchmark table & raw JSON from `localbrain-harness --cua-bench` (`TASK-65..69`). |
 
 ## Build & verify
 
@@ -557,13 +616,14 @@ swift run localbrain-harness --selftest          # unit checks: parser + router 
 swift run localbrain-harness --providers         # probe Studio Broker, T3 Pi, and T3 Maple
 swift run localbrain-harness --ping studio-broker # live streaming turn against Studio Broker (or pi-t3 / pi-maple)
 swift run localbrain-harness --drive-sim         # deterministic headless AgentLoop + DriveModelGuard simulation (12 checks: Vision+AX & text-only Maple AX-only)
+swift run localbrain-harness --cua-bench         # deterministic offline Hybrid CUA & Grounding benchmark (Suites 1..5, docs/benchmarks/cua-hybrid-baseline.md)
 swift run localbrain-harness --visual-probe [backend] [modelId] # live Phase 1 & Phase 2 (2D/3D) visual probes (studio-broker|pi-maple|pi-t3)
 swift run localbrain-harness --probe-browser-page [filter]      # zero-model local AX browser page read diagnostic
 swift run localbrain-harness --webreach "latest mars news" # the opt‑in web tool, end‑to‑end
 scripts/build-app.sh && scripts/package-dmg.sh   # produce .app + DMG
 ```
 
-Xcode is installed on the dev machine, so `swift test` runs the unit tests (569+). On a
+Xcode is installed on the dev machine, so `swift test` runs the unit tests (`1,371` tests across `LocalBrainKitTests` + `LocalClickyActionsTests`). On a
 Command‑Line‑Tools‑only machine do **not** run it: XCTest ships with full Xcode; use
 `localbrain-harness --selftest` instead, or run the tests in Xcode.
 

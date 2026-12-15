@@ -27,6 +27,51 @@ struct CompanionScreenCapture: Sendable {
 @MainActor
 enum CompanionScreenCaptureUtility {
 
+    /// Captures only the display under the cursor as a native-resolution `CGImage`
+    /// plus its AppKit point size, excluding LocalClicky's own windows. Used by
+    /// zero-LLM clipboard screenshot commands to avoid a lossy JPEG round-trip.
+    static func captureCursorScreenCGImage() async throws -> (cgImage: CGImage, pointSize: NSSize) {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        guard !content.displays.isEmpty else {
+            throw NSError(domain: "CompanionScreenCapture", code: -1,
+                          userInfo: [NSLocalizedDescriptionKey: "No display available for capture"])
+        }
+
+        let mouseLocation = NSEvent.mouseLocation
+        let ownBundleIdentifier = Bundle.main.bundleIdentifier
+        let ownAppWindows = content.windows.filter { window in
+            window.owningApplication?.bundleIdentifier == ownBundleIdentifier
+        }
+
+        var nsScreenByDisplayID: [CGDirectDisplayID: NSScreen] = [:]
+        for screen in NSScreen.screens {
+            if let screenNumber = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID {
+                nsScreenByDisplayID[screenNumber] = screen
+            }
+        }
+
+        let display = content.displays.first { candidate in
+            let frame = nsScreenByDisplayID[candidate.displayID]?.frame ?? candidate.frame
+            return frame.contains(mouseLocation)
+        } ?? content.displays[0]
+
+        let displayFrame = nsScreenByDisplayID[display.displayID]?.frame
+            ?? CGRect(x: display.frame.origin.x, y: display.frame.origin.y,
+                      width: CGFloat(display.width), height: CGFloat(display.height))
+        let scaleFactor = nsScreenByDisplayID[display.displayID]?.backingScaleFactor ?? 1.0
+
+        let filter = SCContentFilter(display: display, excludingWindows: ownAppWindows)
+        let configuration = SCStreamConfiguration()
+        configuration.width = max(1, Int((CGFloat(display.width) * scaleFactor).rounded()))
+        configuration.height = max(1, Int((CGFloat(display.height) * scaleFactor).rounded()))
+
+        let image = try await SCScreenshotManager.captureImage(
+            contentFilter: filter,
+            configuration: configuration
+        )
+        return (image, NSSize(width: displayFrame.width, height: displayFrame.height))
+    }
+
     /// Captures only the display under the cursor. The response pipeline sends a
     /// single image to the vision model, so avoiding secondary-display captures
     /// removes unnecessary ScreenCaptureKit and JPEG work on multi-monitor Macs.

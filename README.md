@@ -65,14 +65,14 @@ Key feature references:
 | Answering / reasoning | Claude (cloud) | **local model via Studio Broker, T3 Pi, or T3 Maple** |
 | Seeing your screen (vision) | Claude vision (cloud) | **local vision model + 100% on-device Apple Vision OCR fallback across Studio Broker, T3 Pi, and T3 Maple** |
 | Full-page browser Q&A | viewport screenshot only | **reads the full open webpage below the fold locally via Accessibility (Safari, Chrome, Brave, Edge, Arc, Orion, Firefox, Dia) with zero scrolling** |
-| Pointing the blue cursor | Claude `[POINT]` coords | **local grounding VLM or zero-image `AX + On-device OCR` `[POINT]` across Studio Broker, T3 Pi, and T3 Maple → same overlay** |
+| Pointing the blue cursor | Claude `[POINT]` coords | **first-class `Holo-3.1` / Qwen-VL / UI-TARS / OS-Atlas / UGround / ShowUI / Aria-UI / GTA1 (`[0, 1000]` norm, `0.0` temp, conditional 2-pass crop-zoom) or zero-image `AX + On-device OCR` `[POINT]` across Studio Broker, T3 Pi, and T3 Maple → same overlay** |
 | Animated sketches & visual stage | — | **smooth hand-drawn 120 FPS sketches + 100% offline 2D/3D interactive SVG/WebGL1/Canvas2D stage (`window.LCInk` & `window.LC3D`)** |
 | Text-to-speech | ElevenLabs (cloud) | **configurable local TTS: Studio Speech Server (`svara-tts`), on-device CPU neural (`Kokoro-82M` / Piper / `vits-coqui-bn-custom_female`), or Apple Voice (`Auto` defaults to on-device CPU in Maple mode)** |
 | Silent Advocate & Answer Cue | — | **toggleable (`Option + Shift + Space`) 3-mode silent overlay (`Coach` \| `Answer Cue` \| `Both`): Claims Ledger coaching, live-streaming talking points with 6 tactical moves (`ANSWER`, `STAY SILENT`, `PAUSE`, `SLOW DOWN`, `ASK BACK`, `REFRAME`), local Personal Facts, 100% silent & screen-share-invisible across all 3 backends** |
 | Top-center Chat History notch (text + voice) | — | **slim dark-glass pull-down notch (`176 × 24` pt) flush below the menu bar: hover for a 50-turn live-streaming transcript (`Copy`, `Copy All`, `Pin`, `Clear`, `You` / `You · Typed` / `You · Live` badges) or click to type directly through the unified pipeline with Mic, silent-by-default Speak Aloud toggle, and Send/Stop (focus-safe `.nonactivatingPanel` & screen-share-invisible)** |
 | Per-role routing & profiles | — | **mix engines per role (`chat`, `vision`, `grounding`, `drive`) + custom `ModelProfile`s** |
-| Open apps / browser / clipboard | — | **deterministic, on-device actions** |
-| Computer use & Drive mode | none | **unified `Vision + AX` (Studio Broker / T3 Pi) & text-only `AX-only` (`pi-maple`, 0 screenshots) built directly into Talk & Live Companion on natural voice triggers** |
+| Open apps / browser / desktop commands / clipboard | — | **instant (`< 15 ms`, `0` LLM calls) deterministic actions: tabs, back/forward, zoom, scroll + `"a little more"` repeat, double/right click, copy screenshot, apps, URLs, clipboard** |
+| Computer use & Drive mode | none | **unified `Vision + AX` (Studio Broker / T3 Pi) & text-only `AX-only` (`pi-maple`, 0 screenshots) with multi-action batching (up to 6/turn), `DriveLoopGuard`, adaptive AX settle polling, 10 built-in app/site `SKILL.md` hints, and `Drive dry-run` built directly into Talk & Live Companion** |
 | Play a video on YouTube | none | **looks the video up, asks with its title, opens it after your yes, no model involved** |
 | Internet (opt-in) | — | **on request only** — *"what's the latest… online"* (the one cloud exception) |
 | Analytics / telemetry | PostHog (full transcript!) | **none** |
@@ -419,6 +419,8 @@ submit a form, send a message, delete, or buy anything.
 | "write a note in bear: buy milk", "add buy flowers to my groceries note in bear" | creates or appends to a Bear note through Bear's own link, in the background, tagged `clicky`; says "added the note to bear." |
 | "click send", "press the send button" | refused out loud, never clicked |
 | "launch spotify", "open the notes app", "open terminal" | opens an installed Mac app |
+| "next tab", "previous tab", "tab 1..9", "go back", "go forward", "zoom in", "zoom out", "reset zoom" | instant zero-LLM desktop navigation (`< 15 ms`, `0` model calls) |
+| "scroll down", "scroll up", then "a little more" (within 15 s); "double click", "right click"; "copy screenshot" | instant zero-LLM scrolling (stateful 15 s repeat after a confirmed local scroll), pointer actions at cursor, or screenshot-to-clipboard — with strict non-hijack & `SendGuard` safety |
 | "copy your answer", "copy that to my clipboard" | copies the last spoken answer to the clipboard |
 
 **Custom sites.** You can give a site your own spoken name, for example a dashboard on this Mac. It is a setting, empty by default, and nothing personal is built in. The name is what you say, the value is an http or https address; anything else is ignored. A speech-to-text spelling of a name is just another entry. Names are matched longest first, before the built-in sites.
@@ -477,19 +479,36 @@ Computer Use pipeline across **Studio Broker**, **T3 Pi**, and text-only **T3 Ma
   type …"*. Single-shot deterministic actions (*"open spotify"*, *"open gmail"*,
   *"draft an email..."*, *"play X on youtube"*) are never hijacked.
 - **Hybrid `Vision + AX` and text-only `AX-only`:** on every step, LocalClicky harvests an
-  indexed Accessibility table (`[e1]..[eN]` in reading order, skipping password fields) so
-  the model can target real controls directly (`click_ref` / `type_ref`). Vision models on
-  **Studio Broker** or **T3 Pi** receive both the screenshot and `[e1]..[eN]` refs; text-only
+  indexed Accessibility table (`[e1]..[eN]` in reading order, skipping password fields) via a
+  single-IPC batched `AXSnapshotReadCache` + adaptive `AXSettlePoller` (replacing fixed sleeps) so
+  the model can target real controls directly (`click_ref` / `type_ref`, plus `double_click`,
+  `right_click`, targeted `scrollAt`, and `"submit": true`). Vision models on **Studio Broker**
+  or **T3 Pi** — including first-class **`Holo-3.1-35B-A3B`**, `Qwen3.6` / `Qwen3.5`, `UI-TARS`,
+  `OS-Atlas`, `UGround`, `ShowUI`, `Aria-UI`, and `GTA1` (`[0, 1000]` normalized coords, `0.0`
+  temperature, XML `<tool_call>` / direct JSON / 4-element bbox support, and conditional 2-pass
+  crop-zoom when AX snap misses) — receive both the screenshot and `[e1]..[eN]` refs; text-only
   models like **T3 Maple** skip screenshots (`0` images) and drive macOS apps and browser
   pages cleanly through AX refs plus `open_app`, `open_url`, `key`, `scroll`, `wait`,
   `ask_user`, and `done`.
-- **Shared safety rails:** every action passes through `RiskGate` and `SendGuard`, never
-  allows shell/AppleScript execution or blocked system/password apps, asks explicit consent
-  on the floating `DriveRunPanel` card before risky/cross-app/foreground steps, and stops
-  immediately on **Escape**, any user key, or 12 pt of mouse movement.
+- **Multi-action batching, loop guard & app/site spatial hints:** models can emit up to **6
+  actions per turn** (`{"actions":[...]}` — cutting LLM round-trips by **60%** on 5-step tasks)
+  with strict per-action `RiskGate`, `SendGuard`, foreground, and target-unchanged checks.
+  `DriveLoopGuard` (clock-masked & ref-stripped signatures, stuck-repeat / 2- & 3-cycle
+  oscillation detection, empty-scroll reverse hints), `historySteps = 6`, specific parse-error
+  feedback, and **10 built-in App/Site `SKILL.md` spatial hints** (Xcode, Safari, Chrome, Finder,
+  Mail, Gmail, GitHub, Slack, Figma, Terminal — overridable via
+  `~/Library/Application Support/LocalClicky/app-skills/*/SKILL.md`) keep runs fast and accurate
+  across all three backends.
+- **Shared safety rails & controls:** every action passes through `RiskGate` and `SendGuard`,
+  never allows shell/AppleScript execution or blocked system/password apps, asks explicit consent
+  on the floating `DriveRunPanel` card before risky/cross-app/foreground steps, supports a global
+  **`Drive dry-run (plan only)`** toggle, and stops immediately on **Escape**, any user key, or
+  mouse movement according to your **`InterlockSensitivity`** preset (`Sensitive` 5 pt /
+  `Standard` 12 pt / `Drift-tolerant` 16 pt).
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) ("Unified cross-backend Computer Use &
-Drive mode") and `docs/plans/computer-use-unified-plan.md` for details.
+Drive mode"), [`docs/benchmarks/cua-hybrid-baseline.md`](docs/benchmarks/cua-hybrid-baseline.md),
+and `docs/plans/computer-use-unified-plan.md` for details.
 
 ## Internet (the one opt-in online feature)
 
@@ -598,6 +617,7 @@ swift run localbrain-harness --selftest                  # unit checks: parser, 
 swift run localbrain-harness --providers                 # probe Studio Broker, T3 Pi, and T3 Maple
 swift run localbrain-harness --ping studio-broker        # live streaming turn against Studio Broker
 swift run localbrain-harness --drive-sim                 # headless AgentLoop + DriveModelGuard simulation (12 checks: Vision+AX & text-only Maple AX-only)
+swift run localbrain-harness --cua-bench                 # offline Hybrid CUA & Grounding benchmark (Holo-3.1, batching, loop/diff guards, zero-LLM commands, rich actions)
 swift run localbrain-harness --visual-probe studio-broker # live Phase 1 & Phase 2 (2D/3D) visual probes (or pi-maple / pi-t3)
 swift run localbrain-harness --probe-browser-page        # zero-model local AX browser page read diagnostic (optional filter: safari|chrome|…)
 swift run localbrain-harness --webreach "latest mars news"  # the opt-in web tool, end-to-end
