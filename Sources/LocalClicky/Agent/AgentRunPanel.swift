@@ -55,7 +55,7 @@ final class AgentCardPanel: NSPanel {
     private func route(_ keyCode: UInt16, isRepeat: Bool) {
         let now = ProcessInfo.processInfo.systemUptime
         switch keyGuard?.answer(keyCode: keyCode, isRepeat: isRepeat, at: now) {
-        case .yes: onYes?()
+        case .yes, .alwaysForApp: onYes?()
         case .no: onNo?()
         case nil: break
         }

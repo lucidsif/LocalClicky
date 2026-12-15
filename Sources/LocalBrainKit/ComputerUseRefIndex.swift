@@ -336,6 +336,9 @@ public enum ComputerUsePrompts {
             {"action":"type","text":"words to type","into":"label of the field"}
             {"action":"key","combo":"cmd+f"}
             {"action":"scroll","direction":"down","amount":3}
+            {"action":"menu","path":"File > Export..."}
+            {"action":"drag","from_x":100,"from_y":200,"to_x":400,"to_y":200,"label":"Slider"}
+            {"action":"hover","x":500,"y":300,"label":"Icon"}
             {"action":"open_app","name":"Notes"}
             {"action":"open_url","url":"https://example.com"}
             {"action":"wait","seconds":2}
@@ -345,12 +348,14 @@ public enum ComputerUsePrompts {
         case .accessibilityOnly:
             modeBlock = """
             there is no screenshot this turn. each turn you get an indexed [e1]..[eN] accessibility element list of the active app and your last few steps. reply with one json object (or {"thought":"...","actions":[...]} for up to 6 safe known steps).
-            act exclusively through [eN] refs (click_ref, type_ref, targeted scroll) or app, url, key, scroll, wait, ask_user, and done actions. add "submit":true on type_ref to press return after typing. do not guess pixel coordinates.
+            act exclusively through [eN] refs (click_ref, type_ref, hover, targeted scroll) or menu, app, url, key, scroll, wait, ask_user, and done actions. add "submit":true on type_ref to press return after typing. do not guess pixel coordinates.
             allowed actions:
             {"action":"click_ref","ref":"e1","label":"what you click"}
             {"action":"type_ref","ref":"e2","text":"words to type","into":"label of the field"}
             {"action":"key","combo":"cmd+f"}
             {"action":"scroll","direction":"down","amount":3}
+            {"action":"menu","path":"File > Export..."}
+            {"action":"hover","ref":"e4","label":"Row"}
             {"action":"open_app","name":"Notes"}
             {"action":"open_url","url":"https://example.com"}
             {"action":"wait","seconds":2}

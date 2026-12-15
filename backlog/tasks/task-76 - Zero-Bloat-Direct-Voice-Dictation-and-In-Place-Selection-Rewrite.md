@@ -3,9 +3,10 @@ id: TASK-76
 title: >-
   Zero-Bloat Direct Voice Dictation & In-Place Selection Rewrite ("Hands-Free
   Writing")
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-15T22:20:00Z'
+updated_date: '2026-12-15T22:43:00Z'
 labels:
   - voice
   - ux

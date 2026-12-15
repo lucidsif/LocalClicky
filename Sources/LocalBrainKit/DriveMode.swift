@@ -215,8 +215,8 @@ public enum DriveForeground {
         case .click, .clickRef: return !(hasTarget && canPress)
         case .doubleClick, .rightClick: return true
         case .type, .typeRef: return !(hasTarget && canSetValue)
-        case .key, .scroll, .scrollAt: return true
-        case .openApp, .openURL, .wait, .askUser, .done: return false
+        case .key, .scroll, .scrollAt, .drag, .hover: return true
+        case .menu, .openApp, .openURL, .wait, .askUser, .done: return false
         }
     }
 }

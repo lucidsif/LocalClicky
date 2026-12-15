@@ -20,16 +20,22 @@ import AppKit
 import LocalBrainKit
 import SwiftUI
 
-/// A panel that can become key only while a question is up, and routes the answer keys through the guard.
+/// A panel that can become key while a consent question is up (routing Return/Enter/Escape through
+/// `CardKeyGuard`) or while the user is typing into the inline steering field.
 final class DriveCardPanel: NSPanel {
     var allowsKey = false
+    var allowsSteeringKey = false
     var onAnswer: ((ConsentAnswer) -> Void)?
+    var onCancelSteering: (() -> Void)?
     private var keyGuard: CardKeyGuard?
-    override var canBecomeKey: Bool { allowsKey }
+    override var canBecomeKey: Bool { allowsKey || allowsSteeringKey }
 
     override func becomeKey() {
         super.becomeKey()
-        guard allowsKey else { return }
+        guard allowsKey else {
+            keyGuard = nil
+            return
+        }
         let down = Set(CardKeyGuard.answerKeyCodes.filter {
             CGEventSource.keyState(.combinedSessionState, key: CGKeyCode($0))
         })
@@ -42,13 +48,18 @@ final class DriveCardPanel: NSPanel {
     }
 
     override func keyUp(with event: NSEvent) {
-        keyGuard?.keyUp(event.keyCode)
+        if allowsKey { keyGuard?.keyUp(event.keyCode) }
         super.keyUp(with: event)
     }
 
     override func cancelOperation(_ sender: Any?) {
-        guard allowsKey else { return super.cancelOperation(sender) }
-        route(CardKeyGuard.escapeKeyCode, isRepeat: false)
+        if allowsKey {
+            route(CardKeyGuard.escapeKeyCode, isRepeat: false)
+        } else if allowsSteeringKey {
+            onCancelSteering?()
+        } else {
+            super.cancelOperation(sender)
+        }
     }
 
     private func route(_ keyCode: UInt16, isRepeat: Bool) {
@@ -74,6 +85,11 @@ final class DriveCardModel: ObservableObject {
     /// Whether the card names Return and Escape; false when it could not take the keyboard.
     @Published fileprivate(set) var showsKeyHints = true
     @Published fileprivate(set) var end: EndCard?
+
+    // Active run controls (shown only while `end == nil`)
+    @Published var isPaused: Bool = false
+    @Published var canUndo: Bool = false
+    @Published var isSteerFieldOpen: Bool = false
 
     // Live run telemetry
     @Published var isDryRun: Bool = false
@@ -105,16 +121,33 @@ final class DriveRunPanel {
     private let onAnswer: (ConsentAnswer) -> Void
     private let onStop: () -> Void
     private let onClose: () -> Void
+    private let onPauseToggle: () -> Void
+    private let onSteer: (String) -> Void
+    private let onUndo: () -> Void
+    private let onSteeringActiveChanged: (Bool) -> Void
     private var cardPanel: DriveCardPanel?
     private var hostingView: NSHostingView<DriveCardView>?
+    private var steeringPreviousApp: NSRunningApplication?
     /// The element the current step acts on, in AppKit global points, and the screen to sit on.
     private var avoiding: CGRect?
     private var anchorScreen: NSScreen?
 
-    init(onAnswer: @escaping (ConsentAnswer) -> Void, onStop: @escaping () -> Void, onClose: @escaping () -> Void) {
+    init(
+        onAnswer: @escaping (ConsentAnswer) -> Void,
+        onStop: @escaping () -> Void,
+        onClose: @escaping () -> Void,
+        onPauseToggle: @escaping () -> Void = {},
+        onSteer: @escaping (String) -> Void = { _ in },
+        onUndo: @escaping () -> Void = {},
+        onSteeringActiveChanged: @escaping (Bool) -> Void = { _ in }
+    ) {
         self.onAnswer = onAnswer
         self.onStop = onStop
         self.onClose = onClose
+        self.onPauseToggle = onPauseToggle
+        self.onSteer = onSteer
+        self.onUndo = onUndo
+        self.onSteeringActiveChanged = onSteeringActiveChanged
     }
 
     /// Sets run-level telemetry metadata at start (dry-run state, execution mode, active skill).
@@ -125,6 +158,23 @@ final class DriveRunPanel {
         model.stepCountLabel = nil
         model.batchProgressLabel = nil
         model.phaseStatus = nil
+        model.isPaused = false
+        model.canUndo = false
+        model.isSteerFieldOpen = false
+        updateSteeringKeyState(makeKey: false)
+        if cardPanel?.isVisible == true { fitToContent() }
+    }
+
+    func setPaused(_ paused: Bool) {
+        guard model.isPaused != paused else { return }
+        model.isPaused = paused
+        updateSteeringKeyState(makeKey: false)
+        if cardPanel?.isVisible == true { fitToContent() }
+    }
+
+    func setCanUndo(_ canUndo: Bool) {
+        guard model.canUndo != canUndo else { return }
+        model.canUndo = canUndo
         if cardPanel?.isVisible == true { fitToContent() }
     }
 
@@ -173,8 +223,12 @@ final class DriveRunPanel {
 
     /// Shows the question and makes the card the key window, without activating the app.
     func beginAsking(_ card: AgentCard) {
+        model.isSteerFieldOpen = false
+        onSteeringActiveChanged(false)
+        steeringPreviousApp = nil
         model.setCard(card)
         let panel = ensurePanel()
+        panel.allowsSteeringKey = false
         panel.allowsKey = true
         applyFrameSync()
         panel.makeKeyAndOrderFront(nil)
@@ -199,6 +253,7 @@ final class DriveRunPanel {
         model.setCard(nil)
         guard let panel = cardPanel else { return }
         panel.allowsKey = false
+        panel.allowsSteeringKey = model.end == nil && (model.isPaused || model.isSteerFieldOpen)
         panel.resignKey()
         panel.orderOut(nil)
         applyFrameSync()
@@ -212,26 +267,87 @@ final class DriveRunPanel {
         model.setCard(nil)
         model.phaseStatus = nil
         model.batchProgressLabel = nil
+        model.isPaused = false
+        model.canUndo = false
+        model.isSteerFieldOpen = false
+        onSteeringActiveChanged(false)
+        steeringPreviousApp = nil
         model.setProgress(task: model.task, steps: steps, stopNote: "")
         model.setEnd(DriveCardModel.EndCard(title: title, body: body))
         avoiding = nil
         let panel = ensurePanel()
+        panel.allowsSteeringKey = false
         applyFrameSync()
         panel.orderFrontRegardless()
         fitToContent()
     }
 
     func hide() {
+        model.isSteerFieldOpen = false
+        onSteeringActiveChanged(false)
+        steeringPreviousApp = nil
+        cardPanel?.allowsSteeringKey = false
         cardPanel?.orderOut(nil)
+    }
+
+    private func toggleSteerField() {
+        guard model.end == nil, model.card == nil else { return }
+        if model.isSteerFieldOpen {
+            closeSteerField(restoreApp: true)
+        } else {
+            let ownPid = ProcessInfo.processInfo.processIdentifier
+            let front = NSWorkspace.shared.frontmostApplication
+            steeringPreviousApp = (front?.processIdentifier != ownPid) ? front : nil
+            model.isSteerFieldOpen = true
+            updateSteeringKeyState(makeKey: true)
+            fitToContent()
+        }
+    }
+
+    private func submitSteer(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        closeSteerField(restoreApp: true)
+        onSteer(trimmed)
+    }
+
+    private func closeSteerField(restoreApp: Bool) {
+        model.isSteerFieldOpen = false
+        updateSteeringKeyState(makeKey: false, restoreApp: restoreApp)
+        if cardPanel?.isVisible == true { fitToContent() }
+    }
+
+    private func updateSteeringKeyState(makeKey: Bool, restoreApp: Bool = false) {
+        let isActiveRun = model.end == nil && model.card == nil
+        let shouldAllowSteeringKey = isActiveRun && (model.isPaused || model.isSteerFieldOpen)
+        onSteeringActiveChanged(isActiveRun && model.isSteerFieldOpen)
+        guard let panel = cardPanel else { return }
+        panel.allowsSteeringKey = shouldAllowSteeringKey
+        if makeKey && shouldAllowSteeringKey {
+            panel.makeKeyAndOrderFront(nil)
+        } else if !shouldAllowSteeringKey && !panel.allowsKey {
+            if panel.isKeyWindow { panel.resignKey() }
+            if restoreApp, let app = steeringPreviousApp, !app.isTerminated {
+                app.activate(options: [])
+            }
+            steeringPreviousApp = nil
+        }
     }
 
     private func ensurePanel() -> DriveCardPanel {
         if let cardPanel { return cardPanel }
-        let view = DriveCardView(model: model,
-                                 onYes: { [weak self] in self?.onAnswer(.yes) },
-                                 onNo: { [weak self] in self?.onAnswer(.no) },
-                                 onStop: { [weak self] in self?.onStop() },
-                                 onClose: { [weak self] in self?.onClose() })
+        let view = DriveCardView(
+            model: model,
+            onYes: { [weak self] in self?.onAnswer(.yes) },
+            onNo: { [weak self] in self?.onAnswer(.no) },
+            onAlwaysForApp: { [weak self] in self?.onAnswer(.alwaysForApp) },
+            onStop: { [weak self] in self?.onStop() },
+            onClose: { [weak self] in self?.onClose() },
+            onPauseToggle: { [weak self] in self?.onPauseToggle() },
+            onUndo: { [weak self] in self?.onUndo() },
+            onToggleSteer: { [weak self] in self?.toggleSteerField() },
+            onSubmitSteer: { [weak self] text in self?.submitSteer(text) }
+        )
         let hosting = NSHostingView(rootView: view)
         hosting.frame = NSRect(x: 0, y: 0, width: Self.width, height: 240)
         hosting.layoutSubtreeIfNeeded()
@@ -252,6 +368,7 @@ final class DriveRunPanel {
         // Screenshots, and so the model, never see the card.
         panel.sharingType = .none
         panel.onAnswer = { [weak self] in self?.onAnswer($0) }
+        panel.onCancelSteering = { [weak self] in self?.closeSteerField(restoreApp: true) }
         panel.contentView = hosting
         panel.setFrame(initialFrame, display: false)
         cardPanel = panel
@@ -290,11 +407,18 @@ private struct DriveCardView: View {
     @ObservedObject var model: DriveCardModel
     let onYes: () -> Void
     let onNo: () -> Void
+    let onAlwaysForApp: () -> Void
     let onStop: () -> Void
     let onClose: () -> Void
+    let onPauseToggle: () -> Void
+    let onUndo: () -> Void
+    let onToggleSteer: () -> Void
+    let onSubmitSteer: (String) -> Void
 
     @Environment(\.colorSchemeContrast) private var contrast
     @AccessibilityFocusState private var questionFocused: Bool
+    @State private var steerDraft: String = ""
+    @FocusState private var steerFieldFocused: Bool
 
     private var hasTelemetryRow: Bool {
         model.executionModeBadge != nil
@@ -303,17 +427,28 @@ private struct DriveCardView: View {
             || model.activeSkillName != nil
     }
 
+    private var showsInlineSteerBar: Bool {
+        model.end == nil && model.card == nil && (model.isPaused || model.isSteerFieldOpen)
+    }
+
+    private var headerTitle: String {
+        if model.isDryRun { return "Clicky is previewing" }
+        if model.isPaused { return "Clicky is paused" }
+        return "Clicky is driving"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.md) {
             VStack(alignment: .leading, spacing: DS.Spacing.xs) {
                 HStack(alignment: .center, spacing: 6) {
-                    Text(model.isDryRun ? "Clicky is previewing" : "Clicky is driving")
+                    Text(headerTitle)
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundColor(DS.Colors.textPrimary)
                         .lineLimit(1)
+                        .accessibilityAddTraits(.isHeader)
 
                     if model.isDryRun {
-                        Text("DRY-RUN · NO CLICKS")
+                        Text("DRY-RUN")
                             .font(.system(size: 9, weight: .bold, design: .monospaced))
                             .foregroundColor(DS.Colors.warning)
                             .lineLimit(1)
@@ -327,6 +462,12 @@ private struct DriveCardView: View {
                                             .stroke(DS.Colors.warning.opacity(0.45), lineWidth: 0.75)
                                     )
                             )
+                    }
+
+                    Spacer(minLength: 4)
+
+                    if model.end == nil {
+                        activeHeaderControls
                     }
                 }
 
@@ -343,8 +484,6 @@ private struct DriveCardView: View {
                         .padding(.top, hasTelemetryRow || model.phaseStatus != nil ? 2 : 0)
                 }
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
 
             if let end = model.end {
                 VStack(alignment: .leading, spacing: DS.Spacing.xs) {
@@ -363,16 +502,17 @@ private struct DriveCardView: View {
 
             if let card = model.card { question(card) }
 
+            if showsInlineSteerBar {
+                inlineSteerBar
+            }
+
             if model.end != nil {
                 CardButton(title: "Close", label: "Close", primary: false, action: onClose)
-            } else {
-                if model.card == nil, !model.stopNote.isEmpty {
-                    Text(model.stopNote)
-                        .font(.system(size: 12))
-                        .foregroundColor(DS.Colors.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                CardButton(title: "Stop", label: "Stop", primary: false, action: onStop)
+            } else if model.card == nil, !model.stopNote.isEmpty {
+                Text(model.stopNote)
+                    .font(.system(size: 12))
+                    .foregroundColor(DS.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(DS.Spacing.lg)
@@ -387,12 +527,133 @@ private struct DriveCardView: View {
                                 ? DS.Colors.borderStrong
                                 : (model.isDryRun
                                     ? DS.Colors.warning.opacity(0.42)
-                                    : DS.Colors.borderSubtle),
+                                    : (model.isPaused
+                                        ? DS.Colors.hudAmber.opacity(0.42)
+                                        : DS.Colors.borderSubtle)),
                             lineWidth: contrast == .increased ? 2 : 1
                         )
                 )
         )
         .environment(\.colorScheme, .dark)
+        .onChange(of: model.isSteerFieldOpen) { _, open in
+            if open {
+                steerFieldFocused = true
+            } else {
+                steerFieldFocused = false
+            }
+        }
+        .onChange(of: model.end != nil) { _, ended in
+            if ended {
+                steerDraft = ""
+                steerFieldFocused = false
+            }
+        }
+    }
+
+    private var activeHeaderControls: some View {
+        HStack(spacing: 4) {
+            if model.canUndo {
+                HeaderIconButton(
+                    systemName: "arrow.uturn.backward",
+                    label: "Undo last step",
+                    tooltip: "Undo last step",
+                    tint: DS.Colors.textSecondary,
+                    isHighlighted: false,
+                    action: onUndo
+                )
+            }
+
+            HeaderIconButton(
+                systemName: model.isPaused ? "play.fill" : "pause.fill",
+                label: model.isPaused ? "Resume" : "Pause",
+                tooltip: model.isPaused ? "Resume run" : "Pause run",
+                tint: model.isPaused ? DS.Colors.hudAmber : DS.Colors.textSecondary,
+                isHighlighted: model.isPaused,
+                action: onPauseToggle
+            )
+
+            if model.card == nil {
+                HeaderIconButton(
+                    systemName: "text.bubble",
+                    label: "Steer Clicky",
+                    tooltip: "Steer Clicky",
+                    tint: model.isSteerFieldOpen ? DS.Colors.blue400 : DS.Colors.textSecondary,
+                    isHighlighted: model.isSteerFieldOpen,
+                    action: onToggleSteer
+                )
+            }
+
+            Button(action: onStop) {
+                HStack(spacing: 3) {
+                    Image(systemName: "stop.fill")
+                        .font(.system(size: 8.5, weight: .bold))
+                    Text("Stop")
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                .foregroundColor(DS.Colors.textPrimary)
+                .padding(.horizontal, 7.5)
+                .padding(.vertical, 4)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(DS.Colors.surface2)
+                )
+                .overlay(
+                    Capsule(style: .continuous)
+                        .stroke(DS.Colors.borderSubtle, lineWidth: 0.8)
+                )
+            }
+            .buttonStyle(.plain)
+            .pointerCursor()
+            .help("Stop run")
+            .accessibilityLabel("Stop")
+        }
+    }
+
+    private var inlineSteerBar: some View {
+        let trimmed = steerDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        return HStack(spacing: 6) {
+            Image(systemName: "arrow.turn.down.right")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundColor(DS.Colors.blue400)
+
+            TextField("Steer Clicky… (Return)", text: $steerDraft)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
+                .foregroundColor(DS.Colors.textPrimary)
+                .focused($steerFieldFocused)
+                .onSubmit {
+                    submitSteerDraft()
+                }
+                .accessibilityLabel("Steer Clicky")
+
+            Button(action: submitSteerDraft) {
+                Image(systemName: "arrow.up.circle.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(trimmed.isEmpty ? DS.Colors.textSecondary : DS.Colors.blue400)
+            }
+            .buttonStyle(.plain)
+            .disabled(trimmed.isEmpty)
+            .pointerCursor(isEnabled: !trimmed.isEmpty)
+            .accessibilityLabel("Send steering instruction")
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: DS.CornerRadius.medium, style: .continuous)
+                .fill(DS.Colors.surface2)
+                .overlay(
+                    RoundedRectangle(cornerRadius: DS.CornerRadius.medium, style: .continuous)
+                        .stroke(DS.Colors.blue400.opacity(0.45), lineWidth: 1)
+                )
+        )
+    }
+
+    private func submitSteerDraft() {
+        let trimmed = steerDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        steerDraft = ""
+        steerFieldFocused = false
+        onSubmitSteer(trimmed)
     }
 
     private var telemetryStrip: some View {
@@ -578,6 +839,35 @@ private struct DriveCardView: View {
                     action: onNo
                 )
             }
+
+            if card.canTrustApp {
+                let targetAppLabel = card.trustLabel ?? "App"
+                Button(action: onAlwaysForApp) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "checkmark.shield")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(DS.Colors.success)
+                        Text("Always in \(targetAppLabel)")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(DS.Colors.textPrimary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(DS.Colors.surface2)
+                    )
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .stroke(DS.Colors.borderSubtle, lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
+                .pointerCursor()
+                .accessibilityLabel("Always in \(targetAppLabel)")
+            }
         }
         .padding(DS.Spacing.md)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -658,5 +948,45 @@ private struct CardButton: View {
         } else {
             Button(action: action) { Text(title) }.buttonStyle(DSOutlinedButtonStyle(isFullWidth: false))
         }
+    }
+}
+
+/// Compact bordered icon button for active-run controls in `DriveCardView`'s header.
+private struct HeaderIconButton: View {
+    let systemName: String
+    let label: String
+    let tooltip: String
+    let tint: Color
+    let isHighlighted: Bool
+    let action: () -> Void
+
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundColor(tint)
+                .frame(width: 24, height: 22)
+                .background(
+                    RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
+                        .fill(isHighlighted ? tint.opacity(0.16) : DS.Colors.surface2)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: DS.CornerRadius.small, style: .continuous)
+                        .stroke(isHighlighted ? tint.opacity(0.5) : DS.Colors.borderSubtle, lineWidth: 0.8)
+                )
+        }
+        .buttonStyle(.plain)
+        .pointerCursor()
+        .focused($focused)
+        .overlay(
+            RoundedRectangle(cornerRadius: DS.CornerRadius.small + 2, style: .continuous)
+                .stroke(DS.Colors.blue400, lineWidth: 2)
+                .padding(-3)
+                .opacity(focused ? 1 : 0)
+        )
+        .help(tooltip)
+        .accessibilityLabel(label)
     }
 }

@@ -21,6 +21,7 @@ enum ModelPreferences {
     static let driveCardTimeoutKey = "localClicky.driveCardTimeoutSeconds"
     static let driveSpeakEachStepKey = "localClicky.driveSpeakEachStep"
     static let driveDryRunKey = "localClicky.driveDryRun"
+    static let driveTrustPolicyKey = "localClicky.driveTrustPolicy"
     static let interlockSensitivityKey = "localClicky.interlockSensitivity"
     // Multi-backend & capture settings. The panel's pickers use the same keys through @AppStorage.
     static let activeBackendKey = "localClicky.activeBackend"
@@ -101,6 +102,25 @@ enum ModelPreferences {
     static var driveDryRun: Bool {
         get { UserDefaults.standard.bool(forKey: driveDryRunKey) }
         set { UserDefaults.standard.set(newValue, forKey: driveDryRunKey) }
+    }
+
+    /// Persisted per-app and per-host Drive trust policy ("Always in <App>").
+    /// JSON-encoded in `UserDefaults`; defaults to an empty `DriveTrustPolicy()`.
+    static var driveTrustPolicy: DriveTrustPolicy {
+        get {
+            guard let data = UserDefaults.standard.data(forKey: driveTrustPolicyKey),
+                  let decoded = try? JSONDecoder().decode(DriveTrustPolicy.self, from: data) else {
+                return DriveTrustPolicy()
+            }
+            return decoded
+        }
+        set {
+            if newValue.isEmpty {
+                UserDefaults.standard.removeObject(forKey: driveTrustPolicyKey)
+            } else if let encoded = try? JSONEncoder().encode(newValue) {
+                UserDefaults.standard.set(encoded, forKey: driveTrustPolicyKey)
+            }
+        }
     }
 
     /// Mouse takeover sensitivity during foreground Drive / Media agent runs.

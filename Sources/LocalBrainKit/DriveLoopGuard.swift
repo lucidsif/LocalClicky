@@ -290,6 +290,13 @@ public struct DriveLoopGuard: Sendable {
             let target = ref.map { "ref:\($0.lowercased())" }
                 ?? (x != nil && y != nil ? "pt:\(x!),\(y!)" : "")
             return "scroll_at:\(direction.rawValue):\(amount):\(target)"
+        case .menu(let path):
+            return "menu:\(path.lowercased())"
+        case .drag(let fx, let fy, let tx, let ty, let label):
+            return "drag:\(fx),\(fy)->\(tx),\(ty):\(label.lowercased())"
+        case .hover(let x, let y, let ref, let label):
+            let target = ref.map { "ref:\($0.lowercased())" } ?? "pt:\(x),\(y)"
+            return "hover:\(target):\(label.lowercased())"
         case .openApp(let name):
             return "open_app:\(name.lowercased())"
         case .openURL(let url):

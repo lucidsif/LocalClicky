@@ -33,7 +33,7 @@ public enum ParseError: Error, Equatable, Sendable {
         case .malformed(let field):
             return "invalid or missing field '\(field)' in your last action. fix '\(field)' and reply with valid JSON."
         case .unknownAction(let name):
-            return "unknown action '\(name)'. use an allowed action (click_ref, type_ref, click, double_click, right_click, type, key, scroll, open_app, open_url, wait, ask_user, done)."
+            return "unknown action '\(name)'. use an allowed action (click_ref, type_ref, click, double_click, right_click, type, key, scroll, menu, drag, hover, open_app, open_url, wait, ask_user, done)."
         case .refusedChannel(let word):
             return "'\(word)' is not allowed (no shell, terminal, or AppleScript). use GUI actions only."
         case .coordinateOutOfRange:
@@ -77,6 +77,7 @@ public enum ActionAdapter {
     private static let directToolNames: Set<String> = [
         "click", "left_click", "double_click", "right_click", "click_ref",
         "type", "type_ref", "key", "scroll",
+        "menu", "drag", "hover",
         "open_app", "open_url", "wait", "ask_user",
         "done", "terminate", "answer",
     ]
@@ -348,6 +349,15 @@ public enum ActionAdapter {
             return .success([.key(combo: KeyCombo(raw).canonical)])
         case "scroll":
             return scroll(fields).map { [$0] }
+        case "menu":
+            let rawPath = (fields["path"] ?? fields["menu_path"] ?? fields["item"]) as? String
+            let trimmed = rawPath?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !trimmed.isEmpty else { return .failure(.malformed("path")) }
+            return .success([.menu(path: trimmed)])
+        case "drag":
+            return drag(fields).map { [$0] }
+        case "hover":
+            return hover(fields).map { [$0] }
         case "open_app":
             guard let appName = fields["name"] as? String, !appName.isEmpty else { return .failure(.malformed("name")) }
             return .success([.openApp(name: appName)])
@@ -479,6 +489,99 @@ public enum ActionAdapter {
             return .success(.scrollAt(direction: direction, amount: amount, ref: ref, x: targetX, y: targetY))
         }
         return .success(.scroll(direction: direction, amount: amount))
+    }
+
+    private static func drag(_ fields: [String: Any]) -> Result<AgentAction, ParseError> {
+        let label = fields["label"] as? String ?? ""
+        let startResult = dragEndpoint(
+            fields,
+            pairKeys: ["start_coordinate", "from"],
+            xKeys: ["from_x", "start_x"],
+            yKeys: ["from_y", "start_y"],
+            xFieldName: "from_x",
+            yFieldName: "from_y"
+        )
+        let start: (x: Int, y: Int)
+        switch startResult {
+        case .success(let pt): start = pt
+        case .failure(let error): return .failure(error)
+        }
+
+        let endResult = dragEndpoint(
+            fields,
+            pairKeys: ["end_coordinate", "to"],
+            xKeys: ["to_x", "end_x"],
+            yKeys: ["to_y", "end_y"],
+            xFieldName: "to_x",
+            yFieldName: "to_y"
+        )
+        let end: (x: Int, y: Int)
+        switch endResult {
+        case .success(let pt): end = pt
+        case .failure(let error): return .failure(error)
+        }
+
+        return .success(.drag(fromX: start.x, fromY: start.y, toX: end.x, toY: end.y, label: label))
+    }
+
+    private static func dragEndpoint(
+        _ fields: [String: Any],
+        pairKeys: [String],
+        xKeys: [String],
+        yKeys: [String],
+        xFieldName: String,
+        yFieldName: String
+    ) -> Result<(x: Int, y: Int), ParseError> {
+        let range = Double(AgentAction.coordinateRange.lowerBound)...Double(AgentAction.coordinateRange.upperBound)
+
+        for key in pairKeys {
+            if let arr = fields[key] as? [Any] {
+                guard arr.count == 2 else { return .failure(.malformed(key)) }
+                guard let x = number(arr[0]) else { return .failure(.malformed(xFieldName)) }
+                guard let y = number(arr[1]) else { return .failure(.malformed(yFieldName)) }
+                guard range.contains(x.rounded()), range.contains(y.rounded()) else {
+                    return .failure(.coordinateOutOfRange)
+                }
+                return .success((Int(x.rounded()), Int(y.rounded())))
+            }
+        }
+
+        let rawX = xKeys.compactMap { fields[$0] }.first
+        let rawY = yKeys.compactMap { fields[$0] }.first
+        guard let x = number(rawX) else { return .failure(.malformed(xFieldName)) }
+        guard let y = number(rawY) else { return .failure(.malformed(yFieldName)) }
+        guard range.contains(x.rounded()), range.contains(y.rounded()) else {
+            return .failure(.coordinateOutOfRange)
+        }
+        return .success((Int(x.rounded()), Int(y.rounded())))
+    }
+
+    private static func hover(_ fields: [String: Any]) -> Result<AgentAction, ParseError> {
+        let label = fields["label"] as? String ?? ""
+        let hasRefKey = fields["ref"] != nil
+        let ref = normalizedRef(fields["ref"])
+        let hasCoords = hasPointFields(fields)
+
+        if hasCoords {
+            switch point(fields) {
+            case .success(let pt):
+                return .success(.hover(x: pt.x, y: pt.y, ref: ref, label: label))
+            case .failure(let error):
+                return .failure(error)
+            }
+        }
+        if let ref {
+            return .success(.hover(x: 0, y: 0, ref: ref, label: label))
+        }
+        if hasRefKey {
+            return .failure(.malformed("ref"))
+        }
+        switch point(fields) {
+        case .success(let pt):
+            return .success(.hover(x: pt.x, y: pt.y, ref: nil, label: label))
+        case .failure(let error):
+            return .failure(error)
+        }
     }
 
     private static func normalizedRef(_ value: Any?) -> String? {

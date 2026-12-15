@@ -71,6 +71,40 @@ public struct AgentCard: Equatable, Sendable {
     public let appName: String
     /// The label of the element the step lands on, when it has one.
     public let targetLabel: String?
+    /// True when the card may offer an "Always for App/Site" trust action.
+    public let canTrustApp: Bool
+    /// Display label for the trust target (e.g., `"Notes"` or `"mail.google.com"`).
+    public let trustLabel: String?
+
+    public init(
+        kind: Kind,
+        text: String,
+        timeoutSeconds: Double,
+        reason: String,
+        action: AgentAction,
+        appName: String,
+        targetLabel: String?,
+        canTrustApp: Bool = false,
+        trustLabel: String? = nil
+    ) {
+        self.kind = kind
+        self.text = text
+        self.timeoutSeconds = timeoutSeconds
+        self.reason = reason
+        self.action = action
+        self.appName = appName
+        self.targetLabel = targetLabel
+        self.canTrustApp = canTrustApp
+        self.trustLabel = trustLabel
+    }
+}
+
+/// Live user control directive processed by `AgentLoop` between turns and between batched actions.
+public enum AgentDirective: Equatable, Sendable {
+    case pause
+    case resume
+    case steer(String)
+    case undoLastStep
 }
 
 /// What a line given to `announce` is, so the world can pick its priority and its wording.
@@ -121,6 +155,24 @@ public protocol AgentWorld: AnyObject {
     /// Seconds on a monotonic clock.
     func now() -> Double
     func record(_ record: StepRecord)
+    /// Drains one queued live directive (pause, resume, steer, undo), if any.
+    func nextDirective() async -> AgentDirective?
+    /// Suspends while the run is paused by the user.
+    func waitWhilePaused() async
+    /// Undoes the most recently executed step and returns a short summary, or nil if unavailable.
+    func undoLastExecutedStep() async -> String?
+    /// Persists trust after the user chooses `.alwaysForApp` on a trustable consent card.
+    func didTrustApp(bundleID: String?, pageHost: String?)
+    /// Active per-app/per-host trust allowlist.
+    var trustPolicy: DriveTrustPolicy { get }
+}
+
+public extension AgentWorld {
+    func nextDirective() async -> AgentDirective? { nil }
+    func waitWhilePaused() async {}
+    func undoLastExecutedStep() async -> String? { nil }
+    func didTrustApp(bundleID: String?, pageHost: String?) {}
+    var trustPolicy: DriveTrustPolicy { DriveTrustPolicy() }
 }
 
 @MainActor
@@ -168,6 +220,8 @@ public final class AgentLoop {
         let trimmedPrompt = systemPrompt?.trimmingCharacters(in: .whitespacesAndNewlines)
         let system = (trimmedPrompt?.isEmpty == false ? trimmedPrompt! : LocalPrompts.agentSystem + "\n\ntask: \(task)")
         while true {
+            let preTurn = await drainDirectives()
+            if let end = preTurn.stopEnd { return await finish(end) }
             if let end = stopReason() { return await finish(end) }
             if stepsTaken >= caps.maxSteps { return await finish(.capped(.steps)) }
             stepsTaken += 1
@@ -178,7 +232,10 @@ public final class AgentLoop {
             let reply = await world.askModel(system: system, history: Array(history.suffix(Self.historySteps)),
                                              observation: observation)
             let modelMillis = Int((world.now() - askedAt) * 1000)
+            let postModel = await drainDirectives()
+            if let end = postModel.stopEnd { return await finish(end) }
             if let end = stopReason() { return await finish(end) }
+            if postModel.shouldBreakBatch { continue }
 
             let parsed: ParsedReply
             switch ActionAdapter.parseReply(reply) {
@@ -198,7 +255,10 @@ public final class AgentLoop {
 
             batchLoop: for (batchIndex, action) in parsed.actions.enumerated() {
                 if batchIndex > 0 {
+                    let midBatch = await drainDirectives()
+                    if let end = midBatch.stopEnd { return await finish(end) }
                     if let end = stopReason() { return await finish(end) }
+                    if midBatch.shouldBreakBatch { break batchLoop }
                 }
 
                 let summary = Self.summary(of: action)
@@ -212,7 +272,7 @@ public final class AgentLoop {
                 case .clickRef, .typeRef:
                     hasTarget = true
                     requiresResolvedTarget = batchIndex > 0
-                case .scrollAt(_, _, let ref, _, _):
+                case .scrollAt(_, _, let ref, _, _), .hover(_, _, let ref, _):
                     hasTarget = ref != nil
                     requiresResolvedTarget = false
                 default:
@@ -244,13 +304,31 @@ public final class AgentLoop {
                     break batchLoop
                 case .ask(let reason):
                     refusedInARow = 0
-                    let (answer, record) = await ask(.risk, "\(reason) \(summary). yes or no?", reason: reason, action: action,
-                                                     observation: observation, target: target)
-                    consent = record
-                    guard answer == .yes else {
-                        log(step: action.caseName, action: action, verdict: "ask", consent: consent, outcome: "declined",
-                            modelMillis: stepModelMillis)
-                        return await finish(.declined)
+                    let canTrust = DriveTrustPolicy.mayTrust(verdict: .ask(reason), action: action, context: context)
+                    if canTrust && world.trustPolicy.isTrusted(bundleID: observation.frontBundleID, pageHost: observation.pageHost) {
+                        consent = ConsentRecord(shown: false, answer: "trusted", millis: 0)
+                    } else {
+                        let trustLabel = canTrust ? Self.trustLabel(for: observation) : nil
+                        let (answer, record) = await ask(
+                            .risk,
+                            "\(reason) \(summary). yes or no?",
+                            reason: reason,
+                            action: action,
+                            observation: observation,
+                            target: target,
+                            canTrustApp: canTrust,
+                            trustLabel: trustLabel
+                        )
+                        consent = record
+                        if answer == .alwaysForApp {
+                            if canTrust {
+                                world.didTrustApp(bundleID: observation.frontBundleID, pageHost: observation.pageHost)
+                            }
+                        } else if answer != .yes {
+                            log(step: action.caseName, action: action, verdict: "ask", consent: consent, outcome: "declined",
+                                modelMillis: stepModelMillis)
+                            return await finish(.declined)
+                        }
                     }
                 case .allow:
                     refusedInARow = 0
@@ -269,16 +347,39 @@ public final class AgentLoop {
 
                 var useForeground = foreground
                 if !foreground && world.needsForeground(action, target: target) {
-                    let (answer, record) = await ask(.foreground,
-                        "this step needs the real keys or mouse in \(observation.frontAppName): \(summary). bring it to the front? yes or no.",
-                        reason: "", action: action, observation: observation, target: target)
-                    consent = record
-                    guard answer == .yes else {
-                        log(step: action.caseName, action: action, verdict: Self.name(verdict), consent: consent,
-                            outcome: "declined", modelMillis: stepModelMillis)
-                        return await finish(.declined)
+                    let canTrustFg = DriveTrustPolicy.mayTrustForeground(
+                        bundleID: observation.frontBundleID,
+                        pageHost: observation.pageHost
+                    )
+                    if canTrustFg && world.trustPolicy.isTrusted(
+                        bundleID: observation.frontBundleID,
+                        pageHost: observation.pageHost
+                    ) {
+                        useForeground = true
+                    } else {
+                        let trustLabel = canTrustFg ? Self.trustLabel(for: observation) : nil
+                        let (answer, record) = await ask(
+                            .foreground,
+                            "this step needs the real keys or mouse in \(observation.frontAppName): \(summary). bring it to the front? yes or no.",
+                            reason: "",
+                            action: action,
+                            observation: observation,
+                            target: target,
+                            canTrustApp: canTrustFg,
+                            trustLabel: trustLabel
+                        )
+                        consent = record
+                        if answer == .alwaysForApp {
+                            if canTrustFg {
+                                world.didTrustApp(bundleID: observation.frontBundleID, pageHost: observation.pageHost)
+                            }
+                        } else if answer != .yes {
+                            log(step: action.caseName, action: action, verdict: Self.name(verdict), consent: consent,
+                                outcome: "declined", modelMillis: stepModelMillis)
+                            return await finish(.declined)
+                        }
+                        useForeground = true
                     }
-                    useForeground = true
                 }
                 // A card can wait for the whole consent window; the user may have taken over meanwhile.
                 if let end = stopReason() { return await finish(end) }
@@ -299,7 +400,7 @@ public final class AgentLoop {
                     justOpened = true
                     preOpenFrontAppName = observation.frontAppName
                     preOpenForeground = useForeground
-                case .click, .clickRef, .doubleClick, .rightClick, .type, .typeRef, .key, .scroll, .scrollAt:
+                case .click, .clickRef, .doubleClick, .rightClick, .type, .typeRef, .key, .scroll, .scrollAt, .menu, .drag:
                     actedApps.insert(Self.appKey(observation))
                 default: break
                 }
@@ -334,15 +435,88 @@ public final class AgentLoop {
 
     // MARK: - Steps
 
+    private struct DirectiveDrainResult {
+        var shouldBreakBatch = false
+        var stopEnd: AgentRunEnd?
+    }
+
+    private func waitWhilePausedTrackingClock() async {
+        let waitStartedAt = world.now()
+        await world.waitWhilePaused()
+        let waited = world.now() - waitStartedAt
+        if waited > 0 { pausedSeconds += waited }
+    }
+
+    private func drainDirectives() async -> DirectiveDrainResult {
+        var result = DirectiveDrainResult()
+        await waitWhilePausedTrackingClock()
+        if let end = stopReason() {
+            result.stopEnd = end
+            return result
+        }
+        while let directive = await world.nextDirective() {
+            switch directive {
+            case .pause:
+                await waitWhilePausedTrackingClock()
+                if let end = stopReason() {
+                    result.stopEnd = end
+                    return result
+                }
+            case .resume:
+                break
+            case .steer(let rawText):
+                let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !text.isEmpty else { continue }
+                history.append("USER STEERED MID-RUN: \(text)")
+                await world.announce("steering: \(text)", kind: .notice)
+                result.shouldBreakBatch = true
+            case .undoLastStep:
+                if let summary = await world.undoLastExecutedStep() {
+                    history.append("USER UNDID LAST STEP: \(summary)")
+                    await world.announce("undid last step.", kind: .notice)
+                } else {
+                    history.append("USER UNDID LAST STEP: nothing to undo")
+                    await world.announce("nothing to undo.", kind: .notice)
+                }
+                result.shouldBreakBatch = true
+            }
+            if let end = stopReason() {
+                result.stopEnd = end
+                return result
+            }
+        }
+        await waitWhilePausedTrackingClock()
+        if let end = stopReason() {
+            result.stopEnd = end
+        }
+        return result
+    }
+
     private func ask(_ kind: AgentCard.Kind, _ text: String, reason: String, action: AgentAction,
-                     observation: Observation, target: AgentTarget?) async -> (ConsentAnswer?, ConsentRecord) {
+                     observation: Observation, target: AgentTarget?,
+                     canTrustApp: Bool = false, trustLabel: String? = nil) async -> (ConsentAnswer?, ConsentRecord) {
         let askedAt = world.now()
         let answer = await world.consent(card: AgentCard(
             kind: kind, text: text, timeoutSeconds: caps.consentTimeoutSeconds, reason: reason, action: action,
-            appName: observation.frontAppName, targetLabel: target?.label))
+            appName: observation.frontAppName, targetLabel: target?.label,
+            canTrustApp: canTrustApp, trustLabel: trustLabel))
         pausedSeconds += world.now() - askedAt
-        let name = answer == .yes ? "yes" : answer == .no ? "no" : "timeout"
+        let name: String
+        switch answer {
+        case .yes: name = "yes"
+        case .alwaysForApp: name = "alwaysForApp"
+        case .no: name = "no"
+        case nil: name = "timeout"
+        }
         return (answer, ConsentRecord(shown: true, answer: name, millis: Int((world.now() - askedAt) * 1000)))
+    }
+
+    private static func trustLabel(for observation: Observation) -> String? {
+        if let host = observation.pageHost?.trimmingCharacters(in: .whitespacesAndNewlines), !host.isEmpty {
+            return host
+        }
+        let app = observation.frontAppName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return app.isEmpty ? nil : app
     }
 
     /// The same element still: same label, every edge within the tolerance.
@@ -442,6 +616,12 @@ public final class AgentLoop {
             if let ref { return "scroll \(direction.rawValue) \(amount) at [\(ref)]" }
             if let x, let y { return "scroll \(direction.rawValue) \(amount) at \(x),\(y)" }
             return "scroll \(direction.rawValue) \(amount)"
+        case .menu(let path): return "menu \(path)"
+        case .drag(let fx, let fy, let tx, let ty, let label):
+            return label.isEmpty ? "drag \(fx),\(fy) to \(tx),\(ty)" : "drag \(label) from \(fx),\(fy) to \(tx),\(ty)"
+        case .hover(let x, let y, let ref, let label):
+            if let ref { return label.isEmpty ? "hover [\(ref)]" : "hover \(label) [\(ref)]" }
+            return label.isEmpty ? "hover at \(x),\(y)" : "hover \(label) at \(x),\(y)"
         case .openApp(let name): return "open \(name)"
         case .openURL(let url): return "open \(url)"
         case .wait(let seconds): return "wait \(seconds) seconds"

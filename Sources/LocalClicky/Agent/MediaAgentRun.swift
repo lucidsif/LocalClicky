@@ -126,7 +126,7 @@ final class MediaAgentRun: MediaRunWorld {
     }
 
     func answer(_ answer: ConsentAnswer) {
-        resolveConsent(answer == .yes ? .consentYes : .consentNo)
+        resolveConsent((answer == .yes || answer == .alwaysForApp) ? .consentYes : .consentNo)
     }
 
     /// The card's Stop button. While asking, stopping is saying no.

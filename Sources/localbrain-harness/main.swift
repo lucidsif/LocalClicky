@@ -997,7 +997,7 @@ private final class MockDriveWorld: AgentWorld {
             return into.flatMap { targetsByLabel[$0] }
         case .typeRef(let ref, _, let into):
             return targetsByRef[ref] ?? into.flatMap { targetsByLabel[$0] }
-        case .scrollAt(_, _, let ref, _, _):
+        case .scrollAt(_, _, let ref, _, _), .hover(_, _, let ref, _):
             return ref.flatMap { targetsByRef[$0] }
         default:
             return nil

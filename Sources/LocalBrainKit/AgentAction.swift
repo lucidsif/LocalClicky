@@ -27,6 +27,12 @@ public enum AgentAction: Equatable, Sendable, Codable {
     case scroll(direction: ScrollDirection, amount: Int)
     /// Scroll targeted at a specific Accessibility ref and/or normalized coordinate.
     case scrollAt(direction: ScrollDirection, amount: Int, ref: String?, x: Int?, y: Int?)
+    /// Choose a menu bar item by path, e.g. `"File > Export..."`.
+    case menu(path: String)
+    /// Drag from `(fromX, fromY)` to `(toX, toY)` in 0...1000 screenshot coordinates.
+    case drag(fromX: Int, fromY: Int, toX: Int, toY: Int, label: String)
+    /// Hover over a normalized coordinate or indexed Accessibility ref without clicking.
+    case hover(x: Int, y: Int, ref: String?, label: String)
     case openApp(name: String)
     case openURL(String)
     case wait(seconds: Double)
@@ -46,6 +52,9 @@ public enum AgentAction: Equatable, Sendable, Codable {
         case .typeRef: return "type_ref"
         case .key: return "key"
         case .scroll, .scrollAt: return "scroll"
+        case .menu: return "menu"
+        case .drag: return "drag"
+        case .hover: return "hover"
         case .openApp: return "open_app"
         case .openURL: return "open_url"
         case .wait: return "wait"

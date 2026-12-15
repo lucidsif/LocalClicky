@@ -63,8 +63,11 @@ public enum DrawingRouting {
                              sketchCanvas: SketchCanvasStatus = .none) -> ConversationRoute {
         let base = InkRouting.route(transcript: transcript, context: context, hasUsableInk: hasUsableInk)
         guard drawingEnabled else { return base }
-        guard base == .screen || base == .screenPoint || base == .text else { return base }
         let text = transcript.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        if sketchCanvas == .kept, SketchCanvasIntent.wantsUndo(text) {
+            return .undoSketch
+        }
+        guard base == .screen || base == .screenPoint || base == .text else { return base }
         if ClearMarksIntent.wants(text) { return .clearMarks }
         guard !ConversationRouter.wantsClick(text) else { return base }
         // Words about the sketch itself, before a new sketch or a mark is considered. "keep it" always routes

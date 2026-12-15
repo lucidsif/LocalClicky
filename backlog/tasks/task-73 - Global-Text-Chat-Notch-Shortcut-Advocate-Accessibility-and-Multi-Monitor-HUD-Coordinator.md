@@ -3,9 +3,10 @@ id: TASK-73
 title: >-
   Global Text Chat Notch Shortcut, Advocate Accessibility Polish & Multi-Monitor
   Floating HUD Coordinator
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-15T07:41:00Z'
+updated_date: '2026-12-15T22:43:00Z'
 labels:
   - ui-ux
   - accessibility

@@ -45,8 +45,27 @@ final class DriveAgentRun: AgentWorld {
     private lazy var panel = DriveRunPanel(
         onAnswer: { [weak self] in self?.resolveConsent($0) },
         onStop: { [weak self] in self?.stopPressed() },
-        onClose: { [weak self] in self?.dismiss() }
+        onClose: { [weak self] in self?.dismiss() },
+        onPauseToggle: { [weak self] in
+            guard let self else { return }
+            if self.isPaused { self.resume() } else { self.pause() }
+        },
+        onSteer: { [weak self] instruction in self?.steer(instruction) },
+        onUndo: { [weak self] in self?.requestUndoLastStep() },
+        onSteeringActiveChanged: { [weak self] active in
+            self?.isSteeringInputActive = active
+        }
     )
+
+    private struct UndoCheckpoint {
+        let stepSummary: String
+        let pid: pid_t
+        let typedElement: ScreenElement?
+        let priorAXValue: String?
+        let wasBackgroundAXType: Bool
+    }
+
+    private static let maxUndoCheckpoints = 20
 
     private var taskText = ""
     private var steps = DriveStepList(total: AgentCaps.drive.maxSteps)
@@ -54,6 +73,25 @@ final class DriveAgentRun: AgentWorld {
     private var stopFlag = false
     private var isDismissed = false
     private var interruptedByTalkPress = false
+    private var pendingDirectives: [AgentDirective] = []
+    private var pauseContinuations: [CheckedContinuation<Void, Never>] = []
+    private var undoCheckpoints: [UndoCheckpoint] = [] {
+        didSet { panel.setCanUndo(!undoCheckpoints.isEmpty) }
+    }
+    private(set) var isPaused = false {
+        didSet {
+            panel.setPaused(isPaused)
+            updateInterlockPauseState()
+        }
+    }
+    private var isSteeringInputActive = false {
+        didSet {
+            if !isSteeringInputActive {
+                interlockMonitor.resetMouseBaseline()
+            }
+            updateInterlockPauseState()
+        }
+    }
     private var isExecutingForegroundMouseAction = false {
         didSet { updateInterlockPauseState() }
     }
@@ -144,6 +182,11 @@ final class DriveAgentRun: AgentWorld {
         stopFlag = false
         isDismissed = false
         interruptedByTalkPress = false
+        pendingDirectives.removeAll()
+        undoCheckpoints.removeAll()
+        isPaused = false
+        isSteeringInputActive = false
+        resumePauseWaiters()
         indexedElements.removeAll()
         previousIndexedElements.removeAll()
         currentStepNumber = 0
@@ -217,8 +260,75 @@ final class DriveAgentRun: AgentWorld {
         guard isActive else { return }
         if byTalkPress { interruptedByTalkPress = true }
         stopFlag = true
+        isPaused = false
+        resumePauseWaiters()
         if isAsking { resolveConsent(nil) }
         abortInFlightModelRequest()
+    }
+
+    /// Pauses the active run between steps until `resume()`, `steer(_:)`, or `stop()`.
+    func pause() {
+        guard isActive, !isPaused else { return }
+        isPaused = true
+        pendingDirectives.append(.pause)
+        panel.setPhaseStatus("Paused")
+    }
+
+    /// Resumes a paused run and resets the foreground interlock mouse baseline.
+    func resume() {
+        guard isActive else { return }
+        let wasPaused = isPaused
+        isPaused = false
+        interlockMonitor.resetMouseBaseline()
+        if wasPaused {
+            pendingDirectives.append(.resume)
+            panel.setPhaseStatus(nil)
+            resumePauseWaiters()
+        }
+    }
+
+    /// Sends a mid-flight steering instruction to the running loop (auto-resuming if paused).
+    func steer(_ instruction: String) {
+        let trimmed = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isActive, !trimmed.isEmpty else { return }
+        pendingDirectives.append(.steer(trimmed))
+        if isPaused {
+            isPaused = false
+            interlockMonitor.resetMouseBaseline()
+            panel.setPhaseStatus(nil)
+            resumePauseWaiters()
+        } else {
+            panel.setPhaseStatus("Steering queued…")
+        }
+    }
+
+    /// Requests one-tap undo of the most recently executed reversible step.
+    func requestUndoLastStep() {
+        guard isActive, !undoCheckpoints.isEmpty else { return }
+        if isPaused {
+            panel.setPhaseStatus("Undoing last step…")
+            Task { @MainActor [weak self] in
+                guard let self, self.isActive else { return }
+                if let summary = await self.undoLastExecutedStep() {
+                    self.pendingDirectives.append(.steer("User undid the previous step: \(summary). Adjust your next step accordingly."))
+                    self.panel.setPhaseStatus(self.isPaused ? "Paused · \(summary)" : nil)
+                } else {
+                    self.panel.setPhaseStatus(self.isPaused ? "Paused" : nil)
+                }
+            }
+        } else {
+            pendingDirectives.append(.undoLastStep)
+            panel.setPhaseStatus("Undoing last step…")
+        }
+    }
+
+    private func resumePauseWaiters() {
+        guard !pauseContinuations.isEmpty else { return }
+        let waiters = pauseContinuations
+        pauseContinuations.removeAll()
+        for waiter in waiters {
+            waiter.resume()
+        }
     }
 
     /// Delivers a spoken yes/no answer while a consent card is waiting.
@@ -256,6 +366,11 @@ final class DriveAgentRun: AgentWorld {
     private func finishRunCleanup() {
         isActive = false
         isAsking = false
+        isPaused = false
+        isSteeringInputActive = false
+        pendingDirectives.removeAll()
+        undoCheckpoints.removeAll()
+        resumePauseWaiters()
         lastCapturedJPEG = nil
         indexedElements.removeAll()
         previousIndexedElements.removeAll()
@@ -293,7 +408,7 @@ final class DriveAgentRun: AgentWorld {
     // MARK: - Foreground interlocks
 
     private func updateInterlockPauseState() {
-        interlockMonitor.isPaused = !isActive || isAsking || isExecutingForegroundMouseAction
+        interlockMonitor.isPaused = !isActive || isAsking || isPaused || isSteeringInputActive || isExecutingForegroundMouseAction
     }
 
     private func startForegroundInterlocks() {
@@ -303,6 +418,8 @@ final class DriveAgentRun: AgentWorld {
             sensitivity: interlockSensitivity
         ) { [weak self] in
             self?.stopFlag = true
+            self?.isPaused = false
+            self?.resumePauseWaiters()
             self?.abortInFlightModelRequest()
         }
     }
@@ -619,6 +736,49 @@ final class DriveAgentRun: AgentWorld {
             }
             return nil
 
+        case .hover(let x, let y, let ref, _):
+            if let ref, let element = indexedElements[ref] {
+                lastClickCGPoint = CGPoint(x: element.frame.midX, y: element.frame.midY)
+                let target = AgentTarget(
+                    role: element.role,
+                    label: element.label,
+                    frame: element.frame,
+                    isSecure: element.isSecure
+                )
+                cachedElement = (target, element)
+                return target
+            }
+            if let mapping = lastMapping {
+                let primaryHeight = NSScreen.screens.first?.frame.height ?? NSScreen.main?.frame.height ?? 0
+                let cgPoint = mapping.cgGlobalPoint(
+                    forNormalizedPoint: CGPoint(x: x, y: y),
+                    primaryScreenHeight: primaryHeight
+                )
+                lastClickCGPoint = cgPoint
+                if let element = await backend.element(at: cgPoint, pid: lastFrontPid),
+                   FrameGuard.contains(cgPoint, in: element.frame) {
+                    let target = AgentTarget(
+                        role: element.role,
+                        label: element.label,
+                        frame: element.frame,
+                        isSecure: element.isSecure
+                    )
+                    cachedElement = (target, element)
+                    return target
+                }
+            }
+            return nil
+
+        case .drag(let fromX, let fromY, _, _, _):
+            if let mapping = lastMapping {
+                let primaryHeight = NSScreen.screens.first?.frame.height ?? NSScreen.main?.frame.height ?? 0
+                lastClickCGPoint = mapping.cgGlobalPoint(
+                    forNormalizedPoint: CGPoint(x: fromX, y: fromY),
+                    primaryScreenHeight: primaryHeight
+                )
+            }
+            return nil
+
         case .type:
             guard let element = await backend.focusedElement(pid: lastFrontPid) else { return nil }
             let target = AgentTarget(
@@ -630,7 +790,7 @@ final class DriveAgentRun: AgentWorld {
             cachedElement = (target, element)
             return target
 
-        case .key, .scroll, .openApp, .openURL, .wait, .askUser, .done:
+        case .key, .scroll, .menu, .openApp, .openURL, .wait, .askUser, .done:
             return nil
         }
     }
@@ -638,7 +798,9 @@ final class DriveAgentRun: AgentWorld {
     func needsForeground(_ action: AgentAction, target: AgentTarget?) -> Bool {
         if isDryRun { return false }
         switch action {
-        case .doubleClick, .rightClick, .scrollAt:
+        case .menu:
+            return false
+        case .doubleClick, .rightClick, .scrollAt, .drag, .hover:
             return true
         case .click, .clickRef, .type, .typeRef, .key, .scroll, .openApp, .openURL, .wait, .askUser, .done:
             let matchedElement = cachedScreenElement(for: target)
@@ -680,7 +842,7 @@ final class DriveAgentRun: AgentWorld {
         let isMutatingAction: Bool
         switch action {
         case .click, .clickRef, .doubleClick, .rightClick, .type, .typeRef,
-             .key, .scroll, .scrollAt, .openApp, .openURL:
+             .key, .scroll, .scrollAt, .menu, .drag, .hover, .openApp, .openURL:
             isMutatingAction = true
         case .wait, .askUser, .done:
             isMutatingAction = false
@@ -690,6 +852,21 @@ final class DriveAgentRun: AgentWorld {
         let preActionPid: pid_t = lastFrontPid > 0
             ? lastFrontPid
             : (resolveTargetApplication(ownPid: ownPid)?.processIdentifier ?? 0)
+        let preTypedElement: ScreenElement?
+        let preTypedValue: String?
+        let willUseBackgroundAXType: Bool
+        switch action {
+        case .type, .typeRef:
+            let element = cachedScreenElement(for: target)
+            preTypedElement = element
+            preTypedValue = element?.value
+            willUseBackgroundAXType = !foreground && (element?.canSetValue == true)
+        default:
+            preTypedElement = nil
+            preTypedValue = nil
+            willUseBackgroundAXType = false
+        }
+
         let baselineSignature: String?
         let baselineWindowIDs: Set<CGWindowID>
         if isMutatingAction, preActionPid > 0 {
@@ -704,6 +881,14 @@ final class DriveAgentRun: AgentWorld {
         guard isMutatingAction, effect != .noop, !interrupted() else {
             return effect
         }
+
+        recordUndoCheckpointIfReversible(
+            action: action,
+            pid: preActionPid,
+            typedElement: preTypedElement,
+            priorAXValue: preTypedValue,
+            wasBackgroundAXType: willUseBackgroundAXType
+        )
 
         let postActionPid: pid_t
         switch action {
@@ -882,6 +1067,52 @@ final class DriveAgentRun: AgentWorld {
             }.value
             return .unverifiable
 
+        case .menu(let path):
+            let ownPid = ProcessInfo.processInfo.processIdentifier
+            let pid: pid_t = lastFrontPid > 0
+                ? lastFrontPid
+                : (resolveTargetApplication(ownPid: ownPid)?.processIdentifier ?? 0)
+            guard pid != 0 else { return .noop }
+            return await backend.pressMenuItem(path: path, pid: pid)
+
+        case .drag(let fromX, let fromY, let toX, let toY, _):
+            guard let (startPoint, endPoint) = resolveDragPoints(
+                fromX: fromX,
+                fromY: fromY,
+                toX: toX,
+                toY: toY
+            ) else {
+                return .noop
+            }
+            ghost.show(atCGGlobalPoint: startPoint, isDryRun: isDryRun)
+            await activateTargetAppIfNeeded()
+            isExecutingForegroundMouseAction = true
+            defer {
+                interlockMonitor.resetMouseBaseline()
+                isExecutingForegroundMouseAction = false
+            }
+            await Task.detached(priority: .userInitiated) {
+                DriveInputExecutor.drag(fromCGGlobalPoint: startPoint, toCGGlobalPoint: endPoint)
+            }.value
+            ghost.show(atCGGlobalPoint: endPoint, isDryRun: isDryRun)
+            return .unverifiable
+
+        case .hover(let x, let y, let ref, _):
+            guard let point = resolveHoverPoint(x: x, y: y, ref: ref, target: target) else {
+                return .noop
+            }
+            ghost.show(atCGGlobalPoint: point, isDryRun: isDryRun)
+            await activateTargetAppIfNeeded()
+            isExecutingForegroundMouseAction = true
+            defer {
+                interlockMonitor.resetMouseBaseline()
+                isExecutingForegroundMouseAction = false
+            }
+            await Task.detached(priority: .userInitiated) {
+                DriveInputExecutor.hover(atCGGlobalPoint: point)
+            }.value
+            return .unverifiable
+
         case .openApp(let name):
             let launched = LocalAppLauncher.launchApp(named: name, activates: foreground)
             return launched != nil ? .unverifiable : .noop
@@ -942,7 +1173,7 @@ final class DriveAgentRun: AgentWorld {
             timeoutTask?.cancel()
         }
 
-        if card.kind == .foreground && answer == .yes {
+        if card.kind == .foreground && (answer == .yes || answer == .alwaysForApp) {
             startForegroundInterlocks()
             panel.setExecutionModeBadge(executionModeBadgeText(foreground: true))
         }
@@ -1039,7 +1270,166 @@ final class DriveAgentRun: AgentWorld {
 
     func record(_ record: StepRecord) {}
 
+    var trustPolicy: DriveTrustPolicy {
+        ModelPreferences.driveTrustPolicy
+    }
+
+    func didTrustApp(bundleID: String?, pageHost: String?) {
+        var policy = ModelPreferences.driveTrustPolicy
+        policy.trust(bundleID: bundleID, pageHost: pageHost)
+        ModelPreferences.driveTrustPolicy = policy
+    }
+
+    func nextDirective() async -> AgentDirective? {
+        guard !pendingDirectives.isEmpty else { return nil }
+        return pendingDirectives.removeFirst()
+    }
+
+    func waitWhilePaused() async {
+        while isPaused && !interrupted() && !isDismissed {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                pauseContinuations.append(continuation)
+            }
+        }
+    }
+
+    func undoLastExecutedStep() async -> String? {
+        defer {
+            if !isPaused {
+                panel.setPhaseStatus(nil)
+            }
+        }
+        guard let checkpoint = undoCheckpoints.popLast() else { return nil }
+        if isDryRun {
+            return "Undid \(checkpoint.stepSummary) (dry-run)"
+        }
+
+        // For background AX text edits where we captured a live element + unclipped prior value,
+        // select-all + delete and restore the prior value (since AX setValue often skips NSUndoManager).
+        if checkpoint.wasBackgroundAXType,
+           let element = checkpoint.typedElement,
+           let priorValue = checkpoint.priorAXValue,
+           !priorValue.hasSuffix("…"),
+           let refreshed = await backend.readBack(element) {
+            if refreshed.value == priorValue {
+                return "Restored \(checkpoint.stepSummary)"
+            }
+            let focusPoint = CGPoint(x: refreshed.frame.midX, y: refreshed.frame.midY)
+            await activateApplication(pid: checkpoint.pid)
+            isExecutingForegroundMouseAction = true
+            defer {
+                interlockMonitor.resetMouseBaseline()
+                isExecutingForegroundMouseAction = false
+            }
+            await Task.detached(priority: .userInitiated) {
+                ClickActionExecutor.click(atCGGlobalPoint: focusPoint)
+                usleep(80_000)
+                DriveInputExecutor.press(KeyCombo("cmd+a"))
+                usleep(40_000)
+                DriveInputExecutor.press(KeyCombo("delete"))
+            }.value
+            if !priorValue.isEmpty {
+                let axRestore = await backend.type(priorValue, into: refreshed)
+                if axRestore == .noop {
+                    await Task.detached(priority: .userInitiated) {
+                        DriveInputExecutor.type(priorValue)
+                    }.value
+                }
+            }
+            return "Restored prior text for \(checkpoint.stepSummary)"
+        }
+
+        // Try background-safe Edit > Undo first when a target pid is known.
+        if checkpoint.pid > 0 {
+            let menuUndo = await backend.pressMenuItem(path: "Edit > Undo", pid: checkpoint.pid)
+            if menuUndo != .noop {
+                return "Undid \(checkpoint.stepSummary)"
+            }
+        }
+
+        // Fallback: activate the target app and send Cmd+Z.
+        await activateApplication(pid: checkpoint.pid)
+        isExecutingForegroundMouseAction = true
+        defer {
+            interlockMonitor.resetMouseBaseline()
+            isExecutingForegroundMouseAction = false
+        }
+        let pressed = await Task.detached(priority: .userInitiated) {
+            DriveInputExecutor.press(KeyCombo("cmd+z"))
+        }.value
+        return pressed ? "Undid \(checkpoint.stepSummary) (⌘Z)" : nil
+    }
+
     // MARK: - Helpers
+
+    private func recordUndoCheckpointIfReversible(
+        action: AgentAction,
+        pid: pid_t,
+        typedElement: ScreenElement?,
+        priorAXValue: String?,
+        wasBackgroundAXType: Bool
+    ) {
+        switch action {
+        case .type, .typeRef, .click, .clickRef, .doubleClick, .rightClick, .key, .drag, .menu:
+            let checkpoint = UndoCheckpoint(
+                stepSummary: DriveNarration.stepText(action),
+                pid: pid,
+                typedElement: typedElement,
+                priorAXValue: priorAXValue,
+                wasBackgroundAXType: wasBackgroundAXType
+            )
+            undoCheckpoints.append(checkpoint)
+            if undoCheckpoints.count > Self.maxUndoCheckpoints {
+                undoCheckpoints.removeFirst(undoCheckpoints.count - Self.maxUndoCheckpoints)
+            }
+        case .scroll, .scrollAt, .hover, .openApp, .openURL, .wait, .askUser, .done:
+            break
+        }
+    }
+
+    private func resolveDragPoints(
+        fromX: Int,
+        fromY: Int,
+        toX: Int,
+        toY: Int
+    ) -> (start: CGPoint, end: CGPoint)? {
+        guard let mapping = lastMapping else { return nil }
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? NSScreen.main?.frame.height ?? 0
+        let start = mapping.cgGlobalPoint(
+            forNormalizedPoint: CGPoint(x: fromX, y: fromY),
+            primaryScreenHeight: primaryHeight
+        )
+        let end = mapping.cgGlobalPoint(
+            forNormalizedPoint: CGPoint(x: toX, y: toY),
+            primaryScreenHeight: primaryHeight
+        )
+        return (start, end)
+    }
+
+    private func resolveHoverPoint(
+        x: Int,
+        y: Int,
+        ref: String?,
+        target: AgentTarget?
+    ) -> CGPoint? {
+        if let ref, let element = indexedElements[ref] {
+            return CGPoint(x: element.frame.midX, y: element.frame.midY)
+        }
+        if let target {
+            return CGPoint(x: target.frame.midX, y: target.frame.midY)
+        }
+        if let lastClickCGPoint {
+            return lastClickCGPoint
+        }
+        if let mapping = lastMapping {
+            let primaryHeight = NSScreen.screens.first?.frame.height ?? NSScreen.main?.frame.height ?? 0
+            return mapping.cgGlobalPoint(
+                forNormalizedPoint: CGPoint(x: x, y: y),
+                primaryScreenHeight: primaryHeight
+            )
+        }
+        return nil
+    }
 
     private func resolveScrollAtPoint(
         ref: String?,
@@ -1070,13 +1460,17 @@ final class DriveAgentRun: AgentWorld {
         switch action {
         case .click, .clickRef, .doubleClick, .rightClick, .typeRef:
             return lastClickCGPoint ?? target.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) }
+        case .drag(let fromX, let fromY, let toX, let toY, _):
+            return resolveDragPoints(fromX: fromX, fromY: fromY, toX: toX, toY: toY)?.start ?? lastClickCGPoint
+        case .hover(let x, let y, let ref, _):
+            return resolveHoverPoint(x: x, y: y, ref: ref, target: target)
         case .scroll:
             return lastWindowFrame.map { CGPoint(x: $0.midX, y: $0.midY) }
         case .scrollAt(_, _, let ref, let x, let y):
             return resolveScrollAtPoint(ref: ref, x: x, y: y, target: target)
         case .type:
             return target.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) }
-        case .key, .openApp, .openURL, .wait, .askUser, .done:
+        case .key, .menu, .openApp, .openURL, .wait, .askUser, .done:
             return nil
         }
     }
@@ -1171,8 +1565,12 @@ final class DriveAgentRun: AgentWorld {
     }
 
     private func activateTargetAppIfNeeded() async {
-        guard lastFrontPid != 0,
-              let app = NSRunningApplication(processIdentifier: lastFrontPid),
+        await activateApplication(pid: lastFrontPid)
+    }
+
+    private func activateApplication(pid: pid_t) async {
+        guard pid != 0,
+              let app = NSRunningApplication(processIdentifier: pid),
               !app.isTerminated else { return }
         if !app.isActive {
             app.activate(options: [])

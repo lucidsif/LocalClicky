@@ -136,4 +136,65 @@ enum DriveInputExecutor {
         usleep(60_000)
         up?.post(tap: .cghidEventTap)
     }
+
+    /// Synthesizes a smooth left-button drag from `start` to `end` in Core Graphics global coordinates.
+    static func drag(fromCGGlobalPoint start: CGPoint, toCGGlobalPoint end: CGPoint, steps: Int = 10) {
+        let source = source()
+        let stepCount = max(1, steps)
+        CGWarpMouseCursorPosition(start)
+        CGAssociateMouseAndMouseCursorPosition(boolean_t(1))
+
+        let down = CGEvent(
+            mouseEventSource: source,
+            mouseType: .leftMouseDown,
+            mouseCursorPosition: start,
+            mouseButton: .left
+        )
+        down?.setIntegerValueField(.eventSourceUserData, value: InputInterlock.agentEventTag)
+        down?.post(tap: .cghidEventTap)
+        usleep(20_000)
+
+        for step in 1...stepCount {
+            let t = CGFloat(step) / CGFloat(stepCount)
+            let point = CGPoint(
+                x: start.x + (end.x - start.x) * t,
+                y: start.y + (end.y - start.y) * t
+            )
+            let dragged = CGEvent(
+                mouseEventSource: source,
+                mouseType: .leftMouseDragged,
+                mouseCursorPosition: point,
+                mouseButton: .left
+            )
+            dragged?.setIntegerValueField(.eventSourceUserData, value: InputInterlock.agentEventTag)
+            dragged?.post(tap: .cghidEventTap)
+            usleep(10_000)
+        }
+
+        let up = CGEvent(
+            mouseEventSource: source,
+            mouseType: .leftMouseUp,
+            mouseCursorPosition: end,
+            mouseButton: .left
+        )
+        up?.setIntegerValueField(.eventSourceUserData, value: InputInterlock.agentEventTag)
+        up?.post(tap: .cghidEventTap)
+    }
+
+    /// Moves the pointer to `point` (Core Graphics global coordinates) and posts a tagged `.mouseMoved` event
+    /// to trigger hover tooltips, menus, or popovers without clicking.
+    static func hover(atCGGlobalPoint point: CGPoint) {
+        let source = source()
+        CGWarpMouseCursorPosition(point)
+        CGAssociateMouseAndMouseCursorPosition(boolean_t(1))
+
+        let moved = CGEvent(
+            mouseEventSource: source,
+            mouseType: .mouseMoved,
+            mouseCursorPosition: point,
+            mouseButton: .left
+        )
+        moved?.setIntegerValueField(.eventSourceUserData, value: InputInterlock.agentEventTag)
+        moved?.post(tap: .cghidEventTap)
+    }
 }

@@ -236,6 +236,12 @@ public protocol ActionBackend: Sendable {
         noChangeFastExitMs: UInt64,
         maxWaitMs: UInt64
     ) async -> AXSettleOutcome
+    /// Enumerates enabled non-empty leaf menu bar items for `pid` (skipping the Apple menu),
+    /// bounded by `budget` seconds.
+    func menuBarItems(pid: pid_t, budget: TimeInterval) async -> [AXMenuItemDescriptor]
+    /// Finds and directly invokes an enabled leaf menu item matching `path` via `AXPress`
+    /// (`SendGuard` applies; never posts synthetic input or alters window focus).
+    func pressMenuItem(path: String, pid: pid_t) async -> ActionEffect
 }
 
 extension ActionBackend {
@@ -253,6 +259,8 @@ extension ActionBackend {
     ) async -> AXSettleOutcome {
         AXSettleOutcome(changed: false, newWindowOpened: false, elapsedMs: 0)
     }
+    public func menuBarItems(pid: pid_t, budget: TimeInterval = 0.25) async -> [AXMenuItemDescriptor] { [] }
+    public func pressMenuItem(path: String, pid: pid_t) async -> ActionEffect { .noop }
 }
 
 /// The one place the backend is chosen. The plan's Cua Driver would replace this line after its probes pass.

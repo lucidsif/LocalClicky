@@ -33,6 +33,9 @@ public enum DriveNarration {
         case .type(let text, let into), .typeRef(_, let text, let into): return "type \"\(clip(text))\"" + (into.map { " into \(clip($0))" } ?? "")
         case .key(let combo): return "press \(combo)"
         case .scroll(let direction, _), .scrollAt(let direction, _, _, _, _): return "scroll \(direction.rawValue)"
+        case .menu(let path): return "choose menu \(clip(path))"
+        case .drag(_, _, _, _, let label): return label.isEmpty ? "drag" : "drag \(clip(label))"
+        case .hover(_, _, _, let label): return label.isEmpty ? "hover" : "hover \(clip(label))"
         case .openApp(let name): return "open \(clip(name))"
         case .openURL(let url): return "open \(clip(RiskGate.host(of: url) ?? url))"
         case .wait(let seconds): return "wait \(Int(seconds.rounded())) seconds"
@@ -50,6 +53,9 @@ public enum DriveNarration {
         case .type, .typeRef: return "typing."
         case .key: return "pressing a key."
         case .scroll, .scrollAt: return "scrolling."
+        case .menu: return "choosing a menu item."
+        case .drag: return "dragging."
+        case .hover: return "hovering."
         case .openApp: return "opening an app."
         case .openURL: return "opening a web page."
         case .wait: return "waiting."
@@ -115,6 +121,9 @@ public enum DriveNarration {
             case .type(_, let into), .typeRef(_, _, let into): return "Type into \(into.map(clip) ?? "this field") in \(card.appName)?"
             case .key(let combo): return "Press \(combo) in \(card.appName)?"
             case .scroll, .scrollAt: return "Scroll in \(card.appName)?"
+            case .menu(let path): return "Choose \(clip(path)) in \(card.appName)?"
+            case .drag: return "Drag \(target(card)) in \(card.appName)?"
+            case .hover: return "Hover over \(target(card)) in \(card.appName)?"
             case .openApp(let name): return "Open \(clip(name))?"
             case .openURL(let url): return "Open \(clip(RiskGate.host(of: url) ?? url))?"
             case .wait, .askUser, .done: return "Do this step?"
@@ -151,6 +160,9 @@ public enum DriveNarration {
             case (_, .type), (_, .typeRef): head = "type into this field?"
             case (_, .key): head = "press this key combination?"
             case (_, .scroll), (_, .scrollAt): head = "scroll?"
+            case (_, .menu): head = "choose this menu item?"
+            case (_, .drag): head = "drag this control?"
+            case (_, .hover): head = "hover here?"
             case (_, .openApp): head = "open another app?"
             case (_, .openURL): head = "open a web page?"
             default: head = "do this step?"
@@ -172,6 +184,8 @@ public enum DriveNarration {
         case (.foreground, _): return "No, don't bring it to the front"
         case (_, .click), (_, .clickRef), (_, .doubleClick), (_, .rightClick), (_, .key): return "No, don't press it"
         case (_, .type), (_, .typeRef): return "No, don't type it"
+        case (_, .menu): return "No, don't choose it"
+        case (_, .drag): return "No, don't drag it"
         case (_, .openApp), (_, .openURL): return "No, don't open it"
         default: return "No, don't do it"
         }
@@ -183,6 +197,9 @@ public enum DriveNarration {
         case .doubleClick: return "double-click \(target(card))"
         case .rightClick: return "right-click \(target(card))"
         case .type(_, let into), .typeRef(_, _, let into): return "type into \(into.map(clip) ?? "the field")"
+        case .menu(let path): return "choose \(clip(path))"
+        case .drag: return "drag \(target(card))"
+        case .hover: return "hover over \(target(card))"
         default: return stepText(card.action)
         }
     }
@@ -190,7 +207,8 @@ public enum DriveNarration {
     private static func target(_ card: AgentCard) -> String {
         if let label = card.targetLabel, !label.isEmpty { return clip(label) }
         switch card.action {
-        case .click(_, _, let label), .clickRef(_, let label), .doubleClick(_, _, let label), .rightClick(_, _, let label):
+        case .click(_, _, let label), .clickRef(_, let label), .doubleClick(_, _, let label), .rightClick(_, _, let label),
+             .drag(_, _, _, _, let label), .hover(_, _, _, let label):
             if !label.isEmpty { return clip(label) }
         default:
             break

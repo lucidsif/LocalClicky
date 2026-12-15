@@ -286,7 +286,7 @@ final class DraftAgentRun: DraftRunWorld {
         while givenAnswer == nil, now() - started < AgentCaps().consentTimeoutSeconds, !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
-        let result = givenAnswer == .yes
+        let result = (givenAnswer == .yes || givenAnswer == .alwaysForApp)
         isAsking = false
         panel.endAsking()
         return result

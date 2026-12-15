@@ -69,6 +69,7 @@ struct CompanionPanelView: View {
     /// refreshes `MenuChip` labels immediately.
     @State private var selectionRevision = 0
     @State private var driveSelectionRevision = 0
+    @State private var driveTrustRevision = 0
 
     /// Editable backend configuration inputs.
     @State private var studioBrokerURLInput: String = ModelPreferences.studioBrokerURL
@@ -3142,7 +3143,122 @@ struct CompanionPanelView: View {
                 .accessibilityLabel("Open App Skills folder in Finder")
             }
             .padding(.top, 2)
+
+            let trustedEntries = trustedDriveEntries
+            if !trustedEntries.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 6) {
+                        Text("Trusted apps")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(DS.Colors.textSecondary)
+
+                        Spacer(minLength: 4)
+
+                        if trustedEntries.count > 1 {
+                            Button(action: {
+                                var policy = ModelPreferences.driveTrustPolicy
+                                policy.clear()
+                                ModelPreferences.driveTrustPolicy = policy
+                                driveTrustRevision += 1
+                            }) {
+                                Text("Clear all")
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundColor(DS.Colors.textTertiary)
+                            }
+                            .buttonStyle(.plain)
+                            .pointerCursor()
+                            .accessibilityLabel("Clear all trusted apps")
+                        }
+                    }
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 5) {
+                            ForEach(trustedEntries) { entry in
+                                HStack(spacing: 4) {
+                                    Image(systemName: entry.isHost ? "globe" : "checkmark.shield")
+                                        .font(.system(size: 9, weight: .semibold))
+                                        .foregroundColor(DS.Colors.success)
+                                    Text(entry.displayName)
+                                        .font(.system(size: 10, weight: .medium))
+                                        .foregroundColor(DS.Colors.textPrimary)
+                                        .lineLimit(1)
+                                    Button(action: {
+                                        var policy = ModelPreferences.driveTrustPolicy
+                                        if entry.isHost {
+                                            policy.revoke(host: entry.rawKey)
+                                        } else {
+                                            policy.revoke(bundleID: entry.rawKey)
+                                        }
+                                        ModelPreferences.driveTrustPolicy = policy
+                                        driveTrustRevision += 1
+                                    }) {
+                                        Image(systemName: "xmark")
+                                            .font(.system(size: 8, weight: .bold))
+                                            .foregroundColor(DS.Colors.textSecondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .pointerCursor()
+                                    .help("Revoke trust for \(entry.displayName)")
+                                    .accessibilityLabel("Revoke trust for \(entry.displayName)")
+                                }
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(
+                                    Capsule(style: .continuous)
+                                        .fill(DS.Colors.surface2)
+                                )
+                                .overlay(
+                                    Capsule(style: .continuous)
+                                        .stroke(DS.Colors.borderSubtle, lineWidth: 0.6)
+                                )
+                            }
+                        }
+                    }
+                }
+                .padding(.top, 2)
+            }
         }
+        .onAppear {
+            driveTrustRevision += 1
+        }
+        .onChange(of: companionManager.isDriving) { _, _ in
+            driveTrustRevision += 1
+        }
+    }
+
+    private struct TrustedDriveEntry: Identifiable {
+        let id: String
+        let displayName: String
+        let rawKey: String
+        let isHost: Bool
+    }
+
+    private var trustedDriveEntries: [TrustedDriveEntry] {
+        _ = driveTrustRevision
+        let policy = ModelPreferences.driveTrustPolicy
+        guard !policy.isEmpty else { return [] }
+        let bundleEntries = policy.trustedBundleIDs.sorted().map { bundleID in
+            let appName = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)?
+                .deletingPathExtension()
+                .lastPathComponent
+                ?? bundleID.split(separator: ".").last.map(String.init)
+                ?? bundleID
+            return TrustedDriveEntry(
+                id: "bundle:\(bundleID)",
+                displayName: appName,
+                rawKey: bundleID,
+                isHost: false
+            )
+        }
+        let hostEntries = policy.trustedHosts.sorted().map { host in
+            TrustedDriveEntry(
+                id: "host:\(host)",
+                displayName: host,
+                rawKey: host,
+                isHost: true
+            )
+        }
+        return bundleEntries + hostEntries
     }
 
     @ViewBuilder

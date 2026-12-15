@@ -23,6 +23,8 @@ public enum DesktopCommand: Equatable, Sendable {
     case doubleClickAtCursor
     case rightClickAtCursor
     case copyScreenshot
+    case undo
+    case redo
 
     /// Canonical keyboard shortcut for key-driven commands; `nil` for scroll, cursor clicks, and screenshot copy.
     public var keyCombo: String? {
@@ -35,6 +37,8 @@ public enum DesktopCommand: Equatable, Sendable {
         case .zoomIn: return "cmd+="
         case .zoomOut: return "cmd+-"
         case .resetZoom: return "cmd+0"
+        case .undo: return "cmd+z"
+        case .redo: return "cmd+shift+z"
         case .scroll, .doubleClickAtCursor, .rightClickAtCursor, .copyScreenshot:
             return nil
         }
@@ -61,6 +65,8 @@ public enum DesktopCommand: Equatable, Sendable {
         case .doubleClickAtCursor: return "double clicked."
         case .rightClickAtCursor: return "right clicked."
         case .copyScreenshot: return "screenshot copied."
+        case .undo: return "undid that."
+        case .redo: return "redid that."
         }
     }
 }
@@ -209,6 +215,11 @@ public enum DesktopCommandPlanner {
         // 7) Screenshot to clipboard.
         if parseCopyScreenshot(normalized) {
             return .copyScreenshot
+        }
+
+        // 8) Undo / Redo.
+        if let undoRedoCmd = parseUndoRedoCommand(normalized) {
+            return undoRedoCmd
         }
 
         return nil
@@ -479,6 +490,42 @@ public enum DesktopCommandPlanner {
             "copy screen to clipboard",
         ]
         return phrases.contains(text)
+    }
+
+    private static func parseUndoRedoCommand(_ text: String) -> DesktopCommand? {
+        let undoPhrases: Set<String> = [
+            "undo",
+            "undo that",
+            "undo it",
+            "undo last",
+            "undo last action",
+            "undo the last action",
+            "undo last step",
+            "undo the last step",
+            "undo my last action",
+            "undo my last step",
+        ]
+        if undoPhrases.contains(text) {
+            return .undo
+        }
+
+        let redoPhrases: Set<String> = [
+            "redo",
+            "redo that",
+            "redo it",
+            "redo last",
+            "redo last action",
+            "redo the last action",
+            "redo last step",
+            "redo the last step",
+            "redo my last action",
+            "redo my last step",
+        ]
+        if redoPhrases.contains(text) {
+            return .redo
+        }
+
+        return nil
     }
 
     // MARK: - Normalization

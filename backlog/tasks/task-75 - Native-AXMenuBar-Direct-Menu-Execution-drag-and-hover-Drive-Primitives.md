@@ -3,10 +3,10 @@ id: TASK-75
 title: >-
   Native AXMenuBar Direct Menu Execution + drag(from:to:) & hover() Drive
   Primitives (Zero UI Footprint)
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-15T22:20:00Z'
-updated_date: '2026-12-15T22:30:00Z'
+updated_date: '2026-12-15T22:43:00Z'
 labels:
   - computer-use
   - accessibility
@@ -27,7 +27,12 @@ Zero-UI backend capability upgrade for Drive accuracy and speed:
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 AXBackend traverses AXMenuBar and invokes enabled leaf menu items via AXPress while honoring SendGuard and RiskGate
-- [ ] #2 ActionAdapter, RiskGate, DriveCards, AgentLoop, and DriveAgentRun support .menu, .drag, and .hover with tagged CGEvent input
-- [ ] #3 Offline unit tests cover menu parsing/gating, drag/hover parsing/risk, and menu path matching with zero regressions
+- [x] #1 AXBackend traverses AXMenuBar and invokes enabled leaf menu items via AXPress while honoring SendGuard and RiskGate
+- [x] #2 ActionAdapter, RiskGate, DriveCards, AgentLoop, and DriveAgentRun support .menu, .drag, and .hover with tagged CGEvent input
+- [x] #3 Offline unit tests cover menu parsing/gating, drag/hover parsing/risk, and menu path matching with zero regressions
 <!-- AC:END -->
+
+## Implementation Notes
+
+- Created `Sources/LocalClickyActions/AXMenuBarActions.swift` & `Tests/LocalClickyActionsTests/AXMenuBarActionsTests.swift` (12/12 PASS; `SendGuardTests` 10/10 PASS).
+- Added `.menu`, `.drag`, `.hover` across `AgentAction`, `ActionAdapter`, `RiskGate`, `DriveCards`, `DriveMode`, `DriveLoopGuard`, `DriveInputExecutor`, and `DriveAgentRun`. Verified `1,394/1,394` tests PASS.

@@ -3629,7 +3629,7 @@ final class CompanionManager: ObservableObject {
 
         let summary: String
         switch command {
-        case .nextTab, .previousTab, .selectTab, .goBack, .goForward, .zoomIn, .zoomOut, .resetZoom:
+        case .nextTab, .previousTab, .selectTab, .goBack, .goForward, .zoomIn, .zoomOut, .resetZoom, .undo, .redo:
             if !WindowPositionManager.hasAccessibilityPermission() {
                 summary = "i need accessibility permission to send shortcuts. enable localclicky in system settings."
             } else if let combo = command.keyCombo {
