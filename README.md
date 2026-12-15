@@ -526,9 +526,13 @@ Computer Use pipeline across **Studio Broker**, **T3 Pi**, and text-only **T3 Ma
   `Background AX` / `Foreground` / `Dry-Run`, `Skill: <Name>`) alongside live **Pause / Resume**,
   **Steer**, and **Undo** controls (`AgentDirective`). Global **`Drive dry-run (plan only)`**
   displays unmistakable amber **`DRY-RUN · NO CLICKS`** badges across the popover, Drive HUD,
-  and dashed amber `GhostPointerWindow`, and foreground runs stop immediately on **Escape**, any
-  user key, or mouse movement according to your **`InterlockSensitivity`** preset (`Sensitive`
-  5 pt / `Standard` 12 pt / `Drift-tolerant` 16 pt).
+  and dashed amber `GhostPointerWindow`, embedded newlines or tab-then-submit payloads inside
+  `type`/`type_ref` always require explicit non-trustable consent, **pressing `Esc` twice within
+  1 s** acts as an always-on panic kill switch across both background and foreground runs (safely
+  rolling any in-flight drag back to its starting point before `mouseUp`), and foreground runs
+  also stop immediately on any user key or mouse movement according to your
+  **`InterlockSensitivity`** preset (`Sensitive` 5 pt / `Standard` 12 pt / `Drift-tolerant`
+  16 pt).
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) ("Unified cross-backend Computer Use &
 Drive mode"), [`docs/benchmarks/cua-hybrid-baseline.md`](docs/benchmarks/cua-hybrid-baseline.md),

@@ -86,6 +86,8 @@ enum AgentAccessibilityAnnouncement {
 
 /// Watches for user keyboard presses and mouse travel (>= `InputInterlock` threshold)
 /// during foreground agent runs, firing `onUserTakeover` once the user intervenes.
+/// Also provides an always-on lightweight global + local `Esc × 2` panic kill switch
+/// that works across both background AX and foreground runs.
 @MainActor
 final class AgentInterlockMonitor {
     private static let mousePollSeconds = 0.05
@@ -95,7 +97,12 @@ final class AgentInterlockMonitor {
     private var cumulativeMouseTravel: Double = 0
     private var sensitivity: InterlockSensitivity = .standard
     private var keyDownCancellable: AnyCancellable?
+    private var panicKillSwitch = DoubleEscapeKillSwitch()
+    private var panicGlobalMonitor: Any?
+    private var panicLocalMonitor: Any?
+    private var onPanicStopHandler: (@MainActor () -> Void)?
     private(set) var isActive = false
+    private(set) var isPanicMonitorActive = false
     var isPaused = false {
         didSet {
             if isPaused && !oldValue {
@@ -136,6 +143,64 @@ final class AgentInterlockMonitor {
             }
     }
 
+    /// Starts a lightweight global + local `Esc × 2` (within `DoubleEscapeKillSwitch.windowSeconds`)
+    /// panic kill switch that stays armed across both background AX and foreground runs, even while
+    /// foreground mouse/key interlocks are inactive or paused.
+    func startPanicEscapeMonitor(onPanicStop: @escaping @MainActor () -> Void) {
+        stopPanicEscapeMonitor()
+        panicKillSwitch.reset()
+        onPanicStopHandler = onPanicStop
+        isPanicMonitorActive = true
+
+        panicGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard !event.isARepeat else { return }
+            let keyCode = Int64(event.keyCode)
+            let userData = event.cgEvent?.getIntegerValueField(.eventSourceUserData) ?? 0
+            let now = ProcessInfo.processInfo.systemUptime
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    self?.handlePanicKeyDown(keyCode: keyCode, userData: userData, at: now)
+                }
+            } else {
+                Task { @MainActor [weak self] in
+                    self?.handlePanicKeyDown(keyCode: keyCode, userData: userData, at: now)
+                }
+            }
+        }
+
+        panicLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            if !event.isARepeat {
+                let keyCode = Int64(event.keyCode)
+                let userData = event.cgEvent?.getIntegerValueField(.eventSourceUserData) ?? 0
+                let now = ProcessInfo.processInfo.systemUptime
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated {
+                        self?.handlePanicKeyDown(keyCode: keyCode, userData: userData, at: now)
+                    }
+                } else {
+                    Task { @MainActor [weak self] in
+                        self?.handlePanicKeyDown(keyCode: keyCode, userData: userData, at: now)
+                    }
+                }
+            }
+            return event
+        }
+    }
+
+    func stopPanicEscapeMonitor() {
+        isPanicMonitorActive = false
+        onPanicStopHandler = nil
+        panicKillSwitch.reset()
+        if let monitor = panicGlobalMonitor {
+            NSEvent.removeMonitor(monitor)
+            panicGlobalMonitor = nil
+        }
+        if let monitor = panicLocalMonitor {
+            NSEvent.removeMonitor(monitor)
+            panicLocalMonitor = nil
+        }
+    }
+
     func resetMouseBaseline() {
         lastMouseLocation = nil
         cumulativeMouseTravel = 0
@@ -150,6 +215,18 @@ final class AgentInterlockMonitor {
         cumulativeMouseTravel = 0
         keyDownCancellable?.cancel()
         keyDownCancellable = nil
+        stopPanicEscapeMonitor()
+    }
+
+    private func handlePanicKeyDown(keyCode: Int64, userData: Int64, at now: TimeInterval) {
+        guard isPanicMonitorActive else { return }
+        guard panicKillSwitch.recordKeyDown(keyCode: keyCode, userData: userData, at: now) else {
+            return
+        }
+        DriveInputExecutor.releaseAllHeldInputs()
+        let handler = onPanicStopHandler
+        stopPanicEscapeMonitor()
+        handler?()
     }
 
     private func checkMouse(onUserTakeover: @MainActor () -> Void) {

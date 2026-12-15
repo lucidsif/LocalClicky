@@ -16,6 +16,14 @@ enum DriveInputExecutor {
     /// Unicode units per keyboard event; longer text is sent in pieces.
     private static let unitsPerEvent = 20
 
+    private final class DragState: @unchecked Sendable {
+        let lock = NSLock()
+        var activeDragStartPoint: CGPoint?
+        var abortRequested = false
+    }
+
+    private static let dragState = DragState()
+
     private static func source() -> CGEventSource? {
         let source = CGEventSource(stateID: .combinedSessionState)
         source?.userData = InputInterlock.agentEventTag
@@ -138,9 +146,16 @@ enum DriveInputExecutor {
     }
 
     /// Synthesizes a smooth left-button drag from `start` to `end` in Core Graphics global coordinates.
+    /// Tracks active drag state so `releaseAllHeldInputs()` or task cancellation mid-drag rolls back to
+    /// `start` and releases the mouse button there instead of firing a click/drop at an intermediate point.
     static func drag(fromCGGlobalPoint start: CGPoint, toCGGlobalPoint end: CGPoint, steps: Int = 10) {
+        guard !Task.isCancelled else { return }
         let source = source()
         let stepCount = max(1, steps)
+
+        dragState.lock.lock()
+        dragState.abortRequested = false
+        dragState.activeDragStartPoint = start
         CGWarpMouseCursorPosition(start)
         CGAssociateMouseAndMouseCursorPosition(boolean_t(1))
 
@@ -152,33 +167,97 @@ enum DriveInputExecutor {
         )
         down?.setIntegerValueField(.eventSourceUserData, value: InputInterlock.agentEventTag)
         down?.post(tap: .cghidEventTap)
+        dragState.lock.unlock()
+
         usleep(20_000)
 
         for step in 1...stepCount {
+            if Task.isCancelled {
+                releaseAllHeldInputs()
+                return
+            }
+
             let t = CGFloat(step) / CGFloat(stepCount)
             let point = CGPoint(
                 x: start.x + (end.x - start.x) * t,
                 y: start.y + (end.y - start.y) * t
             )
-            let dragged = CGEvent(
-                mouseEventSource: source,
-                mouseType: .leftMouseDragged,
-                mouseCursorPosition: point,
-                mouseButton: .left
-            )
-            dragged?.setIntegerValueField(.eventSourceUserData, value: InputInterlock.agentEventTag)
-            dragged?.post(tap: .cghidEventTap)
+
+            dragState.lock.lock()
+            let aborted = dragState.abortRequested || dragState.activeDragStartPoint == nil
+            if !aborted {
+                let dragged = CGEvent(
+                    mouseEventSource: source,
+                    mouseType: .leftMouseDragged,
+                    mouseCursorPosition: point,
+                    mouseButton: .left
+                )
+                dragged?.setIntegerValueField(.eventSourceUserData, value: InputInterlock.agentEventTag)
+                dragged?.post(tap: .cghidEventTap)
+            }
+            dragState.lock.unlock()
+
+            if aborted {
+                releaseAllHeldInputs()
+                return
+            }
+
             usleep(10_000)
         }
 
-        let up = CGEvent(
-            mouseEventSource: source,
-            mouseType: .leftMouseUp,
-            mouseCursorPosition: end,
-            mouseButton: .left
-        )
-        up?.setIntegerValueField(.eventSourceUserData, value: InputInterlock.agentEventTag)
-        up?.post(tap: .cghidEventTap)
+        if Task.isCancelled {
+            releaseAllHeldInputs()
+            return
+        }
+
+        dragState.lock.lock()
+        let aborted = dragState.abortRequested || dragState.activeDragStartPoint == nil
+        if !aborted {
+            dragState.activeDragStartPoint = nil
+            let up = CGEvent(
+                mouseEventSource: source,
+                mouseType: .leftMouseUp,
+                mouseCursorPosition: end,
+                mouseButton: .left
+            )
+            up?.setIntegerValueField(.eventSourceUserData, value: InputInterlock.agentEventTag)
+            up?.post(tap: .cghidEventTap)
+        }
+        dragState.lock.unlock()
+
+        if aborted {
+            releaseAllHeldInputs()
+        }
+    }
+
+    /// Atomically aborts any in-flight drag and rolls the held left mouse button back to its start point
+    /// before posting `.leftMouseUp`, preventing macOS from firing an unintended click or drop mid-drag.
+    static func releaseAllHeldInputs() {
+        dragState.lock.lock()
+        dragState.abortRequested = true
+        let rollbackStart = dragState.activeDragStartPoint
+        dragState.activeDragStartPoint = nil
+        if let start = rollbackStart {
+            let rollbackSource = source()
+            let dragBack = CGEvent(
+                mouseEventSource: rollbackSource,
+                mouseType: .leftMouseDragged,
+                mouseCursorPosition: start,
+                mouseButton: .left
+            )
+            dragBack?.setIntegerValueField(.eventSourceUserData, value: InputInterlock.agentEventTag)
+            dragBack?.post(tap: .cghidEventTap)
+
+            let releaseUp = CGEvent(
+                mouseEventSource: rollbackSource,
+                mouseType: .leftMouseUp,
+                mouseCursorPosition: start,
+                mouseButton: .left
+            )
+            releaseUp?.setIntegerValueField(.eventSourceUserData, value: InputInterlock.agentEventTag)
+            releaseUp?.post(tap: .cghidEventTap)
+        }
+        dragState.lock.unlock()
     }
 
     /// Moves the pointer to `point` (Core Graphics global coordinates) and posts a tagged `.mouseMoved` event

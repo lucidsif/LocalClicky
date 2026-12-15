@@ -59,6 +59,7 @@ final class MediaAgentRun: MediaRunWorld {
 
     private var task: Task<Void, Never>?
     private var queuedInterrupt: MediaRunEvent?
+    private var interruptedByPanicEscape = false
     private var isDismissed = false
 
     /// The first live element for each link of the last walk, so a press reaches the same element.
@@ -87,7 +88,9 @@ final class MediaAgentRun: MediaRunWorld {
 
     func start(onFinish: @escaping @MainActor (MediaRunState) -> Void) {
         isDismissed = false
+        interruptedByPanicEscape = false
         isActive = true
+        startPanicEscapeMonitor()
         if request.foreground { startInterlocks() }
         task = Task {
             let finalState = await MediaRunDriver(request: request, world: self).run()
@@ -111,6 +114,7 @@ final class MediaAgentRun: MediaRunWorld {
 
     /// Closes the card at once, stopping any active run cleanly and restoring Chrome's AX access.
     func dismiss() {
+        DriveInputExecutor.releaseAllHeldInputs()
         isDismissed = true
         if isAsking { resolveConsent(.consentNo) }
         if isActive {
@@ -155,6 +159,23 @@ final class MediaAgentRun: MediaRunWorld {
         interlockMonitor.isPaused = !isActive || isAsking
     }
 
+    private func startPanicEscapeMonitor() {
+        interlockMonitor.startPanicEscapeMonitor { [weak self] in
+            self?.handlePanicEscapeStop()
+        }
+    }
+
+    private func handlePanicEscapeStop() {
+        guard isActive else { return }
+        DriveInputExecutor.releaseAllHeldInputs()
+        interruptedByPanicEscape = true
+        if isAsking {
+            resolveConsent(.consentNo)
+        } else {
+            interrupt(.stopButton)
+        }
+    }
+
     private func startInterlocks() {
         updateInterlockPauseState()
         let adaptedKeyDowns = keyDowns
@@ -164,6 +185,7 @@ final class MediaAgentRun: MediaRunWorld {
             keyDowns: adaptedKeyDowns,
             sensitivity: ModelPreferences.interlockSensitivity
         ) { [weak self] in
+            DriveInputExecutor.releaseAllHeldInputs()
             self?.interrupt(.userInput)
         }
     }
@@ -263,6 +285,9 @@ final class MediaAgentRun: MediaRunWorld {
     func show(_ state: MediaRunState, line: String) async {
         guard !isDismissed else { return }
         var line = line
+        if interruptedByPanicEscape, case .stopped = state {
+            line = "stopped (Esc twice)."
+        }
         panel.show(state, line: line)
         var consentLink: LinkCandidate?
         var consentText: String?

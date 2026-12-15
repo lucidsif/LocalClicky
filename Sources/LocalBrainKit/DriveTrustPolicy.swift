@@ -81,6 +81,7 @@ public struct DriveTrustPolicy: Equatable, Sendable, Codable {
         "send", "discard", "submit", "publish", "delete", "trash", "archive",
         "password", "payment", "card", "secret", "quit", "sign out", "log out",
         "erase", "format", "reset", "secure", "off limits", "not allowed",
+        "activate another button", "line break",
     ]
 
     private static let nonTrustableLabelKeywords: [String] = [
@@ -128,6 +129,14 @@ public struct DriveTrustPolicy: Equatable, Sendable, Codable {
             if key.modifiers.contains("cmd") && (key.key == "q" || key.key == "delete") {
                 return false
             }
+        }
+        switch action {
+        case .type(let text, _), .typeRef(_, let text, _):
+            if RiskGate.containsTabThenSubmit(text) || RiskGate.containsEmbeddedNewline(text) {
+                return false
+            }
+        default:
+            break
         }
         if containsSensitiveKeyword(reason, keywords: nonTrustableReasonKeywords) {
             return false

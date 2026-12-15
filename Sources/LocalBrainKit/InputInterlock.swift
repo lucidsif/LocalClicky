@@ -81,3 +81,40 @@ public enum InputInterlock {
         return voiceOverKeysStopForegroundRun || flags & voiceOverKeys != voiceOverKeys
     }
 }
+
+/// Global emergency kill-switch detector that triggers when the user presses Escape twice within
+/// a short window (`windowSeconds`, default `1.0 s`). Agent-synthetic key events carrying
+/// `InputInterlock.agentEventTag` are ignored without altering armed state.
+public struct DoubleEscapeKillSwitch: Sendable {
+    public static let windowSeconds: TimeInterval = 1.0
+    /// macOS `kVK_Escape` hardware virtual key code.
+    public static let escapeKeyCode: Int64 = 53
+
+    private let windowSeconds: TimeInterval
+    private var lastEscapeTimestamp: TimeInterval?
+
+    public init(windowSeconds: TimeInterval = DoubleEscapeKillSwitch.windowSeconds) {
+        self.windowSeconds = max(0, windowSeconds)
+        self.lastEscapeTimestamp = nil
+    }
+
+    public mutating func recordKeyDown(keyCode: Int64, userData: Int64, at now: TimeInterval) -> Bool {
+        if userData == InputInterlock.agentEventTag {
+            return false
+        }
+        guard keyCode == Self.escapeKeyCode else {
+            lastEscapeTimestamp = nil
+            return false
+        }
+        if let prev = lastEscapeTimestamp, now >= prev, (now - prev) <= windowSeconds {
+            lastEscapeTimestamp = nil
+            return true
+        }
+        lastEscapeTimestamp = now
+        return false
+    }
+
+    public mutating func reset() {
+        lastEscapeTimestamp = nil
+    }
+}

@@ -29,11 +29,13 @@ final class DraftAgentRun: DraftRunWorld {
     private let contextWindow: Int
     private let onTurnMetrics: (@MainActor (InferenceTurnMetrics) -> Void)?
     private let backend = ActionBackends.current()
+    private let interlockMonitor = AgentInterlockMonitor()
     private lazy var panel = DraftRunPanel(request: request, onAnswer: { [weak self] in self?.answer($0) },
                                            onStop: { [weak self] in self?.stopPressed() })
 
     private var task: Task<Void, Never>?
     private var stopFlag = false
+    private var interruptedByPanicEscape = false
     private var isDismissed = false
     private(set) var isActive = false
     /// True from the moment the question is put up until it is answered or times out.
@@ -66,17 +68,36 @@ final class DraftAgentRun: DraftRunWorld {
     func start(onFinish: @escaping @MainActor (DraftRunState) -> Void) {
         isDismissed = false
         stopFlag = false
+        interruptedByPanicEscape = false
         isActive = true
+        interlockMonitor.startPanicEscapeMonitor { [weak self] in
+            self?.handlePanicEscapeStop()
+        }
         task = Task {
             let final = await DraftRunDriver(request: request, gmailAccountIndex: ModelPreferences.gmailAccountIndex,
                                              userName: ModelPreferences.userDisplayName, world: self).run()
             isActive = false
+            interlockMonitor.stopPanicEscapeMonitor()
             // The driver already put the app back; this does nothing twice.
             if let service = request.service { endPageAccess(service: service) }
             onFinish(final)
             guard !isDismissed, !Task.isCancelled else { return }
             try? await Task.sleep(nanoseconds: UInt64(Self.finalCardSeconds * 1_000_000_000))
             if !Task.isCancelled && !isDismissed { panel.hide() }
+        }
+    }
+
+    private func handlePanicEscapeStop() {
+        guard isActive else { return }
+        DriveInputExecutor.releaseAllHeldInputs()
+        interruptedByPanicEscape = true
+        stopFlag = true
+        if isAsking {
+            answer(.no)
+        }
+        let provider = inferenceProvider
+        Task {
+            await provider.abortActiveRequest()
         }
     }
 
@@ -100,6 +121,8 @@ final class DraftAgentRun: DraftRunWorld {
 
     /// Closes the card at once, stopping any active run cleanly and restoring page AX access.
     func dismiss() {
+        DriveInputExecutor.releaseAllHeldInputs()
+        interlockMonitor.stopPanicEscapeMonitor()
         isDismissed = true
         stopFlag = true
         if isAsking {
@@ -123,13 +146,17 @@ final class DraftAgentRun: DraftRunWorld {
 
     func show(_ state: DraftRunState, line: String) async {
         guard !isDismissed else { return }
-        panel.show(state, line: line)
+        let isPanicStop = interruptedByPanicEscape && state.isFinal
+        let displayLine = isPanicStop ? "stopped (Esc twice)." : line
+        panel.show(state, line: displayLine)
         if NSWorkspace.shared.isVoiceOverEnabled {
-            AgentAccessibilityAnnouncement.post(line, priority: .high)
+            AgentAccessibilityAnnouncement.post(displayLine, priority: .high)
+        } else if isPanicStop {
+            await speak(displayLine)
         } else if DraftNarration.isSpoken(state, request: request) {
             // The user is already talking to Clicky after a talk press; speech now would reach the microphone.
             if state == .stopped { return }
-            await speak(line)
+            await speak(displayLine)
         }
     }
 

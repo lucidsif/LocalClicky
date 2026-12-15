@@ -570,7 +570,10 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   `ClickActionExecutor` and `DriveInputExecutor` (`.drag`, `.hover`, typing, key combos, scroll —
   tagged with `InputInterlock.agentEventTag`, stopped by user keys or mouse travel per
   `InputInterlock.InterlockSensitivity`: `Sensitive` 5 pt / `Standard` 12 pt / `Drift-tolerant`
-  16 pt + 64 pt cap). LocalClicky intentionally keeps pure-Swift `AXBackend` as its core
+  16 pt + 64 pt cap; always-on global `DoubleEscapeKillSwitch` [`Esc` twice within `1.0 s`] across
+  both background and foreground Drive/Draft/Media runs with `DriveInputExecutor.releaseAllHeldInputs()`
+  safe drag rollback to `pressedAt` before `mouseUp`; and non-trustable `RiskGate` asks for
+  embedded newlines / tab-then-submit payloads in `.type`/`.typeRef`). LocalClicky intentionally keeps pure-Swift `AXBackend` as its core
   engine (zero TCC permission split, Safari + native desktop app parity), while allowing
   optional vetted `vercel-labs/agent-browser` CDP tooling for Chromium-specific workflows.
 

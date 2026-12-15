@@ -73,6 +73,7 @@ final class DriveAgentRun: AgentWorld {
     private var stopFlag = false
     private var isDismissed = false
     private var interruptedByTalkPress = false
+    private var interruptedByPanicEscape = false
     private var pendingDirectives: [AgentDirective] = []
     private var pauseContinuations: [CheckedContinuation<Void, Never>] = []
     private var undoCheckpoints: [UndoCheckpoint] = [] {
@@ -182,6 +183,7 @@ final class DriveAgentRun: AgentWorld {
         stopFlag = false
         isDismissed = false
         interruptedByTalkPress = false
+        interruptedByPanicEscape = false
         pendingDirectives.removeAll()
         undoCheckpoints.removeAll()
         isPaused = false
@@ -194,6 +196,7 @@ final class DriveAgentRun: AgentWorld {
         currentBatchIndex = 0
         isActive = true
 
+        startPanicEscapeMonitor()
         if foreground { startForegroundInterlocks() }
 
         let appSkillsDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
@@ -258,6 +261,7 @@ final class DriveAgentRun: AgentWorld {
     /// Stops the active run. While a consent card is up, resolves it so the loop exits cleanly.
     func stop(byTalkPress: Bool = false) {
         guard isActive else { return }
+        DriveInputExecutor.releaseAllHeldInputs()
         if byTalkPress { interruptedByTalkPress = true }
         stopFlag = true
         isPaused = false
@@ -364,6 +368,7 @@ final class DriveAgentRun: AgentWorld {
     }
 
     private func finishRunCleanup() {
+        DriveInputExecutor.releaseAllHeldInputs()
         isActive = false
         isAsking = false
         isPaused = false
@@ -411,12 +416,27 @@ final class DriveAgentRun: AgentWorld {
         interlockMonitor.isPaused = !isActive || isAsking || isPaused || isSteeringInputActive || isExecutingForegroundMouseAction
     }
 
+    private func startPanicEscapeMonitor() {
+        interlockMonitor.startPanicEscapeMonitor { [weak self] in
+            self?.handlePanicEscapeStop()
+        }
+    }
+
+    private func handlePanicEscapeStop() {
+        guard isActive else { return }
+        DriveInputExecutor.releaseAllHeldInputs()
+        interruptedByPanicEscape = true
+        panel.setPhaseStatus("Stopped (Esc twice)")
+        stop(byTalkPress: false)
+    }
+
     private func startForegroundInterlocks() {
         updateInterlockPauseState()
         interlockMonitor.start(
             keyDowns: keyDowns,
             sensitivity: interlockSensitivity
         ) { [weak self] in
+            DriveInputExecutor.releaseAllHeldInputs()
             self?.stopFlag = true
             self?.isPaused = false
             self?.resumePauseWaiters()
@@ -1094,8 +1114,10 @@ final class DriveAgentRun: AgentWorld {
             await Task.detached(priority: .userInitiated) {
                 DriveInputExecutor.drag(fromCGGlobalPoint: startPoint, toCGGlobalPoint: endPoint)
             }.value
-            ghost.show(atCGGlobalPoint: endPoint, isDryRun: isDryRun)
-            return .unverifiable
+            if !interrupted() {
+                ghost.show(atCGGlobalPoint: endPoint, isDryRun: isDryRun)
+            }
+            return interrupted() ? .noop : .unverifiable
 
         case .hover(let x, let y, let ref, _):
             guard let point = resolveHoverPoint(x: x, y: y, ref: ref, target: target) else {
@@ -1213,7 +1235,8 @@ final class DriveAgentRun: AgentWorld {
         guard !isDismissed else { return }
         if case .end(let end) = kind {
             let endCard = DriveNarration.endCard(end, driveKey: driveKey)
-            panel.showEnd(title: endCard.title, body: endCard.body, steps: steps)
+            let body = (end == .interrupted && interruptedByPanicEscape) ? "Stopped (Esc twice)." : endCard.body
+            panel.showEnd(title: endCard.title, body: body, steps: steps)
             ghost.hide()
         } else {
             let targetCGFrame: CGRect? = {
@@ -1238,7 +1261,9 @@ final class DriveAgentRun: AgentWorld {
         if NSWorkspace.shared.isVoiceOverEnabled {
             let baseVOLine = DriveNarration.voiceOverLine(line, kind: kind)
             let voLine: String
-            if isDryRun, case .step = kind {
+            if case .end(.interrupted) = kind, interruptedByPanicEscape {
+                voLine = "stopped (Esc twice)."
+            } else if isDryRun, case .step = kind {
                 voLine = "Dry run: \(baseVOLine)"
             } else {
                 voLine = baseVOLine
@@ -1249,7 +1274,9 @@ final class DriveAgentRun: AgentWorld {
             if case .end(.interrupted) = kind, interruptedByTalkPress { return }
             let baseSpoken = DriveNarration.spoken(line, kind: kind)
             let spoken: String
-            if isDryRun, case .step = kind, !baseSpoken.isEmpty {
+            if case .end(.interrupted) = kind, interruptedByPanicEscape {
+                spoken = "stopped (Esc twice)."
+            } else if isDryRun, case .step = kind, !baseSpoken.isEmpty {
                 spoken = "dry run: \(baseSpoken)"
             } else {
                 spoken = baseSpoken

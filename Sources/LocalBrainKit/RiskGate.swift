@@ -135,6 +135,13 @@ public enum RiskGate {
             return "that could quit or sign out of an app."
         }
         switch action {
+        case .type(let text, _), .typeRef(_, let text, _):
+            if containsTabThenSubmit(text) {
+                return "typing a tab then pressing a key could activate another button."
+            }
+            if containsEmbeddedNewline(text) {
+                return "typing a line break could send or submit the form."
+            }
         case .openApp: return "that opens another app."
         case .openURL(let url): return sameHost(url, ctx.taskHost) ? nil : "that leaves the task's site."
         default: break
@@ -161,6 +168,32 @@ public enum RiskGate {
     }
 
     // MARK: - Helpers
+
+    /// True when `text` contains an embedded line break (`\n`, `\r`, Unicode line separator
+    /// `U+2028`, or paragraph separator `U+2029`) that could submit a form or send a message.
+    public static func containsEmbeddedNewline(_ text: String) -> Bool {
+        text.unicodeScalars.contains { scalar in
+            scalar == "\n" || scalar == "\r" || scalar == "\u{2028}" || scalar == "\u{2029}"
+        }
+    }
+
+    /// True when `\t` appears followed later in `text` by a space or line break that could
+    /// activate a focused button after Tab moves focus.
+    public static func containsTabThenSubmit(_ text: String) -> Bool {
+        var sawTab = false
+        for scalar in text.unicodeScalars {
+            if scalar == "\t" {
+                sawTab = true
+                continue
+            }
+            if sawTab {
+                if scalar == " " || scalar == "\n" || scalar == "\r" || scalar == "\u{2028}" || scalar == "\u{2029}" {
+                    return true
+                }
+            }
+        }
+        return false
+    }
 
     /// click, doubleClick, rightClick, clickRef, type, typeRef, key, scroll, menu, drag and hover act on whatever app is in front; the others do not.
     private static func actsOnFrontApp(_ action: AgentAction) -> Bool {

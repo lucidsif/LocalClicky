@@ -12,8 +12,8 @@
       "sh",
       "mjs"
     ],
-    "analyzedAt": "2026-12-15T22:56:49.917Z",
-    "gitCommitHash": "1df5109"
+    "analyzedAt": "2026-12-15T23:55:40.860Z",
+    "gitCommitHash": "94226af"
   },
   "nodes": [
     {
@@ -37,9 +37,9 @@
       "name": "AGENTS.md",
       "filePath": "AGENTS.md",
       "layer": "config-docs",
-      "lines": 683,
+      "lines": 686,
       "exports": [],
-      "summary": "AGENTS.md (683 lines)",
+      "summary": "AGENTS.md (686 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -52,9 +52,9 @@
       "name": "README.md",
       "filePath": "README.md",
       "layer": "config-docs",
-      "lines": 660,
+      "lines": 664,
       "exports": [],
-      "summary": "README.md (660 lines)",
+      "summary": "README.md (664 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -809,7 +809,7 @@
       "name": "DriveTrustPolicy.swift",
       "filePath": "Sources/LocalBrainKit/DriveTrustPolicy.swift",
       "layer": "agents-actions-safety",
-      "lines": 202,
+      "lines": 211,
       "exports": [
         "DriveTrustPolicy"
       ],
@@ -1067,10 +1067,11 @@
       "name": "InputInterlock.swift",
       "filePath": "Sources/LocalBrainKit/InputInterlock.swift",
       "layer": "agents-actions-safety",
-      "lines": 84,
+      "lines": 121,
       "exports": [
         "InterlockSensitivity",
-        "InputInterlock"
+        "InputInterlock",
+        "DoubleEscapeKillSwitch"
       ],
       "summary": "InputInterlock.swift  LocalBrainKit   When a run stops because the user took over. The agent never moves the real  cursor, so any real mouse travel is the user's. Keys the agent posts itself  carry a tag in their event user data and are ign",
       "tags": [
@@ -1507,7 +1508,7 @@
       "name": "RiskGate.swift",
       "filePath": "Sources/LocalBrainKit/RiskGate.swift",
       "layer": "agents-actions-safety",
-      "lines": 240,
+      "lines": 273,
       "exports": [
         "RiskVerdict",
         "StepContext",
@@ -1518,7 +1519,7 @@
         "agents-actions-safety",
         "swift"
       ],
-      "complexity": "medium"
+      "complexity": "high"
     },
     {
       "id": "Sources/LocalBrainKit/ScreenMapping.swift",
@@ -2144,7 +2145,7 @@
       "name": "DriveInputExecutor.swift",
       "filePath": "Sources/LocalClicky/Actions/DriveInputExecutor.swift",
       "layer": "agents-actions-safety",
-      "lines": 201,
+      "lines": 280,
       "exports": [
         "DriveInputExecutor"
       ],
@@ -2153,7 +2154,7 @@
         "agents-actions-safety",
         "swift"
       ],
-      "complexity": "medium"
+      "complexity": "high"
     },
     {
       "id": "Sources/LocalClicky/Actions/LocalAppLauncher.swift",
@@ -2233,7 +2234,7 @@
       "name": "AgentSessionSupport.swift",
       "filePath": "Sources/LocalClicky/Agent/AgentSessionSupport.swift",
       "layer": "agents-actions-safety",
-      "lines": 176,
+      "lines": 253,
       "exports": [
         "AgentCardMargins",
         "AgentAccessibilityAnnouncement",
@@ -2244,7 +2245,7 @@
         "agents-actions-safety",
         "swift"
       ],
-      "complexity": "medium"
+      "complexity": "high"
     },
     {
       "id": "Sources/LocalClicky/Agent/DraftAgentRun.swift",
@@ -2252,7 +2253,7 @@
       "name": "DraftAgentRun.swift",
       "filePath": "Sources/LocalClicky/Agent/DraftAgentRun.swift",
       "layer": "agents-actions-safety",
-      "lines": 297,
+      "lines": 324,
       "exports": [
         "DraftAgentRun"
       ],
@@ -2288,7 +2289,7 @@
       "name": "DriveAgentRun.swift",
       "filePath": "Sources/LocalClicky/Agent/DriveAgentRun.swift",
       "layer": "agents-actions-safety",
-      "lines": 1681,
+      "lines": 1708,
       "exports": [
         "DriveAgentRun"
       ],
@@ -2342,7 +2343,7 @@
       "name": "MediaAgentRun.swift",
       "filePath": "Sources/LocalClicky/Agent/MediaAgentRun.swift",
       "layer": "agents-actions-safety",
-      "lines": 348,
+      "lines": 373,
       "exports": [
         "MediaAgentRun"
       ],
@@ -4059,6 +4060,23 @@
         "swift"
       ],
       "complexity": "high"
+    },
+    {
+      "id": "Tests/LocalBrainKitTests/FreefallSafetyHardeningTests.swift",
+      "type": "file",
+      "name": "FreefallSafetyHardeningTests.swift",
+      "filePath": "Tests/LocalBrainKitTests/FreefallSafetyHardeningTests.swift",
+      "layer": "tests-harness-scripts",
+      "lines": 161,
+      "exports": [
+        "FreefallSafetyHardeningTests"
+      ],
+      "summary": "Exports: FreefallSafetyHardeningTests",
+      "tags": [
+        "tests-harness-scripts",
+        "swift"
+      ],
+      "complexity": "medium"
     },
     {
       "id": "Tests/LocalBrainKitTests/GatewayErrorSpeechTests.swift",
@@ -6777,15 +6795,21 @@
     },
     {
       "source": "Sources/LocalClicky/Agent/AgentSessionSupport.swift",
+      "target": "Sources/LocalBrainKit/InputInterlock.swift",
+      "type": "dependency",
+      "description": "references InterlockSensitivity, DoubleEscapeKillSwitch, InputInterlock"
+    },
+    {
+      "source": "Sources/LocalClicky/Agent/AgentSessionSupport.swift",
       "target": "Sources/LocalBrainKit/DriveMode.swift",
       "type": "dependency",
       "description": "references CardPlacement, Corner"
     },
     {
       "source": "Sources/LocalClicky/Agent/AgentSessionSupport.swift",
-      "target": "Sources/LocalBrainKit/InputInterlock.swift",
+      "target": "Sources/LocalClicky/Actions/DriveInputExecutor.swift",
       "type": "dependency",
-      "description": "references InterlockSensitivity, InputInterlock"
+      "description": "references DriveInputExecutor"
     },
     {
       "source": "Sources/LocalClicky/Agent/DraftAgentRun.swift",
@@ -6825,6 +6849,12 @@
     },
     {
       "source": "Sources/LocalClicky/Agent/DraftAgentRun.swift",
+      "target": "Sources/LocalClicky/Agent/AgentSessionSupport.swift",
+      "type": "dependency",
+      "description": "references AgentInterlockMonitor, AgentAccessibilityAnnouncement"
+    },
+    {
+      "source": "Sources/LocalClicky/Agent/DraftAgentRun.swift",
       "target": "Sources/LocalBrainKit/AgentRun.swift",
       "type": "dependency",
       "description": "references AgentCaps"
@@ -6840,12 +6870,6 @@
       "target": "Sources/LocalBrainKit/DraftWriter.swift",
       "type": "dependency",
       "description": "references DraftWriter"
-    },
-    {
-      "source": "Sources/LocalClicky/Agent/DraftAgentRun.swift",
-      "target": "Sources/LocalClicky/Agent/AgentSessionSupport.swift",
-      "type": "dependency",
-      "description": "references AgentAccessibilityAnnouncement"
     },
     {
       "source": "Sources/LocalClicky/Agent/DraftRunPanel.swift",
@@ -9296,6 +9320,30 @@
       "description": "references ConversationRouter, Context"
     },
     {
+      "source": "Tests/LocalBrainKitTests/FreefallSafetyHardeningTests.swift",
+      "target": "Sources/LocalBrainKit/RiskGate.swift",
+      "type": "dependency",
+      "description": "references StepContext, RiskGate, RiskVerdict"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/FreefallSafetyHardeningTests.swift",
+      "target": "Sources/LocalBrainKit/InputInterlock.swift",
+      "type": "dependency",
+      "description": "references DoubleEscapeKillSwitch, InputInterlock"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/FreefallSafetyHardeningTests.swift",
+      "target": "Sources/LocalBrainKit/AgentAction.swift",
+      "type": "dependency",
+      "description": "references AgentAction"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/FreefallSafetyHardeningTests.swift",
+      "target": "Sources/LocalBrainKit/DriveTrustPolicy.swift",
+      "type": "dependency",
+      "description": "references DriveTrustPolicy"
+    },
+    {
       "source": "Tests/LocalBrainKitTests/GatewayErrorSpeechTests.swift",
       "target": "Sources/LocalBrainKit/GatewayErrorSpeech.swift",
       "type": "dependency",
@@ -10578,6 +10626,7 @@
         "Tests/LocalBrainKitTests/DriveModeTests.swift",
         "Tests/LocalBrainKitTests/DriveTrustSteeringAndPrimitivesTests.swift",
         "Tests/LocalBrainKitTests/EmailDraftPlannerTests.swift",
+        "Tests/LocalBrainKitTests/FreefallSafetyHardeningTests.swift",
         "Tests/LocalBrainKitTests/GatewayErrorSpeechTests.swift",
         "Tests/LocalBrainKitTests/GestureSummaryTests.swift",
         "Tests/LocalBrainKitTests/HandDrawnStrokeTests.swift",
