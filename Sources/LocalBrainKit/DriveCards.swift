@@ -217,7 +217,22 @@ public enum DriveNarration {
 
     /// The progress card's note on how to stop.
     public static func stopNote(foreground: Bool, talkKey: String, driveKey: String) -> String {
-        foreground ? foregroundStopNote : "To stop, press Stop or the talk key (\(talkKey) or \(driveKey))."
+        if foreground { return foregroundStopNote }
+        let trimmedTalk = talkKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedDrive = driveKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch (trimmedTalk.isEmpty, trimmedDrive.isEmpty) {
+        case (true, true):
+            return "To stop, press Stop or the talk key."
+        case (false, true):
+            return "To stop, press Stop or the talk key (\(trimmedTalk))."
+        case (true, false):
+            return "To stop, press Stop or the talk key (\(trimmedDrive))."
+        case (false, false):
+            if trimmedTalk.caseInsensitiveCompare(trimmedDrive) == .orderedSame {
+                return "To stop, press Stop or the talk key (\(trimmedTalk))."
+            }
+            return "To stop, press Stop or the talk key (\(trimmedTalk) or \(trimmedDrive))."
+        }
     }
 }
 

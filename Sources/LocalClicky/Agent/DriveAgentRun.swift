@@ -73,6 +73,10 @@ final class DriveAgentRun: AgentWorld {
     private var indexedElements: [String: ScreenElement] = [:]
     private var previousIndexedElements: [AXIndexedElement] = []
     private var accessBegunPids: Set<pid_t> = []
+    private var currentStepNumber: Int = 0
+    private var currentBatchTotal: Int = 0
+    private var currentBatchIndex: Int = 0
+    private var loadedUserAppSkills: [AppSkillHint] = []
 
     private(set) var isActive = false
     private(set) var isAsking = false {
@@ -142,9 +146,27 @@ final class DriveAgentRun: AgentWorld {
         interruptedByTalkPress = false
         indexedElements.removeAll()
         previousIndexedElements.removeAll()
+        currentStepNumber = 0
+        currentBatchTotal = 0
+        currentBatchIndex = 0
         isActive = true
 
         if foreground { startForegroundInterlocks() }
+
+        let appSkillsDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+            .first?
+            .appendingPathComponent("LocalClicky/app-skills", isDirectory: true)
+        let userAppSkills = appSkillsDir.map { AppSkillRegistry.loadUserSkills(from: $0) } ?? []
+        loadedUserAppSkills = userAppSkills
+        let initialApp = resolveTargetApplication(ownPid: ProcessInfo.processInfo.processIdentifier)
+        let initialBundleID = initialApp?.bundleIdentifier
+        let initialPid = initialApp?.processIdentifier ?? 0
+
+        panel.setRunMetadata(
+            isDryRun: isDryRun,
+            executionModeBadge: executionModeBadgeText(foreground: foreground),
+            activeSkillName: resolvedSkillBadge(bundleID: initialBundleID, pageHost: taskHost)
+        )
 
         let talkKey = BuddyPushToTalkShortcut.currentShortcutOption.displayText
         let driveKey = BuddyPushToTalkShortcut.currentShortcutOption.displayText
@@ -156,14 +178,6 @@ final class DriveAgentRun: AgentWorld {
             screen: NSScreen.main ?? NSScreen.screens.first
         )
 
-        let appSkillsDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
-            .first?
-            .appendingPathComponent("LocalClicky/app-skills", isDirectory: true)
-        let userAppSkills = appSkillsDir.map { AppSkillRegistry.loadUserSkills(from: $0) } ?? []
-        let initialApp = resolveTargetApplication(ownPid: ProcessInfo.processInfo.processIdentifier)
-        let initialBundleID = initialApp?.bundleIdentifier
-        let initialPid = initialApp?.processIdentifier ?? 0
-
         runTask = Task { [weak self] in
             guard let self else { return }
             var initialHost = taskHost
@@ -174,6 +188,9 @@ final class DriveAgentRun: AgentWorld {
                let pageURL = await self.backend.pageState(pid: initialPid)?.pageURL {
                 initialHost = RiskGate.host(of: pageURL)
             }
+            self.panel.setActiveSkillName(
+                self.resolvedSkillBadge(bundleID: initialBundleID, pageHost: initialHost)
+            )
             let appSkillHint = AppSkillRegistry.promptBlock(
                 bundleID: initialBundleID,
                 pageHost: initialHost,
@@ -223,12 +240,29 @@ final class DriveAgentRun: AgentWorld {
         dryRun || ModelPreferences.driveDryRun
     }
 
+    private func executionModeBadgeText(foreground: Bool) -> String {
+        if isDryRun { return "Dry-Run" }
+        return foreground ? "Foreground" : "Background AX"
+    }
+
+    private func resolvedSkillBadge(bundleID: String?, pageHost: String?) -> String? {
+        AppSkillRegistry.resolve(
+            bundleID: bundleID,
+            pageHost: pageHost,
+            extraSkills: loadedUserAppSkills
+        ).map { "Skill: \($0.displayName)" }
+    }
+
     private func finishRunCleanup() {
         isActive = false
         isAsking = false
         lastCapturedJPEG = nil
         indexedElements.removeAll()
         previousIndexedElements.removeAll()
+        currentBatchTotal = 0
+        currentBatchIndex = 0
+        panel.setPhaseStatus(nil)
+        panel.setBatchProgressLabel(nil)
         stopForegroundInterlocks()
         ghost.hide()
         endAllWebContentAccess()
@@ -287,6 +321,13 @@ final class DriveAgentRun: AgentWorld {
     // MARK: - AgentWorld
 
     func observe() async -> Observation {
+        currentStepNumber += 1
+        currentBatchTotal = 0
+        currentBatchIndex = 0
+        panel.setStepCountLabel("Step \(currentStepNumber) / \(caps.maxSteps)")
+        panel.setBatchProgressLabel(nil)
+        panel.setPhaseStatus(nil)
+
         let ownPid = ProcessInfo.processInfo.processIdentifier
         let targetApp = resolveTargetApplication(ownPid: ownPid)
         let pid = targetApp?.processIdentifier ?? 0
@@ -311,6 +352,7 @@ final class DriveAgentRun: AgentWorld {
                 pageHost = RiskGate.host(of: pageURL)
             }
         }
+        panel.setActiveSkillName(resolvedSkillBadge(bundleID: frontBundleID, pageHost: pageHost))
 
         let capture: CompanionScreenCapture?
         let jpeg: Data
@@ -465,6 +507,14 @@ final class DriveAgentRun: AgentWorld {
         do {
             let (text, metrics) = try await inferenceProvider.streamChat(request, onToken: { _ in })
             onTurnMetrics?(metrics)
+            if case .success(let parsed) = ActionAdapter.parseReply(text), parsed.actions.count > 1 {
+                currentBatchTotal = parsed.actions.count
+                currentBatchIndex = 0
+            } else {
+                currentBatchTotal = 0
+                currentBatchIndex = 0
+                panel.setBatchProgressLabel(nil)
+            }
             return text
         } catch InferenceError.cancelled, is CancellationError {
             return ""
@@ -616,9 +666,12 @@ final class DriveAgentRun: AgentWorld {
     }
 
     func execute(_ action: AgentAction, target: AgentTarget?, foreground: Bool) async -> ActionEffect {
+        panel.setPhaseStatus(nil)
+        panel.setExecutionModeBadge(executionModeBadgeText(foreground: foreground || interlockMonitor.isActive))
+
         if isDryRun {
             if let previewPoint = dryRunPreviewPoint(for: action, target: target) {
-                ghost.show(atCGGlobalPoint: previewPoint)
+                ghost.show(atCGGlobalPoint: previewPoint, isDryRun: isDryRun)
             }
             print("🧪 [dry-run] Drive planned \(action.caseName): \(DriveNarration.stepText(action))")
             return .confirmed
@@ -693,7 +746,7 @@ final class DriveAgentRun: AgentWorld {
             }
             let point = lastClickCGPoint ?? target.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) }
             if let point {
-                ghost.show(atCGGlobalPoint: point)
+                ghost.show(atCGGlobalPoint: point, isDryRun: isDryRun)
             }
             if !foreground, let element = cachedScreenElement(for: target) {
                 return await backend.press(element)
@@ -722,7 +775,7 @@ final class DriveAgentRun: AgentWorld {
             }
             let point = lastClickCGPoint ?? target.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) }
             if let point {
-                ghost.show(atCGGlobalPoint: point)
+                ghost.show(atCGGlobalPoint: point, isDryRun: isDryRun)
             }
             guard let point else { return .noop }
             await activateTargetAppIfNeeded()
@@ -748,7 +801,7 @@ final class DriveAgentRun: AgentWorld {
             }
             let point = lastClickCGPoint ?? target.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) }
             if let point {
-                ghost.show(atCGGlobalPoint: point)
+                ghost.show(atCGGlobalPoint: point, isDryRun: isDryRun)
             }
             guard let point else { return .noop }
             await activateTargetAppIfNeeded()
@@ -768,7 +821,7 @@ final class DriveAgentRun: AgentWorld {
             }
             await activateTargetAppIfNeeded()
             if let point = lastClickCGPoint ?? target.map({ CGPoint(x: $0.frame.midX, y: $0.frame.midY) }) {
-                ghost.show(atCGGlobalPoint: point)
+                ghost.show(atCGGlobalPoint: point, isDryRun: isDryRun)
                 isExecutingForegroundMouseAction = true
                 await Task.detached(priority: .userInitiated) {
                     ClickActionExecutor.click(atCGGlobalPoint: point)
@@ -816,7 +869,7 @@ final class DriveAgentRun: AgentWorld {
         case .scrollAt(let direction, let amount, let ref, let x, let y):
             let scrollPoint = resolveScrollAtPoint(ref: ref, x: x, y: y, target: target)
             if let scrollPoint {
-                ghost.show(atCGGlobalPoint: scrollPoint)
+                ghost.show(atCGGlobalPoint: scrollPoint, isDryRun: isDryRun)
             }
             await activateTargetAppIfNeeded()
             isExecutingForegroundMouseAction = true
@@ -891,6 +944,7 @@ final class DriveAgentRun: AgentWorld {
 
         if card.kind == .foreground && answer == .yes {
             startForegroundInterlocks()
+            panel.setExecutionModeBadge(executionModeBadgeText(foreground: true))
         }
         return answer
     }
@@ -901,11 +955,19 @@ final class DriveAgentRun: AgentWorld {
         case .step(let action):
             let text = DriveNarration.stepText(action)
             steps.begin(isDryRun ? "[dry-run] \(text)" : text)
+            if currentBatchTotal > 1 {
+                currentBatchIndex = min(currentBatchTotal, currentBatchIndex + 1)
+                panel.setBatchProgressLabel("Batch \(currentBatchIndex)/\(currentBatchTotal)")
+            } else {
+                panel.setBatchProgressLabel(nil)
+            }
         case .refusal:
             steps.refuse(reason: DriveNarration.refusalReason(fromLine: line))
         case .notice:
             steps.skipCurrent()
         case .end(let end):
+            panel.setPhaseStatus(nil)
+            panel.setBatchProgressLabel(nil)
             switch end {
             case .done, .askedUser:
                 steps.finish(completed: true)
@@ -1034,6 +1096,9 @@ final class DriveAgentRun: AgentWorld {
               ) else {
             return nil
         }
+
+        panel.setPhaseStatus("Refining target · crop-zoom…")
+        defer { panel.setPhaseStatus(nil) }
 
         let usesNorm1000 = LocalModels.usesNormalized1000PointingCoordinates(model)
         let cropSystem: String

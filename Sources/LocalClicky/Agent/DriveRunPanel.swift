@@ -69,16 +69,29 @@ final class DriveCardModel: ObservableObject {
     @Published fileprivate(set) var stopNote = ""
     /// The question; non-nil exactly while it is up.
     @Published fileprivate(set) var card: AgentCard?
+    /// Timestamp when the active consent card was shown (for the live countdown bar).
+    @Published fileprivate(set) var consentAskedAt: Date?
     /// Whether the card names Return and Escape; false when it could not take the keyboard.
     @Published fileprivate(set) var showsKeyHints = true
     @Published fileprivate(set) var end: EndCard?
+
+    // Live run telemetry
+    @Published var isDryRun: Bool = false
+    @Published var stepCountLabel: String?
+    @Published var batchProgressLabel: String?
+    @Published var phaseStatus: String?
+    @Published var executionModeBadge: String?
+    @Published var activeSkillName: String?
 
     fileprivate func setProgress(task: String, steps: DriveStepList, stopNote: String) {
         self.task = task
         self.steps = steps
         self.stopNote = stopNote
     }
-    fileprivate func setCard(_ card: AgentCard?) { self.card = card }
+    fileprivate func setCard(_ card: AgentCard?) {
+        self.card = card
+        self.consentAskedAt = card != nil ? Date() : nil
+    }
     fileprivate func setKeyHints(_ shown: Bool) { showsKeyHints = shown }
     fileprivate func setEnd(_ end: EndCard?) { self.end = end }
 }
@@ -102,6 +115,47 @@ final class DriveRunPanel {
         self.onAnswer = onAnswer
         self.onStop = onStop
         self.onClose = onClose
+    }
+
+    /// Sets run-level telemetry metadata at start (dry-run state, execution mode, active skill).
+    func setRunMetadata(isDryRun: Bool, executionModeBadge: String?, activeSkillName: String?) {
+        model.isDryRun = isDryRun
+        model.executionModeBadge = executionModeBadge
+        model.activeSkillName = activeSkillName
+        model.stepCountLabel = nil
+        model.batchProgressLabel = nil
+        model.phaseStatus = nil
+        if cardPanel?.isVisible == true { fitToContent() }
+    }
+
+    func setStepCountLabel(_ label: String?) {
+        guard model.stepCountLabel != label else { return }
+        model.stepCountLabel = label
+        if cardPanel?.isVisible == true { fitToContent() }
+    }
+
+    func setBatchProgressLabel(_ label: String?) {
+        guard model.batchProgressLabel != label else { return }
+        model.batchProgressLabel = label
+        if cardPanel?.isVisible == true { fitToContent() }
+    }
+
+    func setPhaseStatus(_ status: String?) {
+        guard model.phaseStatus != status else { return }
+        model.phaseStatus = status
+        if cardPanel?.isVisible == true { fitToContent() }
+    }
+
+    func setExecutionModeBadge(_ badge: String?) {
+        guard model.executionModeBadge != badge else { return }
+        model.executionModeBadge = badge
+        if cardPanel?.isVisible == true { fitToContent() }
+    }
+
+    func setActiveSkillName(_ name: String?) {
+        guard model.activeSkillName != name else { return }
+        model.activeSkillName = name
+        if cardPanel?.isVisible == true { fitToContent() }
     }
 
     /// Updates the steps and puts the card on screen without taking focus. `target` is the element the
@@ -156,6 +210,8 @@ final class DriveRunPanel {
     /// The card a run leaves behind. It stays until closed or the next run starts.
     func showEnd(title: String, body: String, steps: DriveStepList) {
         model.setCard(nil)
+        model.phaseStatus = nil
+        model.batchProgressLabel = nil
         model.setProgress(task: model.task, steps: steps, stopNote: "")
         model.setEnd(DriveCardModel.EndCard(title: title, body: body))
         avoiding = nil
@@ -240,17 +296,51 @@ private struct DriveCardView: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @AccessibilityFocusState private var questionFocused: Bool
 
+    private var hasTelemetryRow: Bool {
+        model.executionModeBadge != nil
+            || model.stepCountLabel != nil
+            || model.batchProgressLabel != nil
+            || model.activeSkillName != nil
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.md) {
             VStack(alignment: .leading, spacing: DS.Spacing.xs) {
-                Text("Clicky is driving")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(DS.Colors.textPrimary)
+                HStack(alignment: .center, spacing: 6) {
+                    Text(model.isDryRun ? "Clicky is previewing" : "Clicky is driving")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(DS.Colors.textPrimary)
+                        .lineLimit(1)
+
+                    if model.isDryRun {
+                        Text("DRY-RUN · NO CLICKS")
+                            .font(.system(size: 9, weight: .bold, design: .monospaced))
+                            .foregroundColor(DS.Colors.warning)
+                            .lineLimit(1)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(DS.Colors.warning.opacity(0.16))
+                                    .overlay(
+                                        Capsule(style: .continuous)
+                                            .stroke(DS.Colors.warning.opacity(0.45), lineWidth: 0.75)
+                                    )
+                            )
+                    }
+                }
+
+                if hasTelemetryRow || model.phaseStatus != nil {
+                    telemetryStrip
+                        .padding(.top, 2)
+                }
+
                 if !model.task.isEmpty {
                     Text(model.task)
                         .font(.system(size: 13))
                         .foregroundColor(DS.Colors.textSecondary)
                         .lineLimit(3)
+                        .padding(.top, hasTelemetryRow || model.phaseStatus != nil ? 2 : 0)
                 }
             }
             .accessibilityElement(children: .combine)
@@ -290,11 +380,116 @@ private struct DriveCardView: View {
         .background(
             RoundedRectangle(cornerRadius: DS.CornerRadius.extraLarge)
                 .fill(DS.Colors.surface1)
-                .overlay(RoundedRectangle(cornerRadius: DS.CornerRadius.extraLarge)
-                    .stroke(contrast == .increased ? DS.Colors.borderStrong : DS.Colors.borderSubtle,
-                            lineWidth: contrast == .increased ? 2 : 1))
+                .overlay(
+                    RoundedRectangle(cornerRadius: DS.CornerRadius.extraLarge)
+                        .stroke(
+                            contrast == .increased
+                                ? DS.Colors.borderStrong
+                                : (model.isDryRun
+                                    ? DS.Colors.warning.opacity(0.42)
+                                    : DS.Colors.borderSubtle),
+                            lineWidth: contrast == .increased ? 2 : 1
+                        )
+                )
         )
         .environment(\.colorScheme, .dark)
+    }
+
+    private var telemetryStrip: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if hasTelemetryRow {
+                HStack(spacing: 5) {
+                    if let modeBadge = model.executionModeBadge {
+                        telemetryChip(
+                            modeBadge,
+                            color: executionModeChipColor(for: modeBadge),
+                            monospaced: false
+                        )
+                    }
+                    if let stepLabel = model.stepCountLabel {
+                        telemetryChip(
+                            stepLabel,
+                            color: DS.Colors.textSecondary,
+                            monospaced: true
+                        )
+                    }
+                    if let batchLabel = model.batchProgressLabel {
+                        telemetryChip(
+                            batchLabel,
+                            color: DS.Colors.info,
+                            monospaced: true
+                        )
+                    }
+                    if let skillName = model.activeSkillName {
+                        telemetryChip(
+                            skillName,
+                            color: DS.Colors.blue300,
+                            monospaced: false
+                        )
+                    }
+                }
+            }
+
+            if let phase = model.phaseStatus, !phase.isEmpty {
+                HStack(spacing: 5) {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .scaleEffect(0.75)
+                        .frame(width: 11, height: 11)
+                    Text(phase)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundColor(DS.Colors.info)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .padding(.horizontal, 6.5)
+                .padding(.vertical, 2.5)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(DS.Colors.blue500.opacity(0.14))
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .stroke(DS.Colors.blue400.opacity(0.30), lineWidth: 0.6)
+                        )
+                )
+            }
+        }
+    }
+
+    private func executionModeChipColor(for badge: String) -> Color {
+        switch badge {
+        case "Dry-Run":
+            return DS.Colors.warning
+        case "Background AX":
+            return DS.Colors.success
+        case "Foreground":
+            return DS.Colors.blue300
+        default:
+            return DS.Colors.textSecondary
+        }
+    }
+
+    private func telemetryChip(_ text: String, color: Color, monospaced: Bool) -> some View {
+        Text(text)
+            .font(
+                monospaced
+                    ? .system(size: 9.5, weight: .semibold, design: .monospaced)
+                    : .system(size: 9.5, weight: .semibold)
+            )
+            .foregroundColor(color)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .minimumScaleFactor(0.85)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(color.opacity(0.13))
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .stroke(color.opacity(0.28), lineWidth: 0.6)
+                    )
+            )
     }
 
     /// Rows are appended and never rewritten; the list scrolls to keep the newest in view. Nothing here
@@ -331,19 +526,26 @@ private struct DriveCardView: View {
     }
 
     private func question(_ card: AgentCard) -> some View {
-        VStack(alignment: .leading, spacing: DS.Spacing.sm) {
+        let isRiskPrompt = card.kind == .risk
+        let accentColor = isRiskPrompt ? DS.Colors.warning : DS.Colors.blue400
+
+        return VStack(alignment: .leading, spacing: DS.Spacing.sm) {
             VStack(alignment: .leading, spacing: DS.Spacing.xs) {
-                Text(DriveNarration.title(card))
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundColor(DS.Colors.textPrimary)
+                HStack(spacing: 6) {
+                    Image(systemName: isRiskPrompt ? "exclamationmark.triangle.fill" : "hand.raised.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(accentColor)
+                    Text(DriveNarration.title(card))
+                        .font(.system(size: 14.5, weight: .bold))
+                        .foregroundColor(DS.Colors.textPrimary)
+                }
+
                 Text(DriveNarration.detail(card))
                     .font(.system(size: 13))
                     .foregroundColor(DS.Colors.textPrimary)
-                Text(DriveNarration.timeoutLine(seconds: card.timeoutSeconds))
-                    .font(.system(size: 12))
-                    .foregroundColor(DS.Colors.textSecondary)
-                if model.showsKeyHints {
-                    Text("Return means yes. Escape means no.")
+
+                if !card.timeoutSeconds.isFinite {
+                    Text(DriveNarration.timeoutLine(seconds: card.timeoutSeconds))
                         .font(.system(size: 12))
                         .foregroundColor(DS.Colors.textSecondary)
                 }
@@ -354,12 +556,81 @@ private struct DriveCardView: View {
             .accessibilityLabel(DriveNarration.voiceOverLabel(card))
             .accessibilityFocused($questionFocused)
 
+            if card.timeoutSeconds.isFinite, card.timeoutSeconds > 0 {
+                consentCountdownBar(
+                    totalSeconds: card.timeoutSeconds,
+                    startedAt: model.consentAskedAt ?? Date(),
+                    accentColor: accentColor
+                )
+            }
+
             HStack(spacing: DS.Spacing.sm) {
-                CardButton(title: "Yes", label: DriveNarration.yesLabel(card), primary: true, action: onYes)
-                CardButton(title: "No", label: DriveNarration.noLabel(card), primary: false, action: onNo)
+                CardButton(
+                    title: model.showsKeyHints ? "Yes (Return)" : "Yes",
+                    label: DriveNarration.yesLabel(card),
+                    primary: true,
+                    action: onYes
+                )
+                CardButton(
+                    title: model.showsKeyHints ? "No (Esc)" : "No",
+                    label: DriveNarration.noLabel(card),
+                    primary: false,
+                    action: onNo
+                )
             }
         }
+        .padding(DS.Spacing.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: DS.CornerRadius.large, style: .continuous)
+                .fill(accentColor.opacity(0.11))
+                .overlay(
+                    RoundedRectangle(cornerRadius: DS.CornerRadius.large, style: .continuous)
+                        .stroke(
+                            accentColor.opacity(contrast == .increased ? 0.85 : 0.45),
+                            lineWidth: contrast == .increased ? 1.5 : 1
+                        )
+                )
+        )
         .onAppear { questionFocused = true }
+    }
+
+    private func consentCountdownBar(
+        totalSeconds: Double,
+        startedAt: Date,
+        accentColor: Color
+    ) -> some View {
+        TimelineView(.periodic(from: startedAt, by: 0.25)) { context in
+            let elapsed = max(0, context.date.timeIntervalSince(startedAt))
+            let remaining = max(0, totalSeconds - elapsed)
+            let fraction = max(0, min(1, remaining / totalSeconds))
+            let remainingSeconds = Int(ceil(remaining))
+            let barColor = remaining <= 5 ? DS.Colors.warning : accentColor
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text("No answer in \(remainingSeconds)s counts as no")
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .foregroundColor(remaining <= 5 ? DS.Colors.warning : DS.Colors.textSecondary)
+                    Spacer(minLength: 4)
+                    Text("\(remainingSeconds)s")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundColor(barColor)
+                }
+
+                GeometryReader { geometry in
+                    ZStack(alignment: .leading) {
+                        Capsule(style: .continuous)
+                            .fill(Color.white.opacity(0.10))
+                        Capsule(style: .continuous)
+                            .fill(barColor)
+                            .frame(width: max(0, geometry.size.width * fraction))
+                    }
+                }
+                .frame(height: 4)
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
 
@@ -375,6 +646,7 @@ private struct CardButton: View {
 
     var body: some View {
         styled
+            .pointerCursor()
             .focused($focused)
             .overlay(Capsule().stroke(DS.Colors.blue400, lineWidth: 2).padding(-4).opacity(focused ? 1 : 0))
             .accessibilityLabel(label)

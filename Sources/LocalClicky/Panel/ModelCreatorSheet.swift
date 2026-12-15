@@ -23,6 +23,7 @@ struct ModelCreatorSheet: View {
     @State private var includeChatRole: Bool = true
     @State private var includeVisionRole: Bool = false
     @State private var includeGroundingRole: Bool = false
+    @State private var includeDriveRole: Bool = false
     @State private var thinkingLevel: ThinkingLevel = .off
     @State private var maxScreenshotEdge: Int = ModelPreferences.defaultMaxScreenshotEdge
     @State private var systemPrompt: String = ""
@@ -86,7 +87,7 @@ struct ModelCreatorSheet: View {
         !trimmedName.isEmpty
             && inlineNameValidationError == nil
             && !effectiveBaseModelId.isEmpty
-            && !selectedRoles.isEmpty
+            && (!selectedRoles.isEmpty || includeDriveRole)
     }
 
     private var existingProfilesForBackend: [ModelProfile] {
@@ -392,7 +393,8 @@ struct ModelCreatorSheet: View {
             HStack(spacing: DS.Spacing.md) {
                 roleToggle("Chat", isOn: $includeChatRole, disabled: false)
                 roleToggle("Vision", isOn: $includeVisionRole, disabled: !baseModelSupportsVision)
-                roleToggle("Grounding", isOn: $includeGroundingRole, disabled: !baseModelSupportsVision)
+                roleToggle("Pointing", isOn: $includeGroundingRole, disabled: !baseModelSupportsVision)
+                roleToggle("Drive", isOn: $includeDriveRole, disabled: false)
             }
             .padding(DS.Spacing.sm)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -406,14 +408,25 @@ struct ModelCreatorSheet: View {
             )
 
             if !baseModelSupportsVision {
-                Text("Vision and Grounding are disabled because the selected base model does not advertise vision support.")
+                Text("Vision and Pointing require a vision-capable model. Chat and Drive (AX-only) remain available.")
                     .font(.system(size: 10))
                     .foregroundColor(DS.Colors.warningText)
                     .fixedSize(horizontal: false, vertical: true)
-            } else if selectedRoles.isEmpty {
+            } else if selectedRoles.isEmpty && !includeDriveRole {
                 Text("Select at least one role for this profile.")
                     .font(.system(size: 10))
                     .foregroundColor(DS.Colors.warningText)
+            }
+
+            if includeDriveRole {
+                Text(
+                    baseModelSupportsVision
+                        ? "Will be selected as the Drive model for \(selectedBackend.shortName) (Vision + AX)."
+                        : "Will be selected as the Drive model for \(selectedBackend.shortName) (AX-only, no screenshots)."
+                )
+                .font(.system(size: 10))
+                .foregroundColor(DS.Colors.textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -481,7 +494,15 @@ struct ModelCreatorSheet: View {
                                     visionBadge
                                 }
                             }
-                            Text("\(profile.baseModelId) · \(profile.roles.map(\.rawValue).joined(separator: ", "))")
+                            let isDriveSelected = ModelPreferences.selectedDriveProfileID(backend: profile.backend) == profile.id
+                            let roleTags: [String] = {
+                                var tags = profile.roles.map(\.rawValue)
+                                if isDriveSelected || tags.isEmpty {
+                                    tags.append("drive")
+                                }
+                                return tags
+                            }()
+                            Text("\(profile.baseModelId) · \(roleTags.joined(separator: ", "))")
                                 .font(.system(size: 10))
                                 .foregroundColor(DS.Colors.textTertiary)
                                 .lineLimit(1)
@@ -597,7 +618,7 @@ struct ModelCreatorSheet: View {
         guard !name.isEmpty, !baseModel.isEmpty else { return }
 
         let roles = selectedRoles
-        guard !roles.isEmpty else {
+        guard !roles.isEmpty || includeDriveRole else {
             errorMessage = "Select at least one role."
             return
         }
@@ -620,6 +641,13 @@ struct ModelCreatorSheet: View {
         if let storeError = companionManager.profileStoreError {
             errorMessage = storeError
         } else {
+            if includeDriveRole {
+                let backendSlug = ModelProfile.makeSlugId(from: name, backend: selectedBackend)
+                let savedProfileID = companionManager.customProfiles.first(where: {
+                    $0.backend == selectedBackend && ($0.id == profile.id || $0.id == backendSlug)
+                })?.id ?? profile.id
+                ModelPreferences.setSelectedDriveProfileID(savedProfileID, backend: selectedBackend)
+            }
             onDismiss()
         }
     }

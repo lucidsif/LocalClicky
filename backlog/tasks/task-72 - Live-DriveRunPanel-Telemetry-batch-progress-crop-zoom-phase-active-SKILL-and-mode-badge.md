@@ -3,9 +3,10 @@ id: TASK-72
 title: >-
   Live DriveRunPanel Telemetry (batch 2/4 progress, 2-pass crop-zoom phase,
   active SKILL.md & Background/Foreground badge)
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-15T07:41:00Z'
+updated_date: '2026-12-15T22:30:00Z'
 labels:
   - ui-ux
   - computer-use
@@ -22,5 +23,9 @@ Surface live execution telemetry in `DriveCardModel` / `DriveCardView` (`DriveRu
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 DriveCardView renders step count, active batch progress, 2-pass crop-zoom phase, execution mode badge, and loaded App Skill name
+- [x] #1 DriveCardView renders step count, active batch progress, 2-pass crop-zoom phase, execution mode badge, and loaded App Skill name
 <!-- AC:END -->
+
+## Implementation Notes
+
+- Extended `DriveCardModel` / `DriveCardView` and wired `DriveAgentRun` to surface `executionModeBadge` (`Dry-Run` / `Background AX` / `Foreground`), `stepCountLabel`, `batchProgressLabel`, `activeSkillName`, and `phaseStatus` (`Refining target · crop-zoom…`) live during Drive runs.

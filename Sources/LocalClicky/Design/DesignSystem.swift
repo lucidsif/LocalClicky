@@ -55,8 +55,9 @@ enum DS {
         /// Secondary text — descriptions, hints, muted labels.
         static let textSecondary = Color(hex: "#ADB5B2")
 
-        /// Tertiary text — very muted, used for section labels, timestamps, disabled text.
-        static let textTertiary = Color(hex: "#6B736F")
+        /// Tertiary text — muted labels, section headers, timestamps, disabled hints.
+        /// Lifted to #8C9590 for WCAG AA >= 4.5:1 contrast on surface1 (#171918) and surface2 (#202221).
+        static let textTertiary = Color(hex: "#8C9590")
 
         /// Text used on top of the accent fill (#2563eb blue), like the primary button label.
         /// White on #2563eb achieves ~5.1:1 contrast — WCAG AA compliant.
@@ -142,6 +143,32 @@ enum DS {
         /// Kept distinct from the accent since it serves a different purpose
         /// (screen overlay vs in-app UI).
         static let overlayCursorBlue = Color(hex: "#3380FF")
+
+        // ── Shared Dark-Glass HUD Palette ────────────────────────────
+        // Unified translucent dark-glass surface and semantic accent tokens
+        // shared across floating overlays (Advocate, Live Companion, Chat Notch,
+        // Drive cards) and menu-bar status badges.
+
+        /// Deep translucent slate backdrop fill for floating HUD glass shells.
+        static let hudGlassFill = Color(red: 13.0 / 255.0, green: 18.0 / 255.0, blue: 28.0 / 255.0)
+
+        /// Slightly lifted dark-glass card surface inside floating HUDs.
+        static let hudCardFill = Color(red: 16.0 / 255.0, green: 21.0 / 255.0, blue: 32.0 / 255.0)
+
+        /// HUD emerald accent — active Coach, healthy/local fast-path badges.
+        static let hudEmerald = Color(hex: "#34D399")
+
+        /// HUD coral accent — stop controls, stay-silent / high-severity flags.
+        static let hudCoral = Color(hex: "#F87171")
+
+        /// HUD violet accent — Answer Cue mode and cue highlights.
+        static let hudViolet = Color(hex: "#A78BFA")
+
+        /// HUD sky accent — Live Companion hands-free mode and ask-back cues.
+        static let hudSky = Color(hex: "#38BDF8")
+
+        /// HUD amber accent — Dry-run warnings, pause/verify callouts, network indicators.
+        static let hudAmber = Color(hex: "#FBBF24")
 
         // ── Floating Button Gradient ─────────────────────────────────
 

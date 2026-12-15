@@ -51,7 +51,7 @@ final class MenuBarPanelManager: NSObject {
 
     private let companionManager: CompanionManager
     private let layoutMetrics = PanelLayoutMetrics()
-    private let panelWidth: CGFloat = 320
+    private let panelWidth: CGFloat = 348
     private let panelHeight: CGFloat = 380
     private var isResizingPanel = false
 
@@ -200,6 +200,9 @@ final class MenuBarPanelManager: NSObject {
 
         menuBarPanel.isFloatingPanel = true
         menuBarPanel.level = .floating
+        // Exclude the menu-bar popover from screen sharing / recordings so
+        // Personal Facts, Advocate briefs, Tracked Claims, and local URLs never leak.
+        menuBarPanel.sharingType = .none
         menuBarPanel.isOpaque = false
         menuBarPanel.backgroundColor = .clear
         menuBarPanel.hasShadow = false

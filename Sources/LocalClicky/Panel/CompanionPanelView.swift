@@ -53,6 +53,15 @@ struct CompanionPanelView: View {
     /// Expands the Diagnostics & Performance drawer.
     @State private var isDiagnosticsExpanded = false
 
+    /// Persisted collapsible drawers for secondary sections (de-bloat).
+    @AppStorage("localClicky.panel.voiceExpanded") private var isVoiceExpanded: Bool = false
+    @AppStorage("localClicky.panel.advocateExpanded") private var isAdvocateExpanded: Bool = false
+    @AppStorage("localClicky.panel.driveExpanded") private var isDriveExpanded: Bool = false
+    @AppStorage("localClicky.panel.overlayWebExpanded") private var isOverlayWebExpanded: Bool = false
+
+    /// Cached count of user-installed SKILL.md folders under Application Support/LocalClicky/app-skills.
+    @State private var customAppSkillCount: Int = 0
+
     /// Expands the inline custom profiles list when profiles exist.
     @State private var showCustomProfilesList = false
 
@@ -128,27 +137,19 @@ struct CompanionPanelView: View {
                             .padding(.horizontal, DS.Spacing.lg)
                             .padding(.top, DS.Spacing.sm)
 
-                        drawingSection
+                        voiceLanguageDrawer
                             .padding(.horizontal, DS.Spacing.lg)
                             .padding(.top, DS.Spacing.sm)
 
-                        browserWebSection
+                        advocateDrawer
                             .padding(.horizontal, DS.Spacing.lg)
                             .padding(.top, DS.Spacing.sm)
 
-                        voiceLanguageSection
+                        driveModeDrawer
                             .padding(.horizontal, DS.Spacing.lg)
                             .padding(.top, DS.Spacing.sm)
 
-                        liveCompanionSection
-                            .padding(.horizontal, DS.Spacing.lg)
-                            .padding(.top, DS.Spacing.sm)
-
-                        conversationalAdvocateSection
-                            .padding(.horizontal, DS.Spacing.lg)
-                            .padding(.top, DS.Spacing.sm)
-
-                        driveModeSection
+                        overlayWebDrawer
                             .padding(.horizontal, DS.Spacing.lg)
                             .padding(.top, DS.Spacing.sm)
 
@@ -186,7 +187,7 @@ struct CompanionPanelView: View {
                     Color.clear.preference(key: FooterHeightKey.self, value: proxy.size.height)
                 })
         }
-        .frame(width: 320)
+        .frame(width: 348)
         .frame(maxHeight: layoutMetrics.maxPanelHeight)
         .background(panelBackground)
         .environment(\.colorScheme, .dark)
@@ -195,8 +196,38 @@ struct CompanionPanelView: View {
         .onPreferenceChange(FooterHeightKey.self) { footerHeight = $0 }
         .onAppear {
             syncBackendInputsFromPreferences()
+            refreshCustomAppSkillCount()
+            if companionManager.isAdvocateActive {
+                isAdvocateExpanded = true
+            }
+            if companionManager.isDriving {
+                isDriveExpanded = true
+            }
+            if companionManager.isLiveCompanionActive {
+                isVoiceExpanded = true
+            }
             if companionManager.providerCatalog.statuses.isEmpty {
                 companionManager.refreshProviders()
+            }
+        }
+        .onChange(of: companionManager.isAdvocateActive) { _, isActive in
+            if isActive {
+                isAdvocateExpanded = true
+            }
+        }
+        .onChange(of: companionManager.isDriving) { _, isDriving in
+            if isDriving {
+                isDriveExpanded = true
+            }
+        }
+        .onChange(of: companionManager.isLiveCompanionActive) { _, isActive in
+            if isActive {
+                isVoiceExpanded = true
+            }
+        }
+        .onChange(of: isDriveExpanded) { _, expanded in
+            if expanded {
+                refreshCustomAppSkillCount()
             }
         }
         .sheet(isPresented: $showingModelCreator) {
@@ -376,6 +407,9 @@ struct CompanionPanelView: View {
                            healthyValue: "Granted", unhealthyValue: "Not granted")
                 statusPill(label: "AX", isHealthy: companionManager.hasAccessibilityPermission,
                            healthyValue: "Granted", unhealthyValue: "Not granted")
+                if driveDryRun {
+                    dryRunBadgePill
+                }
                 Spacer(minLength: 0)
             }
         }
@@ -389,6 +423,28 @@ struct CompanionPanelView: View {
             RoundedRectangle(cornerRadius: DS.CornerRadius.medium, style: .continuous)
                 .stroke(DS.Colors.borderSubtle, lineWidth: 0.6)
         )
+    }
+
+    private var dryRunBadgePill: some View {
+        HStack(spacing: 3) {
+            Image(systemName: "eye")
+                .font(.system(size: 8.5, weight: .bold))
+            Text("DRY-RUN")
+                .font(.system(size: 9, weight: .bold, design: .rounded))
+        }
+        .foregroundColor(DS.Colors.hudAmber)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2.5)
+        .background(
+            Capsule()
+                .fill(DS.Colors.hudAmber.opacity(0.16))
+        )
+        .overlay(
+            Capsule()
+                .stroke(DS.Colors.hudAmber.opacity(0.42), lineWidth: 0.6)
+        )
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Dry-run mode enabled")
     }
 
     private func statusPill(
@@ -1097,25 +1153,187 @@ struct CompanionPanelView: View {
         }
     }
 
+    // MARK: - Collapsible Section Drawers
+
+    private var voiceLanguageSummaryChip: String {
+        switch companionManager.spokenLanguageMode {
+        case .auto: return "EN+BN"
+        case .english: return "EN"
+        case .bengali: return "বাংলা"
+        }
+    }
+
+    private var voiceLanguageDrawer: some View {
+        let isLive = companionManager.isLiveCompanionActive
+        let summary = isLive ? "Live · \(voiceLanguageSummaryChip)" : voiceLanguageSummaryChip
+        let tint: Color = isLive ? DS.Colors.hudSky : DS.Colors.textSecondary
+        return panelDrawer(
+            title: "Voice & Language",
+            summary: summary,
+            summaryTint: tint,
+            isHighlighted: isLive,
+            isExpanded: $isVoiceExpanded
+        ) {
+            voiceLanguageSection
+
+            Divider()
+                .background(DS.Colors.borderSubtle)
+                .padding(.vertical, 2)
+
+            liveCompanionSection
+        }
+    }
+
+    private var advocateDrawer: some View {
+        let isActive = companionManager.isAdvocateActive
+        let mode = companionManager.advocateBrief.mode
+        let summary = isActive ? "Active · \(mode.shortLabel)" : "Off"
+        let tint: Color = isActive
+            ? (mode == .answerCue ? DS.Colors.hudViolet : DS.Colors.hudEmerald)
+            : DS.Colors.textTertiary
+        return panelDrawer(
+            title: "Silent Advocate & Answer Cue",
+            summary: summary,
+            summaryTint: tint,
+            isHighlighted: isActive,
+            isExpanded: $isAdvocateExpanded
+        ) {
+            conversationalAdvocateSection
+        }
+    }
+
+    private var driveModeDrawer: some View {
+        let summary: String
+        let tint: Color
+        let highlighted: Bool
+        if companionManager.isDriving {
+            summary = driveDryRun ? "Driving · Dry-run" : "Driving"
+            tint = driveDryRun ? DS.Colors.hudAmber : DS.Colors.blue400
+            highlighted = true
+        } else if driveDryRun {
+            summary = "Dry-run"
+            tint = DS.Colors.hudAmber
+            highlighted = true
+        } else if currentDriveExecutionMode != nil {
+            summary = "Ready"
+            tint = DS.Colors.success
+            highlighted = false
+        } else {
+            summary = "Setup"
+            tint = DS.Colors.warningText
+            highlighted = true
+        }
+
+        return panelDrawer(
+            title: "Computer Use (Drive)",
+            summary: summary,
+            summaryTint: tint,
+            isHighlighted: highlighted,
+            isExpanded: $isDriveExpanded
+        ) {
+            driveModeSection
+        }
+    }
+
+    private var overlayWebDrawer: some View {
+        let summary: String = {
+            if autoWebSearchOnPageGap {
+                return companionManager.showChatHistoryNotch ? "Notch · Web" : "Web Auto"
+            }
+            return companionManager.showChatHistoryNotch ? "Notch · Local" : "Local"
+        }()
+        let tint: Color = autoWebSearchOnPageGap ? DS.Colors.hudAmber : DS.Colors.textSecondary
+        return panelDrawer(
+            title: "Overlay & Web",
+            summary: summary,
+            summaryTint: tint,
+            isHighlighted: autoWebSearchOnPageGap,
+            isExpanded: $isOverlayWebExpanded
+        ) {
+            drawingSection
+
+            Divider()
+                .background(DS.Colors.borderSubtle)
+                .padding(.vertical, 2)
+
+            browserWebSection
+        }
+    }
+
+    private func panelDrawer<Content: View>(
+        title: String,
+        summary: String,
+        summaryTint: Color = DS.Colors.textSecondary,
+        isHighlighted: Bool = false,
+        isExpanded: Binding<Bool>,
+        @ViewBuilder content: @escaping () -> Content
+    ) -> some View {
+        DisclosureGroup(isExpanded: isExpanded) {
+            VStack(alignment: .leading, spacing: 7) {
+                content()
+            }
+            .padding(.top, 7)
+            .padding(.horizontal, 10)
+            .padding(.bottom, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: DS.CornerRadius.medium, style: .continuous)
+                    .fill(DS.Colors.surface1)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: DS.CornerRadius.medium, style: .continuous)
+                    .stroke(DS.Colors.borderSubtle, lineWidth: 0.5)
+            )
+        } label: {
+            HStack(spacing: 6) {
+                Text(title)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(DS.Colors.textPrimary)
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+
+                Text(summary)
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundColor(summaryTint)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(
+                        Capsule()
+                            .fill(isHighlighted ? summaryTint.opacity(0.14) : DS.Colors.surface2)
+                    )
+                    .overlay(
+                        Capsule()
+                            .stroke(isHighlighted ? summaryTint.opacity(0.32) : DS.Colors.borderSubtle, lineWidth: 0.5)
+                    )
+                    .lineLimit(1)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    isExpanded.wrappedValue.toggle()
+                }
+            }
+            .pointerCursor()
+        }
+        .tint(DS.Colors.textTertiary)
+    }
+
     // MARK: - Overlay & Drawing (chat history notch, ink style, and shapes)
 
     private var drawingSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("OVERLAY & DRAWING")
-                .font(.system(size: 10, weight: .semibold, design: .rounded))
-                .foregroundColor(DS.Colors.textTertiary)
-                .accessibilityAddTraits(.isHeader)
-
             VStack(alignment: .leading, spacing: 3) {
                 Toggle(isOn: Binding(
                     get: { companionManager.showChatHistoryNotch },
                     set: { companionManager.setShowChatHistoryNotch($0) }
                 )) {
                     Text("Top-center chat history notch")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.system(size: 12.5, weight: .medium))
                         .foregroundColor(DS.Colors.textSecondary)
                 }
                 .toggleStyle(.switch)
+                .controlSize(.mini)
                 .tint(DS.Colors.accent)
 
                 Text("Hover top-center below the menu bar to browse and copy recent replies.")
@@ -1132,10 +1350,11 @@ struct CompanionPanelView: View {
                     set: { companionManager.setDrawingEnabled($0) }
                 )) {
                     Text("Let Clicky draw (beta)")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.system(size: 12.5, weight: .medium))
                         .foregroundColor(DS.Colors.textSecondary)
                 }
                 .toggleStyle(.switch)
+                .controlSize(.mini)
                 .tint(DS.Colors.accent)
 
                 Text("Shapes are being tested. They may land in the wrong place.")
@@ -1150,18 +1369,14 @@ struct CompanionPanelView: View {
 
     private var browserWebSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("BROWSER & WEB")
-                .font(.system(size: 10, weight: .semibold, design: .rounded))
-                .foregroundColor(DS.Colors.textTertiary)
-                .accessibilityAddTraits(.isHeader)
-
             VStack(alignment: .leading, spacing: 3) {
                 Toggle(isOn: $autoWebSearchOnPageGap) {
                     Text("Auto web search on page questions")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.system(size: 12.5, weight: .medium))
                         .foregroundColor(DS.Colors.textSecondary)
                 }
                 .toggleStyle(.switch)
+                .controlSize(.mini)
                 .tint(DS.Colors.accent)
 
                 Text("Off by default (100% local). Checks the web only if an open browser page lacks live info.")
@@ -1188,11 +1403,6 @@ struct CompanionPanelView: View {
             && !serverHealthy
 
         return VStack(alignment: .leading, spacing: 6) {
-            Text("VOICE & LANGUAGE")
-                .font(.system(size: 10, weight: .semibold, design: .rounded))
-                .foregroundColor(DS.Colors.textTertiary)
-                .accessibilityAddTraits(.isHeader)
-
             // Dictation trigger mode (Hold vs Tap toggle)
             VStack(alignment: .leading, spacing: 3) {
                 HStack {
@@ -1508,8 +1718,8 @@ struct CompanionPanelView: View {
         let currentShortcut = companionManager.liveCompanionShortcut
         let shortcutConflictsTalk = currentShortcut.conflicts(with: BuddyPushToTalkShortcut.currentShortcutOption)
         let shortcutConflictsAdvocate = currentShortcut.conflicts(with: companionManager.advocateShortcut)
-        let sky = Color(hex: "#38BDF8")
-        let coral = Color(hex: "#F87171")
+        let sky = DS.Colors.hudSky
+        let coral = DS.Colors.hudCoral
 
         return VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 6) {
@@ -1667,9 +1877,9 @@ struct CompanionPanelView: View {
         let currentShortcut = companionManager.advocateShortcut
         let shortcutConflictsTalk = currentShortcut.conflicts(with: BuddyPushToTalkShortcut.currentShortcutOption)
         let shortcutConflictsLive = currentShortcut.conflicts(with: companionManager.liveCompanionShortcut)
-        let emerald = Color(hex: "#34D399")
-        let violet = Color(hex: "#A78BFA")
-        let coral = Color(hex: "#F87171")
+        let emerald = DS.Colors.hudEmerald
+        let violet = DS.Colors.hudViolet
+        let coral = DS.Colors.hudCoral
         let idleAccent = brief.mode == .answerCue ? violet : emerald
         let buttonTitle = brief.mode == .answerCue
             ? (isActive ? "Stop Silent Answer Cue" : "Start Silent Answer Cue")
@@ -1680,10 +1890,9 @@ struct CompanionPanelView: View {
 
         return VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 6) {
-                Text("SILENT ADVOCATE & ANSWER CUE")
-                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                Text("Audio-only · Hidden on screen share")
+                    .font(.system(size: 9.5, weight: .medium))
                     .foregroundColor(DS.Colors.textTertiary)
-                    .accessibilityAddTraits(.isHeader)
 
                 Spacer()
 
@@ -2539,16 +2748,18 @@ struct CompanionPanelView: View {
     private var effectiveDriveDisplayLabel: String {
         _ = driveSelectionRevision
         if let profile = selectedDriveProfile {
-            return "\(profile.name) (profile)"
+            let grounderSuffix = LocalModels.isDedicatedGroundingModel(profile.baseModelId) ? " · Grounder" : ""
+            return "\(profile.name) (profile)\(grounderSuffix)"
         }
         let id = effectiveDriveModelIdentifier
         if id.isEmpty {
             return "Select model"
         }
+        let grounderSuffix = LocalModels.isDedicatedGroundingModel(id) ? " · Grounder" : ""
         if let descriptor = companionManager.providerCatalog.status(for: driveBackend)?.models.first(where: { $0.id == id || $0.name == id }) {
-            return descriptor.name
+            return "\(descriptor.name)\(grounderSuffix)"
         }
-        return id
+        return "\(id)\(grounderSuffix)"
     }
 
     private var driveVisionModelDescriptors: [InferenceModelDescriptor] {
@@ -2605,12 +2816,16 @@ struct CompanionPanelView: View {
     private var drivingStatusRow: some View {
         HStack(spacing: 8) {
             Circle()
-                .fill(DS.Colors.blue400)
+                .fill(driveDryRun ? DS.Colors.hudAmber : DS.Colors.blue400)
                 .frame(width: 7, height: 7)
 
             Text("Clicky is driving")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundColor(DS.Colors.textPrimary)
+
+            if driveDryRun {
+                dryRunBadgePill
+            }
 
             Spacer()
 
@@ -2629,11 +2844,11 @@ struct CompanionPanelView: View {
         .padding(.vertical, 8)
         .background(
             RoundedRectangle(cornerRadius: DS.CornerRadius.medium, style: .continuous)
-                .fill(Color.white.opacity(0.06))
+                .fill(driveDryRun ? DS.Colors.hudAmber.opacity(0.08) : Color.white.opacity(0.06))
         )
         .overlay(
             RoundedRectangle(cornerRadius: DS.CornerRadius.medium, style: .continuous)
-                .stroke(DS.Colors.borderSubtle, lineWidth: 0.5)
+                .stroke(driveDryRun ? DS.Colors.hudAmber.opacity(0.38) : DS.Colors.borderSubtle, lineWidth: 0.6)
         )
     }
 
@@ -2641,17 +2856,38 @@ struct CompanionPanelView: View {
         InterlockSensitivity(rawValue: interlockSensitivityRaw) ?? .standard
     }
 
+    private var appSkillsDirectoryURL: URL? {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+            .first?
+            .appendingPathComponent("LocalClicky/app-skills", isDirectory: true)
+    }
+
+    private func refreshCustomAppSkillCount() {
+        guard let dir = appSkillsDirectoryURL else {
+            customAppSkillCount = 0
+            return
+        }
+        customAppSkillCount = AppSkillRegistry.loadUserSkills(from: dir).count
+    }
+
+    private func openAppSkillsFolder() {
+        guard let dir = appSkillsDirectoryURL else { return }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        refreshCustomAppSkillCount()
+        NSWorkspace.shared.open(dir)
+    }
+
     private var driveModeSection: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Text("COMPUTER USE (DRIVE)")
-                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                Text("Say \"do this for me\" or \"open Safari and …\"")
+                    .font(.system(size: 9.5, weight: .regular))
                     .foregroundColor(DS.Colors.textTertiary)
-                    .accessibilityAddTraits(.isHeader)
+                    .lineLimit(1)
 
-                Spacer()
+                Spacer(minLength: 4)
 
-                Text("Built into Talk & Live Companion")
+                Text("Talk & Live")
                     .font(.system(size: 9, weight: .medium, design: .rounded))
                     .foregroundColor(DS.Colors.textSecondary)
                     .padding(.horizontal, 6)
@@ -2666,15 +2902,10 @@ struct CompanionPanelView: View {
                     )
             }
 
-            Text("Say \"do this for me\", \"go ahead and …\", or \"open Safari and …\"")
-                .font(.system(size: 9.5, weight: .regular))
-                .foregroundColor(DS.Colors.textTertiary)
-                .fixedSize(horizontal: false, vertical: true)
-
             // Drive backend picker
             HStack {
                 Text("Drive backend")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 12.5, weight: .medium))
                     .foregroundColor(DS.Colors.textSecondary)
 
                 Spacer()
@@ -2702,7 +2933,7 @@ struct CompanionPanelView: View {
                 .accessibilityValue(driveBackend.displayName)
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
-                .frame(maxWidth: 185, alignment: .trailing)
+                .frame(maxWidth: 195, alignment: .trailing)
                 .pointerCursor()
             }
             .padding(.vertical, 2)
@@ -2710,7 +2941,7 @@ struct CompanionPanelView: View {
             // Drive model picker
             HStack {
                 Text("Drive model")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 12.5, weight: .medium))
                     .foregroundColor(DS.Colors.textSecondary)
 
                 Spacer()
@@ -2725,7 +2956,8 @@ struct CompanionPanelView: View {
                                 ModelPreferences.setSelectedDriveModel(model.id, for: driveBackend)
                                 driveSelectionRevision += 1
                             }) {
-                                let label = "\(model.name)  ·  Vision + AX"
+                                let grounderSuffix = LocalModels.isDedicatedGroundingModel(model.id) ? " · Grounder" : ""
+                                let label = "\(model.name)  ·  Vision + AX\(grounderSuffix)"
                                 if effectiveDriveModelIdentifier == model.id && selectedDriveProfile == nil {
                                     Label(label, systemImage: "checkmark")
                                 } else {
@@ -2742,7 +2974,8 @@ struct CompanionPanelView: View {
                                 ModelPreferences.setSelectedDriveModel(model.id, for: driveBackend)
                                 driveSelectionRevision += 1
                             }) {
-                                let label = "\(model.name)  ·  AX-Only · No Screenshot"
+                                let grounderSuffix = LocalModels.isDedicatedGroundingModel(model.id) ? " · Grounder" : ""
+                                let label = "\(model.name)  ·  AX-Only · No Screenshot\(grounderSuffix)"
                                 if effectiveDriveModelIdentifier == model.id && selectedDriveProfile == nil {
                                     Label(label, systemImage: "checkmark")
                                 } else {
@@ -2759,7 +2992,7 @@ struct CompanionPanelView: View {
                 .accessibilityValue(effectiveDriveDisplayLabel)
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
-                .frame(maxWidth: 185, alignment: .trailing)
+                .frame(maxWidth: 195, alignment: .trailing)
                 .pointerCursor()
             }
             .padding(.vertical, 2)
@@ -2790,7 +3023,7 @@ struct CompanionPanelView: View {
 
             HStack {
                 Text("Card timeout")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 12.5, weight: .medium))
                     .foregroundColor(DS.Colors.textSecondary)
 
                 Spacer()
@@ -2812,30 +3045,30 @@ struct CompanionPanelView: View {
                 .accessibilityValue(DriveSettings.timeoutLabel(driveCardTimeout))
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
-                .frame(maxWidth: 185, alignment: .trailing)
+                .frame(maxWidth: 195, alignment: .trailing)
                 .pointerCursor()
             }
             .padding(.vertical, 2)
 
             HStack {
                 Text("Speak each step")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 12.5, weight: .medium))
                     .foregroundColor(DS.Colors.textSecondary)
 
                 Spacer()
 
                 Toggle("", isOn: $driveSpeakEachStep)
                     .toggleStyle(.switch)
+                    .controlSize(.mini)
                     .labelsHidden()
                     .tint(DS.Colors.accent)
-                    .scaleEffect(0.8)
                     .accessibilityLabel("Speak each step")
             }
             .padding(.vertical, 2)
 
             HStack {
                 Text("Takeover sensitivity")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 12.5, weight: .medium))
                     .foregroundColor(DS.Colors.textSecondary)
 
                 Spacer()
@@ -2857,26 +3090,58 @@ struct CompanionPanelView: View {
                 .accessibilityValue(interlockSensitivity.displayName)
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
-                .frame(maxWidth: 185, alignment: .trailing)
+                .frame(maxWidth: 195, alignment: .trailing)
                 .pointerCursor()
             }
             .padding(.vertical, 2)
 
-            HStack {
-                Text("Dry-run (plan only)")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(DS.Colors.textSecondary)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack {
+                    Text("Dry-run (plan only)")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundColor(DS.Colors.textSecondary)
 
-                Spacer()
+                    Spacer()
 
-                Toggle("", isOn: $driveDryRun)
-                    .toggleStyle(.switch)
-                    .labelsHidden()
-                    .tint(DS.Colors.accent)
-                    .scaleEffect(0.8)
-                    .accessibilityLabel("Dry-run (plan only)")
+                    Toggle("", isOn: $driveDryRun)
+                        .toggleStyle(.switch)
+                        .controlSize(.mini)
+                        .labelsHidden()
+                        .tint(driveDryRun ? DS.Colors.hudAmber : DS.Colors.accent)
+                        .accessibilityLabel("Dry-run (plan only)")
+                }
+
+                Text("Plans and previews steps without clicking or typing.")
+                    .font(.system(size: 9.5, weight: .regular))
+                    .foregroundColor(driveDryRun ? DS.Colors.hudAmber : DS.Colors.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.vertical, 2)
+
+            // Compact 1-line App Skills inventory + Finder shortcut
+            HStack(spacing: 6) {
+                Text("App Skills")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(DS.Colors.textSecondary)
+
+                Text("\(AppSkillRegistry.builtInSkills.count) built-in · \(customAppSkillCount) custom")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundColor(DS.Colors.textTertiary)
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+
+                Button(action: openAppSkillsFolder) {
+                    Text("Open Folder")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(DS.Colors.blue400)
+                }
+                .buttonStyle(.plain)
+                .pointerCursor()
+                .help("Open ~/Library/Application Support/LocalClicky/app-skills in Finder")
+                .accessibilityLabel("Open App Skills folder in Finder")
+            }
+            .padding(.top, 2)
         }
     }
 
@@ -2890,7 +3155,8 @@ struct CompanionPanelView: View {
                     driveSelectionRevision += 1
                 }) {
                     let modeTag = profile.supportsVision ? "Vision + AX" : "AX-Only · No Screenshot"
-                    let label = "\(profile.name) (profile)  ·  \(modeTag)"
+                    let grounderSuffix = LocalModels.isDedicatedGroundingModel(profile.baseModelId) ? " · Grounder" : ""
+                    let label = "\(profile.name) (profile)  ·  \(modeTag)\(grounderSuffix)"
                     if selectedDriveProfile?.id == profile.id {
                         Label(label, systemImage: "checkmark")
                     } else {
@@ -2949,7 +3215,20 @@ struct CompanionPanelView: View {
                 return autoTextModeLabel
             }
             if let currentIdentifier, !currentIdentifier.isEmpty {
-                return displayLabel(forIdentifier: currentIdentifier, backend: effectiveBackend)
+                let baseLabel = displayLabel(forIdentifier: currentIdentifier, backend: effectiveBackend)
+                if role == .grounding {
+                    let underlyingId: String = {
+                        if ModelPreferences.isProfileIdentifier(currentIdentifier),
+                           let profile = companionManager.customProfiles.first(where: { $0.id == currentIdentifier && $0.backend == effectiveBackend }) {
+                            return profile.baseModelId
+                        }
+                        return currentIdentifier
+                    }()
+                    if LocalModels.isDedicatedGroundingModel(underlyingId) {
+                        return "\(baseLabel) · Grounder"
+                    }
+                }
+                return baseLabel
             }
             if discovered.isEmpty && matchingProfiles.isEmpty {
                 if role == .vision || role == .grounding {
@@ -3011,10 +3290,13 @@ struct CompanionPanelView: View {
                             companionManager.setSelection(model.id, for: role, backend: effectiveBackend)
                             selectionRevision += 1
                         }) {
+                            let label = (role == .grounding && LocalModels.isDedicatedGroundingModel(model.id))
+                                ? "\(model.name) · Grounder"
+                                : model.name
                             if model.id == currentIdentifier {
-                                Label(model.name, systemImage: "checkmark")
+                                Label(label, systemImage: "checkmark")
                             } else {
-                                Text(model.name)
+                                Text(label)
                             }
                         }
                     }
@@ -3025,10 +3307,14 @@ struct CompanionPanelView: View {
                                 companionManager.setSelection(profile.id, for: role, backend: effectiveBackend)
                                 selectionRevision += 1
                             }) {
+                                let grounderSuffix = (role == .grounding && LocalModels.isDedicatedGroundingModel(profile.baseModelId))
+                                    ? " · Grounder"
+                                    : ""
+                                let label = "\(profile.name) (profile)\(grounderSuffix)"
                                 if profile.id == currentIdentifier {
-                                    Label("\(profile.name) (profile)", systemImage: "checkmark")
+                                    Label(label, systemImage: "checkmark")
                                 } else {
-                                    Text("\(profile.name) (profile)")
+                                    Text(label)
                                 }
                             }
                         }
@@ -3071,7 +3357,7 @@ struct CompanionPanelView: View {
             .accessibilityValue(currentLabel)
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
-            .frame(maxWidth: 150, alignment: .trailing)
+            .frame(maxWidth: 174, alignment: .trailing)
             .pointerCursor()
         }
         .padding(.vertical, 2)
@@ -3227,9 +3513,19 @@ struct CompanionPanelView: View {
                     .stroke(DS.Colors.borderSubtle, lineWidth: 0.5)
             )
         } label: {
-            Text("Diagnostics & Performance")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundColor(DS.Colors.textSecondary)
+            HStack {
+                Text("Diagnostics & Performance")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(DS.Colors.textSecondary)
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    isDiagnosticsExpanded.toggle()
+                }
+            }
+            .pointerCursor()
         }
         .tint(DS.Colors.textTertiary)
     }

@@ -2,9 +2,10 @@
 id: TASK-71
 title: >-
   Menu-Bar Popover Progressive Disclosure & Information Architecture Overhaul
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-15T07:41:00Z'
+updated_date: '2026-12-15T22:30:00Z'
 labels:
   - ui-ux
   - popover
@@ -21,6 +22,10 @@ Eliminate scroll fatigue in the narrow 320x680 menu-bar popover (`CompanionPanel
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 CompanionPanelView groups secondary settings into persisted collapsible drawers or clean 3-tab view so Drive and Models are 1 click away
-- [ ] #2 All switches use consistent `.controlSize(.mini)` styling and ModelCreatorSheet includes the Drive role toggle
+- [x] #1 CompanionPanelView groups secondary settings into persisted collapsible drawers or clean 3-tab view so Drive and Models are 1 click away
+- [x] #2 All switches use consistent `.controlSize(.mini)` styling and ModelCreatorSheet includes the Drive role toggle
 <!-- AC:END -->
+
+## Implementation Notes
+
+- De-bloated `CompanionPanelView` with `@AppStorage`-persisted collapsible `DisclosureGroup` drawers (`Voice & Language`, `Silent Advocate & Answer Cue`, `Computer Use (Drive)`, `Overlay & Web`) with right-aligned live summary chips and auto-expand when active; widened popover cleanly to `348 pt`; standardized all switches to `.controlSize(.mini)`; added `Drive` role toggle to `ModelCreatorSheet`.

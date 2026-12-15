@@ -92,6 +92,7 @@ final class CompanionResponseOverlayManager {
         responseOverlayPanel.hidesOnDeactivate = false
         responseOverlayPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         responseOverlayPanel.isExcludedFromWindowsMenu = true
+        responseOverlayPanel.sharingType = .none
 
         let hostingView = NSHostingView(
             rootView: CompanionResponseOverlayView(viewModel: overlayViewModel)

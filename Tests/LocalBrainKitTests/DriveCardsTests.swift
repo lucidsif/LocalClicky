@@ -102,6 +102,33 @@ final class DriveCardsTests: XCTestCase {
                        "Your mouse and other keys stop the run.")
     }
 
+    func testStopNoteDeduplicatesIdenticalOrEmptyKeysAndPreservesDistinctKeys() {
+        XCTAssertEqual(
+            DriveNarration.stopNote(foreground: false, talkKey: "Control + Option", driveKey: "Control + Option"),
+            "To stop, press Stop or the talk key (Control + Option)."
+        )
+        XCTAssertEqual(
+            DriveNarration.stopNote(foreground: false, talkKey: " Control + Option ", driveKey: "control + option"),
+            "To stop, press Stop or the talk key (Control + Option)."
+        )
+        XCTAssertEqual(
+            DriveNarration.stopNote(foreground: false, talkKey: "Control + Option", driveKey: ""),
+            "To stop, press Stop or the talk key (Control + Option)."
+        )
+        XCTAssertEqual(
+            DriveNarration.stopNote(foreground: false, talkKey: "   ", driveKey: "Shift + Control + Space"),
+            "To stop, press Stop or the talk key (Shift + Control + Space)."
+        )
+        XCTAssertEqual(
+            DriveNarration.stopNote(foreground: false, talkKey: "", driveKey: "  "),
+            "To stop, press Stop or the talk key."
+        )
+        XCTAssertEqual(
+            DriveNarration.stopNote(foreground: false, talkKey: "ctrl + option", driveKey: "shift + control + space"),
+            "To stop, press Stop or the talk key (ctrl + option or shift + control + space)."
+        )
+    }
+
     // MARK: - step list
 
     func testRowsAreAppendedWithStableIdsAndLabelsAndDoneRowsKeepTheirText() {

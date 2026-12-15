@@ -56,6 +56,7 @@ final class ChatHistoryNotchModel: ObservableObject {
     var onToggleSpeakTypedReplies: (@MainActor () -> Void)?
     var onToggleVoiceFromNotch: (@MainActor () -> Void)?
     var onComposerFocusChanged: (@MainActor (Bool) -> Void)?
+    var onExplicitBlurComposer: (@MainActor () -> Void)?
     var onClickCollapsedPill: (@MainActor () -> Void)?
 
     init(
@@ -119,6 +120,8 @@ struct ChatHistoryNotchView: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @FocusState private var composerFieldFocused: Bool
     @State private var handledFocusRequestToken: Int = 0
+    @State private var isConfirmingClear: Bool = false
+    @State private var clearConfirmTask: Task<Void, Never>?
 
     static let collapsedWidth: CGFloat = 176
     static let collapsedHeight: CGFloat = 24
@@ -127,6 +130,7 @@ struct ChatHistoryNotchView: View {
     static let maxExpandedHeight: CGFloat = 480
 
     private static let bottomAnchorID = "chat-history-notch-bottom-anchor"
+    private static let zeroLLMRouteLabels: Set<String> = ["Desktop", "Browser", "App", "Clipboard"]
 
     private var toneColor: Color {
         ChatHistoryNotchPalette.dotColor(for: model.statusTone)
@@ -136,6 +140,9 @@ struct ChatHistoryNotchView: View {
         if let active = model.activeStatusText?.trimmingCharacters(in: .whitespacesAndNewlines),
            !active.isEmpty {
             return active
+        }
+        if model.isHovering && model.entries.isEmpty {
+            return "Ask or type…"
         }
         return "Chat"
     }
@@ -228,6 +235,7 @@ struct ChatHistoryNotchView: View {
         .onTapGesture {
             model.onClickCollapsedPill?()
         }
+        .pointerCursor()
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Chat history notch, \(collapsedStatusLabel)")
         .accessibilityValue(
@@ -285,9 +293,45 @@ struct ChatHistoryNotchView: View {
         .clipShape(drawerShape)
         .contentShape(drawerShape)
         .onChange(of: model.isExpanded) { _, expanded in
-            if !expanded && composerFieldFocused {
-                composerFieldFocused = false
+            if !expanded {
+                if composerFieldFocused {
+                    composerFieldFocused = false
+                }
+                resetClearConfirmation()
             }
+        }
+        .onChange(of: model.entries.isEmpty) { _, isEmpty in
+            if isEmpty {
+                resetClearConfirmation()
+            }
+        }
+        .onDisappear {
+            resetClearConfirmation()
+        }
+    }
+
+    private func resetClearConfirmation() {
+        clearConfirmTask?.cancel()
+        clearConfirmTask = nil
+        if isConfirmingClear {
+            isConfirmingClear = false
+        }
+    }
+
+    private func handleClearButtonTap() {
+        guard !model.entries.isEmpty else { return }
+        if isConfirmingClear {
+            resetClearConfirmation()
+            model.onClearHistory?()
+            return
+        }
+        isConfirmingClear = true
+        clearConfirmTask?.cancel()
+        clearConfirmTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard !Task.isCancelled else { return }
+            clearConfirmTask = nil
+            isConfirmingClear = false
         }
     }
 
@@ -361,6 +405,7 @@ struct ChatHistoryNotchView: View {
                     )
             }
             .buttonStyle(.plain)
+            .pointerCursor()
             .help(model.isPinned ? "Unpin drawer (collapse on mouse exit)" : "Pin drawer open")
             .accessibilityLabel(model.isPinned ? "Unpin chat history" : "Pin chat history")
 
@@ -401,32 +446,61 @@ struct ChatHistoryNotchView: View {
             }
             .buttonStyle(.plain)
             .disabled(model.entries.isEmpty)
+            .pointerCursor(isEnabled: !model.entries.isEmpty)
             .help("Copy entire chat history to clipboard")
             .accessibilityLabel("Copy all chat history")
 
-            // Clear button
+            // 2-tap safe Clear button
             Button {
-                model.onClearHistory?()
+                handleClearButtonTap()
             } label: {
-                Image(systemName: "trash")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundColor(
-                        model.entries.isEmpty ? DS.Colors.textTertiary : DS.Colors.textSecondary
-                    )
-                    .frame(width: 24, height: 22)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(Color.white.opacity(0.06))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .stroke(Color.white.opacity(0.08), lineWidth: 0.6)
+                Group {
+                    if isConfirmingClear {
+                        HStack(spacing: 3.5) {
+                            Image(systemName: "trash.fill")
+                                .font(.system(size: 9, weight: .semibold))
+                            Text("Clear?")
+                                .font(.system(size: 10, weight: .semibold))
+                        }
+                        .foregroundColor(ChatHistoryNotchPalette.coral)
+                        .padding(.horizontal, 7.5)
+                        .padding(.vertical, 4)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(ChatHistoryNotchPalette.coral.opacity(0.18))
+                                .overlay(
+                                    Capsule(style: .continuous)
+                                        .stroke(ChatHistoryNotchPalette.coral.opacity(0.55), lineWidth: 0.75)
+                                )
+                        )
+                    } else {
+                        Image(systemName: "trash")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundColor(
+                                model.entries.isEmpty ? DS.Colors.textTertiary : DS.Colors.textSecondary
                             )
-                    )
+                            .frame(width: 24, height: 22)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(Color.white.opacity(0.06))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .stroke(Color.white.opacity(0.08), lineWidth: 0.6)
+                                    )
+                            )
+                    }
+                }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isConfirmingClear)
             }
             .buttonStyle(.plain)
             .disabled(model.entries.isEmpty)
-            .help("Clear session chat history")
-            .accessibilityLabel("Clear chat history")
+            .pointerCursor(isEnabled: !model.entries.isEmpty)
+            .help(
+                isConfirmingClear
+                    ? "Click again to confirm clearing session chat history"
+                    : "Clear session chat history"
+            )
+            .accessibilityLabel(isConfirmingClear ? "Confirm clear chat history" : "Clear chat history")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -468,13 +542,17 @@ struct ChatHistoryNotchView: View {
         if model.isComposerFocused {
             model.isComposerFocused = false
         }
-        model.onComposerFocusChanged?(false)
+        if let onExplicitBlur = model.onExplicitBlurComposer {
+            onExplicitBlur()
+        } else {
+            model.onComposerFocusChanged?(false)
+        }
     }
 
     private var composerBar: some View {
         let fieldShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
 
-        return HStack(spacing: 7) {
+        return HStack(alignment: .bottom, spacing: 7) {
             // 1. Voice mic trigger (left)
             Button {
                 model.onToggleVoiceFromNotch?()
@@ -512,11 +590,13 @@ struct ChatHistoryNotchView: View {
                     )
             }
             .buttonStyle(.plain)
+            .pointerCursor()
             .help("Start or stop voice input (Ctrl+Option)")
             .accessibilityLabel(model.isListeningVoice ? "Stop voice input" : "Start voice input")
 
-            // 2. Text input field (center)
-            TextField("Message LocalClicky…", text: $model.composerText)
+            // 2. Multiline text input field (center)
+            TextField("Message LocalClicky…", text: $model.composerText, axis: .vertical)
+                .lineLimit(1...4)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12))
                 .foregroundColor(DS.Colors.textPrimary)
@@ -580,6 +660,7 @@ struct ChatHistoryNotchView: View {
                     )
             }
             .buttonStyle(.plain)
+            .pointerCursor()
             .help(
                 model.speakTypedReplies
                     ? "Typed replies speak aloud (click for silent)"
@@ -600,6 +681,7 @@ struct ChatHistoryNotchView: View {
                         .frame(width: 26, height: 26)
                 }
                 .buttonStyle(.plain)
+                .pointerCursor()
                 .help("Stop generating")
                 .accessibilityLabel("Stop generating")
             } else {
@@ -617,13 +699,14 @@ struct ChatHistoryNotchView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!canSubmitComposer)
+                .pointerCursor(isEnabled: canSubmitComposer)
                 .help("Send message (Return)")
                 .accessibilityLabel("Send message")
             }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .frame(height: 44)
+        .frame(minHeight: 44)
         .onAppear {
             if model.focusRequestToken != handledFocusRequestToken {
                 handledFocusRequestToken = model.focusRequestToken
@@ -753,6 +836,7 @@ struct ChatHistoryNotchView: View {
                             .frame(width: 18, height: 16)
                     }
                     .buttonStyle(.plain)
+                    .pointerCursor()
                     .help("Copy your message")
                     .accessibilityLabel("Copy your message")
                 }
@@ -776,8 +860,14 @@ struct ChatHistoryNotchView: View {
         }
     }
 
+    private func isZeroLLMFastPath(for entry: ChatHistoryEntry) -> Bool {
+        let route = entry.routeLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        return Self.zeroLLMRouteLabels.contains(route)
+    }
+
     private func assistantBubble(for entry: ChatHistoryEntry) -> some View {
         let isCopied = model.copiedEntryID == entry.id
+        let isZeroLLM = isZeroLLMFastPath(for: entry)
         let badgeText = routeAndBackendBadge(for: entry)
         let formattedTime = ChatHistoryNotchPalette.timeFormatter.string(from: entry.timestamp)
         let hasReplyText = !entry.assistantText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -789,7 +879,22 @@ struct ChatHistoryNotchView: View {
                         .font(.system(size: 9.5, weight: .semibold))
                         .foregroundColor(DS.Colors.textSecondary)
 
-                    if !badgeText.isEmpty {
+                    if isZeroLLM {
+                        Text("⚡ Local · 0 LLM")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundColor(ChatHistoryNotchPalette.emerald)
+                            .lineLimit(1)
+                            .padding(.horizontal, 5.5)
+                            .padding(.vertical, 1.5)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(ChatHistoryNotchPalette.emerald.opacity(0.15))
+                                    .overlay(
+                                        Capsule(style: .continuous)
+                                            .stroke(ChatHistoryNotchPalette.emerald.opacity(0.32), lineWidth: 0.6)
+                                    )
+                            )
+                    } else if !badgeText.isEmpty {
                         Text(badgeText)
                             .font(.system(size: 9, weight: .semibold))
                             .foregroundColor(DS.Colors.blue300)
@@ -849,6 +954,7 @@ struct ChatHistoryNotchView: View {
                             )
                         }
                         .buttonStyle(.plain)
+                        .pointerCursor()
                         .help("Copy reply")
                         .accessibilityLabel("Copy reply")
                     }
@@ -943,6 +1049,8 @@ private struct StreamingPulseDots: View {
 // MARK: - Non-Activating Borderless NSPanel + ActiveAlways Hover Container
 
 final class ChatHistoryNotchPanel: NSPanel {
+    var onEscape: (() -> Void)?
+
     init(contentRect: CGRect) {
         super.init(
             contentRect: contentRect,
@@ -967,6 +1075,14 @@ final class ChatHistoryNotchPanel: NSPanel {
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    override func cancelOperation(_ sender: Any?) {
+        if let onEscape {
+            onEscape()
+        } else {
+            super.cancelOperation(sender)
+        }
+    }
 }
 
 private final class NotchHoverContainerView: NSView {
@@ -1023,6 +1139,7 @@ final class ChatHistoryNotchWindowController {
     private var hoverOpenTask: Task<Void, Never>?
     private var hoverCloseTask: Task<Void, Never>?
     private var isPointerHovering: Bool = false
+    private var previousFrontmostApp: NSRunningApplication?
 
     var isVisible: Bool {
         panel?.isVisible == true
@@ -1054,6 +1171,11 @@ final class ChatHistoryNotchWindowController {
         let initialFrame = computedPanelFrame(for: model, on: initialScreen)
 
         let newPanel = ChatHistoryNotchPanel(contentRect: initialFrame)
+        newPanel.onEscape = { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.handleExplicitBlurComposer()
+            }
+        }
         let container = NotchHoverContainerView(frame: CGRect(origin: .zero, size: initialFrame.size))
         container.autoresizingMask = [.width, .height]
         container.onHoverChanged = { [weak self] hovering in
@@ -1109,6 +1231,7 @@ final class ChatHistoryNotchWindowController {
         observedModel?.isExpanded = false
         observedModel = nil
         anchoredScreen = nil
+        previousFrontmostApp = nil
 
         if panel?.isKeyWindow == true {
             panel?.resignKey()
@@ -1157,6 +1280,9 @@ final class ChatHistoryNotchWindowController {
         }
         model.onComposerFocusChanged = { [weak self] focused in
             self?.handleComposerFocusChanged(focused)
+        }
+        model.onExplicitBlurComposer = { [weak self] in
+            self?.handleExplicitBlurComposer()
         }
         model.onClickCollapsedPill = { [weak self] in
             self?.handleClickCollapsedPill()
@@ -1232,6 +1358,7 @@ final class ChatHistoryNotchWindowController {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, let model = self.observedModel else { return }
+                self.previousFrontmostApp = nil
                 if model.isComposerFocused {
                     model.isComposerFocused = false
                 }
@@ -1239,6 +1366,33 @@ final class ChatHistoryNotchWindowController {
                     self.scheduleGraceClose()
                 }
             }
+        }
+    }
+
+    private func captureFrontmostAppBeforeKey() {
+        let ownPid = ProcessInfo.processInfo.processIdentifier
+        if let front = NSWorkspace.shared.frontmostApplication,
+           front.processIdentifier != ownPid,
+           !front.isTerminated {
+            previousFrontmostApp = front
+        }
+    }
+
+    private func handleExplicitBlurComposer() {
+        guard let model = observedModel else { return }
+        if model.isComposerFocused {
+            model.isComposerFocused = false
+        }
+        let appToRestore = previousFrontmostApp
+        previousFrontmostApp = nil
+        if panel?.isKeyWindow == true {
+            panel?.resignKey()
+        }
+        if let appToRestore, !appToRestore.isTerminated {
+            appToRestore.activate(options: [])
+        }
+        if model.isExpanded, !shouldStayExpanded(for: model), !isMouseInsidePanel() {
+            scheduleGraceClose()
         }
     }
 
@@ -1254,6 +1408,7 @@ final class ChatHistoryNotchWindowController {
                 model.isExpanded = true
                 positionPanel()
             }
+            captureFrontmostAppBeforeKey()
             panel?.makeKey()
         } else {
             if panel?.isKeyWindow == true {
@@ -1277,6 +1432,7 @@ final class ChatHistoryNotchWindowController {
             positionPanel()
         }
         panel?.orderFrontRegardless()
+        captureFrontmostAppBeforeKey()
         panel?.makeKey()
         model.focusRequestToken &+= 1
     }
