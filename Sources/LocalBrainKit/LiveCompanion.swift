@@ -246,7 +246,9 @@ public enum LiveCompanionPolicy {
              .bearNote,
              .refuseSend,
              .computerUse,
-             .desktopCommand:
+             .desktopCommand,
+             .directDictate,
+             .rewriteSelection:
             return false
         }
     }

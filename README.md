@@ -68,11 +68,11 @@ Key feature references:
 | Pointing the blue cursor | Claude `[POINT]` coords | **first-class `Holo-3.1` / Qwen-VL / UI-TARS / OS-Atlas / UGround / ShowUI / Aria-UI / GTA1 (`[0, 1000]` norm, `0.0` temp, conditional 2-pass crop-zoom) or zero-image `AX + On-device OCR` `[POINT]` across Studio Broker, T3 Pi, and T3 Maple → same overlay** |
 | Animated sketches & visual stage | — | **smooth hand-drawn 120 FPS sketches + 100% offline 2D/3D interactive SVG/WebGL1/Canvas2D stage (`window.LCInk` & `window.LC3D`)** |
 | Text-to-speech | ElevenLabs (cloud) | **configurable local TTS: Studio Speech Server (`svara-tts`), on-device CPU neural (`Kokoro-82M` / Piper / `vits-coqui-bn-custom_female`), or Apple Voice (`Auto` defaults to on-device CPU in Maple mode)** |
-| Silent Advocate & Answer Cue | — | **toggleable (`Option + Shift + Space`) 3-mode silent overlay (`Coach` \| `Answer Cue` \| `Both`): Claims Ledger coaching, live-streaming talking points with 6 tactical moves (`ANSWER`, `STAY SILENT`, `PAUSE`, `SLOW DOWN`, `ASK BACK`, `REFRAME`), local Personal Facts, 100% silent & screen-share-invisible across all 3 backends** |
-| Top-center Chat History notch (text + voice) | — | **slim dark-glass pull-down notch (`176 × 24` pt) flush below the menu bar: hover for a 50-turn live-streaming transcript (`Copy`, `Copy All`, `Pin`, `Clear`, `You` / `You · Typed` / `You · Live` badges) or click to type directly through the unified pipeline with Mic, silent-by-default Speak Aloud toggle, and Send/Stop (focus-safe `.nonactivatingPanel` & screen-share-invisible)** |
-| Per-role routing & profiles | — | **mix engines per role (`chat`, `vision`, `grounding`, `drive`) + custom `ModelProfile`s** |
-| Open apps / browser / desktop commands / clipboard | — | **instant (`< 15 ms`, `0` LLM calls) deterministic actions: tabs, back/forward, zoom, scroll + `"a little more"` repeat, double/right click, copy screenshot, apps, URLs, clipboard** |
-| Computer use & Drive mode | none | **unified `Vision + AX` (Studio Broker / T3 Pi) & text-only `AX-only` (`pi-maple`, 0 screenshots) with multi-action batching (up to 6/turn), `DriveLoopGuard`, adaptive AX settle polling, 10 built-in app/site `SKILL.md` hints, and `Drive dry-run` built directly into Talk & Live Companion** |
+| Silent Advocate & Answer Cue | — | **toggleable (`Option + Shift + Space`) 3-mode silent overlay (`Coach` \| `Answer Cue` \| `Both`): Claims Ledger coaching, live-streaming talking points with 6 tactical moves (`ANSWER`, `STAY SILENT`, `PAUSE`, `SLOW DOWN`, `ASK BACK`, `REFRAME`), 1-click Copy + selectable text + dismiss `×`, VoiceOver high-severity alerts, local Personal Facts, non-overlapping multi-monitor HUD stacking, 100% silent & screen-share-invisible across all 3 backends** |
+| Top-center Chat History notch (text + voice) | — | **slim dark-glass pull-down notch (`176 × 24` pt) flush below the menu bar: hover for a 50-turn live-streaming transcript (`Copy`, `Copy All`, `Pin`, 2-tap `Clear?` confirm, `You` / `You · Typed` / `You · Live` & emerald `⚡ Local · 0 LLM` badges) or click to type in a multiline `1...4`-line composer (`Escape` restores frontmost-app focus) with Mic, silent-by-default Speak Aloud toggle, and Send/Stop (focus-safe `.nonactivatingPanel` & screen-share-invisible)** |
+| Per-role routing & profiles | — | **mix engines per role (`chat`, `vision`, `grounding`, `drive`) with `· Grounder` badges, custom `ModelProfile`s (including `Drive` role in `ModelCreatorSheet`), collapsible popover drawers, and screen-share-invisible popover & overlays (`sharingType = .none`)** |
+| Open apps / browser / desktop commands / voice writing | — | **instant (`< 15 ms`, `0` LLM calls) deterministic actions: tabs, back/forward, zoom, scroll + `"a little more"` repeat, `"undo that"` / `"redo that"`, double/right click, copy screenshot, apps, URLs, clipboard, direct voice dictation (`"dictate …"` / `"type …"` at `0` LLM calls), plus 0-image in-place selection rewrite (`"make this shorter"`, `"fix grammar"`, `"translate this to Bengali"`)** |
+| Computer use & Drive mode | none | **unified `Vision + AX` (Studio Broker / T3 Pi) & text-only `AX-only` (`pi-maple`, 0 screenshots) with multi-action batching (up to 6/turn), native `AXMenuBar` + `drag` + `hover`, Per-App Trust Policies (`Always in <App>`), mid-flight Pause/Steer/Undo, live Drive telemetry, amber `DRY-RUN · NO CLICKS` badges, `DriveLoopGuard`, adaptive AX settle polling, and 10 built-in app/site `SKILL.md` hints built directly into Talk & Live Companion** |
 | Play a video on YouTube | none | **looks the video up, asks with its title, opens it after your yes, no model involved** |
 | Internet (opt-in) | — | **on request only** — *"what's the latest… online"* (the one cloud exception) |
 | Analytics / telemetry | PostHog (full transcript!) | **none** |
@@ -225,11 +225,21 @@ scripts/release.sh            # build + DMG + publish the GitHub Release (mainta
     trained "Our Side" voices (`Me`, `+ Train Wife`, or custom allies via 3-phrase training).
     Anyone matched on your side logs context with `0` LLM calls under the Our-Side Loyalty
     Rule, backed by snappy `0.65 s` VAD and parallel Whisper STT + speaker ID.
-  - **Local Personal Facts** — optional on-device cheat sheet (work history years, health notes,
+  - **Local Personal Facts & HUD Polish** — optional on-device cheat sheet (work history years, health notes,
     meds, bio) stored strictly in local `UserDefaults` (Second Brain–ready). General/technical
     questions answer from model knowledge; personal questions answer **strictly from Personal
     Facts / Background Notes / Recent Turns** and report *"Not in your notes"* instead of
-    fabricating missing details. See [`docs/VOICE-AND-ADVOCATE.md`](docs/VOICE-AND-ADVOCATE.md).
+    fabricating missing details. Cards include 1-click **Copy**, selectable text, streaming card
+    dismiss `×`, Reduce Motion support, VoiceOver high-severity announcements, and automatic
+    non-overlapping multi-monitor stacking (`TopRightHUDRegistry`) alongside Live Companion,
+    Drive, Draft, and Agent panels. See [`docs/VOICE-AND-ADVOCATE.md`](docs/VOICE-AND-ADVOCATE.md).
+- **Direct voice dictation & in-place selection rewrite (EN + বাংলা):** dictate straight into
+  the focused text field with **0 LLM calls** (*"dictate see you at 5"*, *"type npm test"*), or
+  highlight any text and transform it in place with **0 images** across **Studio Broker**,
+  **T3 Pi**, and **T3 Maple** (*"make this shorter"*, *"fix grammar"*, *"make this more formal"*,
+  *"translate this to Bengali"*). Writes directly via `AXSelectedText` (falling back to a
+  clipboard-preserving `Cmd+V`) and is strictly blocked on password/secure fields by
+  `AXSecureFieldGate`.
 - **Ask about your screen:** *"what does this button do?"*, *"where do I click to
   export?"*, *"explain this error."*
 - **Ask about an open webpage (below the fold, no scrolling):** with **Safari**,
@@ -257,23 +267,26 @@ scripts/release.sh            # build + DMG + publish the GitHub Release (mainta
   (`176 × 24` pt) sits flush directly below the macOS menu bar / MacBook notch.
   Hover to open a `468 pt`-wide scrollable 50-turn transcript showing live-streaming
   replies (stripped of internal thinking and control tags, with `You` / `You · Typed` /
-  `You · Live` source badges, engine/route/latency/timestamp badges, per-message
-  **Copy**, **Copy All**, **Pin**, and **Clear**), or **click the collapsed pill or
+  `You · Live` source badges, engine/route/latency/timestamp badges, emerald
+  **`⚡ Local · 0 LLM`** badges on zero-LLM routes, per-message **Copy**, **Copy All**,
+  **Pin**, and 2-tap **`Clear?`** confirmation), or **click the collapsed pill or
   bottom composer bar to type messages directly** alongside `Control + Option` voice
   and Continuous Live Companion. Typed messages run through the **exact same unified
   pipeline** across **Studio Broker**, **T3 Pi**, and **T3 Maple** (Chat, Screen/OCR,
   Safari/Browser Page Q&A, Pointing/Clicking, 2D Sketch, 3D Visual Stage, Web Lookup,
   Computer Use/Drive, Drafts, Bear Notes, Spotify, Timers, Bengali/English, and
-  Self-Introspection). The composer bar includes a compact **Mic** button, **TextField**
-  (`Return` sends, `Escape` blurs), **Speak Aloud** toggle (**silent by default** when
-  typed so meetings/quiet rooms stay quiet, 1-click toggleable), and **Send / Stop**.
+  Self-Introspection). The composer bar includes a compact **Mic** button, a multiline
+  **`1...4`-line composer** (`Return` sends, `Escape` blurs and restores focus to the
+  frontmost app), **Speak Aloud** toggle (**silent by default** when typed so
+  meetings/quiet rooms stay quiet, 1-click toggleable), and **Send / Stop**.
   Focus-safe click-to-type (`.nonactivatingPanel`, `canBecomeKey = true`,
   `becomesKeyOnlyIfNeeded = true`, `canBecomeMain = false`) ensures hovering, scrolling,
-  or clicking `Copy`/`Pin`/`Clear` never steals focus from Safari, Xcode, or Zoom;
+  or clicking `Copy`/`Pin`/`Clear?` never steals focus from Safari, Xcode, or Zoom;
   auto-collapse pauses while pinned, focused, holding unsent draft text, or streaming.
-  Excluded from screen shares (`sharingType = .none`) and toggleable anytime via
-  **Top-center chat history notch** in **Overlay & Drawing** (default **ON** — or ask
-  *"can I type to you?"* / *"how do I see my chat history?"*).
+  Excluded from screen shares (`sharingType = .none`, matching the menu-bar popover and
+  every LocalClicky overlay) and toggleable anytime via **Top-center chat history notch**
+  in **Overlay & Web** (default **ON** — or ask *"can I type to you?"* / *"how do I see
+  my chat history?"*).
 - **Ask anything else** (no screenshot needed): *"what's 12 times 8?"*, *"write me
   a haiku about tabs"*, follow-ups like *"now add two to that."*
 - **Mark the screen and ask** (hold the keys and draw a circle, a line or a scribble
@@ -420,7 +433,8 @@ submit a form, send a message, delete, or buy anything.
 | "click send", "press the send button" | refused out loud, never clicked |
 | "launch spotify", "open the notes app", "open terminal" | opens an installed Mac app |
 | "next tab", "previous tab", "tab 1..9", "go back", "go forward", "zoom in", "zoom out", "reset zoom" | instant zero-LLM desktop navigation (`< 15 ms`, `0` model calls) |
-| "scroll down", "scroll up", then "a little more" (within 15 s); "double click", "right click"; "copy screenshot" | instant zero-LLM scrolling (stateful 15 s repeat after a confirmed local scroll), pointer actions at cursor, or screenshot-to-clipboard — with strict non-hijack & `SendGuard` safety |
+| "scroll down", "scroll up", then "a little more" (within 15 s); "undo that", "redo that"; "double click", "right click"; "copy screenshot" | instant zero-LLM scrolling (stateful 15 s repeat after a confirmed local scroll), `Cmd+Z` / `Cmd+Shift+Z` undo/redo, pointer actions at cursor, or screenshot-to-clipboard — with strict non-hijack & `SendGuard` safety |
+| "dictate see you at 5", "type npm test"; or highlight text + "make this shorter" / "fix grammar" / "translate this to Bengali" | direct dictation writes into the focused field at `0` LLM calls; selection rewrite transforms highlighted text in place at `0` images across all 3 engines (direct `AXSelectedText` + clipboard-preserving `Cmd+V` fallback, blocked on password fields by `AXSecureFieldGate`) |
 | "copy your answer", "copy that to my clipboard" | copies the last spoken answer to the clipboard |
 
 **Custom sites.** You can give a site your own spoken name, for example a dashboard on this Mac. It is a setting, empty by default, and nothing personal is built in. The name is what you say, the value is an http or https address; anything else is ignored. A speech-to-text spelling of a name is just another entry. Names are matched longest first, before the built-in sites.
@@ -481,15 +495,16 @@ Computer Use pipeline across **Studio Broker**, **T3 Pi**, and text-only **T3 Ma
 - **Hybrid `Vision + AX` and text-only `AX-only`:** on every step, LocalClicky harvests an
   indexed Accessibility table (`[e1]..[eN]` in reading order, skipping password fields) via a
   single-IPC batched `AXSnapshotReadCache` + adaptive `AXSettlePoller` (replacing fixed sleeps) so
-  the model can target real controls directly (`click_ref` / `type_ref`, plus `double_click`,
-  `right_click`, targeted `scrollAt`, and `"submit": true`). Vision models on **Studio Broker**
+  the model can target real controls directly (`click_ref` / `type_ref`, native `AXMenuBar`
+  `menu` execution, plus `drag`, `hover`, `double_click`, `right_click`, targeted `scrollAt`,
+  and `"submit": true`). Vision models on **Studio Broker**
   or **T3 Pi** — including first-class **`Holo-3.1-35B-A3B`**, `Qwen3.6` / `Qwen3.5`, `UI-TARS`,
   `OS-Atlas`, `UGround`, `ShowUI`, `Aria-UI`, and `GTA1` (`[0, 1000]` normalized coords, `0.0`
   temperature, XML `<tool_call>` / direct JSON / 4-element bbox support, and conditional 2-pass
   crop-zoom when AX snap misses) — receive both the screenshot and `[e1]..[eN]` refs; text-only
   models like **T3 Maple** skip screenshots (`0` images) and drive macOS apps and browser
-  pages cleanly through AX refs plus `open_app`, `open_url`, `key`, `scroll`, `wait`,
-  `ask_user`, and `done`.
+  pages cleanly through AX refs, native `AXMenuBar` items, and `open_app`, `open_url`, `key`,
+  `scroll`, `wait`, `ask_user`, and `done`.
 - **Multi-action batching, loop guard & app/site spatial hints:** models can emit up to **6
   actions per turn** (`{"actions":[...]}` — cutting LLM round-trips by **60%** on 5-step tasks)
   with strict per-action `RiskGate`, `SendGuard`, foreground, and target-unchanged checks.
@@ -497,14 +512,23 @@ Computer Use pipeline across **Studio Broker**, **T3 Pi**, and text-only **T3 Ma
   oscillation detection, empty-scroll reverse hints), `historySteps = 6`, specific parse-error
   feedback, and **10 built-in App/Site `SKILL.md` spatial hints** (Xcode, Safari, Chrome, Finder,
   Mail, Gmail, GitHub, Slack, Figma, Terminal — overridable via
-  `~/Library/Application Support/LocalClicky/app-skills/*/SKILL.md`) keep runs fast and accurate
+  `~/Library/Application Support/LocalClicky/app-skills/*/SKILL.md`, with a 1-line **App Skills**
+  row + **Open Folder** button in the Drive drawer) keep runs fast and accurate
   across all three backends.
-- **Shared safety rails & controls:** every action passes through `RiskGate` and `SendGuard`,
-  never allows shell/AppleScript execution or blocked system/password apps, asks explicit consent
-  on the floating `DriveRunPanel` card before risky/cross-app/foreground steps, supports a global
-  **`Drive dry-run (plan only)`** toggle, and stops immediately on **Escape**, any user key, or
-  mouse movement according to your **`InterlockSensitivity`** preset (`Sensitive` 5 pt /
-  `Standard` 12 pt / `Drift-tolerant` 16 pt).
+- **Per-App Trust Policies, mid-flight Steering/Pause/Undo & live Drive HUD:** every action
+  passes through `RiskGate` and `SendGuard`, never allows shell/AppleScript execution or blocked
+  system/password apps, and asks explicit consent on the floating `DriveRunPanel` card
+  (**`"Yes (Return)"`** / **`"No (Esc)"`** with a live timeout countdown bar). Soft-ask cards
+  offer **`Always in <App>`** (`DriveTrustPolicy`, host-scoped for web pages, revocable as
+  chips inside the Drive drawer; `SendGuard`, passwords, payments, delete, and blocked apps
+  remain architecturally non-overridable). While a run is active, `DriveRunPanel` shows compact
+  active-only telemetry (`Step N / M`, `Batch i/k`, `Refining target · crop-zoom…`,
+  `Background AX` / `Foreground` / `Dry-Run`, `Skill: <Name>`) alongside live **Pause / Resume**,
+  **Steer**, and **Undo** controls (`AgentDirective`). Global **`Drive dry-run (plan only)`**
+  displays unmistakable amber **`DRY-RUN · NO CLICKS`** badges across the popover, Drive HUD,
+  and dashed amber `GhostPointerWindow`, and foreground runs stop immediately on **Escape**, any
+  user key, or mouse movement according to your **`InterlockSensitivity`** preset (`Sensitive`
+  5 pt / `Standard` 12 pt / `Drift-tolerant` 16 pt).
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) ("Unified cross-backend Computer Use &
 Drive mode"), [`docs/benchmarks/cua-hybrid-baseline.md`](docs/benchmarks/cua-hybrid-baseline.md),
@@ -521,7 +545,7 @@ reads *"checking the web…"* so it's always obvious this is the single moment
 LocalClicky reaches outside your Mac. Every other turn stays 100% local. For
 questions about an open browser page, you can also explicitly ask to *"check online
 too"* — or enable the opt-in **Auto web search on page questions** toggle (off by
-default) in the panel's **Browser & Web** section — to combine the open page with
+default) in the panel's **Overlay & Web** drawer — to combine the open page with
 live web search results (still flagged with *"checking the web…"*). (If you
 have the [`agent-reach`](https://github.com/Panniantong/agent-reach) CLI installed,
 it's detected; the built-in path needs nothing extra. See
@@ -551,16 +575,20 @@ Per-role pickers:
   **`On-device OCR + Page AX`** (`0` images) with selectable text models on text-only
   backends (including **T3 Maple**).
 - **Pointing model** — grounds UI elements (`[POINT]`), screen clicks, and point-then-draw
-  marks using vision/grounding models when available, or **`AX + On-device OCR`** (`0`
-  images) with selectable text models on text-only backends (including **T3 Maple**).
+  marks using vision/grounding models (tagged **`· Grounder`** for dedicated grounders) when
+  available, or **`AX + On-device OCR`** (`0` images) with selectable text models on text-only
+  backends (including **T3 Maple**).
 - **Drive model** — powers Drive mode and voice-triggered Computer Use. Supports both
   vision-capable models (`Vision + AX`, screenshot + `[e1]..[eN]` AX refs) and text-only
   models such as **T3 Maple** (`AX-only`, zero screenshots, when Accessibility permission
   is granted).
 
-Use **New Profile** (`ModelCreatorSheet`) in the panel to save custom system
-prompts, thinking levels, and screenshot edge caps per role, and **Reset** to
-restore defaults.
+Secondary settings (`Voice & Language`, `Silent Advocate & Answer Cue`, `Computer Use (Drive)`,
+and `Overlay & Web`) live in `@AppStorage`-persisted collapsible drawers with live status chips
+inside the screen-share-invisible (`sharingType = .none`) `348 pt` menu-bar popover. Use
+**New Profile** (`ModelCreatorSheet`) in the panel to save custom system prompts, thinking
+levels, screenshot edge caps, and role assignments (including **`Drive`**) per engine, and
+**Reset** to restore defaults.
 
 Inspect discovered engines and models from the terminal:
 

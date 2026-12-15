@@ -98,6 +98,12 @@ public enum ConversationRoute: Equatable, Sendable {
     /// screenshot-to-clipboard command ("next tab", "tab 3", "go back", "zoom in",
     /// "scroll down a bit", "double click", "right click", "copy screenshot").
     case desktopCommand
+    /// Zero-LLM direct voice dictation into the focused cursor ("dictate ...",
+    /// "type ...", "type out ...", "insert text ...").
+    case directDictate
+    /// In-place rewrite of the currently highlighted text selection ("make this shorter",
+    /// "fix grammar", "rewrite this ...", "translate this to bengali").
+    case rewriteSelection
 }
 
 public enum ConversationRouter {
@@ -123,6 +129,9 @@ public enum ConversationRouter {
         /// True when a desktop scroll command succeeded recently (within `DesktopScrollRepeatState.ttlSeconds`),
         /// allowing bare repeat phrases like "a little more" to route to `.desktopCommand`.
         public var hasRecentDesktopScroll: Bool
+        /// True when the user currently has highlighted text selected in the frontmost app,
+        /// enabling in-place `.rewriteSelection` routing for natural writing-edit imperatives.
+        public var hasSelectedText: Bool
 
         public init(visionModeSelected: Bool,
                     screenAvailable: Bool,
@@ -130,7 +139,8 @@ public enum ConversationRouter {
                     hasConversationHistory: Bool,
                     previousTurnWasPointing: Bool = false,
                     customSites: [String: String] = [:],
-                    hasRecentDesktopScroll: Bool = false) {
+                    hasRecentDesktopScroll: Bool = false,
+                    hasSelectedText: Bool = false) {
             self.visionModeSelected = visionModeSelected
             self.screenAvailable = screenAvailable
             self.previousTurnUsedScreen = previousTurnUsedScreen
@@ -138,6 +148,7 @@ public enum ConversationRouter {
             self.previousTurnWasPointing = previousTurnWasPointing
             self.customSites = customSites
             self.hasRecentDesktopScroll = hasRecentDesktopScroll
+            self.hasSelectedText = hasSelectedText
         }
     }
 
@@ -228,12 +239,28 @@ public enum ConversationRouter {
         // falling into `.screenClick` or `.text`.
         if isDesktopCommand { return .desktopCommand }
 
-        // 2) No screen this turn (text-only mode, or no permission) → text path.
-        guard context.visionModeSelected, context.screenAvailable else { return .text }
+        // 2) Direct screen interactions when vision mode & screen are available:
+        //    click an element, or point at one.
+        if context.visionModeSelected, context.screenAvailable {
+            if isClickCommand { return .screenClick }
+            if isPointingQuestion { return .screenPoint }
+        }
 
-        // 3) Direct screen interactions: click an element, or point at one.
-        if isClickCommand { return .screenClick }
-        if isPointingQuestion { return .screenPoint }
+        // 2b) Zero-bloat direct voice dictation and in-place selection rewrite.
+        //     Runs after all explicit action / pointing routes and works in both
+        //     vision and text-only modes without requiring screenshots.
+        if let writingCommand = VoiceWritingIntent.detect(
+            transcript: transcript,
+            hasSelectedText: context.hasSelectedText
+        ) {
+            switch writingCommand {
+            case .directDictate: return .directDictate
+            case .rewriteSelection: return .rewriteSelection
+            }
+        }
+
+        // 3) No screen this turn (text-only mode, or no permission) → text path.
+        guard context.visionModeSelected, context.screenAvailable else { return .text }
 
         // 4) Be a normal assistant by DEFAULT, and only look at the screen when the
         //    user is actually referring to it ("this", "on screen", a highlighted

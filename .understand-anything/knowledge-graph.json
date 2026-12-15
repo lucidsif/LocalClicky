@@ -12,8 +12,8 @@
       "sh",
       "mjs"
     ],
-    "analyzedAt": "2026-12-15T07:44:11.159Z",
-    "gitCommitHash": "6ad73b4"
+    "analyzedAt": "2026-12-15T22:56:49.917Z",
+    "gitCommitHash": "1df5109"
   },
   "nodes": [
     {
@@ -37,9 +37,9 @@
       "name": "AGENTS.md",
       "filePath": "AGENTS.md",
       "layer": "config-docs",
-      "lines": 643,
+      "lines": 683,
       "exports": [],
-      "summary": "AGENTS.md (643 lines)",
+      "summary": "AGENTS.md (683 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -52,9 +52,9 @@
       "name": "README.md",
       "filePath": "README.md",
       "layer": "config-docs",
-      "lines": 632,
+      "lines": 660,
       "exports": [],
-      "summary": "README.md (632 lines)",
+      "summary": "README.md (660 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -67,9 +67,9 @@
       "name": "ARCHITECTURE.md",
       "filePath": "docs/ARCHITECTURE.md",
       "layer": "config-docs",
-      "lines": 1151,
+      "lines": 1207,
       "exports": [],
-      "summary": "docs/ARCHITECTURE.md (1151 lines)",
+      "summary": "docs/ARCHITECTURE.md (1207 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -198,7 +198,7 @@
       "name": "ActionAdapter.swift",
       "filePath": "Sources/LocalBrainKit/ActionAdapter.swift",
       "layer": "agents-actions-safety",
-      "lines": 517,
+      "lines": 620,
       "exports": [
         "ParseError",
         "ParsedReply",
@@ -217,7 +217,7 @@
       "name": "AgentAction.swift",
       "filePath": "Sources/LocalBrainKit/AgentAction.swift",
       "layer": "agents-actions-safety",
-      "lines": 82,
+      "lines": 91,
       "exports": [
         "ScrollDirection",
         "AgentAction",
@@ -236,12 +236,13 @@
       "name": "AgentLoop.swift",
       "filePath": "Sources/LocalBrainKit/AgentLoop.swift",
       "layer": "agents-actions-safety",
-      "lines": 453,
+      "lines": 633,
       "exports": [
         "Observation",
         "AgentTarget",
         "AgentCard",
         "Kind",
+        "AgentDirective",
         "AnnouncementKind",
         "AgentRunEnd",
         "AgentWorld",
@@ -499,7 +500,7 @@
       "name": "ComputerUseRefIndex.swift",
       "filePath": "Sources/LocalBrainKit/ComputerUseRefIndex.swift",
       "layer": "routing-inference",
-      "lines": 373,
+      "lines": 378,
       "exports": [
         "AXIndexedElement",
         "ComputerUseRefFormatter",
@@ -535,7 +536,7 @@
       "name": "ConsentAnswer.swift",
       "filePath": "Sources/LocalBrainKit/ConsentAnswer.swift",
       "layer": "agents-actions-safety",
-      "lines": 34,
+      "lines": 39,
       "exports": [
         "ConsentAnswer"
       ],
@@ -552,7 +553,7 @@
       "name": "ConversationRouter.swift",
       "filePath": "Sources/LocalBrainKit/ConversationRouter.swift",
       "layer": "routing-inference",
-      "lines": 575,
+      "lines": 602,
       "exports": [
         "ConversationRoute",
         "ConversationRouter",
@@ -639,7 +640,7 @@
       "name": "DesktopCommandPlanner.swift",
       "filePath": "Sources/LocalBrainKit/DesktopCommandPlanner.swift",
       "layer": "routing-inference",
-      "lines": 518,
+      "lines": 565,
       "exports": [
         "DesktopCommand",
         "DesktopScrollRepeatState",
@@ -724,7 +725,7 @@
       "name": "DrawingRouting.swift",
       "filePath": "Sources/LocalBrainKit/DrawingRouting.swift",
       "layer": "vision-overlays-ui",
-      "lines": 90,
+      "lines": 93,
       "exports": [
         "DrawingIntent",
         "DrawingRouting"
@@ -742,7 +743,7 @@
       "name": "DriveCards.swift",
       "filePath": "Sources/LocalBrainKit/DriveCards.swift",
       "layer": "agents-actions-safety",
-      "lines": 300,
+      "lines": 333,
       "exports": [
         "AnnouncementPriority",
         "DriveNarration",
@@ -764,7 +765,7 @@
       "name": "DriveLoopGuard.swift",
       "filePath": "Sources/LocalBrainKit/DriveLoopGuard.swift",
       "layer": "agents-actions-safety",
-      "lines": 306,
+      "lines": 313,
       "exports": [
         "DriveLoopGuard",
         "Intervention"
@@ -801,6 +802,23 @@
         "swift"
       ],
       "complexity": "high"
+    },
+    {
+      "id": "Sources/LocalBrainKit/DriveTrustPolicy.swift",
+      "type": "file",
+      "name": "DriveTrustPolicy.swift",
+      "filePath": "Sources/LocalBrainKit/DriveTrustPolicy.swift",
+      "layer": "agents-actions-safety",
+      "lines": 202,
+      "exports": [
+        "DriveTrustPolicy"
+      ],
+      "summary": "DriveTrustPolicy.swift  LocalBrainKit   Per-app and per-host trust allowlist for Drive / Computer Use runs, with an  ironclad safety gate so SendGuard actions, destructive/payment/credential  prompts, and off-limits system apps can NEVER be",
+      "tags": [
+        "agents-actions-safety",
+        "swift"
+      ],
+      "complexity": "medium"
     },
     {
       "id": "Sources/LocalBrainKit/EmailDraftPlanner.swift",
@@ -1087,7 +1105,7 @@
       "name": "LiveCompanion.swift",
       "filePath": "Sources/LocalBrainKit/LiveCompanion.swift",
       "layer": "routing-inference",
-      "lines": 298,
+      "lines": 300,
       "exports": [
         "DictationTriggerMode",
         "LiveCompanionEchoGate",
@@ -1489,7 +1507,7 @@
       "name": "RiskGate.swift",
       "filePath": "Sources/LocalBrainKit/RiskGate.swift",
       "layer": "agents-actions-safety",
-      "lines": 199,
+      "lines": 240,
       "exports": [
         "RiskVerdict",
         "StepContext",
@@ -2015,6 +2033,24 @@
       "complexity": "high"
     },
     {
+      "id": "Sources/LocalBrainKit/VoiceWritingIntent.swift",
+      "type": "file",
+      "name": "VoiceWritingIntent.swift",
+      "filePath": "Sources/LocalBrainKit/VoiceWritingIntent.swift",
+      "layer": "routing-inference",
+      "lines": 516,
+      "exports": [
+        "VoiceWritingCommand",
+        "VoiceWritingIntent"
+      ],
+      "summary": "VoiceWritingIntent.swift  LocalBrainKit   Pure, deterministic classifier, prompt builder, and output cleaner for  TASK-76: Zero-Bloat Direct Voice Dictation (`.directDictate`) and  In-Place Selection Rewrite (`.rewriteSelection`).   No UI, ",
+      "tags": [
+        "routing-inference",
+        "swift"
+      ],
+      "complexity": "high"
+    },
+    {
       "id": "Sources/LocalBrainKit/WebContentAccess.swift",
       "type": "file",
       "name": "WebContentAccess.swift",
@@ -2108,7 +2144,7 @@
       "name": "DriveInputExecutor.swift",
       "filePath": "Sources/LocalClicky/Actions/DriveInputExecutor.swift",
       "layer": "agents-actions-safety",
-      "lines": 140,
+      "lines": 201,
       "exports": [
         "DriveInputExecutor"
       ],
@@ -2177,7 +2213,7 @@
       "name": "AgentRunPanel.swift",
       "filePath": "Sources/LocalClicky/Agent/AgentRunPanel.swift",
       "layer": "agents-actions-safety",
-      "lines": 338,
+      "lines": 352,
       "exports": [
         "AgentCardPanel",
         "AgentRunPanelModel",
@@ -2233,7 +2269,7 @@
       "name": "DraftRunPanel.swift",
       "filePath": "Sources/LocalClicky/Agent/DraftRunPanel.swift",
       "layer": "agents-actions-safety",
-      "lines": 269,
+      "lines": 283,
       "exports": [
         "DraftRunPanelModel",
         "Row",
@@ -2252,7 +2288,7 @@
       "name": "DriveAgentRun.swift",
       "filePath": "Sources/LocalClicky/Agent/DriveAgentRun.swift",
       "layer": "agents-actions-safety",
-      "lines": 1218,
+      "lines": 1681,
       "exports": [
         "DriveAgentRun"
       ],
@@ -2269,7 +2305,7 @@
       "name": "DriveRunPanel.swift",
       "filePath": "Sources/LocalClicky/Agent/DriveRunPanel.swift",
       "layer": "agents-actions-safety",
-      "lines": 391,
+      "lines": 1007,
       "exports": [
         "DriveCardPanel",
         "DriveCardModel",
@@ -2289,7 +2325,7 @@
       "name": "GhostPointerWindow.swift",
       "filePath": "Sources/LocalClicky/Agent/GhostPointerWindow.swift",
       "layer": "agents-actions-safety",
-      "lines": 79,
+      "lines": 154,
       "exports": [
         "GhostPointerWindow"
       ],
@@ -2298,7 +2334,7 @@
         "agents-actions-safety",
         "swift"
       ],
-      "complexity": "low"
+      "complexity": "medium"
     },
     {
       "id": "Sources/LocalClicky/Agent/MediaAgentRun.swift",
@@ -2341,7 +2377,7 @@
       "name": "CompanionManager.swift",
       "filePath": "Sources/LocalClicky/App/CompanionManager.swift",
       "layer": "app-shell-voice",
-      "lines": 7830,
+      "lines": 8095,
       "exports": [
         "CompanionVoiceState",
         "RecentTurnSummary",
@@ -2521,16 +2557,17 @@
       "name": "SelectedTextReader.swift",
       "filePath": "Sources/LocalClicky/Capture/SelectedTextReader.swift",
       "layer": "vision-overlays-ui",
-      "lines": 119,
+      "lines": 322,
       "exports": [
+        "TextInsertionOutcome",
         "SelectedTextReader"
       ],
-      "summary": "SelectedTextReader.swift  LocalClicky   Strictly read-only helper that reads the currently highlighted text in the  frontmost application via macOS Accessibility under a tight 80 ms budget.  Never focuses, raises, activates, or posts synthe",
+      "summary": "SelectedTextReader.swift  LocalClicky   Accessibility helper for reading highlighted text in the frontmost app under  a tight 80 ms budget and inserting/replacing text in the focused external  control (direct AXSelectedText write with secur",
       "tags": [
         "vision-overlays-ui",
         "swift"
       ],
-      "complexity": "medium"
+      "complexity": "high"
     },
     {
       "id": "Sources/LocalClicky/Design/DesignSystem.swift",
@@ -2538,7 +2575,7 @@
       "name": "DesignSystem.swift",
       "filePath": "Sources/LocalClicky/Design/DesignSystem.swift",
       "layer": "vision-overlays-ui",
-      "lines": 889,
+      "lines": 916,
       "exports": [
         "DS",
         "Colors",
@@ -2586,7 +2623,7 @@
       "name": "ModelPreferences.swift",
       "filePath": "Sources/LocalClicky/Local/ModelPreferences.swift",
       "layer": "app-shell-voice",
-      "lines": 558,
+      "lines": 578,
       "exports": [
         "ModelPreferences"
       ],
@@ -2693,8 +2730,9 @@
       "name": "AdvocateOverlayWindow.swift",
       "filePath": "Sources/LocalClicky/Overlay/AdvocateOverlayWindow.swift",
       "layer": "vision-overlays-ui",
-      "lines": 2008,
+      "lines": 2361,
       "exports": [
+        "TopRightHUDRegistry",
         "AdvocateOverlayModel",
         "AdvocateHandDrawnGlyph",
         "AdvocateOverlayView",
@@ -2752,7 +2790,7 @@
       "name": "ChatHistoryNotchWindow.swift",
       "filePath": "Sources/LocalClicky/Overlay/ChatHistoryNotchWindow.swift",
       "layer": "vision-overlays-ui",
-      "lines": 1441,
+      "lines": 1597,
       "exports": [
         "ChatHistoryNotchModel",
         "StatusTone",
@@ -2773,7 +2811,7 @@
       "name": "CompanionResponseOverlay.swift",
       "filePath": "Sources/LocalClicky/Overlay/CompanionResponseOverlay.swift",
       "layer": "vision-overlays-ui",
-      "lines": 218,
+      "lines": 219,
       "exports": [
         "CompanionResponseOverlayViewModel",
         "CompanionResponseOverlayManager"
@@ -2830,7 +2868,7 @@
       "name": "LiveCompanionOverlayWindow.swift",
       "filePath": "Sources/LocalClicky/Overlay/LiveCompanionOverlayWindow.swift",
       "layer": "vision-overlays-ui",
-      "lines": 474,
+      "lines": 528,
       "exports": [
         "LiveCompanionOverlayModel",
         "LiveCompanionOverlayView",
@@ -2911,7 +2949,7 @@
       "name": "CompanionPanelView.swift",
       "filePath": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
       "layer": "vision-overlays-ui",
-      "lines": 3564,
+      "lines": 3976,
       "exports": [
         "PanelLayoutMetrics",
         "CompanionPanelView"
@@ -2929,7 +2967,7 @@
       "name": "MenuBarPanelManager.swift",
       "filePath": "Sources/LocalClicky/Panel/MenuBarPanelManager.swift",
       "layer": "vision-overlays-ui",
-      "lines": 317,
+      "lines": 320,
       "exports": [
         "MenuBarPanelManager"
       ],
@@ -2946,7 +2984,7 @@
       "name": "ModelCreatorSheet.swift",
       "filePath": "Sources/LocalClicky/Panel/ModelCreatorSheet.swift",
       "layer": "vision-overlays-ui",
-      "lines": 627,
+      "lines": 655,
       "exports": [
         "ModelCreatorSheet"
       ],
@@ -3221,6 +3259,28 @@
       "complexity": "high"
     },
     {
+      "id": "Sources/LocalClickyActions/AXMenuBarActions.swift",
+      "type": "file",
+      "name": "AXMenuBarActions.swift",
+      "filePath": "Sources/LocalClickyActions/AXMenuBarActions.swift",
+      "layer": "agents-actions-safety",
+      "lines": 484,
+      "exports": [
+        "AXMenuItemDescriptor",
+        "SyntheticMenuNode",
+        "AXMenuResolution",
+        "AXMenuPathMatcher",
+        "MatchRank",
+        "resolveMenuPath"
+      ],
+      "summary": "AXMenuBarActions.swift  LocalClickyActions   Direct macOS menu bar enumeration and execution via Accessibility (`AXMenuBar` +  `AXPress`). Runs off the main thread within a hard wall-clock budget, uses  `AXSnapshotReadCache` batched safe me",
+      "tags": [
+        "agents-actions-safety",
+        "swift"
+      ],
+      "complexity": "high"
+    },
+    {
       "id": "Sources/LocalClickyActions/AXSettlePoller.swift",
       "type": "file",
       "name": "AXSettlePoller.swift",
@@ -3301,7 +3361,7 @@
       "name": "ActionBackend.swift",
       "filePath": "Sources/LocalClickyActions/ActionBackend.swift",
       "layer": "agents-actions-safety",
-      "lines": 264,
+      "lines": 272,
       "exports": [
         "WebElement",
         "ScreenElement",
@@ -3938,7 +3998,7 @@
       "name": "DriveCardsTests.swift",
       "filePath": "Tests/LocalBrainKitTests/DriveCardsTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 160,
+      "lines": 187,
       "exports": [
         "DriveCardsTests"
       ],
@@ -3965,6 +4025,23 @@
         "swift"
       ],
       "complexity": "medium"
+    },
+    {
+      "id": "Tests/LocalBrainKitTests/DriveTrustSteeringAndPrimitivesTests.swift",
+      "type": "file",
+      "name": "DriveTrustSteeringAndPrimitivesTests.swift",
+      "filePath": "Tests/LocalBrainKitTests/DriveTrustSteeringAndPrimitivesTests.swift",
+      "layer": "tests-harness-scripts",
+      "lines": 588,
+      "exports": [
+        "DriveTrustSteeringAndPrimitivesTests"
+      ],
+      "summary": "Exports: DriveTrustSteeringAndPrimitivesTests",
+      "tags": [
+        "tests-harness-scripts",
+        "swift"
+      ],
+      "complexity": "high"
     },
     {
       "id": "Tests/LocalBrainKitTests/EmailDraftPlannerTests.swift",
@@ -4977,6 +5054,23 @@
       "complexity": "medium"
     },
     {
+      "id": "Tests/LocalBrainKitTests/VoiceWritingIntentTests.swift",
+      "type": "file",
+      "name": "VoiceWritingIntentTests.swift",
+      "filePath": "Tests/LocalBrainKitTests/VoiceWritingIntentTests.swift",
+      "layer": "tests-harness-scripts",
+      "lines": 407,
+      "exports": [
+        "VoiceWritingIntentTests"
+      ],
+      "summary": "VoiceWritingIntentTests.swift  LocalBrainKitTests",
+      "tags": [
+        "tests-harness-scripts",
+        "swift"
+      ],
+      "complexity": "high"
+    },
+    {
       "id": "Tests/LocalBrainKitTests/WebContentAccessTests.swift",
       "type": "file",
       "name": "WebContentAccessTests.swift",
@@ -5038,6 +5132,24 @@
         "AXBackendAccelerationTests"
       ],
       "summary": "AXBackendAccelerationTests.swift  LocalClickyActionsTests   Deterministic, 100% offline unit tests for TASK-68's pure-Swift AXBackend  acceleration layer (zero live Accessibility permission or wall-clock sleep).",
+      "tags": [
+        "tests-harness-scripts",
+        "swift"
+      ],
+      "complexity": "high"
+    },
+    {
+      "id": "Tests/LocalClickyActionsTests/AXMenuBarActionsTests.swift",
+      "type": "file",
+      "name": "AXMenuBarActionsTests.swift",
+      "filePath": "Tests/LocalClickyActionsTests/AXMenuBarActionsTests.swift",
+      "layer": "tests-harness-scripts",
+      "lines": 429,
+      "exports": [
+        "AXMenuBarActionsTests",
+        "MinimalStubBackend"
+      ],
+      "summary": "AXMenuBarActionsTests.swift  LocalClickyActionsTests   Deterministic, 100% offline unit tests for TASK-75's pure-Swift AXMenuBar  path matching, synthetic menu traversal, SendGuard enforcement, and security  invariants (zero live Accessibil",
       "tags": [
         "tests-harness-scripts",
         "swift"
@@ -5432,6 +5544,12 @@
       "target": "Sources/LocalBrainKit/DriveLoopGuard.swift",
       "type": "dependency",
       "description": "references DriveLoopGuard"
+    },
+    {
+      "source": "Sources/LocalBrainKit/AgentLoop.swift",
+      "target": "Sources/LocalBrainKit/DriveTrustPolicy.swift",
+      "type": "dependency",
+      "description": "references DriveTrustPolicy"
     },
     {
       "source": "Sources/LocalBrainKit/AgentLoop.swift",
@@ -5840,6 +5958,24 @@
       "target": "Sources/LocalBrainKit/RiskGate.swift",
       "type": "dependency",
       "description": "references RiskGate"
+    },
+    {
+      "source": "Sources/LocalBrainKit/DriveTrustPolicy.swift",
+      "target": "Sources/LocalBrainKit/AgentAction.swift",
+      "type": "dependency",
+      "description": "references AgentAction, KeyCombo"
+    },
+    {
+      "source": "Sources/LocalBrainKit/DriveTrustPolicy.swift",
+      "target": "Sources/LocalBrainKit/RiskGate.swift",
+      "type": "dependency",
+      "description": "references RiskGate, RiskVerdict"
+    },
+    {
+      "source": "Sources/LocalBrainKit/DriveTrustPolicy.swift",
+      "target": "Sources/LocalBrainKit/SendGuard.swift",
+      "type": "dependency",
+      "description": "references SendGuard"
     },
     {
       "source": "Sources/LocalBrainKit/EmailDraftPlanner.swift",
@@ -6484,6 +6620,54 @@
       "description": "references VisualStage3DEngine"
     },
     {
+      "source": "Sources/LocalBrainKit/VoiceWritingIntent.swift",
+      "target": "Sources/LocalBrainKit/SpokenLanguage.swift",
+      "type": "dependency",
+      "description": "references SpokenLanguageMode, SpokenLanguageDetector"
+    },
+    {
+      "source": "Sources/LocalBrainKit/VoiceWritingIntent.swift",
+      "target": "Sources/LocalBrainKit/AppCommandPlanner.swift",
+      "type": "dependency",
+      "description": "references AppCommandPlanner"
+    },
+    {
+      "source": "Sources/LocalBrainKit/VoiceWritingIntent.swift",
+      "target": "Sources/LocalBrainKit/BearNotePlanner.swift",
+      "type": "dependency",
+      "description": "references BearNotePlanner"
+    },
+    {
+      "source": "Sources/LocalBrainKit/VoiceWritingIntent.swift",
+      "target": "Sources/LocalBrainKit/ComputerUseRouting.swift",
+      "type": "dependency",
+      "description": "references ComputerUseIntent"
+    },
+    {
+      "source": "Sources/LocalBrainKit/VoiceWritingIntent.swift",
+      "target": "Sources/LocalBrainKit/ConversationRouter.swift",
+      "type": "dependency",
+      "description": "references ConversationRouter"
+    },
+    {
+      "source": "Sources/LocalBrainKit/VoiceWritingIntent.swift",
+      "target": "Sources/LocalBrainKit/EmailDraftPlanner.swift",
+      "type": "dependency",
+      "description": "references EmailDraftPlanner"
+    },
+    {
+      "source": "Sources/LocalBrainKit/VoiceWritingIntent.swift",
+      "target": "Sources/LocalBrainKit/InferenceProvider.swift",
+      "type": "dependency",
+      "description": "references InferenceChatMessage"
+    },
+    {
+      "source": "Sources/LocalBrainKit/VoiceWritingIntent.swift",
+      "target": "Sources/LocalBrainKit/SendGuard.swift",
+      "type": "dependency",
+      "description": "references SendGuard"
+    },
+    {
       "source": "Sources/LocalBrainKit/WebContentAccess.swift",
       "target": "Sources/LocalBrainKit/AttemptGate.swift",
       "type": "dependency",
@@ -6584,6 +6768,12 @@
       "target": "Sources/LocalClicky/Agent/AgentSessionSupport.swift",
       "type": "dependency",
       "description": "references AgentCardMargins"
+    },
+    {
+      "source": "Sources/LocalClicky/Agent/AgentRunPanel.swift",
+      "target": "Sources/LocalClicky/Overlay/AdvocateOverlayWindow.swift",
+      "type": "dependency",
+      "description": "references TopRightHUDRegistry"
     },
     {
       "source": "Sources/LocalClicky/Agent/AgentSessionSupport.swift",
@@ -6694,6 +6884,12 @@
       "description": "references AgentCardMargins"
     },
     {
+      "source": "Sources/LocalClicky/Agent/DraftRunPanel.swift",
+      "target": "Sources/LocalClicky/Overlay/AdvocateOverlayWindow.swift",
+      "type": "dependency",
+      "description": "references TopRightHUDRegistry"
+    },
+    {
       "source": "Sources/LocalClicky/Agent/DriveAgentRun.swift",
       "target": "Sources/LocalBrainKit/DriveMode.swift",
       "type": "dependency",
@@ -6731,6 +6927,12 @@
     },
     {
       "source": "Sources/LocalClicky/Agent/DriveAgentRun.swift",
+      "target": "Sources/LocalBrainKit/AppSkillRegistry.swift",
+      "type": "dependency",
+      "description": "references AppSkillHint, AppSkillRegistry"
+    },
+    {
+      "source": "Sources/LocalClicky/Agent/DriveAgentRun.swift",
       "target": "Sources/LocalBrainKit/BrowserCommandPlanner.swift",
       "type": "dependency",
       "description": "references BrowserPlan, BrowserAction"
@@ -6740,12 +6942,6 @@
       "target": "Sources/LocalBrainKit/DriveCards.swift",
       "type": "dependency",
       "description": "references DriveStepList, DriveNarration"
-    },
-    {
-      "source": "Sources/LocalClicky/Agent/DriveAgentRun.swift",
-      "target": "Sources/LocalClicky/Agent/AgentSessionSupport.swift",
-      "type": "dependency",
-      "description": "references AgentInterlockMonitor, AgentAccessibilityAnnouncement"
     },
     {
       "source": "Sources/LocalClicky/Agent/DriveRunPanel.swift",
@@ -6788,6 +6984,12 @@
       "target": "Sources/LocalClicky/Agent/AgentSessionSupport.swift",
       "type": "dependency",
       "description": "references AgentCardMargins"
+    },
+    {
+      "source": "Sources/LocalClicky/Agent/DriveRunPanel.swift",
+      "target": "Sources/LocalClicky/Overlay/AdvocateOverlayWindow.swift",
+      "type": "dependency",
+      "description": "references TopRightHUDRegistry"
     },
     {
       "source": "Sources/LocalClicky/Agent/GhostPointerWindow.swift",
@@ -7108,6 +7310,24 @@
       "description": "references SelectedTextSnapshot, SelectionContext"
     },
     {
+      "source": "Sources/LocalClicky/Capture/SelectedTextReader.swift",
+      "target": "Sources/LocalBrainKit/AgentAction.swift",
+      "type": "dependency",
+      "description": "references KeyCombo"
+    },
+    {
+      "source": "Sources/LocalClicky/Capture/SelectedTextReader.swift",
+      "target": "Sources/LocalClicky/Actions/DriveInputExecutor.swift",
+      "type": "dependency",
+      "description": "references DriveInputExecutor"
+    },
+    {
+      "source": "Sources/LocalClicky/Capture/SelectedTextReader.swift",
+      "target": "Sources/LocalClickyActions/AXSnapshotReadCache.swift",
+      "type": "dependency",
+      "description": "references AXSecureFieldGate"
+    },
+    {
       "source": "Sources/LocalClicky/Design/DesignSystem.swift",
       "target": "Sources/LocalBrainKit/ConversationRouter.swift",
       "type": "dependency",
@@ -7181,6 +7401,12 @@
     },
     {
       "source": "Sources/LocalClicky/Local/ModelPreferences.swift",
+      "target": "Sources/LocalBrainKit/DriveTrustPolicy.swift",
+      "type": "dependency",
+      "description": "references DriveTrustPolicy"
+    },
+    {
+      "source": "Sources/LocalClicky/Local/ModelPreferences.swift",
       "target": "Sources/LocalBrainKit/InferenceProvider.swift",
       "type": "dependency",
       "description": "references InferenceBackend"
@@ -7190,12 +7416,6 @@
       "target": "Sources/LocalBrainKit/InputInterlock.swift",
       "type": "dependency",
       "description": "references InterlockSensitivity"
-    },
-    {
-      "source": "Sources/LocalClicky/Local/ModelPreferences.swift",
-      "target": "Sources/LocalBrainKit/LiveCompanion.swift",
-      "type": "dependency",
-      "description": "references DictationTriggerMode"
     },
     {
       "source": "Sources/LocalClicky/Local/PiProcessTransport.swift",
@@ -7403,6 +7623,12 @@
     },
     {
       "source": "Sources/LocalClicky/Overlay/ChatHistoryNotchWindow.swift",
+      "target": "Sources/LocalBrainKit/SketchCanvas.swift",
+      "type": "dependency",
+      "description": "references Group"
+    },
+    {
+      "source": "Sources/LocalClicky/Overlay/ChatHistoryNotchWindow.swift",
       "target": "Sources/LocalClicky/Design/DesignSystem.swift",
       "type": "dependency",
       "description": "references Colors"
@@ -7472,6 +7698,12 @@
       "target": "Sources/LocalClicky/Design/DesignSystem.swift",
       "type": "dependency",
       "description": "references Colors"
+    },
+    {
+      "source": "Sources/LocalClicky/Overlay/LiveCompanionOverlayWindow.swift",
+      "target": "Sources/LocalClicky/Overlay/AdvocateOverlayWindow.swift",
+      "type": "dependency",
+      "description": "references TopRightHUDRegistry"
     },
     {
       "source": "Sources/LocalClicky/Overlay/OverlayWindow.swift",
@@ -7571,27 +7803,27 @@
     },
     {
       "source": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
+      "target": "Sources/LocalBrainKit/LocalModels.swift",
+      "type": "dependency",
+      "description": "references ModelRole, LocalModels"
+    },
+    {
+      "source": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
       "target": "Sources/LocalClicky/Voice/BuddyDictationManager.swift",
       "type": "dependency",
       "description": "references BuddyPushToTalkShortcut, ShortcutOption"
     },
     {
       "source": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
+      "target": "Sources/LocalBrainKit/AppSkillRegistry.swift",
+      "type": "dependency",
+      "description": "references AppSkillRegistry"
+    },
+    {
+      "source": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
       "target": "Sources/LocalBrainKit/BearNotePlanner.swift",
       "type": "dependency",
       "description": "references Mode"
-    },
-    {
-      "source": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
-      "target": "Sources/LocalBrainKit/ConversationRouter.swift",
-      "type": "dependency",
-      "description": "references Context"
-    },
-    {
-      "source": "Sources/LocalClicky/Panel/CompanionPanelView.swift",
-      "target": "Sources/LocalBrainKit/InkPalette.swift",
-      "type": "dependency",
-      "description": "references InkPreset"
     },
     {
       "source": "Sources/LocalClicky/Panel/MenuBarPanelManager.swift",
@@ -7816,6 +8048,30 @@
       "description": "references WebPageReading"
     },
     {
+      "source": "Sources/LocalClickyActions/AXMenuBarActions.swift",
+      "target": "Sources/LocalClickyActions/AXSnapshotReadCache.swift",
+      "type": "dependency",
+      "description": "references AXSecureFieldGate, AXSnapshotReadCache, AXElementKey"
+    },
+    {
+      "source": "Sources/LocalClickyActions/AXMenuBarActions.swift",
+      "target": "Sources/LocalClickyActions/AccessibilityActions.swift",
+      "type": "dependency",
+      "description": "references AXBackend, LockedList"
+    },
+    {
+      "source": "Sources/LocalClickyActions/AXMenuBarActions.swift",
+      "target": "Sources/LocalBrainKit/AgentRun.swift",
+      "type": "dependency",
+      "description": "references ActionEffect"
+    },
+    {
+      "source": "Sources/LocalClickyActions/AXMenuBarActions.swift",
+      "target": "Sources/LocalBrainKit/SendGuard.swift",
+      "type": "dependency",
+      "description": "references SendGuard"
+    },
+    {
       "source": "Sources/LocalClickyActions/AXSettlePoller.swift",
       "target": "Sources/LocalClickyActions/AccessibilityActions.swift",
       "type": "dependency",
@@ -7958,6 +8214,12 @@
       "target": "Sources/LocalClickyActions/AccessibilityActions.swift",
       "type": "dependency",
       "description": "references AXBackend"
+    },
+    {
+      "source": "Sources/LocalClickyActions/ActionBackend.swift",
+      "target": "Sources/LocalClickyActions/AXMenuBarActions.swift",
+      "type": "dependency",
+      "description": "references AXMenuItemDescriptor"
     },
     {
       "source": "Sources/localbrain-harness/CUABench.swift",
@@ -8962,6 +9224,66 @@
       "description": "references InputInterlock"
     },
     {
+      "source": "Tests/LocalBrainKitTests/DriveTrustSteeringAndPrimitivesTests.swift",
+      "target": "Sources/LocalBrainKit/AgentLoop.swift",
+      "type": "dependency",
+      "description": "references AgentWorld, AgentTarget, AgentCard"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/DriveTrustSteeringAndPrimitivesTests.swift",
+      "target": "Sources/LocalBrainKit/AgentRun.swift",
+      "type": "dependency",
+      "description": "references ActionEffect, StepRecord"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/DriveTrustSteeringAndPrimitivesTests.swift",
+      "target": "Sources/LocalBrainKit/ConversationRouter.swift",
+      "type": "dependency",
+      "description": "references ConversationRouter, Context"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/DriveTrustSteeringAndPrimitivesTests.swift",
+      "target": "Sources/LocalBrainKit/RiskGate.swift",
+      "type": "dependency",
+      "description": "references StepContext, RiskGate"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/DriveTrustSteeringAndPrimitivesTests.swift",
+      "target": "Sources/LocalBrainKit/ActionAdapter.swift",
+      "type": "dependency",
+      "description": "references ActionAdapter"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/DriveTrustSteeringAndPrimitivesTests.swift",
+      "target": "Sources/LocalBrainKit/AgentAction.swift",
+      "type": "dependency",
+      "description": "references AgentAction"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/DriveTrustSteeringAndPrimitivesTests.swift",
+      "target": "Sources/LocalBrainKit/ConsentAnswer.swift",
+      "type": "dependency",
+      "description": "references ConsentAnswer"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/DriveTrustSteeringAndPrimitivesTests.swift",
+      "target": "Sources/LocalBrainKit/DesktopCommandPlanner.swift",
+      "type": "dependency",
+      "description": "references DesktopCommandPlanner"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/DriveTrustSteeringAndPrimitivesTests.swift",
+      "target": "Sources/LocalBrainKit/DrawingRouting.swift",
+      "type": "dependency",
+      "description": "references DrawingRouting"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/DriveTrustSteeringAndPrimitivesTests.swift",
+      "target": "Sources/LocalBrainKit/DriveTrustPolicy.swift",
+      "type": "dependency",
+      "description": "references DriveTrustPolicy"
+    },
+    {
       "source": "Tests/LocalBrainKitTests/EmailDraftPlannerTests.swift",
       "target": "Sources/LocalBrainKit/EmailDraftPlanner.swift",
       "type": "dependency",
@@ -9898,6 +10220,30 @@
       "description": "references DrawingRouting"
     },
     {
+      "source": "Tests/LocalBrainKitTests/VoiceWritingIntentTests.swift",
+      "target": "Sources/LocalBrainKit/ConversationRouter.swift",
+      "type": "dependency",
+      "description": "references ConversationRouter, Context"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/VoiceWritingIntentTests.swift",
+      "target": "Sources/LocalBrainKit/DrawingRouting.swift",
+      "type": "dependency",
+      "description": "references DrawingRouting"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/VoiceWritingIntentTests.swift",
+      "target": "Sources/LocalBrainKit/LiveCompanion.swift",
+      "type": "dependency",
+      "description": "references LiveCompanionPolicy"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/VoiceWritingIntentTests.swift",
+      "target": "Sources/LocalBrainKit/VoiceWritingIntent.swift",
+      "type": "dependency",
+      "description": "references VoiceWritingIntent"
+    },
+    {
       "source": "Tests/LocalBrainKitTests/WebContentAccessTests.swift",
       "target": "Sources/LocalBrainKit/WebContentAccess.swift",
       "type": "dependency",
@@ -9944,6 +10290,42 @@
       "target": "Sources/LocalClickyActions/ActionBackend.swift",
       "type": "dependency",
       "description": "references AXSettleOutcome"
+    },
+    {
+      "source": "Tests/LocalClickyActionsTests/AXMenuBarActionsTests.swift",
+      "target": "Sources/LocalClickyActions/ActionBackend.swift",
+      "type": "dependency",
+      "description": "references ActionBackend, WebContentSetAttempt, WalkTelemetry"
+    },
+    {
+      "source": "Tests/LocalClickyActionsTests/AXMenuBarActionsTests.swift",
+      "target": "Sources/LocalClickyActions/AXMenuBarActions.swift",
+      "type": "dependency",
+      "description": "references AXMenuPathMatcher, SyntheticMenuNode, AXMenuItemDescriptor"
+    },
+    {
+      "source": "Tests/LocalClickyActionsTests/AXMenuBarActionsTests.swift",
+      "target": "Sources/LocalBrainKit/AgentRun.swift",
+      "type": "dependency",
+      "description": "references ActionEffect"
+    },
+    {
+      "source": "Tests/LocalClickyActionsTests/AXMenuBarActionsTests.swift",
+      "target": "Sources/LocalBrainKit/EmailDraftPlanner.swift",
+      "type": "dependency",
+      "description": "references EmailService"
+    },
+    {
+      "source": "Tests/LocalClickyActionsTests/AXMenuBarActionsTests.swift",
+      "target": "Sources/LocalBrainKit/WebContentAccess.swift",
+      "type": "dependency",
+      "description": "references WebContentAccessMode"
+    },
+    {
+      "source": "Tests/LocalClickyActionsTests/AXMenuBarActionsTests.swift",
+      "target": "Sources/LocalClickyActions/AccessibilityActions.swift",
+      "type": "dependency",
+      "description": "references AXBackend"
     }
   ],
   "layers": [
@@ -10029,6 +10411,7 @@
         "Sources/LocalBrainKit/TurnTimer.swift",
         "Sources/LocalBrainKit/VisualStage.swift",
         "Sources/LocalBrainKit/VisualStage3DEngine.swift",
+        "Sources/LocalBrainKit/VoiceWritingIntent.swift",
         "Sources/LocalBrainKit/WebReachTool.swift"
       ]
     },
@@ -10112,6 +10495,7 @@
         "Sources/LocalBrainKit/DriveCards.swift",
         "Sources/LocalBrainKit/DriveLoopGuard.swift",
         "Sources/LocalBrainKit/DriveMode.swift",
+        "Sources/LocalBrainKit/DriveTrustPolicy.swift",
         "Sources/LocalBrainKit/EmailDraftPlanner.swift",
         "Sources/LocalBrainKit/InputInterlock.swift",
         "Sources/LocalBrainKit/LabelMap.swift",
@@ -10144,6 +10528,7 @@
         "Sources/LocalClicky/Browser/BrowserActionExecutor.swift",
         "Sources/LocalClickyActions/AXElectronEnabler.swift",
         "Sources/LocalClickyActions/AXLabelAndStaleGuard.swift",
+        "Sources/LocalClickyActions/AXMenuBarActions.swift",
         "Sources/LocalClickyActions/AXSettlePoller.swift",
         "Sources/LocalClickyActions/AXSnapshotReadCache.swift",
         "Sources/LocalClickyActions/AccessibilityActions.swift",
@@ -10191,6 +10576,7 @@
         "Tests/LocalBrainKitTests/DrawingRoutingTests.swift",
         "Tests/LocalBrainKitTests/DriveCardsTests.swift",
         "Tests/LocalBrainKitTests/DriveModeTests.swift",
+        "Tests/LocalBrainKitTests/DriveTrustSteeringAndPrimitivesTests.swift",
         "Tests/LocalBrainKitTests/EmailDraftPlannerTests.swift",
         "Tests/LocalBrainKitTests/GatewayErrorSpeechTests.swift",
         "Tests/LocalBrainKitTests/GestureSummaryTests.swift",
@@ -10250,10 +10636,12 @@
         "Tests/LocalBrainKitTests/TurnTimerTests.swift",
         "Tests/LocalBrainKitTests/VisualStageTests.swift",
         "Tests/LocalBrainKitTests/VoiceRoutingRegressionTests.swift",
+        "Tests/LocalBrainKitTests/VoiceWritingIntentTests.swift",
         "Tests/LocalBrainKitTests/WebContentAccessTests.swift",
         "Tests/LocalBrainKitTests/WebPageReadingTests.swift",
         "Tests/LocalBrainKitTests/YouTubeSearchResultsTests.swift",
         "Tests/LocalClickyActionsTests/AXBackendAccelerationTests.swift",
+        "Tests/LocalClickyActionsTests/AXMenuBarActionsTests.swift",
         "scripts/build-app.sh",
         "scripts/ensure-signing-identity.sh",
         "scripts/fetch-bengali-voice.sh",

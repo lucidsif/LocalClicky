@@ -16,6 +16,49 @@ import Combine
 import LocalBrainKit
 import SwiftUI
 
+// MARK: - Top-Right HUD Coordination Registry
+
+/// Lightweight `@MainActor` registry tracking active top-right HUD heights so
+/// stacked overlays (`LiveCompanionOverlayWindowController`,
+/// `AdvocateOverlayWindowController`, and Drive/Draft/Agent run panels) never
+/// overlap each other in the top-right corner.
+@MainActor
+enum TopRightHUDRegistry {
+    nonisolated static let liveCompanionID = "liveCompanion"
+    nonisolated static let advocateID = "advocate"
+    static let stackGap: CGFloat = 12
+    static let maxReservedInset: CGFloat = 400
+    static let didChangeNotification = Notification.Name("LocalClicky.TopRightHUDRegistryDidChange")
+
+    private static var reservedHeights: [String: CGFloat] = [:]
+
+    static func setReservedHeight(_ height: CGFloat, for id: String) {
+        let clamped = max(0, ceil(height))
+        let previous = reservedHeights[id] ?? 0
+        if clamped <= 0 {
+            guard reservedHeights.removeValue(forKey: id) != nil else { return }
+        } else {
+            guard abs(previous - clamped) > 0.5 else { return }
+            reservedHeights[id] = clamped
+        }
+        NotificationCenter.default.post(
+            name: didChangeNotification,
+            object: nil,
+            userInfo: ["id": id]
+        )
+    }
+
+    static func totalReservedTopInset(excluding id: String? = nil) -> CGFloat {
+        let activeHeights = reservedHeights.compactMap { key, value -> CGFloat? in
+            if let id, key == id { return nil }
+            return value > 0 ? value : nil
+        }
+        guard !activeHeights.isEmpty else { return 0 }
+        let total = activeHeights.reduce(0, +) + CGFloat(activeHeights.count) * stackGap
+        return min(maxReservedInset, total)
+    }
+}
+
 // MARK: - Observable State Model
 
 @MainActor
@@ -42,6 +85,8 @@ final class AdvocateOverlayModel: ObservableObject {
 
     var onStopRequested: (@MainActor () -> Void)?
     var onDismissCallout: (@MainActor (UUID) -> Void)?
+    var onDismissStreamingAnswerCue: (@MainActor () -> Void)?
+    var onDismissStreamingCoachCallout: (@MainActor () -> Void)?
     var onClearAll: (@MainActor () -> Void)?
     var onSelectMode: (@MainActor (AdvocateMode) -> Void)?
     var onSelectSpeakerMode: (@MainActor (SpeakerAttributionMode) -> Void)?
@@ -68,6 +113,8 @@ final class AdvocateOverlayModel: ObservableObject {
         callouts: [AdvocateCallout] = [],
         onStopRequested: (@MainActor () -> Void)? = nil,
         onDismissCallout: (@MainActor (UUID) -> Void)? = nil,
+        onDismissStreamingAnswerCue: (@MainActor () -> Void)? = nil,
+        onDismissStreamingCoachCallout: (@MainActor () -> Void)? = nil,
         onClearAll: (@MainActor () -> Void)? = nil,
         onSelectMode: (@MainActor (AdvocateMode) -> Void)? = nil,
         onSelectSpeakerMode: (@MainActor (SpeakerAttributionMode) -> Void)? = nil
@@ -92,6 +139,8 @@ final class AdvocateOverlayModel: ObservableObject {
         self.callouts = callouts
         self.onStopRequested = onStopRequested
         self.onDismissCallout = onDismissCallout
+        self.onDismissStreamingAnswerCue = onDismissStreamingAnswerCue
+        self.onDismissStreamingCoachCallout = onDismissStreamingCoachCallout
         self.onClearAll = onClearAll
         self.onSelectMode = onSelectMode
         self.onSelectSpeakerMode = onSelectSpeakerMode
@@ -625,6 +674,8 @@ struct AdvocateOverlayView: View {
 
     @State private var topChromeHeight: CGFloat = 96
     @State private var cardsContentHeight: CGFloat = 0
+    @State private var dismissedCurrentStreamingCue: Bool = false
+    @State private var dismissedCurrentStreamingCoach: Bool = false
 
     static let stackWidth: CGFloat = 388
     static let outerPadding: CGFloat = 10
@@ -634,15 +685,24 @@ struct AdvocateOverlayView: View {
     }
 
     private var hasStreamingCue: Bool {
-        model.streamingAnswerCue?.hasRenderableContent == true
+        !dismissedCurrentStreamingCue && model.streamingAnswerCue?.hasRenderableContent == true
     }
 
     private var hasStreamingCoach: Bool {
-        model.streamingCoachCallout?.hasRenderableContent == true
+        !dismissedCurrentStreamingCoach && model.streamingCoachCallout?.hasRenderableContent == true
     }
 
     private var hasAnyCards: Bool {
         hasStreamingCue || hasStreamingCoach || !visibleCallouts.isEmpty
+    }
+
+    private var cardTransition: AnyTransition {
+        reduceMotion
+            ? .opacity
+            : .asymmetric(
+                insertion: .move(edge: .trailing).combined(with: .opacity),
+                removal: .opacity
+            )
     }
 
     private var maxScrollCardsHeight: CGFloat {
@@ -684,11 +744,44 @@ struct AdvocateOverlayView: View {
 
             if hasAnyCards {
                 if shouldScrollCards {
-                    ScrollView(.vertical, showsIndicators: true) {
-                        cardsStack
-                            .padding(.trailing, 2)
+                    ZStack(alignment: .bottom) {
+                        ScrollView(.vertical, showsIndicators: true) {
+                            cardsStack
+                                .padding(.trailing, 2)
+                                .padding(.bottom, 26)
+                        }
+                        .frame(height: maxScrollCardsHeight)
+
+                        LinearGradient(
+                            colors: [
+                                Color.clear,
+                                AdvocatePalette.glassFill.opacity(0.86),
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: 36)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .allowsHitTesting(false)
+
+                        Text("↓ More cards")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundColor(DS.Colors.textSecondary)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 3.5)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(AdvocatePalette.glassFill.opacity(0.94))
+                                    .overlay(
+                                        Capsule(style: .continuous)
+                                            .stroke(Color.white.opacity(0.14), lineWidth: 0.75)
+                                    )
+                            )
+                            .shadow(color: Color.black.opacity(0.32), radius: 5, x: 0, y: 2)
+                            .padding(.bottom, 4)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
                     }
-                    .frame(height: maxScrollCardsHeight)
                 } else {
                     cardsStack
                 }
@@ -713,34 +806,48 @@ struct AdvocateOverlayView: View {
             }
             model.onLayoutMetricsChanged?()
         }
+        .onChange(of: model.isEvaluating) { _, evaluating in
+            if !evaluating {
+                dismissedCurrentStreamingCue = false
+                dismissedCurrentStreamingCoach = false
+            }
+        }
     }
 
     private var cardsStack: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let streaming = model.streamingAnswerCue, streaming.hasRenderableContent {
+            if !dismissedCurrentStreamingCue,
+               let streaming = model.streamingAnswerCue,
+               streaming.hasRenderableContent {
                 AdvocateStreamingAnswerCardView(
                     cue: streaming,
-                    highContrast: contrast == .increased
+                    highContrast: contrast == .increased,
+                    onDismiss: {
+                        if model.isEvaluating {
+                            dismissedCurrentStreamingCue = true
+                        }
+                        model.streamingAnswerCue = nil
+                        model.onDismissStreamingAnswerCue?()
+                    }
                 )
-                .transition(
-                    .asymmetric(
-                        insertion: .move(edge: .trailing).combined(with: .opacity),
-                        removal: .opacity
-                    )
-                )
+                .transition(cardTransition)
             }
 
-            if let streamingCoach = model.streamingCoachCallout, streamingCoach.hasRenderableContent {
+            if !dismissedCurrentStreamingCoach,
+               let streamingCoach = model.streamingCoachCallout,
+               streamingCoach.hasRenderableContent {
                 StreamingCoachCardView(
                     callout: streamingCoach,
-                    highContrast: contrast == .increased
+                    highContrast: contrast == .increased,
+                    onDismiss: {
+                        if model.isEvaluating {
+                            dismissedCurrentStreamingCoach = true
+                        }
+                        model.streamingCoachCallout = nil
+                        model.onDismissStreamingCoachCallout?()
+                    }
                 )
-                .transition(
-                    .asymmetric(
-                        insertion: .move(edge: .trailing).combined(with: .opacity),
-                        removal: .opacity
-                    )
-                )
+                .transition(cardTransition)
             }
 
             if !visibleCallouts.isEmpty {
@@ -753,12 +860,7 @@ struct AdvocateOverlayView: View {
                                 model.onDismissCallout?(callout.id)
                             }
                         )
-                        .transition(
-                            .asymmetric(
-                                insertion: .move(edge: .trailing).combined(with: .opacity),
-                                removal: .opacity
-                            )
-                        )
+                        .transition(cardTransition)
                     }
                 }
                 .animation(
@@ -1114,6 +1216,7 @@ struct AdvocateOverlayView: View {
 private struct AdvocateStreamingAnswerCardView: View {
     let cue: StreamingAnswerCue
     let highContrast: Bool
+    var onDismiss: (() -> Void)? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pulseLiveDot: Bool = false
@@ -1178,6 +1281,21 @@ private struct AdvocateStreamingAnswerCardView: View {
                     )
 
                     Spacer(minLength: 4)
+
+                    if let onDismiss {
+                        Button(action: onDismiss) {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundColor(DS.Colors.textSecondary)
+                                .frame(width: 18, height: 18)
+                                .background(Circle().fill(Color.white.opacity(0.08)))
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .pointerCursor()
+                        .help("Dismiss live answer cue")
+                        .accessibilityLabel("Dismiss live answer cue")
+                    }
                 }
 
                 if let title = trimmedTitle {
@@ -1269,6 +1387,7 @@ private struct AdvocateStreamingAnswerCardView: View {
 private struct StreamingCoachCardView: View {
     let callout: StreamingCoachCallout
     let highContrast: Bool
+    var onDismiss: (() -> Void)? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pulseLiveDot: Bool = false
@@ -1394,6 +1513,21 @@ private struct StreamingCoachCardView: View {
                         .foregroundColor(accentColor.opacity(0.88))
 
                     Spacer(minLength: 4)
+
+                    if let onDismiss {
+                        Button(action: onDismiss) {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundColor(DS.Colors.textSecondary)
+                                .frame(width: 18, height: 18)
+                                .background(Circle().fill(Color.white.opacity(0.08)))
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .pointerCursor()
+                        .help("Dismiss live coaching card")
+                        .accessibilityLabel("Dismiss live coaching card")
+                    }
                 }
 
                 if let claimSummary = trimmedClaimSummary {
@@ -1495,6 +1629,9 @@ private struct AdvocateCalloutCardView: View {
     let highContrast: Bool
     let onDismiss: () -> Void
 
+    @State private var didCopy: Bool = false
+    @State private var copyResetTask: Task<Void, Never>?
+
     private var evaluation: AdvocateEvaluation { callout.evaluation }
     private var action: AdvocateAction { evaluation.action }
     private var resolvedCueMove: AnswerCueMove { evaluation.cueMove ?? .answer }
@@ -1551,6 +1688,20 @@ private struct AdvocateCalloutCardView: View {
             return nil
         }
         return raw
+    }
+
+    private var copyableText: String? {
+        if action == .answer, !trimmedAnswerBullets.isEmpty {
+            var lines = trimmedAnswerBullets.map { "• \($0)" }
+            if let askPrompt = trimmedAskPrompt {
+                lines.append(AdvocatePalette.formattedSayLine(askPrompt))
+            }
+            return lines.joined(separator: "\n")
+        }
+        if let askPrompt = trimmedAskPrompt {
+            return askPrompt
+        }
+        return nil
     }
 
     private var showsHandDrawnUnderline: Bool {
@@ -1624,6 +1775,7 @@ private struct AdvocateCalloutCardView: View {
                             .font(.system(size: 12.5, weight: .bold))
                             .foregroundColor(.white)
                             .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
                     }
 
                     VStack(alignment: .leading, spacing: 4.5) {
@@ -1639,6 +1791,7 @@ private struct AdvocateCalloutCardView: View {
                                     .foregroundColor(.white)
                                     .fixedSize(horizontal: false, vertical: true)
                                     .frame(maxWidth: .infinity, alignment: .leading)
+                                    .textSelection(.enabled)
                             }
                         }
                     }
@@ -1650,6 +1803,7 @@ private struct AdvocateCalloutCardView: View {
                             .italic()
                             .foregroundColor(Color.white.opacity(0.84))
                             .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 5)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1669,6 +1823,7 @@ private struct AdvocateCalloutCardView: View {
                             .font(.system(size: 11, weight: .regular))
                             .foregroundColor(DS.Colors.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
                     }
 
                     // Section 1 — FOR YOU (why this matters / red flag explanation)
@@ -1683,6 +1838,7 @@ private struct AdvocateCalloutCardView: View {
                                 .font(.system(size: 11.5, weight: .regular))
                                 .foregroundColor(Color.white.opacity(0.90))
                                 .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
                         }
                         .padding(.horizontal, 9)
                         .padding(.vertical, 7)
@@ -1710,6 +1866,7 @@ private struct AdvocateCalloutCardView: View {
                                 .font(.system(size: 12.5, weight: .bold))
                                 .foregroundColor(.white)
                                 .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
 
                             if showsHandDrawnUnderline {
                                 AdvocateHandDrawnUnderline(
@@ -1753,6 +1910,10 @@ private struct AdvocateCalloutCardView: View {
             x: 0,
             y: 4
         )
+        .onDisappear {
+            copyResetTask?.cancel()
+            copyResetTask = nil
+        }
     }
 
     private var headerRow: some View {
@@ -1796,6 +1957,33 @@ private struct AdvocateCalloutCardView: View {
 
             Spacer(minLength: 4)
 
+            if let textToCopy = copyableText {
+                Button {
+                    copyToPasteboard(textToCopy)
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: 8.5, weight: .bold))
+                        if didCopy {
+                            Text("Copied")
+                                .font(.system(size: 9, weight: .semibold))
+                        }
+                    }
+                    .foregroundColor(didCopy ? AdvocatePalette.emerald : DS.Colors.textSecondary)
+                    .padding(.horizontal, didCopy ? 6 : 0)
+                    .frame(minWidth: 20, minHeight: 20)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(didCopy ? AdvocatePalette.emerald.opacity(0.16) : Color.white.opacity(0.08))
+                    )
+                    .contentShape(Capsule(style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .pointerCursor()
+                .help(action == .answer ? "Copy answer cue" : "Copy prompt")
+                .accessibilityLabel(didCopy ? "Copied" : (action == .answer ? "Copy answer cue" : "Copy say-to-them prompt"))
+            }
+
             Button(action: onDismiss) {
                 Image(systemName: "xmark")
                     .font(.system(size: 9.5, weight: .bold))
@@ -1805,8 +1993,22 @@ private struct AdvocateCalloutCardView: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
+            .pointerCursor()
             .help("Dismiss coaching card")
             .accessibilityLabel("Dismiss coaching card")
+        }
+    }
+
+    private func copyToPasteboard(_ text: String) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+        copyResetTask?.cancel()
+        didCopy = true
+        copyResetTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard !Task.isCancelled else { return }
+            didCopy = false
         }
     }
 }
@@ -1848,11 +2050,30 @@ final class AdvocateOverlayWindowController {
     private var panel: AdvocateOverlayPanel?
     private var hostingView: NSHostingView<AdvocateOverlayView>?
     private var modelChangeCancellable: AnyCancellable?
+    private var calloutsCancellable: AnyCancellable?
+    private var screenObserver: NSObjectProtocol?
+    private var hudRegistryObserver: NSObjectProtocol?
     private weak var observedModel: AdvocateOverlayModel?
+    private var announcedCalloutIDs: Set<UUID> = []
+    private var lastAppliedTopOffset: CGFloat = 0
     private var resizeScheduled = false
 
     var isVisible: Bool {
         panel?.isVisible == true
+    }
+
+    deinit {
+        if let observer = screenObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        if let observer = hudRegistryObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        if panel != nil {
+            Task { @MainActor in
+                TopRightHUDRegistry.setReservedHeight(0, for: TopRightHUDRegistry.advocateID)
+            }
+        }
     }
 
     func show(model: AdvocateOverlayModel) {
@@ -1861,21 +2082,25 @@ final class AdvocateOverlayWindowController {
         if let panel, let hostingView {
             hostingView.rootView = rootView
             observeModelIfNeeded(model)
-            resizePanelPreservingTopEdge()
+            installScreenChangeObserverIfNeeded()
+            installHUDRegistryObserverIfNeeded()
+            resizePanelPreservingTopEdge(forceReposition: true)
             panel.orderFrontRegardless()
+            TopRightHUDRegistry.setReservedHeight(panel.frame.height, for: TopRightHUDRegistry.advocateID)
             scheduleResizePass()
             return
         }
 
         let screen = screenContainingCursor()
         let visibleFrame = AgentCardMargins.visibleFrame(for: screen)
-        updateMaxPanelHeight(for: model, visibleFrame: visibleFrame)
+        let topOffset = TopRightHUDRegistry.totalReservedTopInset(excluding: TopRightHUDRegistry.advocateID)
+        updateMaxPanelHeight(for: model, visibleFrame: visibleFrame, topOffset: topOffset)
 
         let hosting = NSHostingView(rootView: rootView)
         hosting.layoutSubtreeIfNeeded()
 
-        let size = fittedSize(for: hosting, in: visibleFrame)
-        let origin = topRightOrigin(for: size, in: visibleFrame)
+        let size = fittedSize(for: hosting, in: visibleFrame, topOffset: topOffset)
+        let origin = topRightOrigin(for: size, in: visibleFrame, topOffset: topOffset)
         let frame = CGRect(origin: origin, size: size)
 
         let newPanel = AdvocateOverlayPanel(contentRect: frame)
@@ -1885,8 +2110,12 @@ final class AdvocateOverlayWindowController {
 
         self.hostingView = hosting
         self.panel = newPanel
+        self.lastAppliedTopOffset = topOffset
         observeModelIfNeeded(model)
+        installScreenChangeObserverIfNeeded()
+        installHUDRegistryObserverIfNeeded()
         newPanel.orderFrontRegardless()
+        TopRightHUDRegistry.setReservedHeight(frame.height, for: TopRightHUDRegistry.advocateID)
         scheduleResizePass()
     }
 
@@ -1894,15 +2123,28 @@ final class AdvocateOverlayWindowController {
         observedModel?.onLayoutMetricsChanged = nil
         modelChangeCancellable?.cancel()
         modelChangeCancellable = nil
+        calloutsCancellable?.cancel()
+        calloutsCancellable = nil
+        if let observer = screenObserver {
+            NotificationCenter.default.removeObserver(observer)
+            screenObserver = nil
+        }
+        if let observer = hudRegistryObserver {
+            NotificationCenter.default.removeObserver(observer)
+            hudRegistryObserver = nil
+        }
         observedModel = nil
+        announcedCalloutIDs.removeAll()
+        lastAppliedTopOffset = 0
         resizeScheduled = false
         panel?.orderOut(nil)
         panel?.contentView = nil
         panel = nil
         hostingView = nil
+        TopRightHUDRegistry.setReservedHeight(0, for: TopRightHUDRegistry.advocateID)
     }
 
-    // MARK: - Private Layout Helpers
+    // MARK: - Private Layout & Accessibility Helpers
 
     private func observeModelIfNeeded(_ model: AdvocateOverlayModel) {
         model.onLayoutMetricsChanged = { [weak self] in
@@ -1916,12 +2158,91 @@ final class AdvocateOverlayWindowController {
             .sink { [weak self] _ in
                 self?.scheduleResizePass()
             }
+        calloutsCancellable?.cancel()
+        calloutsCancellable = model.$callouts
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] callouts in
+                self?.announceHighSeverityCalloutsIfNeeded(in: callouts)
+            }
     }
 
-    private func updateMaxPanelHeight(for model: AdvocateOverlayModel, visibleFrame: CGRect) {
+    private func installScreenChangeObserverIfNeeded() {
+        guard screenObserver == nil else { return }
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.resizePanelPreservingTopEdge(forceReposition: true)
+            }
+        }
+    }
+
+    private func installHUDRegistryObserverIfNeeded() {
+        guard hudRegistryObserver == nil else { return }
+        hudRegistryObserver = NotificationCenter.default.addObserver(
+            forName: TopRightHUDRegistry.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let changedID = note.userInfo?["id"] as? String
+            guard changedID != TopRightHUDRegistry.advocateID else { return }
+            Task { @MainActor [weak self] in
+                self?.resizePanelPreservingTopEdge(forceReposition: true)
+            }
+        }
+    }
+
+    private func announceHighSeverityCalloutsIfNeeded(in callouts: [AdvocateCallout]) {
+        let activeIDs = Set(callouts.map(\.id))
+        announcedCalloutIDs.formIntersection(activeIDs)
+
+        let newlyArrivedHighSeverity = callouts.filter { callout in
+            guard !announcedCalloutIDs.contains(callout.id) else { return false }
+            let eval = callout.evaluation
+            guard eval.action != .answer, eval.action != .noop else { return false }
+            return eval.severity == .high || eval.action == .contradiction
+        }
+
+        for callout in callouts {
+            announcedCalloutIDs.insert(callout.id)
+        }
+
+        guard NSWorkspace.shared.isVoiceOverEnabled else { return }
+
+        for callout in newlyArrivedHighSeverity {
+            let eval = callout.evaluation
+            let trimmedBadge = eval.verdictBadge.trimmingCharacters(in: .whitespacesAndNewlines)
+            let badgeLabel = trimmedBadge.isEmpty
+                ? AdvocatePalette.fallbackBadge(for: eval.action, cueMove: eval.cueMove)
+                : trimmedBadge
+            let detail = [
+                eval.claimSummary.trimmingCharacters(in: .whitespacesAndNewlines),
+                eval.reasoning?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
+                eval.askPrompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
+            ].first(where: { !$0.isEmpty }) ?? ""
+            let summary = detail.isEmpty ? badgeLabel : "\(badgeLabel): \(detail)"
+
+            NSAccessibility.post(
+                element: NSApp as Any,
+                notification: .announcementRequested,
+                userInfo: [
+                    .announcement: summary,
+                    .priority: NSAccessibilityPriorityLevel.high.rawValue,
+                ]
+            )
+        }
+    }
+
+    private func updateMaxPanelHeight(
+        for model: AdvocateOverlayModel,
+        visibleFrame: CGRect,
+        topOffset: CGFloat = 0
+    ) {
         let maxAllowedHeight = visibleFrame.isEmpty
             ? CGFloat(720)
-            : max(240, floor(visibleFrame.height - Self.topRightMargin * 2))
+            : max(220, floor(visibleFrame.height - Self.topRightMargin * 2 - topOffset))
         if abs(model.maxPanelHeight - maxAllowedHeight) > 1.0 {
             model.maxPanelHeight = maxAllowedHeight
         }
@@ -1937,49 +2258,77 @@ final class AdvocateOverlayWindowController {
         }
     }
 
-    private func resizePanelPreservingTopEdge() {
+    private func resolvedActiveScreen(for panel: NSPanel) -> NSScreen? {
+        if let currentScreen = panel.screen,
+           NSScreen.screens.contains(where: { $0 === currentScreen }) {
+            return currentScreen
+        }
+        return screenContainingCursor()
+    }
+
+    private func resizePanelPreservingTopEdge(forceReposition: Bool = false) {
         guard let panel, let hostingView else { return }
-        let visibleFrame = AgentCardMargins.visibleFrame(for: panel.screen ?? screenContainingCursor())
+        let targetScreen = resolvedActiveScreen(for: panel)
+        let visibleFrame = AgentCardMargins.visibleFrame(for: targetScreen)
+        let newTopOffset = TopRightHUDRegistry.totalReservedTopInset(excluding: TopRightHUDRegistry.advocateID)
+        let offsetDelta = newTopOffset - lastAppliedTopOffset
+
         if let observedModel {
-            updateMaxPanelHeight(for: observedModel, visibleFrame: visibleFrame)
+            updateMaxPanelHeight(for: observedModel, visibleFrame: visibleFrame, topOffset: newTopOffset)
         }
         hostingView.layoutSubtreeIfNeeded()
 
-        let desiredSize = fittedSize(for: hostingView, in: visibleFrame)
+        let desiredSize = fittedSize(for: hostingView, in: visibleFrame, topOffset: newTopOffset)
 
         let currentFrame = panel.frame
         let sizeChanged =
             abs(currentFrame.width - desiredSize.width) > 0.5
             || abs(currentFrame.height - desiredSize.height) > 0.5
-        guard sizeChanged else { return }
+        let offsetChanged = abs(offsetDelta) > 0.5
+        guard sizeChanged || offsetChanged || forceReposition else { return }
 
-        // Anchor the panel's top edge so cards expand/collapse smoothly downward
-        // whether in the default top-right spot or after the user drags the stack.
-        let anchoredOrigin = CGPoint(
-            x: currentFrame.origin.x,
-            y: currentFrame.maxY - desiredSize.height
-        )
-        let clampedOrigin = AgentCardMargins.clampedOrigin(
-            anchoredOrigin,
-            size: desiredSize,
-            in: visibleFrame,
-            margin: Self.topRightMargin
-        )
-        let targetFrame = CGRect(origin: clampedOrigin, size: desiredSize)
+        let targetOrigin: CGPoint
+        if forceReposition && !visibleFrame.isEmpty && !currentFrame.intersects(visibleFrame) {
+            targetOrigin = topRightOrigin(for: desiredSize, in: visibleFrame, topOffset: newTopOffset)
+        } else {
+            // Anchor the panel's top edge so cards expand/collapse smoothly downward
+            // whether in the default top-right spot or after the user drags the stack.
+            let anchoredOrigin = CGPoint(
+                x: currentFrame.origin.x,
+                y: currentFrame.maxY - offsetDelta - desiredSize.height
+            )
+            targetOrigin = AgentCardMargins.clampedOrigin(
+                anchoredOrigin,
+                size: desiredSize,
+                in: visibleFrame,
+                margin: Self.topRightMargin
+            )
+        }
+        lastAppliedTopOffset = newTopOffset
 
-        hostingView.frame = CGRect(origin: .zero, size: desiredSize)
-        panel.setFrame(targetFrame, display: true)
+        let targetFrame = CGRect(origin: targetOrigin, size: desiredSize)
+        let frameChanged =
+            abs(currentFrame.origin.x - targetFrame.origin.x) > 0.5
+            || abs(currentFrame.origin.y - targetFrame.origin.y) > 0.5
+            || sizeChanged
+
+        if frameChanged {
+            hostingView.frame = CGRect(origin: .zero, size: desiredSize)
+            panel.setFrame(targetFrame, display: true)
+        }
+        TopRightHUDRegistry.setReservedHeight(panel.frame.height, for: TopRightHUDRegistry.advocateID)
     }
 
     private func fittedSize(
         for hosting: NSHostingView<AdvocateOverlayView>,
-        in visibleFrame: CGRect
+        in visibleFrame: CGRect,
+        topOffset: CGFloat = 0
     ) -> CGSize {
         let fitting = hosting.fittingSize
         let width = max(AdvocateOverlayView.stackWidth + AdvocateOverlayView.outerPadding * 2, ceil(fitting.width))
         let maxAllowedHeight = visibleFrame.isEmpty
             ? CGFloat(720)
-            : max(120, floor(visibleFrame.height - Self.topRightMargin * 2))
+            : max(120, floor(visibleFrame.height - Self.topRightMargin * 2 - topOffset))
         let height = min(maxAllowedHeight, max(64, ceil(fitting.height)))
         return CGSize(width: width, height: height)
     }
@@ -1991,11 +2340,15 @@ final class AdvocateOverlayWindowController {
             ?? NSScreen.screens.first
     }
 
-    private func topRightOrigin(for size: CGSize, in visibleFrame: CGRect) -> CGPoint {
+    private func topRightOrigin(
+        for size: CGSize,
+        in visibleFrame: CGRect,
+        topOffset: CGFloat = 0
+    ) -> CGPoint {
         guard !visibleFrame.isEmpty else { return .zero }
         let desired = CGPoint(
             x: visibleFrame.maxX - size.width - Self.topRightMargin,
-            y: visibleFrame.maxY - size.height - Self.topRightMargin
+            y: visibleFrame.maxY - size.height - Self.topRightMargin - topOffset
         )
         return AgentCardMargins.clampedOrigin(
             desired,

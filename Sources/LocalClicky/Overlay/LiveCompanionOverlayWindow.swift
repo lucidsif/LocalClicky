@@ -334,11 +334,23 @@ final class LiveCompanionOverlayWindowController {
     private var panel: LiveCompanionOverlayPanel?
     private var hostingView: NSHostingView<LiveCompanionOverlayView>?
     private var modelChangeCancellable: AnyCancellable?
+    private var screenObserver: NSObjectProtocol?
     private weak var observedModel: LiveCompanionOverlayModel?
     private var resizeScheduled = false
 
     var isVisible: Bool {
         panel?.isVisible == true
+    }
+
+    deinit {
+        if let observer = screenObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        if panel != nil {
+            Task { @MainActor in
+                TopRightHUDRegistry.setReservedHeight(0, for: TopRightHUDRegistry.liveCompanionID)
+            }
+        }
     }
 
     func show(model: LiveCompanionOverlayModel) {
@@ -347,8 +359,10 @@ final class LiveCompanionOverlayWindowController {
         if let panel, let hostingView {
             hostingView.rootView = rootView
             observeModelIfNeeded(model)
-            resizePanelPreservingTopEdge()
+            installScreenChangeObserverIfNeeded()
+            resizePanelPreservingTopEdge(forceReposition: true)
             panel.orderFrontRegardless()
+            TopRightHUDRegistry.setReservedHeight(panel.frame.height, for: TopRightHUDRegistry.liveCompanionID)
             scheduleResizePass()
             return
         }
@@ -370,19 +384,26 @@ final class LiveCompanionOverlayWindowController {
         self.hostingView = hosting
         self.panel = newPanel
         observeModelIfNeeded(model)
+        installScreenChangeObserverIfNeeded()
         newPanel.orderFrontRegardless()
+        TopRightHUDRegistry.setReservedHeight(frame.height, for: TopRightHUDRegistry.liveCompanionID)
         scheduleResizePass()
     }
 
     func hide() {
         modelChangeCancellable?.cancel()
         modelChangeCancellable = nil
+        if let observer = screenObserver {
+            NotificationCenter.default.removeObserver(observer)
+            screenObserver = nil
+        }
         observedModel = nil
         resizeScheduled = false
         panel?.orderOut(nil)
         panel?.contentView = nil
         panel = nil
         hostingView = nil
+        TopRightHUDRegistry.setReservedHeight(0, for: TopRightHUDRegistry.liveCompanionID)
     }
 
     // MARK: - Private Layout Helpers
@@ -398,6 +419,19 @@ final class LiveCompanionOverlayWindowController {
             }
     }
 
+    private func installScreenChangeObserverIfNeeded() {
+        guard screenObserver == nil else { return }
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.resizePanelPreservingTopEdge(forceReposition: true)
+            }
+        }
+    }
+
     private func scheduleResizePass() {
         guard !resizeScheduled else { return }
         resizeScheduled = true
@@ -408,33 +442,53 @@ final class LiveCompanionOverlayWindowController {
         }
     }
 
-    private func resizePanelPreservingTopEdge() {
+    private func resolvedActiveScreen(for panel: NSPanel) -> NSScreen? {
+        if let currentScreen = panel.screen,
+           NSScreen.screens.contains(where: { $0 === currentScreen }) {
+            return currentScreen
+        }
+        return screenContainingCursor()
+    }
+
+    private func resizePanelPreservingTopEdge(forceReposition: Bool = false) {
         guard let panel, let hostingView else { return }
         hostingView.layoutSubtreeIfNeeded()
 
-        let visibleFrame = AgentCardMargins.visibleFrame(for: panel.screen ?? screenContainingCursor())
+        let visibleFrame = AgentCardMargins.visibleFrame(for: resolvedActiveScreen(for: panel))
         let desiredSize = fittedSize(for: hostingView, in: visibleFrame)
 
         let currentFrame = panel.frame
         let sizeChanged =
             abs(currentFrame.width - desiredSize.width) > 0.5
             || abs(currentFrame.height - desiredSize.height) > 0.5
-        guard sizeChanged else { return }
+        guard sizeChanged || forceReposition else { return }
 
-        let anchoredOrigin = CGPoint(
-            x: currentFrame.origin.x,
-            y: currentFrame.maxY - desiredSize.height
-        )
-        let clampedOrigin = AgentCardMargins.clampedOrigin(
-            anchoredOrigin,
-            size: desiredSize,
-            in: visibleFrame,
-            margin: Self.topRightMargin
-        )
-        let targetFrame = CGRect(origin: clampedOrigin, size: desiredSize)
+        let targetOrigin: CGPoint
+        if forceReposition && !visibleFrame.isEmpty && !currentFrame.intersects(visibleFrame) {
+            targetOrigin = topRightOrigin(for: desiredSize, in: visibleFrame)
+        } else {
+            let anchoredOrigin = CGPoint(
+                x: currentFrame.origin.x,
+                y: currentFrame.maxY - desiredSize.height
+            )
+            targetOrigin = AgentCardMargins.clampedOrigin(
+                anchoredOrigin,
+                size: desiredSize,
+                in: visibleFrame,
+                margin: Self.topRightMargin
+            )
+        }
+        let targetFrame = CGRect(origin: targetOrigin, size: desiredSize)
+        let frameChanged =
+            abs(currentFrame.origin.x - targetFrame.origin.x) > 0.5
+            || abs(currentFrame.origin.y - targetFrame.origin.y) > 0.5
+            || sizeChanged
 
-        hostingView.frame = CGRect(origin: .zero, size: desiredSize)
-        panel.setFrame(targetFrame, display: true)
+        if frameChanged {
+            hostingView.frame = CGRect(origin: .zero, size: desiredSize)
+            panel.setFrame(targetFrame, display: true)
+        }
+        TopRightHUDRegistry.setReservedHeight(panel.frame.height, for: TopRightHUDRegistry.liveCompanionID)
     }
 
     private func fittedSize(

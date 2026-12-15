@@ -145,8 +145,8 @@ final class DraftRunPanel {
         hosting.frame = NSRect(x: 0, y: 0, width: Self.width, height: 200)
         hosting.layoutSubtreeIfNeeded()
         let initialSize = CGSize(width: Self.width, height: max(1, hosting.fittingSize.height))
-        let initialVisible = AgentCardMargins.visibleFrame(for: nil)
-        let initialFrame = AgentCardMargins.safeFrame(size: initialSize, in: initialVisible, margin: Self.screenMargin)
+        let initialVisible = AgentCardMargins.visibleFrame(for: Self.activeCursorScreen())
+        let initialFrame = topRightFrame(for: initialSize, in: initialVisible)
         let panel = AgentCardPanel(contentRect: initialFrame, styleMask: [.borderless, .nonactivatingPanel],
                                    backing: .buffered, defer: false)
         panel.isFloatingPanel = true
@@ -171,9 +171,23 @@ final class DraftRunPanel {
         guard let panel = cardPanel, let hosting = hostingView else { return }
         hosting.layoutSubtreeIfNeeded()
         let size = CGSize(width: Self.width, height: max(1, hosting.fittingSize.height))
-        let visible = AgentCardMargins.visibleFrame(for: nil)
-        let frame = AgentCardMargins.safeFrame(size: size, in: visible, margin: Self.screenMargin)
+        let screen = (panel.isVisible ? panel.screen : nil) ?? Self.activeCursorScreen()
+        let visible = AgentCardMargins.visibleFrame(for: screen)
+        let frame = topRightFrame(for: size, in: visible)
         panel.setFrame(frame, display: true)
+    }
+
+    private func topRightFrame(for size: CGSize, in visible: CGRect) -> CGRect {
+        var frame = AgentCardMargins.safeFrame(size: size, in: visible, margin: Self.screenMargin)
+        let topInset = TopRightHUDRegistry.totalReservedTopInset()
+        if !visible.isEmpty, topInset > 0 {
+            frame.origin.y = max(visible.minY + 12, frame.origin.y - topInset)
+        }
+        return frame
+    }
+
+    private static func activeCursorScreen() -> NSScreen? {
+        NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main
     }
 
     private func fitToContent() {

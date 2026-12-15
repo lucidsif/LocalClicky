@@ -2231,7 +2231,8 @@ final class CompanionManager: ObservableObject {
                         hasConversationHistory: !conversationHistory.isEmpty,
                         previousTurnWasPointing: previousTurnWasPointing,
                         customSites: ModelPreferences.customSites,
-                        hasRecentDesktopScroll: lastDesktopScroll?.isValid(at: Date().timeIntervalSinceReferenceDate) ?? false
+                        hasRecentDesktopScroll: lastDesktopScroll?.isValid(at: Date().timeIntervalSinceReferenceDate) ?? false,
+                        hasSelectedText: SelectedTextReader.hasNonEmptySelection()
                     ),
                     hasUsableInk: inkPackage != nil,
                     drawingEnabled: drawingEnabled,
@@ -2324,9 +2325,33 @@ final class CompanionManager: ObservableObject {
                     return
                 }
 
-                // Deterministic action requests (desktop shortcuts/scroll/screenshot,
-                // browser nav, launching an app, copying the last answer) are handled
-                // before any screenshot — zero LLM calls, structurally safe.
+                // Deterministic action requests (direct dictation, desktop
+                // shortcuts/scroll/screenshot, browser nav, launching an app,
+                // copying the last answer) and text-only in-place rewrites are
+                // handled before any screenshot — zero images, structurally safe.
+                if route == .directDictate {
+                    claimedPressCapture?.task.cancel()
+                    await handleDirectDictate(
+                        transcript: transcript,
+                        fromLiveCompanion: fromLiveCompanion,
+                        speakAloud: speakAloud,
+                        inputSource: resolvedInputSource
+                    )
+                    settleAfterAction()
+                    return
+                }
+                if route == .rewriteSelection {
+                    claimedPressCapture?.task.cancel()
+                    await handleRewriteSelection(
+                        transcript: transcript,
+                        preCapturedSelection: selectedText,
+                        fromLiveCompanion: fromLiveCompanion,
+                        speakAloud: speakAloud,
+                        inputSource: resolvedInputSource
+                    )
+                    settleAfterAction()
+                    return
+                }
                 if route == .desktopCommand {
                     claimedPressCapture?.task.cancel()
                     await handleDesktopCommand(
@@ -3593,6 +3618,246 @@ final class CompanionManager: ObservableObject {
         }
         cachedUserAppSkills = AppSkillRegistry.loadUserSkills(from: dir)
         return cachedUserAppSkills
+    }
+
+    /// Inserts spoken dictation directly into the currently focused external text
+    /// field with zero LLM calls and strict secure-field refusal.
+    private func handleDirectDictate(
+        transcript: String,
+        fromLiveCompanion: Bool = false,
+        speakAloud: Bool = true,
+        inputSource: ChatInputSource = .voice
+    ) async {
+        let confirmation: String
+        if case let .directDictate(text) = VoiceWritingIntent.detect(
+            transcript: transcript,
+            hasSelectedText: false
+        ), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let outcome = await SelectedTextReader.insertOrReplaceFocusedText(text)
+            switch outcome {
+            case .appliedDirectAX, .appliedClipboardPaste:
+                confirmation = "typed."
+                print("⌨️ Direct dictate (\(outcome)): inserted \(text.count) chars")
+            case .refusedSecureField:
+                confirmation = "can't type into a password field."
+                print("🔒 Direct dictate refused: focused element is a secure text field")
+            case .noAccessibilityPermission:
+                confirmation = "enable Accessibility to type directly."
+                print("⚠️ Direct dictate blocked: Accessibility permission not granted")
+            case .noFocusedElement:
+                confirmation = "click into a text field first so i can type there."
+                print("⚠️ Direct dictate: no focused external element")
+            case .failed:
+                confirmation = "i couldn't type into that field."
+                print("⚠️ Direct dictate failed")
+            }
+        } else {
+            confirmation = "i didn't catch what you wanted me to type."
+        }
+
+        await finishVoiceWritingTurn(
+            transcript: transcript,
+            confirmation: confirmation,
+            routeLabel: "Dictate",
+            fromLiveCompanion: fromLiveCompanion,
+            speakAloud: speakAloud,
+            inputSource: inputSource
+        )
+    }
+
+    /// Rewrites currently highlighted text in place using the active text chat
+    /// backend (0 images; full parity across Studio Broker, T3 Pi, and T3 Maple)
+    /// and strict secure-field refusal.
+    private func handleRewriteSelection(
+        transcript: String,
+        preCapturedSelection: SelectedTextSnapshot? = nil,
+        fromLiveCompanion: Bool = false,
+        speakAloud: Bool = true,
+        inputSource: ChatInputSource = .voice
+    ) async {
+        guard WindowPositionManager.hasAccessibilityPermission() else {
+            await finishVoiceWritingTurn(
+                transcript: transcript,
+                confirmation: "enable Accessibility to read and rewrite selected text.",
+                routeLabel: "Rewrite",
+                fromLiveCompanion: fromLiveCompanion,
+                speakAloud: speakAloud,
+                inputSource: inputSource
+            )
+            return
+        }
+
+        if SelectedTextReader.isFocusedElementSecure() {
+            print("🔒 Rewrite selection refused: focused element is a secure text field")
+            await finishVoiceWritingTurn(
+                transcript: transcript,
+                confirmation: "can't rewrite text in a password field.",
+                routeLabel: "Rewrite",
+                fromLiveCompanion: fromLiveCompanion,
+                speakAloud: speakAloud,
+                inputSource: inputSource
+            )
+            return
+        }
+
+        let liveSelection = await SelectedTextReader.readFrontmostSelection()
+        let selection = liveSelection ?? preCapturedSelection
+        let selected = selection?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !selected.isEmpty else {
+            await finishVoiceWritingTurn(
+                transcript: transcript,
+                confirmation: "select some text first so i can rewrite it.",
+                routeLabel: "Rewrite",
+                fromLiveCompanion: fromLiveCompanion,
+                speakAloud: speakAloud,
+                inputSource: inputSource
+            )
+            return
+        }
+
+        let instruction: String
+        if case let .rewriteSelection(parsedInstruction) = VoiceWritingIntent.detect(
+            transcript: transcript,
+            hasSelectedText: true
+        ), !parsedInstruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            instruction = parsedInstruction
+        } else {
+            instruction = transcript
+        }
+
+        voiceState = .processing
+        defer { setActivityStatus(nil) }
+
+        let startedAt = Date()
+        var turnBackend = roleBackend(for: .chat)
+        var turnModelId = selectedIdentifier(for: .chat, backend: turnBackend) ?? turnBackend.shortName
+        var turnLatencyMs: Int?
+        var rewritten = ""
+        var failureMessage: String?
+
+        let rewriteMessages = VoiceWritingIntent.buildRewriteMessages(
+            selectedText: selected,
+            instruction: instruction,
+            preferredLanguage: spokenLanguageMode
+        )
+
+        do {
+            let target = try await resolveTargetForTurn(role: .chat, requiresVision: false)
+            turnBackend = target.backend
+            turnModelId = target.modelId
+            setActivityStatus(
+                .thinking(
+                    backendShortName: target.backend.shortName,
+                    contextNote: "Rewriting"
+                )
+            )
+            let (rawReply, metrics) = try await streamInferenceTurn(
+                target: target,
+                role: .chat,
+                messages: rewriteMessages,
+                temperature: 0.2,
+                maxTokens: max(384, min(2048, selected.count)),
+                thinkingLevel: .off,
+                resetSession: true,
+                turnHeader: nil,
+                onAccumulated: { _ in }
+            )
+            turnBackend = metrics.backend
+            turnModelId = metrics.modelId
+            turnLatencyMs = Int(metrics.totalMs.rounded())
+            recordRecentTurn(label: "Rewrite", metrics: metrics, succeeded: true)
+            let withoutThinking = SpokenTextSanitizer.stripThinkingBlocks(rawReply)
+            rewritten = VoiceWritingIntent.cleanRewrittenOutput(withoutThinking)
+        } catch InferenceError.cancelled, is CancellationError {
+            return
+        } catch let error as InferenceError {
+            recordFailedTurn(label: "Rewrite", backend: turnBackend, modelId: turnModelId, startedAt: startedAt)
+            print("⚠️ Rewrite selection error: \(error.localizedDescription)")
+            if error.isProviderOrModelIssue { refreshProviders() }
+            failureMessage = speakableInferenceError(error, backend: turnBackend)
+        } catch {
+            recordFailedTurn(label: "Rewrite", backend: turnBackend, modelId: turnModelId, startedAt: startedAt)
+            print("⚠️ Rewrite selection error: \(error)")
+            refreshProviders()
+        }
+
+        guard !rewritten.isEmpty else {
+            await finishVoiceWritingTurn(
+                transcript: transcript,
+                confirmation: failureMessage ?? "i couldn't rewrite that selection. try again.",
+                routeLabel: "Rewrite",
+                backendShortName: turnBackend.shortName,
+                modelName: turnModelId,
+                latencyMs: turnLatencyMs,
+                fromLiveCompanion: fromLiveCompanion,
+                speakAloud: speakAloud,
+                inputSource: inputSource
+            )
+            return
+        }
+
+        let outcome = await SelectedTextReader.insertOrReplaceFocusedText(rewritten)
+        let confirmation: String
+        switch outcome {
+        case .appliedDirectAX, .appliedClipboardPaste:
+            confirmation = "updated."
+            lastSpokenAnswer = rewritten
+            print("✍️ Rewrite selection (\(outcome)): replaced with \(rewritten.count) chars")
+        case .refusedSecureField:
+            confirmation = "can't rewrite text in a password field."
+            print("🔒 Rewrite selection refused on write: focused element is a secure text field")
+        case .noAccessibilityPermission:
+            confirmation = "enable Accessibility to type directly."
+        case .noFocusedElement:
+            confirmation = "i lost focus on the text field — try again while it's selected."
+        case .failed:
+            confirmation = "i couldn't replace the selected text."
+        }
+
+        await finishVoiceWritingTurn(
+            transcript: transcript,
+            confirmation: confirmation,
+            routeLabel: "Rewrite",
+            backendShortName: turnBackend.shortName,
+            modelName: turnModelId,
+            latencyMs: turnLatencyMs,
+            fromLiveCompanion: fromLiveCompanion,
+            speakAloud: speakAloud,
+            inputSource: inputSource
+        )
+    }
+
+    private func finishVoiceWritingTurn(
+        transcript: String,
+        confirmation: String,
+        routeLabel: String,
+        backendShortName: String? = nil,
+        modelName: String? = nil,
+        latencyMs: Int? = nil,
+        fromLiveCompanion: Bool = false,
+        speakAloud: Bool = true,
+        inputSource: ChatInputSource = .voice
+    ) async {
+        recordConversationExchange(
+            user: transcript,
+            assistant: confirmation,
+            routeLabel: routeLabel,
+            backendShortName: backendShortName,
+            modelName: modelName,
+            latencyMs: latencyMs,
+            isLiveCompanion: fromLiveCompanion,
+            inputSource: inputSource
+        )
+        previousTurnUsedScreen = false
+
+        guard speakAloud else { return }
+        voiceState = .responding
+        do { try await speechSynthesizer.speakText(confirmation) }
+        catch { print("⚠️ TTS error during \(routeLabel.lowercased()): \(error)") }
+        if fromLiveCompanion {
+            await drainLiveCompanionSpeechIfNeeded()
+            liveCompanionEchoGate.recordSpeechEnded()
+        }
     }
 
     /// Executes a deterministic zero-LLM desktop command (tab switching, browser

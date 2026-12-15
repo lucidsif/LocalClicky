@@ -352,9 +352,8 @@ final class DriveRunPanel {
         hosting.frame = NSRect(x: 0, y: 0, width: Self.width, height: 240)
         hosting.layoutSubtreeIfNeeded()
         let initialSize = CGSize(width: Self.width, height: max(1, hosting.fittingSize.height))
-        let initialVisible = AgentCardMargins.visibleFrame(for: anchorScreen)
-        let initialCorner = CardPlacement.corner(cardSize: initialSize, in: initialVisible, margin: Self.screenMargin, avoiding: avoiding)
-        let initialFrame = AgentCardMargins.safeFrame(for: initialCorner, cardSize: initialSize, in: initialVisible, margin: Self.screenMargin)
+        let initialVisible = AgentCardMargins.visibleFrame(for: anchorScreen ?? Self.activeCursorScreen())
+        let initialFrame = positionedFrame(for: initialSize, in: initialVisible)
         let panel = DriveCardPanel(contentRect: initialFrame, styleMask: [.borderless, .nonactivatingPanel],
                                    backing: .buffered, defer: false)
         panel.isFloatingPanel = true
@@ -380,10 +379,25 @@ final class DriveRunPanel {
         guard let panel = cardPanel, let hosting = hostingView else { return }
         hosting.layoutSubtreeIfNeeded()
         let size = CGSize(width: Self.width, height: max(1, hosting.fittingSize.height))
-        let visible = AgentCardMargins.visibleFrame(for: anchorScreen)
-        let corner = CardPlacement.corner(cardSize: size, in: visible, margin: Self.screenMargin, avoiding: avoiding)
-        let frame = AgentCardMargins.safeFrame(for: corner, cardSize: size, in: visible, margin: Self.screenMargin)
+        let visible = AgentCardMargins.visibleFrame(for: anchorScreen ?? Self.activeCursorScreen())
+        let frame = positionedFrame(for: size, in: visible)
         panel.setFrame(frame, display: true)
+    }
+
+    private func positionedFrame(for size: CGSize, in visible: CGRect) -> CGRect {
+        let corner = CardPlacement.corner(cardSize: size, in: visible, margin: Self.screenMargin, avoiding: avoiding)
+        var frame = AgentCardMargins.safeFrame(for: corner, cardSize: size, in: visible, margin: Self.screenMargin)
+        if corner == .topRight, !visible.isEmpty {
+            let topInset = TopRightHUDRegistry.totalReservedTopInset()
+            if topInset > 0 {
+                frame.origin.y = max(visible.minY + 12, frame.origin.y - topInset)
+            }
+        }
+        return frame
+    }
+
+    private static func activeCursorScreen() -> NSScreen? {
+        NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main
     }
 
     /// Sizes the card to its content and puts it in a corner that does not cover the target.

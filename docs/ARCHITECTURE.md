@@ -9,12 +9,12 @@ is HTTP to a local Ollama server on `127.0.0.1:11434`.
 | Target | Kind | Role |
 |---|---|---|
 | `LocalBrainKit` | library | The no‑UI "brain": Ollama client (installed‑model listing, capability detection, streaming model `pull`), format‑robust `[POINT]` parser, prompts, model config + roles, conversation router, spoken‑text segmenter, browser‑ and app‑command planners, `HardwareAdvisor` + `AutotuneBridge` (hardware‑aware model recommendation), and `WebReachTool` (the opt‑in web lookup). Pure logic, unit‑testable, no AppKit. |
-| `LocalClickyActions` | library | Pure-Swift Accessibility action layer for computer use: zero-scroll web page reading, background `AXPress`/value setting, and fast reading-ordered interactive element harvesting (`AXBackend.interactiveElements(pid:budget:)` backed by 17-attr single-IPC `AXSnapshotReadCache` with pre-read `AXSecureFieldGate`, `AXWrapperPolicy`, bounded `AXLabelSynthesizer`, 1-IPC `AXStaleLabelGuard`, PID+startTime `AXElectronEnabler`, and `AXSettlePoller`). `ActionBackend` is the protocol, `AXBackend` the core backend. Depends on `LocalBrainKit`; links `ApplicationServices`. See [Computer use](#computer-use-play-a-video) and [Unified cross-backend Computer Use & Drive mode](#unified-cross-backend-computer-use--drive-mode). |
+| `LocalClickyActions` | library | Pure-Swift Accessibility action layer for computer use: zero-scroll web page reading, background `AXPress`/value setting, native `AXMenuBar` execution (`AXMenuBarActions`: `menuBarItems`, background-safe `pressMenuItem` honoring `SendGuard`), and fast reading-ordered interactive element harvesting (`AXBackend.interactiveElements(pid:budget:)` backed by 17-attr single-IPC `AXSnapshotReadCache` with pre-read `AXSecureFieldGate`, `AXWrapperPolicy`, bounded `AXLabelSynthesizer`, 1-IPC `AXStaleLabelGuard`, PID+startTime `AXElectronEnabler`, and `AXSettlePoller`). `ActionBackend` is the protocol, `AXBackend` the core backend. Depends on `LocalBrainKit`; links `ApplicationServices`. See [Computer use](#computer-use-play-a-video) and [Unified cross-backend Computer Use & Drive mode](#unified-cross-backend-computer-use--drive-mode). |
 | `CSherpaOnnx` | C target | Thin module exposing the sherpa‑onnx C API (neural TTS) to Swift. Implementations come from the vendored dylib the app links. |
 | `LocalClicky` | executable (app) | The menu‑bar SwiftUI/AppKit app: overlay, panel, capture, push‑to‑talk, neural voice, browser executor, `CompanionManager`. |
 | `localbrain-harness` | executable (CLI) | Runs the full local pipeline against the real models, headless, for verification (`--selftest`, `--drive-sim`, `--cua-bench`, `--visual-probe`, `--probe-browser-page`). |
-| `LocalBrainKitTests` | tests | `LocalBrainKit` unit tests (`1,347` tests covering pointing/grounding, Drive/batching/loop guards, desktop commands, app skills, voice, Advocate, routing, and safety). |
-| `LocalClickyActionsTests` | tests | `LocalClickyActions` deterministic offline unit tests (`24` tests covering `AXSnapshotReadCache`, `AXSecureFieldGate`, `AXWrapperPolicy`, `AXLabelSynthesizer`, `AXStaleLabelGuard`, `AXElectronEnabler`, and `AXSettlePoller`). |
+| `LocalBrainKitTests` | tests | `LocalBrainKit` unit tests covering pointing/grounding, Drive/batching/trust/steering/loop guards, desktop commands, voice writing, app skills, voice, Advocate, routing, and safety. |
+| `LocalClickyActionsTests` | tests | `LocalClickyActions` deterministic offline unit tests (`36` tests covering `AXMenuBarActions`, `AXSnapshotReadCache`, `AXSecureFieldGate`, `AXWrapperPolicy`, `AXLabelSynthesizer`, `AXStaleLabelGuard`, `AXElectronEnabler`, and `AXSettlePoller`). |
 
 ## The answer pipeline
 
@@ -430,8 +430,8 @@ viewport — without scrolling, focusing, raising windows, or posting input even
     attach the page block alongside the screenshot as `Page (1 img)`).
   - **Optional live web enrichment:** explicit supplemental web phrasing — or the opt-in
     `ModelPreferences.autoWebSearchOnPageGap` toggle (default `false`, 100% local, exposed as
-    **"Auto web search on page questions"** in `CompanionPanelView`'s **Browser & Web**
-    section) when `BrowserPageIntent.mayBenefitFromWebEnrichment` matches live/external cues
+    **"Auto web search on page questions"** in `CompanionPanelView`'s **Overlay & Web**
+    drawer) when `BrowserPageIntent.mayBenefitFromWebEnrichment` matches live/external cues
     (such as *"still true"*, *"latest version"*, *"outdated"*, *"as of today"*) — builds a
     page-anchored query via `BrowserPageContext.webSearchQuery`, displays *"checking the
     web…"*, and synthesizes both sources with `BrowserPageContext.pageAndWebSystemPrompt`
@@ -639,10 +639,11 @@ The plans live in `docs/plans/`, which stays in the local checkout and is not pu
 ## Unified cross-backend Computer Use & Drive mode
 
 Multi-step Computer Use runs through a single shared pipeline across **Studio Broker**, **T3 Pi**,
-and text-only **T3 Maple** (`AgentAction`, `ActionAdapter`, `RiskGate`, `SendGuard`, `AgentLoop`,
-`DriveLoopGuard`, `CropZoomGeometry`, `AppSkillRegistry`, `SelectionContext`, `DriveMode`,
-`DriveCards`, `ComputerUseRefIndex`, `ComputerUseRouting`, `AXBackend.interactiveElements`,
-`DriveAgentRun`, `CompanionManager`, `CompanionPanelView`). See
+and text-only **T3 Maple** (`AgentAction`, `ActionAdapter`, `RiskGate`, `SendGuard`,
+`DriveTrustPolicy`, `AgentLoop`, `DriveLoopGuard`, `CropZoomGeometry`, `AppSkillRegistry`,
+`SelectionContext`, `DriveMode`, `DriveCards`, `ComputerUseRefIndex`, `ComputerUseRouting`,
+`AXBackend.interactiveElements`, `AXMenuBarActions`, `DriveAgentRun`, `DriveRunPanel`,
+`CompanionManager`, `CompanionPanelView`). See
 `docs/plans/computer-use-unified-plan.md` for the design record and
 [`docs/benchmarks/cua-hybrid-baseline.md`](benchmarks/cua-hybrid-baseline.md) for the offline
 BEFORE vs. AFTER benchmark (`swift run localbrain-harness --cua-bench`).
@@ -664,9 +665,9 @@ BEFORE vs. AFTER benchmark (`swift run localbrain-harness --cua-bench`).
     dedicated grounding models on pointing/grounding turns and runs them at `temperature: 0.0`.
   - `ActionAdapter` supports `coordinateRange = 0...1000`, Qwen3.5/Holo XML
     `<tool_call><function=...>`, direct tool names (`{"name":"click",...}`), 4-element
-    `[x1,y1,x2,y2]` bbox centers, `.clickRef`/`.typeRef`, `double_click`, `right_click`, targeted
-    `scrollAt`, and `"submit": true` expansion to `[type, .key("return")]`; `PointingTagParser`
-    adds Holo JSON/XML/point fallbacks.
+    `[x1,y1,x2,y2]` bbox centers, `.clickRef`/`.typeRef`, `.menu`, `.drag`, `.hover`,
+    `double_click`, `right_click`, targeted `scrollAt`, and `"submit": true` expansion to
+    `[type, .key("return")]`; `PointingTagParser` adds Holo JSON/XML/point fallbacks.
   - `OpenAICompatClient` enforces zero-redirect localhost hardening via `NoRedirectDelegate` and
     reassembles streamed SSE `delta.tool_calls` chunks.
 - **Execution modes (`DriveExecutionMode`):** `DriveModelGuard.executionMode(...)` and
@@ -703,9 +704,13 @@ BEFORE vs. AFTER benchmark (`swift run localbrain-harness --cua-bench`).
     traversal (`depth <= 3, visited <= 24, fragments <= 4`, skipping `AXSecureTextField` subtrees);
     `AXStaleLabelGuard` runs a 1-IPC live stale-label check immediately before `AXPress`.
   - `AXElectronEnabler` keys assistive activation by `(PID, startTime)` with a **`3.0 s`** backoff
-    on `.apiDisabled`/`.cannotComplete`, and `AXSettlePoller` (`30 ms` poll / `150 ms` stability /
+    on `.apiDisabled`/`.cannotComplete`, `AXSettlePoller` (`30 ms` poll / `150 ms` stability /
     `500 ms` no-change fast exit / `2500 ms` cap + layer-0 `CGWindowList` diff) replaces fixed
-    post-action Drive sleeps. Verified offline by `Tests/LocalClickyActionsTests` (`24` tests).
+    post-action Drive sleeps, and **`AXMenuBarActions.swift`** provides native `AXMenuBar` direct
+    execution (`menuBarItems` discovery + background-safe `pressMenuItem` honoring `SendGuard`).
+    `.menu`, `.drag`, and `.hover` are wired end-to-end across `AgentAction`, `ActionAdapter`,
+    `RiskGate`, `DriveInputExecutor`, and `DriveAgentRun`. Verified offline by
+    `Tests/LocalClickyActionsTests` (`36` tests).
   - **Why pure-Swift `AXBackend` (vs. external browser daemons):** LocalClicky keeps pure-Swift
     `AXBackend` as its core engine so there is zero TCC permission split across helper binaries
     and full parity across **Safari**, **Chromium**, and **native macOS desktop apps**, while
@@ -717,16 +722,30 @@ BEFORE vs. AFTER benchmark (`swift run localbrain-harness --cua-bench`).
   `~/Library/Application Support/LocalClicky/app-skills/*/SKILL.md` (host > bundleID priority,
   capped at `<= 3,500` chars) are injected on screen, pointing, and Drive turns across **Studio
   Broker**, **T3 Pi**, and **T3 Maple** — leaving pinned `inkDescribe` byte-for-byte untouched.
-- **Safety, controls & sleep hygiene:** `RiskGate` evaluates every action with `SendGuard`,
-  payment/delete refusal, blocked-app checks, shell/AppleScript refusal (`ActionAdapter.refusedChannels`),
-  and first-action / submit / cross-app / foreground consent card rules (`DriveRunPanel`,
-  `CardKeyGuard`). Users can enable global **`Drive dry-run (plan only)`** mode and tune mouse
-  takeover sensitivity via `InputInterlock.InterlockSensitivity` (**`Sensitive`** `5 pt` /
-  **`Standard`** `12 pt` / **`Drift-tolerant`** `16 pt`, `64 pt` cap), while
-  `NSWorkspace.willSleepNotification` tears down active audio cleanly before macOS sleeps.
-  `swift run localbrain-harness --drive-sim` runs 12 deterministic headless checks covering both
-  `Vision + AX` and text-only `AX-only` Maple runs, and `swift run localbrain-harness --cua-bench`
-  verifies all 5 offline benchmark suites (`docs/benchmarks/cua-hybrid-baseline.md`).
+- **Safety, Per-App Trust Policies, mid-flight Steering/Pause/Undo & Drive HUD telemetry:**
+  - `RiskGate` evaluates every action with `SendGuard`, payment/delete refusal, blocked-app checks,
+    shell/AppleScript refusal (`ActionAdapter.refusedChannels`), and first-action / submit /
+    cross-app / foreground consent card rules (`DriveRunPanel`, `CardKeyGuard`, `"Yes (Return)"` /
+    `"No (Esc)"` buttons with a live timeout countdown bar, and deduplicated
+    `DriveNarration.stopNote`).
+  - **Per-App Trust Policies (`DriveTrustPolicy.swift`):** soft-ask consent cards offer
+    **`Always in <App>`** (host-scoped for web pages) and surface revocable trust chips inside the
+    Drive drawer whenever non-empty; **`SendGuard`, passwords, payments, delete, and blocked system
+    apps remain architecturally non-overridable**.
+  - **Mid-flight Steering, Pause/Resume & Undo (`AgentDirective`):** `AgentLoop` handles
+    `.pause`, `.resume`, `.steer(String)`, and `.undoLastStep`, exposed via active-only
+    **Pause / Resume**, **Steer**, and **Undo** controls on `DriveRunPanel`.
+  - **Live telemetry & unmistakable Dry-Run signaling:** while active, `DriveRunPanel` renders
+    compact active-only telemetry (`Step N / M`, `Batch i/k`, `Refining target · crop-zoom…`,
+    `Background AX` / `Foreground` / `Dry-Run`, `Skill: <Name>`). Enabling global
+    **`Drive dry-run (plan only)`** displays unmistakable amber **`DRY-RUN · NO CLICKS`** badges
+    across the popover, Drive HUD, and dashed amber `GhostPointerWindow`.
+  - Mouse takeover sensitivity is tunable via `InputInterlock.InterlockSensitivity` (**`Sensitive`**
+    `5 pt` / **`Standard`** `12 pt` / **`Drift-tolerant`** `16 pt`, `64 pt` cap), while
+    `NSWorkspace.willSleepNotification` tears down active audio cleanly before macOS sleeps.
+    `swift run localbrain-harness --drive-sim` runs 12 deterministic headless checks covering both
+    `Vision + AX` and text-only `AX-only` Maple runs, and `swift run localbrain-harness --cua-bench`
+    verifies all 5 offline benchmark suites (`docs/benchmarks/cua-hybrid-baseline.md`).
 
 ## Choosing your models
 
@@ -756,8 +775,17 @@ each structurally incapable of anything destructive:
   `.desktopCommand`) resolves instant (`< 15 ms`, `0` LLM calls) desktop actions: tab switching
   (`next tab`, `previous tab`, `tab 1..9`), navigation (`go back`, `go forward`), zoom
   (`zoom in`, `zoom out`, `reset zoom`), scrolling + `15 s` stateful `"a little more"` repeat
-  (armed strictly after a confirmed local scroll), bare `double click` / `right click` at the
-  cursor, and `copy screenshot` — with strict non-hijack and `SendGuard` safety.
+  (armed strictly after a confirmed local scroll), `"undo that"` / `"redo that"` (`cmd+z` /
+  `cmd+shift+z`), bare `double click` / `right click` at the cursor, and `copy screenshot` — with
+  strict non-hijack and `SendGuard` safety.
+- **Direct voice dictation & in-place selection rewrite (`VoiceWritingIntent.swift`,
+  `SelectedTextReader.swift`)** — `.directDictate` inserts `"dictate ..."` / `"type ..."` directly
+  into the focused text field at `0` LLM calls, while `.rewriteSelection` transforms highlighted
+  text in place (`"make this shorter"`, `"fix grammar"`, `"translate this to Bengali"`, etc.) at
+  `0` images across Studio Broker, T3 Pi, and T3 Maple in EN + বাংলা. Writes go through
+  `SelectedTextReader.insertOrReplaceFocusedText` (direct `AXSelectedText` write with a
+  clipboard-preserving `Cmd+V` fallback), strictly gated by `AXSecureFieldGate` so password and
+  secure fields are never read or modified.
 - **Browser** — `BrowserCommandPlanner` (pure, in `LocalBrainKit`) maps "open a new
   tab, go to my gmail, and open up a draft" to concrete URLs via a known‑site table
   (a draft → Gmail's real compose URL); `BrowserActionExecutor` opens them with
@@ -976,7 +1004,31 @@ conversation or leaking onto screen shares (see
      **`388 pt`** untruncated auto-scrolling stack separating boxed **`FOR YOU · WHY IT'S A FLAG`**
      (`WHY TO CHECK` / `WHY IT LOOKS OK`) from **`SAY TO THEM`** (`ASK:`), with Rough/Excalidraw
      double-pass ink glyphs, tactical `AnswerCueMove` badges, wavy `Pause & ask` underlines,
-     `sharingType = .none` (invisible on Zoom/Meet screen shares), and zero audio output.
+     1-click **Copy**, `.textSelection(.enabled)`, streaming card dismiss `×`, `reduceMotion`
+     support, VoiceOver high-severity announcements, `sharingType = .none` (invisible on Zoom/Meet
+     screen shares), and zero audio output.
+
+## Panel UX, Screen-Share Privacy Parity & Multi-Monitor HUD Coordination
+
+- **Full screen-share invisibility parity (`sharingType = .none`):** `MenuBarPanelManager` and
+  `CompanionResponseOverlay` both set `sharingType = .none`, joining `ChatHistoryNotchPanel`,
+  `AdvocateOverlayWindow`, `LiveCompanionOverlayWindow`, `DriveRunPanel`, `DraftRunPanel`,
+  `AgentRunPanel`, `VisualStagePanel`, `SketchControlsPillWindow`, and `KeptSketchWindows` so the
+  menu-bar popover and every overlay stay invisible on Zoom/Meet/Teams screen shares.
+- **Collapsible popover drawers & design polish (`CompanionPanelView.swift`,
+  `ModelCreatorSheet.swift`, `DesignSystem.swift`):** the `348 pt` popover keeps active engine and
+  per-role model pickers front and center (with `· Grounder` badges on dedicated grounding models)
+  and groups secondary sections (**`Voice & Language`**, **`Silent Advocate & Answer Cue`**,
+  **`Computer Use (Drive)`**, **`Overlay & Web`**) inside `@AppStorage`-persisted collapsible
+  drawers with live status chips, consistent `.controlSize(.mini)` switches, a 1-line **App
+  Skills** row with **Open Folder**, revocable `DriveTrustPolicy` chips (shown only when
+  non-empty), and WCAG AA `DS.Colors.textTertiary`. `ModelCreatorSheet` includes the **`Drive`**
+  role toggle alongside `Chat`, `Vision`, and `Grounding`.
+- **Multi-monitor non-overlapping HUD stacking (`TopRightHUDRegistry` in
+  `AdvocateOverlayWindow.swift`):** coordinates vertical top-right stacking across **Live
+  Companion**, **Advocate**, **Drive**, **Draft**, and **Agent** panels so concurrent overlays
+  never collide, tracks the active cursor screen, and re-clamps frames cleanly on
+  `NSApplication.didChangeScreenParametersNotification`.
 
 ## Tap-to-Toggle Dictation & Continuous Live Companion
 
@@ -1064,27 +1116,31 @@ split cleanly between pure `LocalBrainKit` state and an AppKit/SwiftUI overlay:
     `becomesKeyOnlyIfNeeded = true`, `canBecomeMain = false`, and `sharingType = .none` (screen-share
     and screenshot invisible), managed by `ChatHistoryNotchWindowController` and rendering
     `ChatHistoryNotchView` driven by `ChatHistoryNotchModel`.
-  - Hovering, scrolling, or clicking `Copy`, `Copy All`, `Pin`, or `Clear` never steals focus from
-    Safari, Xcode, or Zoom; clicking the collapsed top-center pill or the bottom composer bar
-    focuses the text field immediately (`Escape` or clicking outside resigns key cleanly).
+  - Hovering, scrolling, or clicking `Copy`, `Copy All`, `Pin`, or 2-tap `Clear?` never steals
+    focus from Safari, Xcode, or Zoom; clicking the collapsed top-center pill or the bottom
+    composer bar focuses the text field immediately (`Escape` blurs and restores focus to the
+    frontmost app cleanly; clicking outside resigns key). Interactive buttons use
+    `.pointerCursor()`.
   - Rests as a slim **`176 × 24` pt** dark-glass pill with a flat top edge flush with
     `screen.visibleFrame.maxY` directly below the macOS menu bar / MacBook hardware notch, and
     expands smoothly on hover (**`70 ms`** open intent, **`340 ms`** grace close) or click into a
     **`468 pt`-wide** scrollable dark-glass dropdown with live-streaming reply bubbles, source-tagged
     `You` / `You · Typed` / `You · Live` and `LocalClicky` cards, engine/route/latency/timestamp
-    badges, per-message **`Copy`**, **`Copy All`**, **`Pin`**, and **`Clear`**. Auto-collapse is
-    suppressed while pinned, focused, holding unsent draft text, or streaming a response, and
-    multi-monitor positioning locks onto `anchoredScreen` while expanded or pinned.
+    badges, emerald **`⚡ Local · 0 LLM`** badges on zero-LLM desktop/browser/app/clipboard routes,
+    per-message **`Copy`**, **`Copy All`**, **`Pin`**, and 2-tap **`Clear?`** confirm.
+    Auto-collapse is suppressed while pinned, focused, holding unsent draft text, or streaming a
+    response, and multi-monitor positioning locks onto `anchoredScreen` while expanded or pinned.
   - **Bottom composer bar & unified pipeline (`CompanionManager.swift`):** includes a compact
-    **Mic** button (start/stop voice right from the notch), **TextField** (`Return` sends, `Escape`
-    blurs), **Speak Aloud** toggle (`ModelPreferences.speakTextChatReplies`, **silent by default**
-    for typed turns so quiet rooms/meetings stay silent, 1-click toggleable), and **Send / Stop**.
+    **Mic** button (start/stop voice right from the notch), a multiline **`1...4`-line composer**
+    (`Return` sends, `Escape` blurs and restores frontmost-app focus), **Speak Aloud** toggle
+    (`ModelPreferences.speakTextChatReplies`, **silent by default** for typed turns so quiet
+    rooms/meetings stay silent, 1-click toggleable), and **Send / Stop**.
     Typed turns run through the exact same unified `CompanionManager` pipeline across **Studio
     Broker**, **T3 Pi**, and **T3 Maple** (Chat, Screen/OCR, Safari/Browser Page Q&A,
     Pointing/Clicking, 2D Sketch, 3D Visual Stage, Web Lookup, Computer Use/Drive, Drafts, Bear
     Notes, Spotify, Timers, Bengali/English, and Self-Introspection).
 - **Configuration & self-introspection:** toggled via `ModelPreferences.showChatHistoryNotch`
-  (**"Top-center chat history notch"** in **Overlay & Drawing**, default **ON**) and
+  (**"Top-center chat history notch"** in **Overlay & Web**, default **ON**) and
   `ModelPreferences.speakTextChatReplies` (default **OFF** / silent), and surfaced by
   `LocalClickySelfGuide` (*"can I type to you?"*, *"how do I use text chat?"*, *"how do I see my
   chat history?"*).
