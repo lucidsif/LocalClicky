@@ -213,8 +213,9 @@ public enum DriveForeground {
     public static func needs(_ action: AgentAction, hasTarget: Bool, canSetValue: Bool, canPress: Bool = true) -> Bool {
         switch action {
         case .click, .clickRef: return !(hasTarget && canPress)
+        case .doubleClick, .rightClick: return true
         case .type, .typeRef: return !(hasTarget && canSetValue)
-        case .key, .scroll: return true
+        case .key, .scroll, .scrollAt: return true
         case .openApp, .openURL, .wait, .askUser, .done: return false
         }
     }

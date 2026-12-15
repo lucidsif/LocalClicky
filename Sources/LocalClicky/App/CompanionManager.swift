@@ -414,6 +414,7 @@ final class CompanionManager: ObservableObject {
     /// A draft request that named no service, kept for the next turn's "gmail" or "fastmail".
     private var pendingDraftRequest: EmailDraftRequest?
     private var currentResponseIdentifier: UUID?
+    private var willSleepCancellable: AnyCancellable?
 
     @Published private(set) var isDriving = false {
         didSet {
@@ -898,6 +899,13 @@ final class CompanionManager: ObservableObject {
         print("🔑 LocalClicky start — accessibility: \(hasAccessibilityPermission), screen: \(hasScreenRecordingPermission), mic: \(hasMicrophonePermission), introSeen: \(hasSeenIntro)")
         startPermissionPolling()
         bindVoiceAndShortcutControllers()
+        willSleepCancellable?.cancel()
+        willSleepCancellable = NSWorkspace.shared.notificationCenter
+            .publisher(for: NSWorkspace.willSleepNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.handleSystemWillSleep()
+            }
         refreshVoiceEngines()
         refreshProviders()
 
@@ -1438,7 +1446,35 @@ final class CompanionManager: ObservableObject {
         }
     }
 
+    /// Tears down active microphone capture, Advocate/System audio listeners, Live Companion,
+    /// and TTS playback right before macOS sleeps so CoreAudio / AudioUnit graphs never wedge across wake.
+    private func handleSystemWillSleep() {
+        print("😴 System will sleep — tearing down active audio capture, listeners, Live Companion, and TTS.")
+        cancelPendingClick()
+        if isAdvocateActive {
+            stopAdvocateMode()
+        }
+        if isLiveCompanionActive {
+            stopLiveCompanionMode()
+        }
+        if isEnrollingUserVoice {
+            cancelUserVoiceEnrollment()
+        }
+        advocateAudioListener.stop()
+        systemAudioListener.stop()
+        voiceSessionController.cancelActiveDictation()
+        speechSynthesizer.stopPlayback()
+        currentResponseTask?.cancel()
+        currentResponseTask = nil
+        currentResponseIdentifier = nil
+        if voiceState != .idle {
+            voiceState = .idle
+        }
+    }
+
     func stop() {
+        willSleepCancellable?.cancel()
+        willSleepCancellable = nil
         stopAdvocateMode()
         stopLiveCompanionMode()
         chatHistoryCopyResetTask?.cancel()
@@ -3028,11 +3064,18 @@ final class CompanionManager: ObservableObject {
                 syncChatHistoryNotchEntries()
                 let notchStreamThrottle = NotchStreamThrottle(minInterval: 0.08)
                 let streamRouteLabel = inferenceTurnLabel
+                let turnTemperature: Double = {
+                    if (wantsPointing || roleForTurn == .grounding),
+                       LocalModels.isDedicatedGroundingModel(resolvedTarget.modelId) {
+                        return 0.0
+                    }
+                    return (cursorScreenCapture == nil && !wantsSketch) ? 0.7 : 0.3
+                }()
                 let (responseText, turnMetrics) = try await streamInferenceTurn(
                     target: resolvedTarget,
                     role: roleForTurn,
                     messages: chatMessages,
-                    temperature: (cursorScreenCapture == nil && !wantsSketch) ? 0.7 : 0.3,
+                    temperature: turnTemperature,
                     maxTokens: answerMaxTokens,
                     thinkingLevel: turnThinkingLevel,
                     resetSession: shouldResetSession,
@@ -3273,6 +3316,43 @@ final class CompanionManager: ObservableObject {
                     case .earlyWithdrawn:
                         print("⚠️ The final parse has no point but the cursor already left early; not clicking.")
                     }
+
+                    // Conditional 2-pass Crop-Zoom on .screenPoint / .screenClick vision turns when
+                    // PointSnap returned .none (AX/window snap missed) and the image is large enough.
+                    if wantsPointing,
+                       !useExactPixelPointingCoordinates,
+                       resolvedTarget.supportsVision,
+                       pointingSucceeded,
+                       snapKind == "none",
+                       !Task.isCancelled,
+                       let pass1Px = snappedPointPx ?? pointing.centerInImagePixels,
+                       max(capture.screenshotWidthInPixels, capture.screenshotHeightInPixels) >= 640,
+                       let refinedPx = await refinePointWithCropZoom(
+                           pass1ImagePoint: pass1Px,
+                           label: matchedLabel ?? pointing.label ?? pointingInfo.object,
+                           userQuestion: transcript,
+                           capture: capture,
+                           target: resolvedTarget,
+                           role: roleForTurn,
+                           activeModelId: turnMetrics.modelId
+                       ),
+                       !Task.isCancelled {
+                        let refinedOutcome = await snappedImageOutcome(
+                            refinedPx,
+                            label: pointing.label,
+                            info: pointingInfo,
+                            in: capture
+                        )
+                        snappedPointPx = refinedOutcome.imagePoint
+                        snapKind = refinedOutcome.snapKind
+                        matchedLabel = refinedOutcome.matchedLabel ?? matchedLabel
+                        clickLocation = dispatchPointerFlight(
+                            toImagePoint: refinedOutcome.imagePoint,
+                            label: matchedLabel ?? pointing.label,
+                            in: capture
+                        )
+                    }
+
                     if wantsGrounding {
                         let frame = capture.displayFrame
                         let displaySummary = "(\(Int(frame.origin.x.rounded())), \(Int(frame.origin.y.rounded()))) \(Int(frame.width.rounded()))x\(Int(frame.height.rounded()))"
@@ -6425,6 +6505,8 @@ final class CompanionManager: ObservableObject {
             maxScreenshotEdge: edgeCap,
             contextWindow: driveContextWindow,
             timeoutChoice: ModelPreferences.driveCardTimeout,
+            dryRun: ModelPreferences.driveDryRun,
+            interlockSensitivity: ModelPreferences.interlockSensitivity,
             keyDowns: voiceSessionController.keyDownFlagsPublisher,
             speak: { [weak self] line in
                 guard speakAloud else { return }
@@ -6820,6 +6902,103 @@ final class CompanionManager: ObservableObject {
             snapKind: outcome.result.kind.rawValue,
             matchedLabel: outcome.result.matchedLabel
         )
+    }
+
+    /// Conditional Pass-2 crop-zoom refinement for `.screenPoint` / `.screenClick` vision turns
+    /// when Pass-1 `PointSnap` returned `.none`. Crops around the Pass-1 point with `CropZoomGeometry`,
+    /// re-queries the grounding model at `temperature: 0.0`, parses with `PointingTagParser.parse`,
+    /// and remaps back to full screenshot pixels. Always fail-safe (returns `nil` on any failure).
+    private func refinePointWithCropZoom(
+        pass1ImagePoint: CGPoint,
+        label: String?,
+        userQuestion: String,
+        capture: CompanionScreenCapture,
+        target: ResolvedRoleTarget,
+        role: ModelRole,
+        activeModelId: String
+    ) async -> CGPoint? {
+        let width = CGFloat(capture.screenshotWidthInPixels)
+        let height = CGFloat(capture.screenshotHeightInPixels)
+        guard width > 0, height > 0 else { return nil }
+
+        let pass1Normalized = CGPoint(
+            x: min(max((pass1ImagePoint.x / width) * 1000.0, 0), 1000),
+            y: min(max((pass1ImagePoint.y / height) * 1000.0, 0), 1000)
+        )
+        guard let crop = CompanionScreenCaptureUtility.makeCropZoomJPEG(
+            from: capture.imageData,
+            aroundNormalizedPoint: pass1Normalized,
+            minLongEdge: 640
+        ) else {
+            return nil
+        }
+
+        let usesNorm1000 = LocalModels.usesNormalized1000PointingCoordinates(activeModelId)
+        let cropSystem: String
+        if usesNorm1000 {
+            cropSystem = "you are localclicky. this is a zoomed-in crop (\(crop.cropWidthInPixels)x\(crop.cropHeightInPixels) px) of the user's screen. reply with ONLY one pointing tag: [POINT:x,y:label] where x,y are integer coordinates on a 0 to 1000 grid inside THIS zoomed crop (0,0 top-left, 1000,1000 bottom-right) marking the exact center of the target element. if the target is not visible in this crop, reply [POINT:none]."
+        } else {
+            cropSystem = "you are localclicky. this is a zoomed-in crop (\(crop.cropWidthInPixels)x\(crop.cropHeightInPixels) px) of the user's screen. reply with ONLY one pointing tag: [POINT:x,y:label] where x,y are integer pixel coordinates inside THIS \(crop.cropWidthInPixels)x\(crop.cropHeightInPixels) crop (0,0 top-left, x right, y down) marking the exact center of the target element. if the target is not visible in this crop, reply [POINT:none]."
+        }
+
+        let cleanedLabel = label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let cropUser: String
+        if !cleanedLabel.isEmpty {
+            cropUser = "Locate the exact center of \"\(cleanedLabel)\" for the request: \(userQuestion)"
+        } else {
+            cropUser = "Locate the exact center of the requested element: \(userQuestion)"
+        }
+
+        do {
+            let (cropReply, cropMetrics) = try await streamInferenceTurn(
+                target: target,
+                role: role,
+                messages: [
+                    .system(cropSystem),
+                    .user(cropUser, images: [crop.jpegData]),
+                ],
+                temperature: 0.0,
+                maxTokens: 96,
+                thinkingLevel: .off,
+                resetSession: true,
+                turnHeader: nil,
+                allowFailover: false,
+                onAccumulated: { _ in }
+            )
+            guard !Task.isCancelled else { return nil }
+            let parsed = PointingTagParser.parse(from: cropReply)
+            guard let rawCenter = parsed.centerInImagePixels else { return nil }
+
+            let remapped: (pixelPoint: CGPoint, normalizedPoint: CGPoint)
+            let effectiveModelId = cropMetrics.modelId.isEmpty ? activeModelId : cropMetrics.modelId
+            if LocalModels.usesNormalized1000PointingCoordinates(effectiveModelId) {
+                guard rawCenter.x >= 0, rawCenter.x <= 1000,
+                      rawCenter.y >= 0, rawCenter.y <= 1000 else {
+                    return nil
+                }
+                remapped = CropZoomGeometry.remapPoint(
+                    cropNormalizedPoint: rawCenter,
+                    cropRect: crop.cropRect,
+                    fullImageSize: crop.fullImageSize
+                )
+            } else {
+                guard rawCenter.x >= 0, rawCenter.x <= CGFloat(crop.cropWidthInPixels),
+                      rawCenter.y >= 0, rawCenter.y <= CGFloat(crop.cropHeightInPixels) else {
+                    return nil
+                }
+                remapped = CropZoomGeometry.remapPixelPoint(
+                    cropPixelPoint: rawCenter,
+                    cropRect: crop.cropRect,
+                    fullImageSize: crop.fullImageSize
+                )
+            }
+
+            print("🔍 Crop-zoom Pass-2 refined point: (\(Int(pass1ImagePoint.x)), \(Int(pass1ImagePoint.y))) px → (\(Int(remapped.pixelPoint.x.rounded())), \(Int(remapped.pixelPoint.y.rounded()))) px")
+            return remapped.pixelPoint
+        } catch {
+            print("⚠️ Crop-zoom Pass-2 skipped (\(error.localizedDescription)); keeping Pass-1 point.")
+            return nil
+        }
     }
 
     private static func extractPointTagExcerpt(from responseText: String) -> String {

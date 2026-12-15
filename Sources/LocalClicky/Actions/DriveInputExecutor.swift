@@ -79,4 +79,61 @@ enum DriveInputExecutor {
         event?.setIntegerValueField(.eventSourceUserData, value: InputInterlock.agentEventTag)
         event?.post(tap: .cghidEventTap)
     }
+
+    /// Synthesizes a real double left-click (clickCount 1 then 2) at `cgGlobalPoint`.
+    static func doubleClick(atCGGlobalPoint cgGlobalPoint: CGPoint) {
+        let source = source()
+        CGWarpMouseCursorPosition(cgGlobalPoint)
+        CGAssociateMouseAndMouseCursorPosition(boolean_t(1))
+
+        for clickState in Int64(1)...Int64(2) {
+            let down = CGEvent(
+                mouseEventSource: source,
+                mouseType: .leftMouseDown,
+                mouseCursorPosition: cgGlobalPoint,
+                mouseButton: .left
+            )
+            let up = CGEvent(
+                mouseEventSource: source,
+                mouseType: .leftMouseUp,
+                mouseCursorPosition: cgGlobalPoint,
+                mouseButton: .left
+            )
+            down?.setIntegerValueField(.mouseEventClickState, value: clickState)
+            up?.setIntegerValueField(.mouseEventClickState, value: clickState)
+            down?.setIntegerValueField(.eventSourceUserData, value: InputInterlock.agentEventTag)
+            up?.setIntegerValueField(.eventSourceUserData, value: InputInterlock.agentEventTag)
+            down?.post(tap: .cghidEventTap)
+            usleep(40_000)
+            up?.post(tap: .cghidEventTap)
+            if clickState == 1 {
+                usleep(50_000)
+            }
+        }
+    }
+
+    /// Synthesizes a real right-click (context menu click) at `cgGlobalPoint`.
+    static func rightClick(atCGGlobalPoint cgGlobalPoint: CGPoint) {
+        let source = source()
+        CGWarpMouseCursorPosition(cgGlobalPoint)
+        CGAssociateMouseAndMouseCursorPosition(boolean_t(1))
+
+        let down = CGEvent(
+            mouseEventSource: source,
+            mouseType: .rightMouseDown,
+            mouseCursorPosition: cgGlobalPoint,
+            mouseButton: .right
+        )
+        let up = CGEvent(
+            mouseEventSource: source,
+            mouseType: .rightMouseUp,
+            mouseCursorPosition: cgGlobalPoint,
+            mouseButton: .right
+        )
+        down?.setIntegerValueField(.eventSourceUserData, value: InputInterlock.agentEventTag)
+        up?.setIntegerValueField(.eventSourceUserData, value: InputInterlock.agentEventTag)
+        down?.post(tap: .cghidEventTap)
+        usleep(60_000)
+        up?.post(tap: .cghidEventTap)
+    }
 }

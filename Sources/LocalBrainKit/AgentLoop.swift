@@ -148,7 +148,7 @@ public final class AgentLoop {
 
     /// How far a target may move between choosing it and acting on it, per edge, in points.
     static let frameToleranceInPoints: CGFloat = 8
-    static let historySteps = 3
+    static let historySteps = 6
     /// The start of a refusal line; the rest is the gate's reason.
     public nonisolated static let refusalPrefix = "i won't do that: "
 
@@ -164,6 +164,7 @@ public final class AgentLoop {
                     systemPrompt: String? = nil) async -> AgentRunEnd {
         startedAt = world.now()
         pausedSeconds = 0
+        var loopGuard = DriveLoopGuard()
         let trimmedPrompt = systemPrompt?.trimmingCharacters(in: .whitespacesAndNewlines)
         let system = (trimmedPrompt?.isEmpty == false ? trimmedPrompt! : LocalPrompts.agentSystem + "\n\ntask: \(task)")
         while true {
@@ -181,106 +182,153 @@ public final class AgentLoop {
 
             let parsed: ParsedReply
             switch ActionAdapter.parseReply(reply) {
-            case .failure:
+            case .failure(let parseError):
                 unreadableInARow += 1
                 log(step: "unreadable", outcome: "unreadable", modelMillis: modelMillis)
-                history.append("your last reply was not one valid action.")
+                history.append(parseError.modelFeedback)
                 if unreadableInARow >= 2 { return await finish(.unreadable) }
                 continue
             case .success(let reply):
                 unreadableInARow = 0
                 parsed = reply
             }
-            let action = parsed.action
-            let summary = Self.summary(of: action)
 
-            let hasTarget: Bool
-            switch action {
-            case .click, .clickRef, .type, .typeRef: hasTarget = true
-            default: hasTarget = false
-            }
-            let target = hasTarget ? await world.target(for: action) : nil
-            let context = StepContext(
-                taskText: task, taskApp: taskApp, frontAppName: observation.frontAppName,
-                frontBundleID: observation.frontBundleID, targetRole: target?.role, targetLabel: target?.label,
-                targetIsSecureField: target?.isSecure ?? false, pageHost: observation.pageHost, taskHost: taskHost,
-                isFirstActionInApp: !actedApps.contains(Self.appKey(observation)))
+            let screenSignature = DriveLoopGuard.normalizeScreenSignature(observation.accessibilitySummary)
+            let isBatch = parsed.actions.count > 1
 
-            var consent: ConsentRecord?
-            let verdict = RiskGate.judge(action, context)
-            switch verdict {
-            case .refuse(let reason):
-                refusedInARow += 1
-                await world.announce(Self.refusalPrefix + reason, kind: .refusal)
-                log(step: action.caseName, action: action, verdict: "refuse", outcome: "refused", modelMillis: modelMillis)
-                history.append("\(summary) -> refused. \(reason)")
-                if refusedInARow >= 2 { return await finish(.refused) }
-                continue
-            case .ask(let reason):
-                refusedInARow = 0
-                let (answer, record) = await ask(.risk, "\(reason) \(summary). yes or no?", reason: reason, action: action,
-                                                 observation: observation, target: target)
-                consent = record
-                guard answer == .yes else {
-                    log(step: action.caseName, action: action, verdict: "ask", consent: consent, outcome: "declined",
-                        modelMillis: modelMillis)
-                    return await finish(.declined)
+            batchLoop: for (batchIndex, action) in parsed.actions.enumerated() {
+                if batchIndex > 0 {
+                    if let end = stopReason() { return await finish(end) }
                 }
-            case .allow:
-                refusedInARow = 0
-            }
 
-            // done and ask_user end the run; they only reach here as allowed.
-            switch action {
-            case .done(let text):
-                log(step: action.caseName, action: action, verdict: "allow", outcome: "done", modelMillis: modelMillis)
-                return await finish(.done(text))
-            case .askUser(let question):
-                log(step: action.caseName, action: action, verdict: "allow", outcome: "askedUser", modelMillis: modelMillis)
-                return await finish(.askedUser(question))
-            default: break
-            }
+                let summary = Self.summary(of: action)
 
-            var useForeground = foreground
-            if !foreground && world.needsForeground(action, target: target) {
-                let (answer, record) = await ask(.foreground,
-                    "this step needs the real keys or mouse in \(observation.frontAppName): \(summary). bring it to the front? yes or no.",
-                    reason: "", action: action, observation: observation, target: target)
-                consent = record
-                guard answer == .yes else {
+                let hasTarget: Bool
+                let requiresResolvedTarget: Bool
+                switch action {
+                case .click, .doubleClick, .rightClick, .type:
+                    hasTarget = true
+                    requiresResolvedTarget = false
+                case .clickRef, .typeRef:
+                    hasTarget = true
+                    requiresResolvedTarget = batchIndex > 0
+                case .scrollAt(_, _, let ref, _, _):
+                    hasTarget = ref != nil
+                    requiresResolvedTarget = false
+                default:
+                    hasTarget = false
+                    requiresResolvedTarget = false
+                }
+                let target = hasTarget ? await world.target(for: action) : nil
+                if requiresResolvedTarget && target == nil {
+                    history.append("\(summary) -> skipped (target ref unavailable in batch)")
+                    break batchLoop
+                }
+
+                let context = StepContext(
+                    taskText: task, taskApp: taskApp, frontAppName: observation.frontAppName,
+                    frontBundleID: observation.frontBundleID, targetRole: target?.role, targetLabel: target?.label,
+                    targetIsSecureField: target?.isSecure ?? false, pageHost: observation.pageHost, taskHost: taskHost,
+                    isFirstActionInApp: !actedApps.contains(Self.appKey(observation)))
+
+                var consent: ConsentRecord?
+                let stepModelMillis = batchIndex == 0 ? modelMillis : 0
+                let verdict = RiskGate.judge(action, context)
+                switch verdict {
+                case .refuse(let reason):
+                    refusedInARow += 1
+                    await world.announce(Self.refusalPrefix + reason, kind: .refusal)
+                    log(step: action.caseName, action: action, verdict: "refuse", outcome: "refused", modelMillis: stepModelMillis)
+                    history.append("\(summary) -> refused. \(reason)")
+                    if refusedInARow >= 2 { return await finish(.refused) }
+                    break batchLoop
+                case .ask(let reason):
+                    refusedInARow = 0
+                    let (answer, record) = await ask(.risk, "\(reason) \(summary). yes or no?", reason: reason, action: action,
+                                                     observation: observation, target: target)
+                    consent = record
+                    guard answer == .yes else {
+                        log(step: action.caseName, action: action, verdict: "ask", consent: consent, outcome: "declined",
+                            modelMillis: stepModelMillis)
+                        return await finish(.declined)
+                    }
+                case .allow:
+                    refusedInARow = 0
+                }
+
+                // done and ask_user end the run; they only reach here as allowed.
+                switch action {
+                case .done(let text):
+                    log(step: action.caseName, action: action, verdict: "allow", outcome: "done", modelMillis: stepModelMillis)
+                    return await finish(.done(text))
+                case .askUser(let question):
+                    log(step: action.caseName, action: action, verdict: "allow", outcome: "askedUser", modelMillis: stepModelMillis)
+                    return await finish(.askedUser(question))
+                default: break
+                }
+
+                var useForeground = foreground
+                if !foreground && world.needsForeground(action, target: target) {
+                    let (answer, record) = await ask(.foreground,
+                        "this step needs the real keys or mouse in \(observation.frontAppName): \(summary). bring it to the front? yes or no.",
+                        reason: "", action: action, observation: observation, target: target)
+                    consent = record
+                    guard answer == .yes else {
+                        log(step: action.caseName, action: action, verdict: Self.name(verdict), consent: consent,
+                            outcome: "declined", modelMillis: stepModelMillis)
+                        return await finish(.declined)
+                    }
+                    useForeground = true
+                }
+                // A card can wait for the whole consent window; the user may have taken over meanwhile.
+                if let end = stopReason() { return await finish(end) }
+
+                if let target, !(await targetUnchanged(target)) {
+                    await world.announce("the screen changed before i acted, so i skipped that step. nothing was done.",
+                                         kind: .notice)
                     log(step: action.caseName, action: action, verdict: Self.name(verdict), consent: consent,
-                        outcome: "declined", modelMillis: modelMillis)
-                    return await finish(.declined)
+                        foreground: useForeground, outcome: "targetChanged", modelMillis: stepModelMillis)
+                    history.append("\(summary) -> the target changed, nothing was done.")
+                    break batchLoop
                 }
-                useForeground = true
-            }
-            // A card can wait for the whole consent window; the user may have taken over meanwhile.
-            if let end = stopReason() { return await finish(end) }
 
-            if let target, !(await targetUnchanged(target)) {
-                await world.announce("the screen changed before i acted, so i skipped that step. nothing was done.",
-                                     kind: .notice)
-                log(step: action.caseName, action: action, verdict: Self.name(verdict), consent: consent,
-                    foreground: useForeground, outcome: "targetChanged", modelMillis: modelMillis)
-                history.append("\(summary) -> the target changed, nothing was done.")
-                continue
-            }
+                await world.announce(summary, kind: .step(action))
+                let effect = await world.execute(action, target: target, foreground: useForeground)
+                switch action {
+                case .openApp, .openURL:
+                    justOpened = true
+                    preOpenFrontAppName = observation.frontAppName
+                    preOpenForeground = useForeground
+                case .click, .clickRef, .doubleClick, .rightClick, .type, .typeRef, .key, .scroll, .scrollAt:
+                    actedApps.insert(Self.appKey(observation))
+                default: break
+                }
 
-            await world.announce(summary, kind: .step(action))
-            let effect = await world.execute(action, target: target, foreground: useForeground)
-            switch action {
-            case .openApp, .openURL:
-                justOpened = true
-                preOpenFrontAppName = observation.frontAppName
-                preOpenForeground = useForeground
-            case .click, .clickRef, .type, .typeRef, .key, .scroll:
-                actedApps.insert(Self.appKey(observation))
-            default: break
+                let outcome: String
+                if isBatch {
+                    outcome = "executed.batch"
+                } else if parsed.extraActionsCount > 0 {
+                    outcome = "executed.firstOfMany"
+                } else {
+                    outcome = "executed"
+                }
+                log(step: action.caseName, action: action, verdict: Self.name(verdict), effect: effect, consent: consent,
+                    foreground: useForeground, outcome: outcome, modelMillis: stepModelMillis)
+
+                let intervention = loopGuard.record(action: action, screenSignature: screenSignature, effect: effect)
+                var historyLine = "\(summary) -> \(effect.rawValue)"
+                switch intervention {
+                case .none:
+                    break
+                case .hint(let msg), .stop(let msg):
+                    historyLine += " [hint: \(msg)]"
+                }
+                history.append(historyLine)
+
+                if effect != .confirmed {
+                    break batchLoop
+                }
             }
-            log(step: action.caseName, action: action, verdict: Self.name(verdict), effect: effect, consent: consent,
-                foreground: useForeground, outcome: parsed.actionCount > 1 ? "executed.firstOfMany" : "executed",
-                modelMillis: modelMillis)
-            history.append("\(summary) -> \(effect.rawValue)")
         }
     }
 
@@ -383,11 +431,17 @@ public final class AgentLoop {
     static func summary(of action: AgentAction) -> String {
         switch action {
         case .click(let x, let y, let label): return label.isEmpty ? "click at \(x),\(y)" : "click \(label) at \(x),\(y)"
+        case .doubleClick(let x, let y, let label): return label.isEmpty ? "double-click at \(x),\(y)" : "double-click \(label) at \(x),\(y)"
+        case .rightClick(let x, let y, let label): return label.isEmpty ? "right-click at \(x),\(y)" : "right-click \(label) at \(x),\(y)"
         case .clickRef(let ref, let label): return label.isEmpty ? "click [\(ref)]" : "click \(label) [\(ref)]"
         case .type(let text, let into): return "type \"\(text)\"" + (into.map { " into \($0)" } ?? "")
         case .typeRef(let ref, let text, let into): return "type \"\(text)\"" + (into.map { " into \($0)" } ?? "") + " [\(ref)]"
         case .key(let combo): return "press \(combo)"
         case .scroll(let direction, let amount): return "scroll \(direction.rawValue) \(amount)"
+        case .scrollAt(let direction, let amount, let ref, let x, let y):
+            if let ref { return "scroll \(direction.rawValue) \(amount) at [\(ref)]" }
+            if let x, let y { return "scroll \(direction.rawValue) \(amount) at \(x),\(y)" }
+            return "scroll \(direction.rawValue) \(amount)"
         case .openApp(let name): return "open \(name)"
         case .openURL(let url): return "open \(url)"
         case .wait(let seconds): return "wait \(seconds) seconds"

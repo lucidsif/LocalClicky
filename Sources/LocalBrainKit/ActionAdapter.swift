@@ -2,12 +2,14 @@
 //  ActionAdapter.swift
 //  LocalBrainKit
 //
-//  Turns a model reply into one AgentAction. Two shapes are read: our flat JSON object
-//  ({"action":"click","x":..,"y":..}) and the Qwen/Mage computer_use tool call
-//  ({"name":"computer_use","arguments":{"action":"left_click","coordinate":[x,y]}}), bare, in a ```json
-//  fence or inside <tool_call> tags. A leading <think> block is dropped first. A reply that asks for a
-//  shell, terminal or AppleScript is an error, never an action, and so is anything this file cannot map.
-//  Nothing is clamped: a coordinate outside 0...999 is an error.
+//  Turns a model reply into one or more AgentActions (capped at `maxBatchActions`).
+//  Reads flat JSON ({"action":"click","x":..,"y":..}), multi-action batches
+//  ({"thought":"...","actions":[...]}), direct tool calls ({"name":"click","arguments":{...}}),
+//  Qwen/Mage computer_use tool calls, and Holo/Qwen3.5 XML <tool_call><function=...>
+//  blocks, bare, in a ```json fence or inside <tool_call> tags. A leading <think>
+//  block is dropped first. A reply that asks for a shell, terminal or AppleScript
+//  is an error, never an action, and so is anything this file cannot map.
+//  Nothing is clamped: a coordinate outside 0...1000 is an error.
 //
 
 import Foundation
@@ -22,15 +24,49 @@ public enum ParseError: Error, Equatable, Sendable {
     /// The reply asked for a shell, terminal or AppleScript channel; the payload is the word matched.
     case refusedChannel(String)
     case coordinateOutOfRange
+
+    /// Specific, actionable feedback fed back into `AgentLoop` history so the model can self-correct.
+    public var modelFeedback: String {
+        switch self {
+        case .noAction:
+            return "your last reply had no valid JSON action object. reply with {\"action\":...} or {\"actions\":[...]}."
+        case .malformed(let field):
+            return "invalid or missing field '\(field)' in your last action. fix '\(field)' and reply with valid JSON."
+        case .unknownAction(let name):
+            return "unknown action '\(name)'. use an allowed action (click_ref, type_ref, click, double_click, right_click, type, key, scroll, open_app, open_url, wait, ask_user, done)."
+        case .refusedChannel(let word):
+            return "'\(word)' is not allowed (no shell, terminal, or AppleScript). use GUI actions only."
+        case .coordinateOutOfRange:
+            return "coordinate out of range (0...1000). use integer x and y between 0 and 1000, or use click_ref with an [eN] ref."
+        }
+    }
 }
 
-/// The first action of a reply, and how many actions the reply held (the rest are dropped).
+/// One or more parsed actions from a single model reply (capped at `ActionAdapter.maxBatchActions`).
 public struct ParsedReply: Equatable, Sendable {
-    public let action: AgentAction
-    public let actionCount: Int
+    public let actions: [AgentAction]
+    public let thought: String?
+    public let extraActionsCount: Int
+
+    public var action: AgentAction { actions[0] }
+    public var actionCount: Int { actions.count }
+
+    public init(actions: [AgentAction], thought: String? = nil, extraActionsCount: Int = 0) {
+        self.actions = actions
+        self.thought = thought
+        self.extraActionsCount = extraActionsCount
+    }
+
+    public init(action: AgentAction, actionCount: Int = 1) {
+        self.actions = [action]
+        self.thought = nil
+        self.extraActionsCount = max(0, actionCount - 1)
+    }
 }
 
 public enum ActionAdapter {
+    public static let maxBatchActions = 6
+
     static let refusedChannelWords = ["bash", "shell", "terminal", "applescript", "osascript"]
     static let maxWaitSeconds = 30.0
     static let defaultScrollAmount = 3
@@ -38,19 +74,97 @@ public enum ActionAdapter {
     /// Qwen scrolls in pixels; one of our steps is about this many.
     static let pixelsPerScrollStep = 100.0
 
+    private static let directToolNames: Set<String> = [
+        "click", "left_click", "double_click", "right_click", "click_ref",
+        "type", "type_ref", "key", "scroll",
+        "open_app", "open_url", "wait", "ask_user",
+        "done", "terminate", "answer",
+    ]
+
     public static func parse(_ reply: String) -> Result<AgentAction, ParseError> {
         parseReply(reply).map(\.action)
     }
 
-    /// Takes the first action. A refused channel anywhere in the reply fails the whole reply.
+    /// Parses one action or a bounded batch of actions (up to `maxBatchActions`).
+    /// A refused channel anywhere in the reply fails the whole reply.
     public static func parseReply(_ reply: String) -> Result<ParsedReply, ParseError> {
-        let results = jsonObjects(in: withoutThinking(reply)).compactMap(decode)
-        for case .failure(.refusedChannel(let word)) in results { return .failure(.refusedChannel(word)) }
-        switch results.first {
-        case nil: return .failure(.noAction)
-        case .failure(let error)?: return .failure(error)
-        case .success(let action)?: return .success(ParsedReply(action: action, actionCount: results.count))
+        let cleaned = withoutThinking(reply)
+
+        // 1) Try Holo / Qwen3.5 XML <tool_call><function=...> blocks first when present.
+        let xmlObjects = xmlToolCallObjects(in: cleaned)
+        let candidateObjects: [[String: Any]] = xmlObjects.isEmpty ? jsonObjects(in: cleaned) : xmlObjects
+
+        var thought: String?
+        var decodedBatches: [Result<[AgentAction], ParseError>] = []
+
+        for object in candidateObjects {
+            if thought == nil,
+               let rawThought = object["thought"] as? String {
+                let trimmed = rawThought.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { thought = trimmed }
+            }
+
+            if let rawBatch = object["actions"] {
+                guard let items = rawBatch as? [[String: Any]], !items.isEmpty else {
+                    decodedBatches.append(.failure(.malformed("actions")))
+                    continue
+                }
+                let itemResults = items.map { decode($0) ?? .failure(.malformed("action")) }
+                for case .failure(.refusedChannel(let word)) in itemResults {
+                    return .failure(.refusedChannel(word))
+                }
+                var batchActions: [AgentAction] = []
+                var batchFailure: ParseError?
+                for res in itemResults {
+                    switch res {
+                    case .success(let expanded):
+                        batchActions.append(contentsOf: expanded)
+                    case .failure(let err):
+                        if batchFailure == nil { batchFailure = err }
+                    }
+                }
+                if let batchFailure {
+                    decodedBatches.append(.failure(batchFailure))
+                } else if !batchActions.isEmpty {
+                    decodedBatches.append(.success(batchActions))
+                }
+            } else if let result = decode(object) {
+                decodedBatches.append(result)
+            }
         }
+
+        for case .failure(.refusedChannel(let word)) in decodedBatches {
+            return .failure(.refusedChannel(word))
+        }
+
+        guard let first = decodedBatches.first else {
+            return .failure(.noAction)
+        }
+        if case .failure(let error) = first {
+            return .failure(error)
+        }
+
+        var allActions: [AgentAction] = []
+        for batchResult in decodedBatches {
+            if case .success(let actions) = batchResult {
+                allActions.append(contentsOf: actions)
+            }
+        }
+        guard !allActions.isEmpty else {
+            return .failure(.noAction)
+        }
+
+        let kept: [AgentAction]
+        let extra: Int
+        if allActions.count > maxBatchActions {
+            kept = Array(allActions.prefix(maxBatchActions))
+            extra = allActions.count - maxBatchActions
+        } else {
+            kept = allActions
+            extra = 0
+        }
+
+        return .success(ParsedReply(actions: kept, thought: thought, extraActionsCount: extra))
     }
 
     // MARK: - Finding the objects
@@ -60,6 +174,59 @@ public enum ActionAdapter {
     static func withoutThinking(_ reply: String) -> String {
         SpokenTextSanitizer.stripThinkingBlocks(reply)
             .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Extracts Holo / Qwen3.5 XML `<function=NAME><parameter=K>V</parameter>...</function>` calls
+    /// (whether wrapped in `<tool_call>...</tool_call>` or standalone) into tool-call dictionaries.
+    private static func xmlToolCallObjects(in text: String) -> [[String: Any]] {
+        guard text.range(of: "<function=", options: .caseInsensitive) != nil else { return [] }
+        let fnPattern = #"(?is)<function\s*=\s*([a-z0-9_.\-]+)\s*>(.*?)</function>"#
+        let paramPattern = #"(?is)<parameter\s*=\s*([a-z0-9_.\-]+)\s*>(.*?)</parameter>"#
+        guard let fnRegex = try? NSRegularExpression(pattern: fnPattern),
+              let paramRegex = try? NSRegularExpression(pattern: paramPattern) else {
+            return []
+        }
+        let fullRange = NSRange(text.startIndex..., in: text)
+        let fnMatches = fnRegex.matches(in: text, range: fullRange)
+        guard !fnMatches.isEmpty else { return [] }
+
+        var objects: [[String: Any]] = []
+        for fnMatch in fnMatches {
+            guard let nameRange = Range(fnMatch.range(at: 1), in: text),
+                  let bodyRange = Range(fnMatch.range(at: 2), in: text) else {
+                continue
+            }
+            let functionName = text[nameRange].trimmingCharacters(in: .whitespacesAndNewlines)
+            let body = String(text[bodyRange])
+            let paramMatches = paramRegex.matches(in: body, range: NSRange(body.startIndex..., in: body))
+
+            var arguments: [String: Any] = [:]
+            for pMatch in paramMatches {
+                guard let keyRange = Range(pMatch.range(at: 1), in: body),
+                      let valRange = Range(pMatch.range(at: 2), in: body) else {
+                    continue
+                }
+                let key = body[keyRange].trimmingCharacters(in: .whitespacesAndNewlines)
+                let rawValue = body[valRange].trimmingCharacters(in: .whitespacesAndNewlines)
+                arguments[key] = parseXMLParameterValue(rawValue)
+            }
+            objects.append([
+                "name": functionName,
+                "arguments": arguments,
+            ])
+        }
+        return objects
+    }
+
+    private static func parseXMLParameterValue(_ raw: String) -> Any {
+        let lower = raw.lowercased()
+        if lower == "true" { return true }
+        if lower == "false" { return false }
+        if (raw.hasPrefix("[") && raw.hasSuffix("]")) || (raw.hasPrefix("{") && raw.hasSuffix("}")),
+           let parsed = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) {
+            return parsed
+        }
+        return raw
     }
 
     /// Every top-level {...} that parses as a JSON object, in order. Fences, tags, arrays and prose
@@ -102,7 +269,7 @@ public enum ActionAdapter {
     // MARK: - Reading one object
 
     /// Nil for an object that is not an action at all (no "action" and no "name").
-    private static func decode(_ object: [String: Any]) -> Result<AgentAction, ParseError>? {
+    private static func decode(_ object: [String: Any]) -> Result<[AgentAction], ParseError>? {
         // A top-level "action" makes it our flat shape, where "name" is an argument (open_app).
         let toolName = object["action"] == nil ? object["name"] as? String : nil
         var arguments = object
@@ -116,102 +283,202 @@ public enum ActionAdapter {
                 arguments = [:]
             }
         }
-        let actionName = arguments["action"] as? String
-        guard toolName != nil || actionName != nil else { return nil }
+        let explicitActionName = arguments["action"] as? String
+        guard toolName != nil || explicitActionName != nil else { return nil }
 
-        let named = [toolName, actionName].compactMap { $0?.lowercased() }
+        let named = [toolName, explicitActionName].compactMap { $0?.lowercased() }
         if let word = refusedChannelWords.first(where: { word in named.contains { $0.contains(word) } }) {
             return .failure(.refusedChannel(word))
         }
-        if let toolName, toolName != "computer_use" { return .failure(.unknownAction(toolName)) }
-        guard let actionName else { return .failure(.malformed("action")) }
-        return action(named: actionName.lowercased(), arguments)
+
+        let resolvedActionName: String
+        if let toolName {
+            let lowerTool = toolName.lowercased()
+            if lowerTool == "computer_use" {
+                guard let explicitActionName else { return .failure(.malformed("action")) }
+                resolvedActionName = explicitActionName.lowercased()
+            } else if directToolNames.contains(lowerTool) {
+                resolvedActionName = lowerTool
+            } else {
+                return .failure(.unknownAction(toolName))
+            }
+        } else {
+            guard let explicitActionName else { return .failure(.malformed("action")) }
+            resolvedActionName = explicitActionName.lowercased()
+        }
+
+        return actions(named: resolvedActionName, arguments)
     }
 
-    private static func action(named name: String, _ fields: [String: Any]) -> Result<AgentAction, ParseError> {
+    private static func actions(named name: String, _ fields: [String: Any]) -> Result<[AgentAction], ParseError> {
         switch name {
         case "click_ref":
             guard let ref = normalizedRef(fields["ref"]) else { return .failure(.malformed("ref")) }
-            return .success(.clickRef(ref: ref, label: fields["label"] as? String ?? ""))
+            return .success([.clickRef(ref: ref, label: fields["label"] as? String ?? "")])
         case "click", "left_click":
             if let ref = normalizedRef(fields["ref"]) {
-                return .success(.clickRef(ref: ref, label: fields["label"] as? String ?? ""))
+                return .success([.clickRef(ref: ref, label: fields["label"] as? String ?? "")])
             }
-            if fields["ref"] != nil, fields["x"] == nil, fields["coordinate"] == nil {
+            if fields["ref"] != nil, !hasPointFields(fields) {
                 return .failure(.malformed("ref"))
             }
-            return point(fields).map { .click(x: $0.x, y: $0.y, label: fields["label"] as? String ?? "") }
+            return point(fields).map { [.click(x: $0.x, y: $0.y, label: fields["label"] as? String ?? "")] }
+        case "double_click":
+            return point(fields).map { [.doubleClick(x: $0.x, y: $0.y, label: fields["label"] as? String ?? "")] }
+        case "right_click":
+            return point(fields).map { [.rightClick(x: $0.x, y: $0.y, label: fields["label"] as? String ?? "")] }
         case "type_ref":
             guard let ref = normalizedRef(fields["ref"]) else { return .failure(.malformed("ref")) }
             guard let text = fields["text"] as? String, !text.isEmpty else { return .failure(.malformed("text")) }
-            return .success(.typeRef(ref: ref, text: text, into: fields["into"] as? String))
+            let primary = AgentAction.typeRef(ref: ref, text: text, into: fields["into"] as? String)
+            return .success(isTruthyBool(fields["submit"]) ? [primary, .key(combo: "return")] : [primary])
         case "type":
             if fields["ref"] != nil {
                 guard let ref = normalizedRef(fields["ref"]) else { return .failure(.malformed("ref")) }
                 guard let text = fields["text"] as? String, !text.isEmpty else { return .failure(.malformed("text")) }
-                return .success(.typeRef(ref: ref, text: text, into: fields["into"] as? String))
+                let primary = AgentAction.typeRef(ref: ref, text: text, into: fields["into"] as? String)
+                return .success(isTruthyBool(fields["submit"]) ? [primary, .key(combo: "return")] : [primary])
             }
             guard let text = fields["text"] as? String else { return .failure(.malformed("text")) }
-            return .success(.type(text: text, into: fields["into"] as? String))
+            let primary = AgentAction.type(text: text, into: fields["into"] as? String)
+            return .success(isTruthyBool(fields["submit"]) ? [primary, .key(combo: "return")] : [primary])
         case "key":
             let raw = fields["combo"] as? String ?? (fields["keys"] as? [String])?.joined(separator: "+")
             guard let raw, !KeyCombo(raw).key.isEmpty else { return .failure(.malformed("combo")) }
-            return .success(.key(combo: KeyCombo(raw).canonical))
+            return .success([.key(combo: KeyCombo(raw).canonical)])
         case "scroll":
-            return scroll(fields)
+            return scroll(fields).map { [$0] }
         case "open_app":
             guard let appName = fields["name"] as? String, !appName.isEmpty else { return .failure(.malformed("name")) }
-            return .success(.openApp(name: appName))
+            return .success([.openApp(name: appName)])
         case "open_url":
             guard let url = fields["url"] as? String, !url.isEmpty else { return .failure(.malformed("url")) }
-            return .success(.openURL(url))
+            return .success([.openURL(url)])
         case "wait":
             guard let seconds = number(fields["seconds"] ?? fields["time"]), seconds >= 0, seconds <= maxWaitSeconds
             else { return .failure(.malformed("seconds")) }
-            return .success(.wait(seconds: seconds))
+            return .success([.wait(seconds: seconds)])
         case "ask_user":
             guard let question = fields["question"] as? String else { return .failure(.malformed("question")) }
-            return .success(.askUser(question: question))
+            return .success([.askUser(question: question)])
         case "done", "terminate", "answer":
-            return .success(.done(summary: (fields["summary"] ?? fields["text"] ?? fields["status"]) as? String ?? ""))
+            return .success([.done(summary: (fields["summary"] ?? fields["text"] ?? fields["status"]) as? String ?? "")])
         default:
             return .failure(.unknownAction(name))
         }
     }
 
+    private static func hasPointFields(_ fields: [String: Any]) -> Bool {
+        fields["x"] != nil
+            || fields["y"] != nil
+            || fields["coordinate"] != nil
+            || fields["bbox"] != nil
+            || fields["box"] != nil
+            || fields["point"] != nil
+    }
+
     private static func point(_ fields: [String: Any]) -> Result<(x: Int, y: Int), ParseError> {
-        let pair = (fields["coordinate"] as? [Any]).flatMap { $0.count == 2 ? $0 : nil }
-        guard let x = number(pair?[0] ?? fields["x"]) else { return .failure(.malformed("x")) }
-        guard let y = number(pair?[1] ?? fields["y"]) else { return .failure(.malformed("y")) }
         let range = Double(AgentAction.coordinateRange.lowerBound)...Double(AgentAction.coordinateRange.upperBound)
-        guard range.contains(x.rounded()), range.contains(y.rounded()) else { return .failure(.coordinateOutOfRange) }
+
+        for key in ["coordinate", "bbox", "box", "point"] {
+            if let arr = fields[key] as? [Any] {
+                if arr.count == 2 {
+                    guard let x = number(arr[0]) else { return .failure(.malformed("x")) }
+                    guard let y = number(arr[1]) else { return .failure(.malformed("y")) }
+                    guard range.contains(x.rounded()), range.contains(y.rounded()) else {
+                        return .failure(.coordinateOutOfRange)
+                    }
+                    return .success((Int(x.rounded()), Int(y.rounded())))
+                }
+                if arr.count == 4 {
+                    guard let x1 = number(arr[0]),
+                          let y1 = number(arr[1]),
+                          let x2 = number(arr[2]),
+                          let y2 = number(arr[3]) else {
+                        return .failure(.malformed(key))
+                    }
+                    guard range.contains(x1.rounded()),
+                          range.contains(y1.rounded()),
+                          range.contains(x2.rounded()),
+                          range.contains(y2.rounded()) else {
+                        return .failure(.coordinateOutOfRange)
+                    }
+                    let cx = ((x1 + x2) / 2.0).rounded()
+                    let cy = ((y1 + y2) / 2.0).rounded()
+                    return .success((Int(cx), Int(cy)))
+                }
+            }
+        }
+
+        guard let x = number(fields["x"]) else { return .failure(.malformed("x")) }
+        guard let y = number(fields["y"]) else { return .failure(.malformed("y")) }
+        guard range.contains(x.rounded()), range.contains(y.rounded()) else {
+            return .failure(.coordinateOutOfRange)
+        }
         return .success((Int(x.rounded()), Int(y.rounded())))
     }
 
     /// Our form is direction and amount; Qwen's is pixels, positive up and negative down.
+    /// Preserves optional `ref` and/or `x`/`y` (`coordinate`/`bbox`/`box`) via `.scrollAt(...)`.
     private static func scroll(_ fields: [String: Any]) -> Result<AgentAction, ParseError> {
+        let direction: ScrollDirection
+        let amount: Int
+
         if let rawPixels = fields["pixels"] {
             guard let pixels = number(rawPixels), pixels.isFinite else {
                 return .failure(.malformed("pixels"))
             }
             if pixels != 0 {
                 let rawSteps = (abs(pixels) / pixelsPerScrollStep).rounded()
-                let steps = rawSteps >= Double(maxScrollAmount) ? maxScrollAmount : max(1, Int(rawSteps))
-                return .success(.scroll(direction: pixels > 0 ? .up : .down, amount: steps))
+                amount = rawSteps >= Double(maxScrollAmount) ? maxScrollAmount : max(1, Int(rawSteps))
+                direction = pixels > 0 ? .up : .down
+            } else {
+                guard let word = fields["direction"] as? String, let parsedDir = ScrollDirection(rawValue: word.lowercased())
+                else { return .failure(.malformed("direction")) }
+                direction = parsedDir
+                amount = defaultScrollAmount
+            }
+        } else {
+            guard let word = fields["direction"] as? String, let parsedDir = ScrollDirection(rawValue: word.lowercased())
+            else { return .failure(.malformed("direction")) }
+            direction = parsedDir
+
+            if let rawAmount = fields["amount"] {
+                guard let parsedAmount = number(rawAmount), parsedAmount.isFinite else {
+                    return .failure(.malformed("amount"))
+                }
+                let rounded = parsedAmount.rounded()
+                guard rounded > 0 else { return .failure(.malformed("amount")) }
+                amount = rounded >= Double(maxScrollAmount) ? maxScrollAmount : Int(rounded)
+            } else {
+                amount = defaultScrollAmount
             }
         }
-        guard let word = fields["direction"] as? String, let direction = ScrollDirection(rawValue: word.lowercased())
-        else { return .failure(.malformed("direction")) }
-        if let rawAmount = fields["amount"] {
-            guard let parsedAmount = number(rawAmount), parsedAmount.isFinite else {
-                return .failure(.malformed("amount"))
-            }
-            let rounded = parsedAmount.rounded()
-            guard rounded > 0 else { return .failure(.malformed("amount")) }
-            let clamped = rounded >= Double(maxScrollAmount) ? maxScrollAmount : Int(rounded)
-            return .success(.scroll(direction: direction, amount: clamped))
+
+        let hasRefKey = fields["ref"] != nil
+        let ref = normalizedRef(fields["ref"])
+        let hasCoords = hasPointFields(fields)
+
+        if hasRefKey && ref == nil && !hasCoords {
+            return .failure(.malformed("ref"))
         }
-        return .success(.scroll(direction: direction, amount: defaultScrollAmount))
+
+        var targetX: Int?
+        var targetY: Int?
+        if hasCoords {
+            switch point(fields) {
+            case .success(let pt):
+                targetX = pt.x
+                targetY = pt.y
+            case .failure(let error):
+                return .failure(error)
+            }
+        }
+
+        if ref != nil || targetX != nil || targetY != nil {
+            return .success(.scrollAt(direction: direction, amount: amount, ref: ref, x: targetX, y: targetY))
+        }
+        return .success(.scroll(direction: direction, amount: amount))
     }
 
     private static func normalizedRef(_ value: Any?) -> String? {
@@ -223,8 +490,27 @@ public enum ActionAdapter {
         return trimmed.isEmpty ? nil : trimmed
     }
 
+    private static func isTruthyBool(_ value: Any?) -> Bool {
+        if let num = value as? NSNumber, CFGetTypeID(num) == CFBooleanGetTypeID() {
+            return num.boolValue
+        }
+        if let boolVal = value as? Bool {
+            return boolVal
+        }
+        if let text = value as? String {
+            return text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "true"
+        }
+        return false
+    }
+
     private static func number(_ value: Any?) -> Double? {
-        if let text = value as? String { return Double(text) }
-        return (value as? NSNumber)?.doubleValue
+        if let text = value as? String {
+            return Double(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        if let num = value as? NSNumber {
+            if CFGetTypeID(num) == CFBooleanGetTypeID() { return nil }
+            return num.doubleValue
+        }
+        return nil
     }
 }

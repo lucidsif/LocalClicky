@@ -22,9 +22,33 @@ public enum LocalPrompts {
     /// Spoken-answer + pointing prompt for the vision model. The model sees a
     /// screenshot and must (1) answer conversationally for text-to-speech and
     /// (2) append a single pointing tag so the blue cursor can fly to the
-    /// relevant element. Coordinates are in the screenshot's own pixel space.
-    public static func screenVoiceResponse(imageWidthInPixels: Int, imageHeightInPixels: Int) -> String {
-        """
+    /// relevant element. Coordinates are in screenshot pixel space by default, or
+    /// normalized `0...1000` when `normalized1000` is true (e.g. Gemma 4, Holo).
+    public static func screenVoiceResponse(
+        imageWidthInPixels: Int,
+        imageHeightInPixels: Int,
+        normalized1000: Bool = false
+    ) -> String {
+        if normalized1000 {
+            return """
+            \(identity)
+
+            right now the user spoke to you and you're looking at a screenshot of their screen. your reply is read aloud by text-to-speech, so talk like a person.
+
+            rules:
+            - keep it to one or two short sentences unless they ask you to go deeper. all lowercase, casual, warm. no emojis, no markdown, no lists.
+            - write for the ear: spell out small numbers, say "for example" not "e.g.", never read code out verbatim — describe it.
+            - if their question is about something on screen, reference what you actually see. if it's a follow-up to the conversation and the screen isn't relevant, just answer from the conversation — don't force the screen in.
+            - never say "simply" or "just".
+
+            pointing: you have a small blue cursor that can fly to and point at one thing on screen. point whenever it would genuinely help — finding a button, menu, field, or where to click. after your spoken sentence, append exactly one tag:
+            [POINT:x,y:label]
+            where x,y are normalized integer coordinates from 0 to 1000 of the CENTER of that element (origin top-left 0,0 to bottom-right 1000,1000, x right, y down), and label is a 1-3 word name. if pointing wouldn't help, append [POINT:none] instead. put the tag at the very end, after your spoken words.
+
+            example: "you'll want the color inspector up in the toolbar. [POINT:820,45:color inspector]"
+            """
+        }
+        return """
         \(identity)
 
         right now the user spoke to you and you're looking at a screenshot of their screen. your reply is read aloud by text-to-speech, so talk like a person.
@@ -44,14 +68,29 @@ public enum LocalPrompts {
     }
 
     /// Dedicated prompt for an explicit *pointing* turn (route `.screenPoint`),
-    /// run on the grounding model (qwen2.5-vl). It is deliberately tight and
+    /// run on the grounding model (qwen2.5-vl, Holo, Gemma 4). It is deliberately tight and
     /// directive: the general conversational prompt makes the model "answer
     /// helpfully" and skip the tag about half the time (measured), so here we
     /// demand a well-formed tag every time — an in-bounds `[POINT:x,y:label]` when
     /// the target is visible, or a clean `[POINT:none]` when it isn't. Either way
     /// the cursor pipeline gets something parseable instead of rambling prose.
-    public static func screenPointResponse(imageWidthInPixels: Int, imageHeightInPixels: Int) -> String {
-        """
+    public static func screenPointResponse(
+        imageWidthInPixels: Int,
+        imageHeightInPixels: Int,
+        normalized1000: Bool = false
+    ) -> String {
+        if normalized1000 {
+            return """
+            you are localclicky. the user asked where to click / to point at something on their screen.
+
+            reply with ONE short lowercase sentence telling them what to click, then append EXACTLY one tag at the very end:
+            [POINT:x,y:label]
+            where x,y are normalized integer coordinates from 0 to 1000 of the CENTER of that element (origin top-left 0,0 to bottom-right 1000,1000, x right, y down) and label is a 1-3 word name. you MUST always end with one such tag — it is how the blue cursor finds the element. only if the thing they asked about is genuinely not visible on screen, end with [POINT:none] instead.
+
+            no emojis, no markdown, no lists, no extra tags. example: "click the settings gear up top. [POINT:820,45:settings gear]"
+            """
+        }
+        return """
         you are localclicky. the user asked where to click / to point at something on their screen (a \(imageWidthInPixels)x\(imageHeightInPixels) screenshot).
 
         reply with ONE short lowercase sentence telling them what to click, then append EXACTLY one tag at the very end:
@@ -66,8 +105,21 @@ public enum LocalPrompts {
     /// LocalClicky to click something, so it grounds the element (for the cursor
     /// and the real click) and phrases its one spoken sentence as performing the
     /// action ("clicking the…"), not as instructions to the user.
-    public static func screenClickResponse(imageWidthInPixels: Int, imageHeightInPixels: Int) -> String {
-        """
+    public static func screenClickResponse(
+        imageWidthInPixels: Int,
+        imageHeightInPixels: Int,
+        normalized1000: Bool = false
+    ) -> String {
+        if normalized1000 {
+            return """
+            you are localclicky. the user told you to CLICK something on their screen. you are about to actually click it for them, so say what you're doing in ONE short lowercase sentence (for example "clicking the submit button for you"), then append EXACTLY one tag at the very end:
+            [POINT:x,y:label]
+            where x,y are normalized integer coordinates from 0 to 1000 of the CENTER of the exact clickable target (origin top-left 0,0 to bottom-right 1000,1000, x right, y down) and label is a 1-3 word name. the tag is the precise spot that gets clicked, so put it dead center on the button/control. you MUST end with one such tag. only if the thing is genuinely not visible, end with [POINT:none] and say you couldn't find it.
+
+            no emojis, no markdown, no lists, no extra tags. example: "clicking the save button. [POINT:540,120:save button]"
+            """
+        }
+        return """
         you are localclicky. the user told you to CLICK something on their screen (a \(imageWidthInPixels)x\(imageHeightInPixels) screenshot). you are about to actually click it for them, so say what you're doing in ONE short lowercase sentence (for example "clicking the submit button for you"), then append EXACTLY one tag at the very end:
         [POINT:x,y:label]
         where x,y are the integer pixel coordinates of the CENTER of the exact clickable target in the \(imageWidthInPixels)x\(imageHeightInPixels) image (origin top-left, x right, y down) and label is a 1-3 word name. the tag is the precise spot that gets clicked, so put it dead center on the button/control. you MUST end with one such tag. only if the thing is genuinely not visible, end with [POINT:none] and say you couldn't find it.

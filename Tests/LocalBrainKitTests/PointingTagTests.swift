@@ -90,7 +90,7 @@ final class PointingTagTests: XCTestCase {
 
     func testRescaledIfNeededLeavesPixelModelsUntouched() {
         let tag = PointingTagParser.parse(from: "click settings. [POINT:617,630:open settings]")
-        for modelId in ["Qwen4-35B-A3B-oQ8e-mtp", "Holo-3.1-35B-A3B-MLX-4bit", "qwen2.5-vl-7b"] {
+        for modelId in ["Qwen4-35B-A3B-oQ8e-mtp", "qwen2.5-vl-7b"] {
             let result = PointingTagParser.rescaledIfNeeded(
                 tag,
                 modelId: modelId,
@@ -98,6 +98,19 @@ final class PointingTagTests: XCTestCase {
                 imageHeight: 900
             )
             XCTAssertEqual(result, tag)
+        }
+    }
+
+    func testRescaledIfNeededForHoloOnRetina2880x1800() {
+        let tag = PointingTagParser.parse(from: "Click here. [POINT:750,600:Target]")
+        for modelId in ["Holo-3.1-35B-A3B-MLX-4bit", "Holo2-7B", "Holo3-35B"] {
+            let scaled = PointingTagParser.rescaledIfNeeded(
+                tag,
+                modelId: modelId,
+                imageWidth: 2880,
+                imageHeight: 1800
+            )
+            XCTAssertEqual(scaled.centerInImagePixels, CGPoint(x: 2160, y: 1080), modelId)
         }
     }
 

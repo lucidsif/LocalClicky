@@ -72,7 +72,7 @@ enum CUABench {
 
         func target(for action: AgentAction) async -> AgentTarget? {
             switch action {
-            case .click(_, _, let label):
+            case .click(_, _, let label), .doubleClick(_, _, let label), .rightClick(_, _, let label):
                 return targetsByLabel[label]
             case .clickRef(let ref, let label):
                 return targetsByRef[ref] ?? targetsByLabel[label]
@@ -80,6 +80,8 @@ enum CUABench {
                 return into.flatMap { targetsByLabel[$0] }
             case .typeRef(let ref, _, let into):
                 return targetsByRef[ref] ?? into.flatMap { targetsByLabel[$0] }
+            case .scrollAt(_, _, let ref, _, _):
+                return ref.flatMap { targetsByRef[$0] }
             default:
                 return nil
             }
@@ -687,7 +689,7 @@ enum CUABench {
         for pair in axPairs {
             let prevSummary = ComputerUseRefFormatter.formatSummary(pair.prev, maxCharacters: DriveSettings.maxSummaryCharacters)
             let currSummary = ComputerUseRefFormatter.formatSummary(pair.curr, maxCharacters: DriveSettings.maxSummaryCharacters)
-            let rawDiff = (prevSummary != currSummary)
+            let rawDiff = (DriveLoopGuard.normalizeScreenSignature(prevSummary) != DriveLoopGuard.normalizeScreenSignature(currSummary))
             if rawDiff { rawFalseDiffs += 1 }
 
             let diffText = ComputerUseRefFormatter.diffSummary(

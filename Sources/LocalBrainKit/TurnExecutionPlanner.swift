@@ -430,16 +430,19 @@ public enum TurnPromptPlanner {
                 }
             }
 
+            let useNormalized1000 = LocalModels.usesNormalized1000PointingCoordinates(input.modelId)
             if input.wantsPointing {
                 if LocalModels.isLikelyGroundingCapable(input.modelId) {
                     systemPrompt = input.performClick
                         ? LocalPrompts.screenClickResponse(
                             imageWidthInPixels: input.screenshotWidthInPixels,
-                            imageHeightInPixels: input.screenshotHeightInPixels
+                            imageHeightInPixels: input.screenshotHeightInPixels,
+                            normalized1000: useNormalized1000
                         )
                         : LocalPrompts.screenPointResponse(
                             imageWidthInPixels: input.screenshotWidthInPixels,
-                            imageHeightInPixels: input.screenshotHeightInPixels
+                            imageHeightInPixels: input.screenshotHeightInPixels,
+                            normalized1000: useNormalized1000
                         )
                 } else {
                     systemPrompt = LocalPrompts.screenDescribe(
@@ -454,7 +457,8 @@ public enum TurnPromptPlanner {
                     systemPrompt = resolvedPointThenDrawKind != nil
                         ? LocalPrompts.screenPointResponse(
                             imageWidthInPixels: input.screenshotWidthInPixels,
-                            imageHeightInPixels: input.screenshotHeightInPixels
+                            imageHeightInPixels: input.screenshotHeightInPixels,
+                            normalized1000: useNormalized1000
                         )
                         : LocalPrompts.screenDrawResponse(
                             imageWidthInPixels: input.screenshotWidthInPixels,

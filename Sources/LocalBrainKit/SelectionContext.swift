@@ -250,7 +250,7 @@ public enum SelectionContext {
         case .grounding:
             let visionModels = models.filter(\.supportsVision)
             return firstMatching(
-                ["qwen4-35b-a3b-oq8e", "qwen4-35b-a3b-oq6e", "holo", "dirk", "qwen3.5", "gemma-4", "gemma4"],
+                ["qwen4-35b-a3b-oq8e", "qwen4-35b-a3b-oq6e", "holo-3.1", "holo3", "holo", "dirk", "qwen3.6", "qwen3.5", "gemma-4", "gemma4"],
                 in: visionModels
             )
                 ?? visionModels.first(where: { LocalModels.isLikelyGroundingCapable($0.id) })
@@ -280,7 +280,7 @@ public enum SelectionContext {
         case .grounding:
             let visionModels = models.filter(\.supportsVision)
             return firstMatching(
-                ["claude-sonnet", "gpt-5", "gemini", "kimi-k3", "kimi-k2.5", "gemma4", "gemma-4", "glm-5", "qwen4", "qwen3.5", "qwen3-vl", "gemma-3", "llama-4"],
+                ["claude-sonnet", "gpt-5", "gemini", "holo-3.1", "holo3", "holo", "kimi-k3", "kimi-k2.5", "gemma4", "gemma-4", "glm-5", "qwen4", "qwen3.6", "qwen3.5", "qwen3-vl", "gemma-3", "llama-4"],
                 in: visionModels
             )
                 ?? visionModels.first(where: { LocalModels.isLikelyGroundingCapable($0.id) })

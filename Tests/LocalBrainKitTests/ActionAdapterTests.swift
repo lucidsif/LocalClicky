@@ -86,7 +86,7 @@ final class ActionAdapterTests: XCTestCase {
     }
 
     func testQwenActionsWeDoNotMapAreErrors() {
-        for name in ["double_click", "right_click", "left_click_drag", "mouse_move", "triple_click"] {
+        for name in ["left_click_drag", "mouse_move", "triple_click"] {
             XCTAssertEqual(error(#"{"name":"computer_use","arguments":{"action":"\#(name)","coordinate":[1,2]}}"#),
                            .unknownAction(name))
         }
@@ -128,11 +128,12 @@ final class ActionAdapterTests: XCTestCase {
     }
 
     func testCoordinatesOutsideTheRangeAreErrorsNotClamped() {
-        for reply in [#"{"action":"click","x":1000,"y":5}"#, #"{"action":"click","x":5,"y":-1}"#,
+        for reply in [#"{"action":"click","x":1001,"y":5}"#, #"{"action":"click","x":5,"y":-1}"#,
                       #"{"name":"computer_use","arguments":{"action":"left_click","coordinate":[1152,10]}}"#,
                       #"{"action":"click","x":1e30,"y":5}"#] {
             XCTAssertEqual(error(reply), .coordinateOutOfRange, reply)
         }
+        XCTAssertEqual(action(#"{"action":"click","x":1000,"y":0}"#), .click(x: 1000, y: 0, label: ""))
         XCTAssertEqual(action(#"{"action":"click","x":999,"y":0}"#), .click(x: 999, y: 0, label: ""))
     }
 

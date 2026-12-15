@@ -4,9 +4,10 @@ title: >-
   Accelerate macOS AXBackend: 19-attr single-IPC AXSnapshotReadCache,
   transparent web-wrapper depth skip, unnamed-control label synthesis,
   stale-label guard & settled polling
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-15T07:04:46Z'
+updated_date: '2026-12-15T01:14:00Z'
 labels:
   - performance
   - accessibility

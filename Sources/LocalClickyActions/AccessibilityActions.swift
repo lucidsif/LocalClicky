@@ -49,7 +49,7 @@ public struct AXBackend: ActionBackend {
     private static let windowFallbackMaxWindows = 8
     private static let pageWalkMaxNodes = 5000
     private static let pageWalkMaxDepth = 40
-    private static let interactiveWalkMaxNodes = 350
+    private static let interactiveWalkMaxNodes = 500
     private static let interactiveWalkMaxDepth = 14
     private static let interactiveMaxElements = 60
     private static let interactiveMinDimension: CGFloat = 4
@@ -67,6 +67,12 @@ public struct AXBackend: ActionBackend {
     ]
     private static let textInputRoles: Set<String> = [
         "AXTextField", "AXTextArea", "AXSearchField", "AXComboBox",
+    ]
+    private static let nonPressableStructuralRoles: Set<String> = [
+        "AXWindow", "AXWebArea", "AXScrollArea", "AXScrollBar", "AXSplitter",
+        "AXGrowArea", "AXMenuBar", "AXToolbar", "AXStaticText", "AXList",
+        "AXTable", "AXOutline", "AXColumn", "AXRuler", "AXRulerMarker",
+        "AXBusyIndicator", "AXProgressIndicator",
     ]
     private static let webPageAreaSearchMaxNodes = 800
     private static let webPageAreaSearchMaxDepth = 16
@@ -112,8 +118,12 @@ public struct AXBackend: ActionBackend {
     public func readWebPage(pid: pid_t, bundleIdentifier: String?, budget: TimeInterval) async -> WebPageDocument? {
         guard AXIsProcessTrusted() else { return nil }
         let effectiveBudget = max(0.1, budget)
-        let resolvedBundleIdentifier = bundleIdentifier ?? NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
-        let needsNudge = WebPageReading.needsAssistiveClientNudge(bundleIdentifier: resolvedBundleIdentifier)
+        let running = NSRunningApplication(processIdentifier: pid)
+        let resolvedBundleIdentifier = bundleIdentifier ?? running?.bundleIdentifier
+        let needsNudge = AXElectronEnabler.isElectronOrChromiumApp(
+            bundleIdentifier: resolvedBundleIdentifier,
+            bundleURL: running?.bundleURL
+        )
         var nudgeAttempts: [WebContentSetAttempt] = []
         if needsNudge {
             nudgeAttempts = await beginWebContentAccess(
@@ -148,25 +158,54 @@ public struct AXBackend: ActionBackend {
         let collected = LockedList<WebElement>()
         return await Self.withinBudget(budget, onTimeout: { collected.snapshot() }) {
             guard let page = Self.webArea(pid: pid, deadline: deadline) else { return [] }
-            // `visit` runs right before `children` for the same node, so a
-            // secure field is marked in `visit` and then not descended into.
-            var secureNode: AXUIElement?
-            _ = AccessibilityTreeWalk.breadthFirst(
-                roots: [page.area],
-                maxNodes: Self.pageWalkMaxNodes,
-                maxDepth: Self.pageWalkMaxDepth,
-                children: { node in
-                    if let secureNode, CFEqual(secureNode, node) { return [] }
-                    return Self.elements(node, kAXChildrenAttribute)
-                },
-                shouldStop: { Date() >= deadline },
-                visit: { node, _ in
-                    AXUIElementSetMessagingTimeout(node, Self.perElementTimeoutSeconds)
-                    guard let role = Self.string(node, kAXRoleAttribute) else { return false }
-                    if Self.isSecure(node, role: role) { secureNode = node; return false }
-                    if roles.contains(role) { collected.append(Self.webElement(node, role: role)) }
-                    return false
-                })
+            let cache = AXSnapshotReadCache(perElementTimeoutSeconds: Self.perElementTimeoutSeconds)
+            var queue: [(node: AXUIElement, logicalDepth: Int, physicalDepth: Int)] = [(page.area, 0, 0)]
+            var head = 0
+            var visitedKeys: Set<AXElementKey> = [AXElementKey(element: page.area)]
+            var visited = 0
+
+            while head < queue.count, visited < Self.pageWalkMaxNodes, Date() < deadline {
+                let (node, logicalDepth, physicalDepth) = queue[head]
+                head += 1
+                if physicalDepth > AXWrapperPolicy.maxPhysicalDepth { continue }
+                visited += 1
+
+                let attrs = cache.attributes(for: node)
+                // Strictly skip secure text fields and never descend into them.
+                if attrs.isSecure { continue }
+                guard let role = attrs.role, !role.isEmpty else { continue }
+
+                if roles.contains(role) {
+                    collected.append(Self.webElement(node, role: role, attributes: attrs, cache: cache))
+                }
+
+                let isTransparent: Bool
+                if AXWrapperPolicy.transparentWrapperRoles.contains(role),
+                   Self.nonEmptyTrimmed(attrs.title) == nil,
+                   Self.nonEmptyTrimmed(attrs.description) == nil,
+                   Self.nonEmptyTrimmed(attrs.help) == nil {
+                    let actions = cache.actions(for: node)
+                    isTransparent = AXWrapperPolicy.isTransparentWebWrapper(attributes: attrs, actions: actions)
+                } else {
+                    isTransparent = false
+                }
+
+                let nextLogicalDepth = isTransparent ? logicalDepth : (logicalDepth + 1)
+                let nextPhysicalDepth = physicalDepth + 1
+                guard nextLogicalDepth <= Self.pageWalkMaxDepth,
+                      nextPhysicalDepth <= AXWrapperPolicy.maxPhysicalDepth else { continue }
+
+                let room = Self.pageWalkMaxNodes - visited - (queue.count - head)
+                guard room > 0 else { continue }
+                var added = 0
+                for child in attrs.children {
+                    if added >= room { break }
+                    let key = AXElementKey(element: child)
+                    guard visitedKeys.insert(key).inserted else { continue }
+                    queue.append((child, nextLogicalDepth, nextPhysicalDepth))
+                    added += 1
+                }
+            }
             return collected.snapshot()
         }
     }
@@ -178,11 +217,11 @@ public struct AXBackend: ActionBackend {
     public func readBack(_ element: WebElement) async -> WebElement? {
         guard AXIsProcessTrusted() else { return nil }
         return await Self.withinBudget(Self.singleCallBudgetSeconds, onTimeout: { nil }) {
-            AXUIElementSetMessagingTimeout(element.handle, Self.perElementTimeoutSeconds)
+            let cache = AXSnapshotReadCache(perElementTimeoutSeconds: Self.perElementTimeoutSeconds)
+            let attrs = cache.attributes(for: element.handle)
             // A failed role read means the element is gone.
-            guard let role = Self.string(element.handle, kAXRoleAttribute),
-                  !Self.isSecure(element.handle, role: role) else { return nil }
-            return Self.webElement(element.handle, role: role)
+            guard let role = attrs.role, !role.isEmpty, !attrs.isSecure else { return nil }
+            return Self.webElement(element.handle, role: role, attributes: attrs, cache: cache)
         }
     }
 
@@ -225,47 +264,101 @@ public struct AXBackend: ActionBackend {
         let collected = LockedList<ScreenElement>()
         return await Self.withinBudget(effectiveBudget,
                                        onTimeout: { Self.sortedInteractiveElements(collected.snapshot()) }) {
+            // Ensure Chromium / Electron accessibility tree is exposed once per (pid, startTime)
+            // with 3.0 s refusal backoff on .apiDisabled / .cannotComplete.
+            _ = AXElectronEnabler.shared.ensureEnabledIfNeeded(pid: pid)
+            guard Date() < deadline else { return [] }
+
             let application = AXUIElementCreateApplication(pid)
             AXUIElementSetMessagingTimeout(application, Self.perElementTimeoutSeconds)
             guard let window = Self.element(application, kAXFocusedWindowAttribute)
                     ?? Self.element(application, kAXMainWindowAttribute)
                     ?? Self.elements(application, kAXWindowsAttribute).first else { return [] }
-            AXUIElementSetMessagingTimeout(window, Self.perElementTimeoutSeconds)
-            // `visit` runs right before `children` for the same node, so a
-            // secure field is marked in `visit` and then not descended into.
-            var secureNode: AXUIElement?
-            _ = AccessibilityTreeWalk.breadthFirst(
-                roots: [window],
-                maxNodes: Self.interactiveWalkMaxNodes,
-                maxDepth: Self.interactiveWalkMaxDepth,
-                children: { node in
-                    if let secureNode, CFEqual(secureNode, node) { return [] }
-                    return Self.elements(node, kAXChildrenAttribute)
-                },
-                shouldStop: { Date() >= deadline },
-                visit: { node, _ in
-                    secureNode = nil
-                    AXUIElementSetMessagingTimeout(node, Self.perElementTimeoutSeconds)
-                    let role = Self.string(node, kAXRoleAttribute) ?? ""
-                    if Self.isSecure(node, role: role) {
-                        secureNode = node
-                        return false
+
+            let cache = AXSnapshotReadCache(perElementTimeoutSeconds: Self.perElementTimeoutSeconds)
+            var queue: [(node: AXUIElement, logicalDepth: Int, physicalDepth: Int)] = [(window, 0, 0)]
+            var head = 0
+            var visitedKeys: Set<AXElementKey> = [AXElementKey(element: window)]
+            var visited = 0
+
+            while head < queue.count, visited < Self.interactiveWalkMaxNodes, Date() < deadline {
+                let (node, logicalDepth, physicalDepth) = queue[head]
+                head += 1
+                if physicalDepth > AXWrapperPolicy.maxPhysicalDepth { continue }
+                visited += 1
+
+                let attrs = cache.attributes(for: node)
+                // Strictly skip secure text fields and never descend into them.
+                if attrs.isSecure { continue }
+                let role = attrs.role ?? ""
+
+                let mayBeEditable = Self.textInputRoles.contains(role) || attrs.numberOfCharacters != nil
+                let canSet = mayBeEditable ? cache.canSetValue(for: node) : false
+
+                var isTransparent = false
+                var canPress = false
+                if !canSet,
+                   AXWrapperPolicy.transparentWrapperRoles.contains(role),
+                   Self.nonEmptyTrimmed(attrs.title) == nil,
+                   Self.nonEmptyTrimmed(attrs.description) == nil,
+                   Self.nonEmptyTrimmed(attrs.help) == nil {
+                    let actions = cache.actions(for: node)
+                    if AXWrapperPolicy.isTransparentWebWrapper(attributes: attrs, actions: actions) {
+                        isTransparent = true
+                    } else {
+                        canPress = actions.contains(kAXPressAction)
                     }
-                    guard !role.isEmpty, role != "AXWindow" else { return false }
-                    let canSet = Self.canSetValue(node)
-                    guard canSet || Self.interactiveRoles.contains(role) || Self.canPress(node) else {
-                        return false
+                } else if !canSet,
+                          !role.isEmpty,
+                          !Self.interactiveRoles.contains(role),
+                          !Self.nonPressableStructuralRoles.contains(role) {
+                    canPress = cache.canPress(for: node)
+                }
+
+                if !isTransparent,
+                   !role.isEmpty,
+                   role != "AXWindow",
+                   (canSet || Self.interactiveRoles.contains(role) || canPress),
+                   attrs.isEnabled != false,
+                   Self.isVisibleFrame(attrs.frame) {
+                    let label = AXLabelSynthesizer.resolveInteractiveLabel(
+                        for: node,
+                        attributes: attrs,
+                        cache: cache,
+                        canPress: canPress
+                    )
+                    if !label.isEmpty || canSet {
+                        let value = Self.clippedTextValue(
+                            of: node,
+                            role: role,
+                            isSecure: false,
+                            allowAnyEditableString: canSet,
+                            cache: cache
+                        )
+                        collected.append(ScreenElement(
+                            role: role, label: label, frame: attrs.frame, isSecure: false,
+                            canSetValue: canSet, value: value, handle: node))
                     }
-                    let frame = Self.frame(of: node)
-                    guard Self.isVisibleFrame(frame) else { return false }
-                    let label = Self.interactiveLabel(of: node)
-                    guard !label.isEmpty || canSet else { return false }
-                    let value = Self.clippedTextValue(of: node, role: role, isSecure: false)
-                    collected.append(ScreenElement(
-                        role: role, label: label, frame: frame, isSecure: false,
-                        canSetValue: canSet, value: value, handle: node))
-                    return false
-                })
+                }
+
+                // Transparent web wrappers consume 0 logical depth, still bounded by maxPhysicalDepth.
+                let nextLogicalDepth = isTransparent ? logicalDepth : (logicalDepth + 1)
+                let nextPhysicalDepth = physicalDepth + 1
+                guard nextLogicalDepth <= Self.interactiveWalkMaxDepth,
+                      nextPhysicalDepth <= AXWrapperPolicy.maxPhysicalDepth else { continue }
+
+                let room = Self.interactiveWalkMaxNodes - visited - (queue.count - head)
+                guard room > 0 else { continue }
+                var added = 0
+                for child in attrs.preferredVisibleOrAllChildren {
+                    if added >= room { break }
+                    let key = AXElementKey(element: child)
+                    guard visitedKeys.insert(key).inserted else { continue }
+                    queue.append((child, nextLogicalDepth, nextPhysicalDepth))
+                    added += 1
+                }
+            }
+
             return Self.sortedInteractiveElements(collected.snapshot())
         }
     }
@@ -296,10 +389,14 @@ public struct AXBackend: ActionBackend {
         // A press that timed out may still have landed, so it is not a refusal once performed.
         return await Self.withinBudget(Self.singleCallBudgetSeconds,
                                        onTimeout: { pressAttempted.isSet ? .unverifiable : .noop }) {
-            AXUIElementSetMessagingTimeout(handle, Self.perElementTimeoutSeconds)
-            let role = Self.string(handle, kAXRoleAttribute) ?? ""
-            guard !Self.isSecure(handle, role: role),
-                  Self.mayPressLive(handle, cachedLabel: cachedLabel) else { return .noop }
+            // 1-IPC live stale-label, enabled, and secure-field verification before AXPress.
+            let (staleCheck, liveSnapshot) = AXStaleLabelGuard.verifyLiveElementWithSnapshot(
+                handle,
+                expectedLabel: cachedLabel,
+                perElementTimeoutSeconds: Self.perElementTimeoutSeconds
+            )
+            guard staleCheck.isSafeToPress, let live = liveSnapshot else { return .noop }
+            guard Self.mayPressLive(handle, cachedLabel: cachedLabel, liveSnapshot: live) else { return .noop }
             pressAttempted.set()
             return AXUIElementPerformAction(handle, kAXPressAction as CFString) == .success ? .unverifiable : .noop
         }
@@ -327,17 +424,65 @@ public struct AXBackend: ActionBackend {
         }
     }
 
+    // MARK: - Settle-Aware Polling & Layer-0 Window Diff
+
+    /// On-screen layer-0 (`kCGWindowLayer == 0`) window IDs owned by `pid`.
+    public static func currentLayer0WindowIDs(for pid: pid_t) -> Set<CGWindowID> {
+        AXSettlePoller.currentLayer0WindowIDs(for: pid)
+    }
+
+    /// Fast, secure-gated lightweight AX signature of `pid`'s front window and focused element.
+    public func currentAXSignature(pid: pid_t) async -> String? {
+        guard AXIsProcessTrusted() else { return nil }
+        return await Self.withinBudget(Self.singleCallBudgetSeconds, onTimeout: { nil }) {
+            AXSettlePoller.lightweightAXSignature(pid: pid)
+        }
+    }
+
+    /// Polls layer-0 window IDs and lightweight AX state until a UI mutation stabilizes
+    /// (`stabilityMs` across consecutive readings), fast-exits if nothing changes for
+    /// `noChangeFastExitMs`, and caps total wait at `maxWaitMs`.
+    public func waitUntilSettled(
+        pid: pid_t,
+        baselineSignature: String?,
+        baselineWindowIDs: Set<CGWindowID>,
+        pollIntervalMs: UInt64 = 30,
+        stabilityMs: UInt64 = 150,
+        noChangeFastExitMs: UInt64 = 500,
+        maxWaitMs: UInt64 = 2500
+    ) async -> AXSettleOutcome {
+        await AXSettlePoller.waitUntilSettled(
+            pid: pid,
+            baselineSignature: baselineSignature,
+            baselineWindowIDs: baselineWindowIDs,
+            pollIntervalMs: pollIntervalMs,
+            stabilityMs: stabilityMs,
+            noChangeFastExitMs: noChangeFastExitMs,
+            maxWaitMs: maxWaitMs
+        )
+    }
+
     /// Role, name, frame, secure flag and clipped value of any element. A secure field is never read for its name or value.
     private static func screenElement(_ node: AXUIElement) -> ScreenElement? {
-        AXUIElementSetMessagingTimeout(node, perElementTimeoutSeconds)
-        guard let role = string(node, kAXRoleAttribute) else { return nil }
-        let secure = isSecure(node, role: role)
-        let label = secure ? "" : WebPageReading.label(
-            title: string(node, kAXTitleAttribute), description: string(node, kAXDescriptionAttribute),
-            childTexts: staticTexts(of: node))
-        let canSet = !secure && canSetValue(node)
-        let value = clippedTextValue(of: node, role: role, isSecure: secure, allowAnyEditableString: canSet)
-        return ScreenElement(role: role, label: label, frame: frame(of: node), isSecure: secure, canSetValue: canSet,
+        let cache = AXSnapshotReadCache(perElementTimeoutSeconds: perElementTimeoutSeconds)
+        let attrs = cache.attributes(for: node)
+        guard let role = attrs.role, !role.isEmpty else { return nil }
+        let secure = attrs.isSecure
+        let label = secure ? "" : AXLabelSynthesizer.resolveInteractiveLabel(
+            for: node,
+            attributes: attrs,
+            cache: cache,
+            canPress: false
+        )
+        let canSet = !secure && cache.canSetValue(for: node)
+        let value = clippedTextValue(
+            of: node,
+            role: role,
+            isSecure: secure,
+            allowAnyEditableString: canSet,
+            cache: cache
+        )
+        return ScreenElement(role: role, label: label, frame: attrs.frame, isSecure: secure, canSetValue: canSet,
                              value: value, handle: node)
     }
 
@@ -354,27 +499,18 @@ public struct AXBackend: ActionBackend {
         return frame.size.width >= interactiveMinDimension && frame.size.height >= interactiveMinDimension
     }
 
-    private static func interactiveLabel(of node: AXUIElement) -> String {
-        let primary = WebPageReading.label(
-            title: string(node, kAXTitleAttribute),
-            description: string(node, kAXDescriptionAttribute),
-            childTexts: [])
-        if !primary.isEmpty { return primary }
-        if let placeholder = string(node, placeholderValueAttribute) {
-            let trimmed = placeholder.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty { return String(trimmed.prefix(WebPageReading.maxLabelCharacters)) }
-        }
-        return WebPageReading.label(
-            title: nil,
-            description: nil,
-            childTexts: nestedTexts(of: node, maxDepth: 2))
-    }
-
     private static func clippedTextValue(of node: AXUIElement, role: String, isSecure: Bool,
-                                         allowAnyEditableString: Bool = false) -> String? {
+                                         allowAnyEditableString: Bool = false,
+                                         cache: AXSnapshotReadCache? = nil) -> String? {
         guard !isSecure else { return nil }
         guard textInputRoles.contains(role) || allowAnyEditableString else { return nil }
-        guard let raw = rawText(node, kAXValueAttribute) else { return nil }
+        let raw: String?
+        if let cache {
+            raw = cache.safeRawTextValue(for: node)
+        } else {
+            raw = rawText(node, kAXValueAttribute)
+        }
+        guard let raw else { return nil }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         return String(trimmed.prefix(maxValueCharacters))
@@ -412,6 +548,9 @@ public struct AXBackend: ActionBackend {
         guard let previous = Self.webContent.finish(pid, voiceOverOn: NSWorkspace.shared.isVoiceOverEnabled) else {
             return WebContentRestoreReport(restored: false, axError: nil, readBackAfterRestore: nil)
         }
+        if !previous {
+            AXElectronEnabler.shared.forget(pid: pid)
+        }
         // Its own app element with the same generous timeout as the set: a busy browser can take longer than
         // the per-element limit to answer an app-level write, and a spurious failure here would leave the
         // switch on.
@@ -430,8 +569,12 @@ public struct AXBackend: ActionBackend {
 
     private func beginWebContentAccess(pid: pid_t, bundleIdentifier: String?, budget: TimeInterval) async -> [WebContentSetAttempt] {
         guard AXIsProcessTrusted() else { return [] }
-        let resolvedBundleIdentifier = bundleIdentifier ?? NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
-        guard WebPageReading.needsAssistiveClientNudge(bundleIdentifier: resolvedBundleIdentifier) else { return [] }
+        let running = NSRunningApplication(processIdentifier: pid)
+        let resolvedBundleIdentifier = bundleIdentifier ?? running?.bundleIdentifier
+        guard AXElectronEnabler.isElectronOrChromiumApp(
+            bundleIdentifier: resolvedBundleIdentifier,
+            bundleURL: running?.bundleURL
+        ) else { return [] }
         let attempts = LockedList<WebContentSetAttempt>()
         let cancelled = Self.webContent.acquire(pid: pid)
         return await Self.withinBudget(budget, onTimeout: {
@@ -641,9 +784,15 @@ public struct AXBackend: ActionBackend {
                 attributeListed: listed, settable: settable))
         }
 
+        let identity = AXElectronEnabler.processIdentity(for: pid)
+            ?? AXElectronEnabler.ProcessIdentity(pid: pid, startSec: 0, startUsec: 0)
+
         for _ in 0..<beginMaxSteps {
             guard !cancelled.isSet else { return }
             let now = ProcessInfo.processInfo.systemUptime
+            if AXElectronEnabler.shared.isInBackoff(identity: identity, now: now) {
+                return
+            }
             guard let action = webContent.nextAction(for: pid, now: now) else {
                 if webContent.isSettled(for: pid) { return }
                 // Too soon after the last try: wait out the gap in short slices so cancellation stops promptly.
@@ -660,6 +809,12 @@ public struct AXBackend: ActionBackend {
                 webContent.recordManual(code: result.rawValue, for: pid)
                 record(manualAccessibilityAttribute, code: result.rawValue, at: now)
                 print("🧭 AXManualAccessibility set on \(name) pid \(pid): AXError \(result.rawValue)")
+                if result == .success {
+                    AXElectronEnabler.shared.recordSuccess(identity: identity)
+                } else if AXElectronEnabler.isBackoffErrorCode(result.rawValue) {
+                    AXElectronEnabler.shared.recordError(identity: identity, axError: result.rawValue, now: now)
+                    return
+                }
             case .setEnhanced(let readPreviousFirst):
                 if readPreviousFirst {
                     guard !cancelled.isSet else { return }
@@ -674,6 +829,12 @@ public struct AXBackend: ActionBackend {
                 webContent.recordEnhanced(code: result.rawValue, for: pid)
                 record(enhancedUserInterfaceAttribute, code: result.rawValue, at: now)
                 print("🧭 AXEnhancedUserInterface set on \(name) pid \(pid): AXError \(result.rawValue)")
+                if result == .success {
+                    AXElectronEnabler.shared.recordSuccess(identity: identity)
+                } else if AXElectronEnabler.isBackoffErrorCode(result.rawValue) {
+                    AXElectronEnabler.shared.recordError(identity: identity, axError: result.rawValue, now: now)
+                    return
+                }
             }
         }
     }
@@ -1140,12 +1301,21 @@ public struct AXBackend: ActionBackend {
 
     // MARK: - Reading one element
 
-    private static func webElement(_ node: AXUIElement, role: String) -> WebElement {
-        let label = WebPageReading.label(
-            title: string(node, kAXTitleAttribute),
-            description: string(node, kAXDescriptionAttribute),
-            childTexts: role == "AXLink" ? staticTexts(of: node) : [])
-        var url = string(node, kAXURLAttribute)
+    private static func webElement(
+        _ node: AXUIElement,
+        role: String,
+        attributes: AXNodeAttributes? = nil,
+        cache: AXSnapshotReadCache? = nil
+    ) -> WebElement {
+        let resolvedCache = cache ?? AXSnapshotReadCache(perElementTimeoutSeconds: perElementTimeoutSeconds)
+        let attrs = attributes ?? resolvedCache.attributes(for: node)
+        let label = AXLabelSynthesizer.resolveInteractiveLabel(
+            for: node,
+            attributes: attrs,
+            cache: resolvedCache,
+            canPress: role == "AXLink" || role == "AXButton"
+        )
+        var url = attrs.url
         if role == "AXLink", url == nil {
             url = AccessibilityLinkResolver.resolve(
                 from: node,
@@ -1156,19 +1326,7 @@ public struct AXBackend: ActionBackend {
                 url: { string($0, kAXURLAttribute) },
                 label: { _ in nil }).url
         }
-        return WebElement(role: role, label: label, url: url, frame: frame(of: node), handle: node)
-    }
-
-    /// The values of a link's direct static text children, which is where
-    /// Chromium puts the words of a link that has no title.
-    private static func staticTexts(of node: AXUIElement) -> [String] {
-        elements(node, kAXChildrenAttribute)
-            .filter { child in
-                AXUIElementSetMessagingTimeout(child, perElementTimeoutSeconds)
-                return string(child, kAXRoleAttribute) == "AXStaticText"
-            }
-            .prefix(WebPageReading.maxLabelTextParts)
-            .compactMap { string($0, kAXValueAttribute) }
+        return WebElement(role: role, label: label, url: url, frame: attrs.frame, handle: node)
     }
 
     private static func isSecure(_ node: AXUIElement, role: String) -> Bool {
@@ -1177,17 +1335,30 @@ public struct AXBackend: ActionBackend {
         return string(node, kAXSubroleAttribute) == secureRole
     }
 
-    /// Evaluates `SendGuard.mayPress` against the cached label as well as live `AXTitle`,
-    /// `AXDescription`, and nested `AXStaticText` values so hidden or nested send labels cannot slip past.
-    private static func mayPressLive(_ handle: AXUIElement, cachedLabel: String) -> Bool {
+    /// Evaluates `SendGuard.mayPress` against the cached label as well as the 1-IPC live
+    /// `AXTitle`, `AXDescription`, `AXHelp`, and nested descendant texts so hidden or nested
+    /// send/delete labels cannot slip past.
+    private static func mayPressLive(
+        _ handle: AXUIElement,
+        cachedLabel: String,
+        liveSnapshot: AXStaleLabelGuard.LiveSnapshot
+    ) -> Bool {
         guard SendGuard.mayPress(label: cachedLabel) else { return false }
-        if let title = string(handle, kAXTitleAttribute), !SendGuard.mayPress(label: title) {
+        if let title = liveSnapshot.title, !SendGuard.mayPress(label: title) {
             return false
         }
-        if let description = string(handle, kAXDescriptionAttribute), !SendGuard.mayPress(label: description) {
+        if let description = liveSnapshot.description, !SendGuard.mayPress(label: description) {
             return false
         }
-        let childTexts = nestedTexts(of: handle, maxDepth: 3)
+        if let help = liveSnapshot.help, !SendGuard.mayPress(label: help) {
+            return false
+        }
+        let childTexts: [String]
+        if !liveSnapshot.synthesizedFragments.isEmpty {
+            childTexts = liveSnapshot.synthesizedFragments
+        } else {
+            childTexts = nestedTexts(of: handle, maxDepth: 3)
+        }
         for text in childTexts where !SendGuard.mayPress(label: text) {
             return false
         }
@@ -1249,70 +1420,109 @@ public struct AXBackend: ActionBackend {
         }
     }
 
-    /// The access decisions (WebContentAccess), per-pid reference counts, active cancellation flags,
-    /// and the last AXManualAccessibility error per pid, behind one lock.
+    /// The access decisions (WebContentAccess), per-process reference counts, active cancellation
+    /// flags, and the last AXManualAccessibility error per `(pid, startSec, startUsec)` identity,
+    /// behind one lock so PID reuse never skips enablement.
     private final class WebContentState: @unchecked Sendable {
+        typealias Key = AXElectronEnabler.ProcessIdentity
+
         private let lock = NSLock()
-        private var access = WebContentAccess<pid_t>()
-        private var lastManualResults: [pid_t: Int32] = [:]
-        private var activeCounts: [pid_t: Int] = [:]
-        private var cancellationFlags: [pid_t: [AtomicFlag]] = [:]
+        private var access = WebContentAccess<Key>()
+        private var activeIdentityByPid: [pid_t: Key] = [:]
+        private var lastManualResults: [Key: Int32] = [:]
+        private var activeCounts: [Key: Int] = [:]
+        private var cancellationFlags: [Key: [AtomicFlag]] = [:]
+
+        private func currentKey(for pid: pid_t) -> Key {
+            if let live = AXElectronEnabler.processIdentity(for: pid) {
+                return live
+            }
+            if let existing = activeIdentityByPid[pid] {
+                return existing
+            }
+            return Key(pid: pid, startSec: 0, startUsec: 0)
+        }
 
         func acquire(pid: pid_t) -> AtomicFlag {
             lock.lock(); defer { lock.unlock() }
-            activeCounts[pid, default: 0] += 1
+            let key = currentKey(for: pid)
+            activeIdentityByPid[pid] = key
+            activeCounts[key, default: 0] += 1
             let flag = AtomicFlag()
-            cancellationFlags[pid, default: []].append(flag)
+            cancellationFlags[key, default: []].append(flag)
             return flag
         }
 
         func releaseFlag(_ flag: AtomicFlag, for pid: pid_t) {
             lock.lock(); defer { lock.unlock() }
-            guard var list = cancellationFlags[pid] else { return }
+            let key = activeIdentityByPid[pid] ?? currentKey(for: pid)
+            guard var list = cancellationFlags[key] else { return }
             list.removeAll { $0 === flag }
-            cancellationFlags[pid] = list.isEmpty ? nil : list
+            cancellationFlags[key] = list.isEmpty ? nil : list
         }
 
-        func nextAction(for pid: pid_t, now: Double) -> WebContentAccess<pid_t>.Action? {
+        func nextAction(for pid: pid_t, now: Double) -> WebContentAccess<Key>.Action? {
             lock.lock(); defer { lock.unlock() }
-            return access.nextAction(for: pid, now: now)
+            let key = currentKey(for: pid)
+            activeIdentityByPid[pid] = key
+            return access.nextAction(for: key, now: now)
         }
+
         func recordManual(code: Int32, for pid: pid_t) {
             lock.lock(); defer { lock.unlock() }
-            lastManualResults[pid] = code
-            access.recordManual(code: code, for: pid)
+            let key = currentKey(for: pid)
+            activeIdentityByPid[pid] = key
+            lastManualResults[key] = code
+            access.recordManual(code: code, for: key)
         }
+
         func recordPrevious(_ value: Bool?, voiceOverOn: Bool, for pid: pid_t) {
             lock.lock(); defer { lock.unlock() }
-            access.recordPrevious(value, voiceOverOn: voiceOverOn, for: pid)
+            let key = currentKey(for: pid)
+            activeIdentityByPid[pid] = key
+            access.recordPrevious(value, voiceOverOn: voiceOverOn, for: key)
         }
+
         func recordEnhanced(code: Int32, for pid: pid_t) {
             lock.lock(); defer { lock.unlock() }
-            access.recordEnhanced(code: code, for: pid)
+            let key = currentKey(for: pid)
+            activeIdentityByPid[pid] = key
+            access.recordEnhanced(code: code, for: key)
         }
+
         func mode(for pid: pid_t) -> WebContentAccessMode {
             lock.lock(); defer { lock.unlock() }
-            return access.mode(for: pid)
+            let key = activeIdentityByPid[pid] ?? currentKey(for: pid)
+            return access.mode(for: key)
         }
+
         func isSettled(for pid: pid_t) -> Bool {
             lock.lock(); defer { lock.unlock() }
-            return access.isSettled(for: pid)
+            let key = currentKey(for: pid)
+            return access.isSettled(for: key)
         }
+
         func finish(_ pid: pid_t, voiceOverOn: Bool) -> Bool? {
             lock.lock(); defer { lock.unlock() }
-            if let count = activeCounts[pid], count > 1 {
-                activeCounts[pid] = count - 1
+            let key = activeIdentityByPid[pid] ?? currentKey(for: pid)
+            if let count = activeCounts[key], count > 1 {
+                activeCounts[key] = count - 1
                 return nil
             }
-            activeCounts[pid] = nil
-            cancellationFlags[pid]?.forEach { $0.set() }
-            cancellationFlags[pid] = nil
-            lastManualResults[pid] = nil
-            return access.finish(pid, voiceOverOn: voiceOverOn)
+            activeCounts[key] = nil
+            cancellationFlags[key]?.forEach { $0.set() }
+            cancellationFlags[key] = nil
+            lastManualResults[key] = nil
+            if activeIdentityByPid[pid] == key {
+                activeIdentityByPid[pid] = nil
+            }
+            return access.finish(key, voiceOverOn: voiceOverOn)
         }
+
         func lastManualResult(for pid: pid_t) -> Int32? {
             lock.lock(); defer { lock.unlock() }
-            return lastManualResults[pid]
+            let key = activeIdentityByPid[pid] ?? currentKey(for: pid)
+            return lastManualResults[key]
         }
     }
 

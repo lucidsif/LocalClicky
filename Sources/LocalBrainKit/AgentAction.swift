@@ -15,6 +15,8 @@ public enum ScrollDirection: String, Equatable, Sendable, Codable {
 
 public enum AgentAction: Equatable, Sendable, Codable {
     case click(x: Int, y: Int, label: String)
+    case doubleClick(x: Int, y: Int, label: String)
+    case rightClick(x: Int, y: Int, label: String)
     /// Press an indexed Accessibility element (`"e1"`, `"e2"`, ...) directly by ref.
     case clickRef(ref: String, label: String)
     /// `into` is the label of the field the model means, when it said one.
@@ -23,23 +25,27 @@ public enum AgentAction: Equatable, Sendable, Codable {
     case typeRef(ref: String, text: String, into: String?)
     case key(combo: String)
     case scroll(direction: ScrollDirection, amount: Int)
+    /// Scroll targeted at a specific Accessibility ref and/or normalized coordinate.
+    case scrollAt(direction: ScrollDirection, amount: Int, ref: String?, x: Int?, y: Int?)
     case openApp(name: String)
     case openURL(String)
     case wait(seconds: Double)
     case askUser(question: String)
     case done(summary: String)
 
-    public static let coordinateRange = 0...999
+    public static let coordinateRange = 0...1000
 
     /// The action's name in the model's JSON and in the run log. Never carries an argument.
     public var caseName: String {
         switch self {
         case .click: return "click"
+        case .doubleClick: return "double_click"
+        case .rightClick: return "right_click"
         case .clickRef: return "click_ref"
         case .type: return "type"
         case .typeRef: return "type_ref"
         case .key: return "key"
-        case .scroll: return "scroll"
+        case .scroll, .scrollAt: return "scroll"
         case .openApp: return "open_app"
         case .openURL: return "open_url"
         case .wait: return "wait"

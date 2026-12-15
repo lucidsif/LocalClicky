@@ -4,10 +4,10 @@ title: >-
   Overhaul Drive engine: multi-action batching, DriveLoopGuard, 2-pass Holo
   crop-zoom, parse-error self-correction, drift-tolerant interlock, dryRun &
   sleep-safe audio
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-15T07:04:45Z'
-updated_date: '2026-12-15T07:12:00Z'
+updated_date: '2026-12-15T07:29:00Z'
 labels:
   - performance
   - computer-use
@@ -25,8 +25,13 @@ Upgrade AgentLoop, ActionAdapter, ComputerUsePrompts, DriveAgentRun, and Compani
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 ActionAdapter.parseBatch + AgentLoop execute 1-6 batched actions per turn while preserving strict per-action RiskGate, SendGuard, and takeover checks
-- [ ] #2 DriveLoopGuard detects stuck actions, 3-cycle circling, and empty scroll boundaries with clock/ref-masked signatures
-- [ ] #3 CropZoomGeometry + DriveAgentRun/CompanionManager perform conditional 2-pass crop-zoom when AX snap/hit misses
-- [ ] #4 Drift-tolerant InputInterlock presets, Drive dryRun toggle, and sleep-safe audio teardown are wired and tested
+- [x] #1 ActionAdapter.parseBatch + AgentLoop execute 1-6 batched actions per turn while preserving strict per-action RiskGate, SendGuard, and takeover checks
+- [x] #2 DriveLoopGuard detects stuck actions, 3-cycle circling, and empty scroll boundaries with clock/ref-masked signatures
+- [x] #3 CropZoomGeometry + DriveAgentRun/CompanionManager perform conditional 2-pass crop-zoom when AX snap/hit misses
+- [x] #4 Drift-tolerant InputInterlock presets, Drive dryRun toggle, and sleep-safe audio teardown are wired and tested
 <!-- AC:END -->
+
+## Implementation Notes
+
+- Added `DriveLoopGuard.swift` & `CropZoomGeometry.swift`; upgraded `AgentLoop`, `ActionAdapter`, `ComputerUseRefIndex`, `InputInterlock`, `DriveAgentRun`, `DriveInputExecutor`, `AgentSessionSupport`, `CompanionScreenCaptureUtility`, `CompanionManager`, `VoiceSessionController`, `ModelPreferences`, and `CompanionPanelView`.
+- Verified via `--cua-bench` Suite 2 (**4/4 batch**, **2 round-trips** vs. 5 before, **SendGuard mid-batch halt PASS**) & Suite 3 (**1/1 specific parse feedback**, **history depth 6**, **0/4 & 0/4 AX false diffs**), plus `--selftest`, `--drive-sim`, and `1,338/1,338` `swift test` PASS.

@@ -178,13 +178,13 @@ public enum ComputerUseRefFormatter {
             return formatSummary(current, maxCharacters: maxCharacters)
         }
 
-        let prevKeys = Set(previous.map { DiffKey(role: $0.role, label: $0.label) })
-        let currKeys = Set(current.map { DiffKey(role: $0.role, label: $0.label) })
+        let prevKeys = Set(previous.map { DiffKey(role: $0.role, label: DriveLoopGuard.normalizeScreenSignature($0.label)) })
+        let currKeys = Set(current.map { DiffKey(role: $0.role, label: DriveLoopGuard.normalizeScreenSignature($0.label)) })
 
         var addedTokens: [String] = []
         var seenAdded = Set<DiffKey>()
         for element in current {
-            let key = DiffKey(role: element.role, label: element.label)
+            let key = DiffKey(role: element.role, label: DriveLoopGuard.normalizeScreenSignature(element.label))
             if !prevKeys.contains(key), seenAdded.insert(key).inserted {
                 addedTokens.append("+\(shortDescriptor(element, includeRef: true))")
                 if addedTokens.count >= 4 { break }
@@ -194,7 +194,7 @@ public enum ComputerUseRefFormatter {
         var removedTokens: [String] = []
         var seenRemoved = Set<DiffKey>()
         for element in previous {
-            let key = DiffKey(role: element.role, label: element.label)
+            let key = DiffKey(role: element.role, label: DriveLoopGuard.normalizeScreenSignature(element.label))
             if !currKeys.contains(key), seenRemoved.insert(key).inserted {
                 removedTokens.append("-\(shortDescriptor(element, includeRef: false))")
                 if removedTokens.count >= 4 { break }
@@ -321,12 +321,14 @@ public enum ComputerUsePrompts {
         switch mode {
         case .visionAndAX:
             modeBlock = """
-            each turn you get a screenshot, an indexed [e1]..[eN] accessibility element list, and your last few steps. reply with exactly one json object and nothing else.
-            prefer click_ref and type_ref using [eN] refs whenever the target appears in the accessibility list; fall back to click with x and y (0 to 999, top-left 0,0 to bottom-right 999,999) for canvas or unlabeled targets.
+            each turn you get a screenshot, an indexed [e1]..[eN] accessibility element list, and your last few steps. reply with one json object (or {"thought":"...","actions":[...]} for up to 6 safe known steps).
+            prefer click_ref and type_ref using [eN] refs; fall back to click/double_click/right_click with x,y (0 to 1000, top-left 0,0 to bottom-right 1000,1000). add "submit":true on type/type_ref to press return after typing, or ref/x,y on scroll to target a region.
             allowed actions:
             {"action":"click_ref","ref":"e1","label":"what you click"}
             {"action":"type_ref","ref":"e2","text":"words to type","into":"label of the field"}
             {"action":"click","x":500,"y":300,"label":"what you click"}
+            {"action":"double_click","x":500,"y":300,"label":"what you double-click"}
+            {"action":"right_click","x":500,"y":300,"label":"what you right-click"}
             {"action":"type","text":"words to type","into":"label of the field"}
             {"action":"key","combo":"cmd+f"}
             {"action":"scroll","direction":"down","amount":3}
@@ -338,8 +340,8 @@ public enum ComputerUsePrompts {
             """
         case .accessibilityOnly:
             modeBlock = """
-            there is no screenshot this turn. each turn you get an indexed [e1]..[eN] accessibility element list of the active app and your last few steps. reply with exactly one json object and nothing else.
-            act exclusively through [eN] refs (click_ref, type_ref) or app, url, key, scroll, wait, ask_user, and done actions. do not guess pixel coordinates.
+            there is no screenshot this turn. each turn you get an indexed [e1]..[eN] accessibility element list of the active app and your last few steps. reply with one json object (or {"thought":"...","actions":[...]} for up to 6 safe known steps).
+            act exclusively through [eN] refs (click_ref, type_ref, targeted scroll) or app, url, key, scroll, wait, ask_user, and done actions. add "submit":true on type_ref to press return after typing. do not guess pixel coordinates.
             allowed actions:
             {"action":"click_ref","ref":"e1","label":"what you click"}
             {"action":"type_ref","ref":"e2","text":"words to type","into":"label of the field"}

@@ -32,6 +32,8 @@ final class DriveAgentRun: AgentWorld {
     private let maxScreenshotEdge: Int?
     private let contextWindow: Int
     private let caps: AgentCaps
+    private let dryRun: Bool
+    private let interlockSensitivity: InterlockSensitivity
     private let keyDowns: AnyPublisher<(userData: Int64, flags: UInt64), Never>
     private let speak: (String) async -> Void
     private let onAXWalkMeasured: (@MainActor (Double) -> Void)?
@@ -62,6 +64,7 @@ final class DriveAgentRun: AgentWorld {
 
     /// State remembered from the latest `observe()` / `target(for:)` for `readBack` and `execute`.
     private var lastMapping: ScreenMapping?
+    private var lastCapturedJPEG: Data?
     private var lastCaptureScreen: NSScreen?
     private var lastFrontPid: pid_t = 0
     private var lastWindowFrame: CGRect?
@@ -90,6 +93,8 @@ final class DriveAgentRun: AgentWorld {
         maxScreenshotEdge: Int? = nil,
         contextWindow: Int,
         timeoutChoice: Int,
+        dryRun: Bool = ModelPreferences.driveDryRun,
+        interlockSensitivity: InterlockSensitivity = ModelPreferences.interlockSensitivity,
         keyDowns: AnyPublisher<(userData: Int64, flags: UInt64), Never>,
         speak: @escaping (String) async -> Void,
         onAXWalkMeasured: (@MainActor (Double) -> Void)? = nil,
@@ -114,6 +119,8 @@ final class DriveAgentRun: AgentWorld {
         self.maxScreenshotEdge = maxScreenshotEdge
         self.contextWindow = contextWindow
         self.caps = DriveSettings.caps(timeoutChoice: timeoutChoice)
+        self.dryRun = dryRun
+        self.interlockSensitivity = interlockSensitivity
         self.keyDowns = keyDowns
         self.speak = speak
         self.onAXWalkMeasured = onAXWalkMeasured
@@ -187,9 +194,14 @@ final class DriveAgentRun: AgentWorld {
         panel.hide()
     }
 
+    private var isDryRun: Bool {
+        dryRun || ModelPreferences.driveDryRun
+    }
+
     private func finishRunCleanup() {
         isActive = false
         isAsking = false
+        lastCapturedJPEG = nil
         indexedElements.removeAll()
         previousIndexedElements.removeAll()
         stopForegroundInterlocks()
@@ -227,7 +239,10 @@ final class DriveAgentRun: AgentWorld {
 
     private func startForegroundInterlocks() {
         updateInterlockPauseState()
-        interlockMonitor.start(keyDowns: keyDowns) { [weak self] in
+        interlockMonitor.start(
+            keyDowns: keyDowns,
+            sensitivity: interlockSensitivity
+        ) { [weak self] in
             self?.stopFlag = true
             self?.abortInFlightModelRequest()
         }
@@ -283,6 +298,7 @@ final class DriveAgentRun: AgentWorld {
             pixelWidth = 0
             pixelHeight = 0
             lastMapping = nil
+            lastCapturedJPEG = nil
             if let windowFrame {
                 let focusAppKitPoint = CGPoint(x: windowFrame.midX, y: primaryHeight - windowFrame.midY)
                 lastCaptureScreen = NSScreen.screens.first { $0.frame.contains(focusAppKitPoint) }
@@ -304,6 +320,7 @@ final class DriveAgentRun: AgentWorld {
             }
             if let capture {
                 jpeg = capture.imageData
+                lastCapturedJPEG = capture.imageData
                 pixelWidth = capture.screenshotWidthInPixels
                 pixelHeight = capture.screenshotHeightInPixels
                 lastMapping = ScreenMapping(
@@ -316,6 +333,7 @@ final class DriveAgentRun: AgentWorld {
                 lastCaptureScreen = NSScreen.screens.first { $0.frame == capture.displayFrame }
             } else {
                 jpeg = Data()
+                lastCapturedJPEG = nil
                 pixelWidth = 0
                 pixelHeight = 0
                 lastMapping = nil
@@ -414,7 +432,7 @@ final class DriveAgentRun: AgentWorld {
             ],
             thinkingLevel: .off,
             numCtx: contextWindow,
-            temperature: 0.1,
+            temperature: LocalModels.isDedicatedGroundingModel(model) ? 0.0 : 0.1,
             maxTokens: 512,
             resetSession: true,
             turn: InferenceTurnHeader.drive
@@ -452,26 +470,79 @@ final class DriveAgentRun: AgentWorld {
             cachedElement = (target, element)
             return target
 
-        case .click(let x, let y, _):
+        case .click(let x, let y, let label),
+             .doubleClick(let x, let y, let label),
+             .rightClick(let x, let y, let label):
             guard let mapping = lastMapping else { return nil }
             let primaryHeight = NSScreen.screens.first?.frame.height ?? NSScreen.main?.frame.height ?? 0
+            let pass1Norm = CGPoint(x: x, y: y)
             let cgPoint = mapping.cgGlobalPoint(
-                forNormalizedPoint: CGPoint(x: x, y: y),
+                forNormalizedPoint: pass1Norm,
                 primaryScreenHeight: primaryHeight
             )
             lastClickCGPoint = cgPoint
-            guard let element = await backend.element(at: cgPoint, pid: lastFrontPid),
-                  FrameGuard.contains(cgPoint, in: element.frame) else {
-                return nil
+            if let element = await backend.element(at: cgPoint, pid: lastFrontPid),
+               FrameGuard.contains(cgPoint, in: element.frame) {
+                let target = AgentTarget(
+                    role: element.role,
+                    label: element.label,
+                    frame: element.frame,
+                    isSecure: element.isSecure
+                )
+                cachedElement = (target, element)
+                return target
             }
-            let target = AgentTarget(
-                role: element.role,
-                label: element.label,
-                frame: element.frame,
-                isSecure: element.isSecure
-            )
-            cachedElement = (target, element)
-            return target
+
+            // Conditional 2-pass Crop-Zoom when AX hit-testing missed in vision+AX mode.
+            if executionMode == .visionAndAX,
+               (isVisionCapable || modelProfile?.supportsVision == true),
+               !interrupted(),
+               let jpeg = lastCapturedJPEG,
+               !jpeg.isEmpty,
+               let refinedNorm = await refineCoordinateWithCropZoom(
+                   normalizedPoint: pass1Norm,
+                   label: label,
+                   jpegData: jpeg
+               ) {
+                let refinedCG = mapping.cgGlobalPoint(
+                    forNormalizedPoint: refinedNorm,
+                    primaryScreenHeight: primaryHeight
+                )
+                lastClickCGPoint = refinedCG
+                if let element = await backend.element(at: refinedCG, pid: lastFrontPid),
+                   FrameGuard.contains(refinedCG, in: element.frame) {
+                    let target = AgentTarget(
+                        role: element.role,
+                        label: element.label,
+                        frame: element.frame,
+                        isSecure: element.isSecure
+                    )
+                    cachedElement = (target, element)
+                    return target
+                }
+            }
+            return nil
+
+        case .scrollAt(_, _, let ref, let x, let y):
+            if let ref, let element = indexedElements[ref] {
+                lastClickCGPoint = CGPoint(x: element.frame.midX, y: element.frame.midY)
+                let target = AgentTarget(
+                    role: element.role,
+                    label: element.label,
+                    frame: element.frame,
+                    isSecure: element.isSecure
+                )
+                cachedElement = (target, element)
+                return target
+            }
+            if let x, let y, let mapping = lastMapping {
+                let primaryHeight = NSScreen.screens.first?.frame.height ?? NSScreen.main?.frame.height ?? 0
+                lastClickCGPoint = mapping.cgGlobalPoint(
+                    forNormalizedPoint: CGPoint(x: x, y: y),
+                    primaryScreenHeight: primaryHeight
+                )
+            }
+            return nil
 
         case .type:
             guard let element = await backend.focusedElement(pid: lastFrontPid) else { return nil }
@@ -484,21 +555,27 @@ final class DriveAgentRun: AgentWorld {
             cachedElement = (target, element)
             return target
 
-        default:
+        case .key, .scroll, .openApp, .openURL, .wait, .askUser, .done:
             return nil
         }
     }
 
     func needsForeground(_ action: AgentAction, target: AgentTarget?) -> Bool {
-        let matchedElement = cachedScreenElement(for: target)
-        let canSetValue = matchedElement?.canSetValue ?? false
-        let canPress = matchedElement != nil
-        return DriveForeground.needs(
-            action,
-            hasTarget: target != nil,
-            canSetValue: canSetValue,
-            canPress: canPress
-        )
+        if isDryRun { return false }
+        switch action {
+        case .doubleClick, .rightClick, .scrollAt:
+            return true
+        case .click, .clickRef, .type, .typeRef, .key, .scroll, .openApp, .openURL, .wait, .askUser, .done:
+            let matchedElement = cachedScreenElement(for: target)
+            let canSetValue = matchedElement?.canSetValue ?? false
+            let canPress = matchedElement != nil
+            return DriveForeground.needs(
+                action,
+                hasTarget: target != nil,
+                canSetValue: canSetValue,
+                canPress: canPress
+            )
+        }
     }
 
     func readBack(_ target: AgentTarget) async -> AgentTarget? {
@@ -514,6 +591,14 @@ final class DriveAgentRun: AgentWorld {
     }
 
     func execute(_ action: AgentAction, target: AgentTarget?, foreground: Bool) async -> ActionEffect {
+        if isDryRun {
+            if let previewPoint = dryRunPreviewPoint(for: action, target: target) {
+                ghost.show(atCGGlobalPoint: previewPoint)
+            }
+            print("🧪 [dry-run] Drive planned \(action.caseName): \(DriveNarration.stepText(action))")
+            return .confirmed
+        }
+
         switch action {
         case .click, .clickRef:
             if let targetLabel = target?.label, !SendGuard.mayPress(label: targetLabel) {
@@ -541,6 +626,58 @@ final class DriveAgentRun: AgentWorld {
             }
             await Task.detached(priority: .userInitiated) {
                 ClickActionExecutor.click(atCGGlobalPoint: point)
+            }.value
+            return .unverifiable
+
+        case .doubleClick:
+            if let targetLabel = target?.label, !SendGuard.mayPress(label: targetLabel) {
+                return .noop
+            }
+            if let element = cachedScreenElement(for: target), !SendGuard.mayPress(label: element.label) {
+                return .noop
+            }
+            if let cachedLabel = cachedElement?.element.label, !SendGuard.mayPress(label: cachedLabel) {
+                return .noop
+            }
+            let point = lastClickCGPoint ?? target.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) }
+            if let point {
+                ghost.show(atCGGlobalPoint: point)
+            }
+            guard let point else { return .noop }
+            await activateTargetAppIfNeeded()
+            isExecutingForegroundMouseAction = true
+            defer {
+                interlockMonitor.resetMouseBaseline()
+                isExecutingForegroundMouseAction = false
+            }
+            await Task.detached(priority: .userInitiated) {
+                DriveInputExecutor.doubleClick(atCGGlobalPoint: point)
+            }.value
+            return .unverifiable
+
+        case .rightClick:
+            if let targetLabel = target?.label, !SendGuard.mayPress(label: targetLabel) {
+                return .noop
+            }
+            if let element = cachedScreenElement(for: target), !SendGuard.mayPress(label: element.label) {
+                return .noop
+            }
+            if let cachedLabel = cachedElement?.element.label, !SendGuard.mayPress(label: cachedLabel) {
+                return .noop
+            }
+            let point = lastClickCGPoint ?? target.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) }
+            if let point {
+                ghost.show(atCGGlobalPoint: point)
+            }
+            guard let point else { return .noop }
+            await activateTargetAppIfNeeded()
+            isExecutingForegroundMouseAction = true
+            defer {
+                interlockMonitor.resetMouseBaseline()
+                isExecutingForegroundMouseAction = false
+            }
+            await Task.detached(priority: .userInitiated) {
+                DriveInputExecutor.rightClick(atCGGlobalPoint: point)
             }.value
             return .unverifiable
 
@@ -585,6 +722,22 @@ final class DriveAgentRun: AgentWorld {
         case .scroll(let direction, let amount):
             await activateTargetAppIfNeeded()
             let scrollPoint = lastWindowFrame.map { CGPoint(x: $0.midX, y: $0.midY) }
+            isExecutingForegroundMouseAction = true
+            defer {
+                interlockMonitor.resetMouseBaseline()
+                isExecutingForegroundMouseAction = false
+            }
+            await Task.detached(priority: .userInitiated) {
+                DriveInputExecutor.scroll(direction, amount: amount, atCGGlobalPoint: scrollPoint)
+            }.value
+            return .unverifiable
+
+        case .scrollAt(let direction, let amount, let ref, let x, let y):
+            let scrollPoint = resolveScrollAtPoint(ref: ref, x: x, y: y, target: target)
+            if let scrollPoint {
+                ghost.show(atCGGlobalPoint: scrollPoint)
+            }
+            await activateTargetAppIfNeeded()
             isExecutingForegroundMouseAction = true
             defer {
                 interlockMonitor.resetMouseBaseline()
@@ -673,7 +826,8 @@ final class DriveAgentRun: AgentWorld {
         guard !isDismissed else { return }
         switch kind {
         case .step(let action):
-            steps.begin(DriveNarration.stepText(action))
+            let text = DriveNarration.stepText(action)
+            steps.begin(isDryRun ? "[dry-run] \(text)" : text)
         case .refusal:
             steps.refuse(reason: DriveNarration.refusalReason(fromLine: line))
         case .notice:
@@ -716,12 +870,24 @@ final class DriveAgentRun: AgentWorld {
         guard !isDismissed, DriveNarration.delivers(kind, speakEachStep: ModelPreferences.driveSpeakEachStep) else { return }
 
         if NSWorkspace.shared.isVoiceOverEnabled {
-            let voLine = DriveNarration.voiceOverLine(line, kind: kind)
+            let baseVOLine = DriveNarration.voiceOverLine(line, kind: kind)
+            let voLine: String
+            if isDryRun, case .step = kind {
+                voLine = "Dry run: \(baseVOLine)"
+            } else {
+                voLine = baseVOLine
+            }
             let priority: NSAccessibilityPriorityLevel = DriveNarration.priority(of: kind) == .high ? .high : .medium
             AgentAccessibilityAnnouncement.post(voLine, priority: priority)
         } else {
             if case .end(.interrupted) = kind, interruptedByTalkPress { return }
-            let spoken = DriveNarration.spoken(line, kind: kind)
+            let baseSpoken = DriveNarration.spoken(line, kind: kind)
+            let spoken: String
+            if isDryRun, case .step = kind, !baseSpoken.isEmpty {
+                spoken = "dry run: \(baseSpoken)"
+            } else {
+                spoken = baseSpoken
+            }
             if !spoken.isEmpty, !isDismissed {
                 await speak(spoken)
             }
@@ -739,6 +905,127 @@ final class DriveAgentRun: AgentWorld {
     func record(_ record: StepRecord) {}
 
     // MARK: - Helpers
+
+    private func resolveScrollAtPoint(
+        ref: String?,
+        x: Int?,
+        y: Int?,
+        target: AgentTarget?
+    ) -> CGPoint? {
+        if let ref, let element = indexedElements[ref] {
+            return CGPoint(x: element.frame.midX, y: element.frame.midY)
+        }
+        if let target {
+            return CGPoint(x: target.frame.midX, y: target.frame.midY)
+        }
+        if let x, let y, let mapping = lastMapping {
+            let primaryHeight = NSScreen.screens.first?.frame.height ?? NSScreen.main?.frame.height ?? 0
+            return mapping.cgGlobalPoint(
+                forNormalizedPoint: CGPoint(x: x, y: y),
+                primaryScreenHeight: primaryHeight
+            )
+        }
+        if let lastClickCGPoint {
+            return lastClickCGPoint
+        }
+        return lastWindowFrame.map { CGPoint(x: $0.midX, y: $0.midY) }
+    }
+
+    private func dryRunPreviewPoint(for action: AgentAction, target: AgentTarget?) -> CGPoint? {
+        switch action {
+        case .click, .clickRef, .doubleClick, .rightClick, .typeRef:
+            return lastClickCGPoint ?? target.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) }
+        case .scroll:
+            return lastWindowFrame.map { CGPoint(x: $0.midX, y: $0.midY) }
+        case .scrollAt(_, _, let ref, let x, let y):
+            return resolveScrollAtPoint(ref: ref, x: x, y: y, target: target)
+        case .type:
+            return target.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) }
+        case .key, .openApp, .openURL, .wait, .askUser, .done:
+            return nil
+        }
+    }
+
+    /// Conditional Pass-2 crop-zoom refinement for coordinate click/doubleClick/rightClick
+    /// targets that missed Accessibility hit-testing. Fail-safe: returns `nil` on any failure
+    /// so the caller keeps the Pass-1 coordinate.
+    private func refineCoordinateWithCropZoom(
+        normalizedPoint: CGPoint,
+        label: String,
+        jpegData: Data
+    ) async -> CGPoint? {
+        guard !interrupted(),
+              let crop = CompanionScreenCaptureUtility.makeCropZoomJPEG(
+                  from: jpegData,
+                  aroundNormalizedPoint: normalizedPoint
+              ) else {
+            return nil
+        }
+
+        let usesNorm1000 = LocalModels.usesNormalized1000PointingCoordinates(model)
+        let cropSystem: String
+        if usesNorm1000 {
+            cropSystem = "you are localclicky. this is a zoomed-in crop (\(crop.cropWidthInPixels)x\(crop.cropHeightInPixels) px) around a target UI element. reply with ONLY one tag: [POINT:x,y:label] where x,y are integer coordinates on a 0 to 1000 grid inside THIS zoomed crop (0,0 top-left, 1000,1000 bottom-right) marking the exact center of the target. if the target is not visible in this crop, reply [POINT:none]."
+        } else {
+            cropSystem = "you are localclicky. this is a zoomed-in crop (\(crop.cropWidthInPixels)x\(crop.cropHeightInPixels) px) around a target UI element. reply with ONLY one tag: [POINT:x,y:label] where x,y are integer pixel coordinates inside THIS \(crop.cropWidthInPixels)x\(crop.cropHeightInPixels) crop (0,0 top-left, x right, y down) marking the exact center of the target. if the target is not visible in this crop, reply [POINT:none]."
+        }
+        let cleanedLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetDescription = cleanedLabel.isEmpty ? "the target control" : "\"\(cleanedLabel)\""
+        let cropUser = "Locate the exact center of \(targetDescription) in this zoomed crop."
+
+        let request = InferenceChatRequest(
+            backend: inferenceBackend,
+            provider: modelProfile?.provider ?? providerName,
+            modelId: model,
+            messages: [
+                .system(cropSystem),
+                .user(cropUser, images: [crop.jpegData]),
+            ],
+            thinkingLevel: .off,
+            numCtx: contextWindow,
+            temperature: 0.0,
+            maxTokens: 96,
+            resetSession: true,
+            turn: InferenceTurnHeader.drive
+        )
+
+        do {
+            let (reply, metrics) = try await inferenceProvider.streamChat(request, onToken: { _ in })
+            onTurnMetrics?(metrics)
+            guard !interrupted() else { return nil }
+            let parsed = PointingTagParser.parse(from: reply)
+            guard let rawCenter = parsed.centerInImagePixels else { return nil }
+
+            let remapped: (pixelPoint: CGPoint, normalizedPoint: CGPoint)
+            if usesNorm1000 {
+                guard rawCenter.x >= 0, rawCenter.x <= 1000,
+                      rawCenter.y >= 0, rawCenter.y <= 1000 else {
+                    return nil
+                }
+                remapped = CropZoomGeometry.remapPoint(
+                    cropNormalizedPoint: rawCenter,
+                    cropRect: crop.cropRect,
+                    fullImageSize: crop.fullImageSize
+                )
+            } else {
+                guard rawCenter.x >= 0, rawCenter.x <= CGFloat(crop.cropWidthInPixels),
+                      rawCenter.y >= 0, rawCenter.y <= CGFloat(crop.cropHeightInPixels) else {
+                    return nil
+                }
+                remapped = CropZoomGeometry.remapPixelPoint(
+                    cropPixelPoint: rawCenter,
+                    cropRect: crop.cropRect,
+                    fullImageSize: crop.fullImageSize
+                )
+            }
+
+            print("🔍 Drive crop-zoom refined \(targetDescription): (\(Int(normalizedPoint.x)),\(Int(normalizedPoint.y))) → (\(Int(remapped.normalizedPoint.x.rounded())),\(Int(remapped.normalizedPoint.y.rounded())))")
+            return remapped.normalizedPoint
+        } catch {
+            print("⚠️ Drive crop-zoom refinement skipped (\(error.localizedDescription)); keeping Pass-1 point.")
+            return nil
+        }
+    }
 
     private func cachedScreenElement(for target: AgentTarget?) -> ScreenElement? {
         guard let target, let cached = cachedElement, cached.originalTarget == target else { return nil }

@@ -30,11 +30,30 @@ public enum LocalModels {
         !model.lowercased().contains("moondream")
     }
 
-    /// True for vision models (currently Gemma 4) that emit `[POINT:x,y]` in a
-    /// normalized `0...1000` coordinate space rather than raw screenshot pixels.
+    /// True for vision models (Gemma 4 and Holo families) that emit pointing
+    /// coordinates in a normalized `0...1000` coordinate space rather than raw screenshot pixels.
     public static func usesNormalized1000PointingCoordinates(_ model: String) -> Bool {
         let lower = model.lowercased()
-        return lower.contains("gemma-4") || lower.contains("gemma4")
+        return lower.contains("gemma-4")
+            || lower.contains("gemma4")
+            || lower.contains("holo")
+    }
+
+    private static let dedicatedGroundingModelMarkers: [String] = [
+        "holo",
+        "ui-tars",
+        "os-atlas",
+        "uground",
+        "showui",
+        "aria-ui",
+        "gta1",
+    ]
+
+    /// True for dedicated GUI-grounding model families trained specifically to emit
+    /// UI element coordinates (Holo, UI-TARS, OS-Atlas, UGround, ShowUI, Aria-UI, GTA1).
+    public static func isDedicatedGroundingModel(_ modelId: String) -> Bool {
+        let lower = modelId.lowercased()
+        return dedicatedGroundingModelMarkers.contains(where: lower.contains)
     }
 
     private static let visionModelIdMarkers: [String] = [
@@ -51,7 +70,9 @@ public enum LocalModels {
         "qwen-vl",
         "qwen3-vl",
         "qwen3.5",
+        "qwen3.6",
         "qwen4",
+        "holo",
         "ui-tars",
         "molmo",
         "smolvlm",

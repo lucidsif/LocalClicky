@@ -85,6 +85,19 @@ public struct WebPageDocument: Equatable, Sendable {
     }
 }
 
+/// Result of settle-aware post-action polling (`AXSettlePoller` / `ActionBackend.waitUntilSettled`).
+public struct AXSettleOutcome: Equatable, Sendable {
+    public let changed: Bool
+    public let newWindowOpened: Bool
+    public let elapsedMs: Int
+
+    public init(changed: Bool, newWindowOpened: Bool, elapsedMs: Int) {
+        self.changed = changed
+        self.newWindowOpened = newWindowOpened
+        self.elapsedMs = elapsedMs
+    }
+}
+
 /// One attempt to tell an app an assistive client is reading (a set of AXManualAccessibility or
 /// AXEnhancedUserInterface), with what the app said about it. For the TEMP agent-ax debug event.
 public struct WebContentSetAttempt: Sendable {
@@ -209,11 +222,37 @@ public protocol ActionBackend: Sendable {
     /// before the run, but only if the run changed it, and forgets the browser. Reports what it wrote and read
     /// back. Safe to call more than once.
     @discardableResult func endWebContentAccess(pid: pid_t) -> WebContentRestoreReport
+    /// Fast, secure-gated lightweight AX signature of the app's front window and focused element,
+    /// used as a baseline for `waitUntilSettled`.
+    func currentAXSignature(pid: pid_t) async -> String?
+    /// Polls lightweight AX state and layer-0 window IDs until a UI change stabilizes or the
+    /// fast-exit / max-wait timeout expires.
+    func waitUntilSettled(
+        pid: pid_t,
+        baselineSignature: String?,
+        baselineWindowIDs: Set<CGWindowID>,
+        pollIntervalMs: UInt64,
+        stabilityMs: UInt64,
+        noChangeFastExitMs: UInt64,
+        maxWaitMs: UInt64
+    ) async -> AXSettleOutcome
 }
 
 extension ActionBackend {
     public func interactiveElements(pid: pid_t, budget: TimeInterval) async -> [ScreenElement] { [] }
     public func readWebPage(pid: pid_t, bundleIdentifier: String?, budget: TimeInterval) async -> WebPageDocument? { nil }
+    public func currentAXSignature(pid: pid_t) async -> String? { nil }
+    public func waitUntilSettled(
+        pid: pid_t,
+        baselineSignature: String?,
+        baselineWindowIDs: Set<CGWindowID>,
+        pollIntervalMs: UInt64 = 30,
+        stabilityMs: UInt64 = 150,
+        noChangeFastExitMs: UInt64 = 500,
+        maxWaitMs: UInt64 = 2500
+    ) async -> AXSettleOutcome {
+        AXSettleOutcome(changed: false, newWindowOpened: false, elapsedMs: 0)
+    }
 }
 
 /// The one place the backend is chosen. The plan's Cua Driver would replace this line after its probes pass.

@@ -131,7 +131,7 @@ public enum RiskGate {
             let key = KeyCombo(combo)
             let held = !Set(key.modifiers).isDisjoint(with: ["cmd", "ctrl", "option"])
             return held && !allowedCombos.contains(key.canonical) ? "that key combination can change things." : nil
-        case .click, .clickRef:
+        case .click, .clickRef, .doubleClick, .rightClick:
             guard let role = ctx.targetRole else { return "nothing known is at that spot." }
             return dragLikeRoles.contains(role) ? "that control needs dragging." : nil
         default:
@@ -141,10 +141,10 @@ public enum RiskGate {
 
     // MARK: - Helpers
 
-    /// click, clickRef, type, typeRef, key and scroll act on whatever app is in front; the others do not.
+    /// click, doubleClick, rightClick, clickRef, type, typeRef, key and scroll act on whatever app is in front; the others do not.
     private static func actsOnFrontApp(_ action: AgentAction) -> Bool {
         switch action {
-        case .click, .clickRef, .type, .typeRef, .key, .scroll: return true
+        case .click, .clickRef, .doubleClick, .rightClick, .type, .typeRef, .key, .scroll, .scrollAt: return true
         default: return false
         }
     }
@@ -153,7 +153,8 @@ public enum RiskGate {
     private static func labels(of action: AgentAction, _ ctx: StepContext) -> [String] {
         var labels = [ctx.targetLabel].compactMap { $0 }
         switch action {
-        case .click(_, _, let label), .clickRef(_, let label): labels.append(label)
+        case .click(_, _, let label), .clickRef(_, let label), .doubleClick(_, _, let label), .rightClick(_, _, let label):
+            labels.append(label)
         case .type(_, let into), .typeRef(_, _, let into): labels.append(contentsOf: [into].compactMap { $0 })
         case .openURL(let url):  // the address, not its query: a search for "buy milk" is not a purchase
             let parts = URLComponents(string: url.contains("://") ? url : "https://" + url)

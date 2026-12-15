@@ -28,9 +28,11 @@ public enum DriveNarration {
     public static func stepText(_ action: AgentAction) -> String {
         switch action {
         case .click(_, _, let label), .clickRef(_, let label): return label.isEmpty ? "click" : "click \(clip(label))"
+        case .doubleClick(_, _, let label): return label.isEmpty ? "double-click" : "double-click \(clip(label))"
+        case .rightClick(_, _, let label): return label.isEmpty ? "right-click" : "right-click \(clip(label))"
         case .type(let text, let into), .typeRef(_, let text, let into): return "type \"\(clip(text))\"" + (into.map { " into \(clip($0))" } ?? "")
         case .key(let combo): return "press \(combo)"
-        case .scroll(let direction, _): return "scroll \(direction.rawValue)"
+        case .scroll(let direction, _), .scrollAt(let direction, _, _, _, _): return "scroll \(direction.rawValue)"
         case .openApp(let name): return "open \(clip(name))"
         case .openURL(let url): return "open \(clip(RiskGate.host(of: url) ?? url))"
         case .wait(let seconds): return "wait \(Int(seconds.rounded())) seconds"
@@ -43,9 +45,11 @@ public enum DriveNarration {
     public static func spokenStep(_ action: AgentAction) -> String {
         switch action {
         case .click, .clickRef: return "clicking."
+        case .doubleClick: return "double-clicking."
+        case .rightClick: return "right-clicking."
         case .type, .typeRef: return "typing."
         case .key: return "pressing a key."
-        case .scroll: return "scrolling."
+        case .scroll, .scrollAt: return "scrolling."
         case .openApp: return "opening an app."
         case .openURL: return "opening a web page."
         case .wait: return "waiting."
@@ -106,9 +110,11 @@ public enum DriveNarration {
         case .risk:
             switch card.action {
             case .click, .clickRef: return "Press \(target(card)) in \(card.appName)?"
+            case .doubleClick: return "Double-click \(target(card)) in \(card.appName)?"
+            case .rightClick: return "Right-click \(target(card)) in \(card.appName)?"
             case .type(_, let into), .typeRef(_, _, let into): return "Type into \(into.map(clip) ?? "this field") in \(card.appName)?"
             case .key(let combo): return "Press \(combo) in \(card.appName)?"
-            case .scroll: return "Scroll in \(card.appName)?"
+            case .scroll, .scrollAt: return "Scroll in \(card.appName)?"
             case .openApp(let name): return "Open \(clip(name))?"
             case .openURL(let url): return "Open \(clip(RiskGate.host(of: url) ?? url))?"
             case .wait, .askUser, .done: return "Do this step?"
@@ -140,9 +146,11 @@ public enum DriveNarration {
             switch (card.kind, card.action) {
             case (.foreground, _): head = "bring \(card.appName) to the front?"
             case (_, .click), (_, .clickRef): head = "press this button?"
+            case (_, .doubleClick): head = "double-click this control?"
+            case (_, .rightClick): head = "right-click this control?"
             case (_, .type), (_, .typeRef): head = "type into this field?"
             case (_, .key): head = "press this key combination?"
-            case (_, .scroll): head = "scroll?"
+            case (_, .scroll), (_, .scrollAt): head = "scroll?"
             case (_, .openApp): head = "open another app?"
             case (_, .openURL): head = "open a web page?"
             default: head = "do this step?"
@@ -162,7 +170,7 @@ public enum DriveNarration {
     public static func noLabel(_ card: AgentCard) -> String {
         switch (card.kind, card.action) {
         case (.foreground, _): return "No, don't bring it to the front"
-        case (_, .click), (_, .clickRef), (_, .key): return "No, don't press it"
+        case (_, .click), (_, .clickRef), (_, .doubleClick), (_, .rightClick), (_, .key): return "No, don't press it"
         case (_, .type), (_, .typeRef): return "No, don't type it"
         case (_, .openApp), (_, .openURL): return "No, don't open it"
         default: return "No, don't do it"
@@ -172,6 +180,8 @@ public enum DriveNarration {
     private static func phrase(_ card: AgentCard) -> String {
         switch card.action {
         case .click, .clickRef: return "press \(target(card))"
+        case .doubleClick: return "double-click \(target(card))"
+        case .rightClick: return "right-click \(target(card))"
         case .type(_, let into), .typeRef(_, _, let into): return "type into \(into.map(clip) ?? "the field")"
         default: return stepText(card.action)
         }
@@ -180,7 +190,7 @@ public enum DriveNarration {
     private static func target(_ card: AgentCard) -> String {
         if let label = card.targetLabel, !label.isEmpty { return clip(label) }
         switch card.action {
-        case .click(_, _, let label), .clickRef(_, let label):
+        case .click(_, _, let label), .clickRef(_, let label), .doubleClick(_, _, let label), .rightClick(_, _, let label):
             if !label.isEmpty { return clip(label) }
         default:
             break

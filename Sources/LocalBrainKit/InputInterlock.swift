@@ -10,6 +10,39 @@
 import CoreGraphics
 import Foundation
 
+/// Configurable sensitivity presets for the mouse-movement human-takeover interlock.
+public enum InterlockSensitivity: String, CaseIterable, Codable, Sendable {
+    case sensitive
+    case standard
+    case driftTolerant
+
+    public var displayName: String {
+        switch self {
+        case .sensitive: return "Sensitive"
+        case .standard: return "Standard"
+        case .driftTolerant: return "Drift-Tolerant"
+        }
+    }
+
+    /// Single-sample mouse travel (in points) that immediately stops a drive run.
+    public var mouseMoveStopPoints: Double {
+        switch self {
+        case .sensitive: return 5
+        case .standard: return 12
+        case .driftTolerant: return 16
+        }
+    }
+
+    /// Cumulative mouse travel cap (in points) across small drift samples before stopping.
+    public var cumulativeDriftCapPoints: Double {
+        switch self {
+        case .sensitive: return 12
+        case .standard: return 24
+        case .driftTolerant: return 64
+        }
+    }
+}
+
 public enum InputInterlock {
     /// Stamped on every key event the agent posts ("LCLK").
     public static let agentEventTag: Int64 = 0x4C434C4B
@@ -18,6 +51,19 @@ public enum InputInterlock {
 
     public static func shouldStop(mouseTravel: Double) -> Bool {
         mouseTravel >= mouseMoveStopPoints
+    }
+
+    public static func shouldStop(mouseTravel: Double, sensitivity: InterlockSensitivity) -> Bool {
+        mouseTravel >= sensitivity.mouseMoveStopPoints
+    }
+
+    public static func shouldStop(
+        stepTravel: Double,
+        cumulativeTravel: Double,
+        sensitivity: InterlockSensitivity
+    ) -> Bool {
+        stepTravel >= sensitivity.mouseMoveStopPoints
+            || cumulativeTravel >= sensitivity.cumulativeDriftCapPoints
     }
 
     public static func shouldStop(keyDownWithUserData userData: Int64) -> Bool {

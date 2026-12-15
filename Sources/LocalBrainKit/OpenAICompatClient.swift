@@ -8,6 +8,19 @@
 
 import Foundation
 
+/// Rejects every HTTP redirect so loopback-only requests can never be bounced off-host.
+final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
+
 /// OpenAI-compatible streaming client for the local Studio Broker (`http://127.0.0.1:8895/v1`).
 public final class OpenAICompatClient: InferenceProvider, @unchecked Sendable {
     public static let defaultBaseURL = URL(string: "http://127.0.0.1:8895/v1")!
@@ -42,7 +55,7 @@ public final class OpenAICompatClient: InferenceProvider, @unchecked Sendable {
             config.timeoutIntervalForResource = 300
             config.waitsForConnectivity = false
             config.urlCache = nil
-            self.session = URLSession(configuration: config)
+            self.session = URLSession(configuration: config, delegate: NoRedirectDelegate(), delegateQueue: nil)
         }
     }
 
@@ -195,7 +208,7 @@ public final class OpenAICompatClient: InferenceProvider, @unchecked Sendable {
                 throw Self.classifyHTTPError(statusCode: http.statusCode, detail: detail, modelId: request.modelId)
             }
 
-            var accumulated = ""
+            var accumulator = SSEStreamAccumulator()
             var totalBytesRead = 0
             var reportedTPS: Double?
 
@@ -208,18 +221,17 @@ public final class OpenAICompatClient: InferenceProvider, @unchecked Sendable {
                     throw InferenceError.transportFailure("Studio Broker response exceeded 32 MiB limit")
                 }
 
-                let parsed = Self.parseSSEEvent(line: rawLine)
-                if let tps = parsed.tokensPerSecond {
+                let event = accumulator.consume(line: rawLine)
+                if let tps = event.tokensPerSecond {
                     reportedTPS = tps
                 }
-                if let delta = parsed.delta, !delta.isEmpty {
+                if let delta = event.delta, !delta.isEmpty {
                     if firstTokenDate == nil {
                         firstTokenDate = Date()
                     }
-                    accumulated += delta
                     onToken(delta)
                 }
-                if parsed.isDone {
+                if event.isDone {
                     break
                 }
             }
@@ -228,7 +240,14 @@ public final class OpenAICompatClient: InferenceProvider, @unchecked Sendable {
                 throw InferenceError.cancelled
             }
 
-            let trimmed = accumulated.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let synthesized = accumulator.finalizeSynthesizedToolCallsIfNeeded(), !synthesized.isEmpty {
+                if firstTokenDate == nil {
+                    firstTokenDate = Date()
+                }
+                onToken(synthesized)
+            }
+
+            let trimmed = accumulator.finalText.trimmingCharacters(in: .whitespacesAndNewlines)
             let totalMs = Date().timeIntervalSince(startDate) * 1000
             let ttftMs = firstTokenDate.map { $0.timeIntervalSince(startDate) * 1000 }
             let computedTPS: Double? = reportedTPS ?? {
@@ -365,27 +384,135 @@ public final class OpenAICompatClient: InferenceProvider, @unchecked Sendable {
         return descriptors.sorted { $0.id.localizedCaseInsensitiveCompare($1.id) == .orderedAscending }
     }
 
+    /// Stateful SSE line accumulator that collects both `delta.content` and streamed
+    /// `delta.tool_calls` (function name + chunked arguments), synthesizing clean JSON
+    /// tool calls when `delta.content` is empty so Holo/Qwen3.5 native tool calls feed
+    /// cleanly into `ActionAdapter`.
+    public struct SSEStreamAccumulator: Sendable {
+        public struct Event: Sendable {
+            public let delta: String?
+            public let tokensPerSecond: Double?
+            public let isDone: Bool
+        }
+
+        private struct PartialToolCall: Sendable {
+            var name: String = ""
+            var arguments: String = ""
+        }
+
+        private var content = ""
+        private var toolCalls: [Int: PartialToolCall] = [:]
+        private var synthesizedToolCalls: String?
+
+        public init() {}
+
+        public var finalText: String {
+            if !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return content
+            }
+            return synthesizedToolCalls ?? content
+        }
+
+        public mutating func consume(line: String) -> Event {
+            let parsed = OpenAICompatClient.parseSSEEvent(line: line)
+            if let delta = parsed.delta, !delta.isEmpty {
+                content += delta
+            }
+            for call in parsed.toolCalls {
+                var entry = toolCalls[call.index] ?? PartialToolCall()
+                if let name = call.name, !name.isEmpty {
+                    entry.name += name
+                }
+                if let args = call.arguments, !args.isEmpty {
+                    entry.arguments += args
+                }
+                toolCalls[call.index] = entry
+            }
+            return Event(delta: parsed.delta, tokensPerSecond: parsed.tokensPerSecond, isDone: parsed.isDone)
+        }
+
+        /// When no `delta.content` arrived during the stream, synthesizes JSON tool call text
+        /// from accumulated `delta.tool_calls` chunks and returns it once.
+        public mutating func finalizeSynthesizedToolCallsIfNeeded() -> String? {
+            guard content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !toolCalls.isEmpty else {
+                return nil
+            }
+            if let synthesizedToolCalls {
+                return synthesizedToolCalls
+            }
+
+            var rendered: [String] = []
+            for index in toolCalls.keys.sorted() {
+                guard let call = toolCalls[index] else { continue }
+                let trimmedName = call.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmedName.isEmpty else { continue }
+                let trimmedArgs = call.arguments.trimmingCharacters(in: .whitespacesAndNewlines)
+
+                var payload: [String: Any] = ["name": trimmedName]
+                if !trimmedArgs.isEmpty,
+                   let argsData = trimmedArgs.data(using: .utf8),
+                   let argsObj = try? JSONSerialization.jsonObject(with: argsData) {
+                    payload["arguments"] = argsObj
+                } else if !trimmedArgs.isEmpty {
+                    payload["arguments"] = trimmedArgs
+                } else {
+                    payload["arguments"] = [String: Any]()
+                }
+
+                if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
+                   let jsonText = String(data: data, encoding: .utf8) {
+                    rendered.append(jsonText)
+                }
+            }
+
+            guard !rendered.isEmpty else { return nil }
+            let joined = rendered.joined(separator: "\n")
+            synthesizedToolCalls = joined
+            return joined
+        }
+    }
+
+    private struct ToolCallDelta: Sendable {
+        let index: Int
+        let name: String?
+        let arguments: String?
+    }
+
     /// Parses a single SSE line (e.g. `data: {"choices":[{"delta":{"content":"hi"}}]}`),
     /// returning the content delta or `nil` for comments, empty lines, and `[DONE]`.
     public static func parseSSEDelta(line: String) -> String? {
         parseSSEEvent(line: line).delta
     }
 
-    private static func parseSSEEvent(line: String) -> (delta: String?, tokensPerSecond: Double?, isDone: Bool) {
+    /// Runs a sequence of SSE lines through `SSEStreamAccumulator` and returns the final assembled text.
+    public static func assembleSSEStream(lines: [String]) -> String {
+        var accumulator = SSEStreamAccumulator()
+        for line in lines {
+            let event = accumulator.consume(line: line)
+            if event.isDone { break }
+        }
+        _ = accumulator.finalizeSynthesizedToolCallsIfNeeded()
+        return accumulator.finalText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func parseSSEEvent(
+        line: String
+    ) -> (delta: String?, toolCalls: [ToolCallDelta], tokensPerSecond: Double?, isDone: Bool) {
         let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !trimmed.hasPrefix(":") else {
-            return (nil, nil, false)
+            return (nil, [], nil, false)
         }
         guard trimmed.hasPrefix("data:") else {
-            return (nil, nil, false)
+            return (nil, [], nil, false)
         }
         let payload = String(trimmed.dropFirst(5)).trimmingCharacters(in: .whitespaces)
         if payload == "[DONE]" {
-            return (nil, nil, true)
+            return (nil, [], nil, true)
         }
         guard let data = payload.data(using: .utf8),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return (nil, nil, false)
+            return (nil, [], nil, false)
         }
 
         var tps: Double?
@@ -394,19 +521,54 @@ public final class OpenAICompatClient: InferenceProvider, @unchecked Sendable {
             tps = predictedPerSecond
         }
 
+        var extractedContent: String?
+        var extractedToolCalls: [ToolCallDelta] = []
+
         if let choices = json["choices"] as? [[String: Any]], let first = choices.first {
-            if let deltaObj = first["delta"] as? [String: Any],
-               let content = deltaObj["content"] as? String,
-               !content.isEmpty {
-                return (content, tps, false)
+            if let deltaObj = first["delta"] as? [String: Any] {
+                if let content = deltaObj["content"] as? String, !content.isEmpty {
+                    extractedContent = content
+                }
+                if let rawCalls = deltaObj["tool_calls"] as? [[String: Any]] {
+                    extractedToolCalls.append(contentsOf: extractToolCallDeltas(rawCalls))
+                }
             }
-            if let messageObj = first["message"] as? [String: Any],
-               let content = messageObj["content"] as? String,
-               !content.isEmpty {
-                return (content, tps, false)
+            if let messageObj = first["message"] as? [String: Any] {
+                if extractedContent == nil,
+                   let content = messageObj["content"] as? String,
+                   !content.isEmpty {
+                    extractedContent = content
+                }
+                if extractedToolCalls.isEmpty,
+                   let rawCalls = messageObj["tool_calls"] as? [[String: Any]] {
+                    extractedToolCalls.append(contentsOf: extractToolCallDeltas(rawCalls))
+                }
             }
         }
-        return (nil, tps, false)
+        return (extractedContent, extractedToolCalls, tps, false)
+    }
+
+    private static func extractToolCallDeltas(_ rawCalls: [[String: Any]]) -> [ToolCallDelta] {
+        var result: [ToolCallDelta] = []
+        for (fallbackIndex, call) in rawCalls.enumerated() {
+            let index = (call["index"] as? Int) ?? fallbackIndex
+            let functionObj = call["function"] as? [String: Any]
+            let name = (functionObj?["name"] as? String) ?? (call["name"] as? String)
+            let arguments: String?
+            if let argStr = (functionObj?["arguments"] as? String) ?? (call["arguments"] as? String) {
+                arguments = argStr
+            } else if let argObj = (functionObj?["arguments"] as? [String: Any]) ?? (call["arguments"] as? [String: Any]),
+                      let data = try? JSONSerialization.data(withJSONObject: argObj, options: [.sortedKeys]),
+                      let text = String(data: data, encoding: .utf8) {
+                arguments = text
+            } else {
+                arguments = nil
+            }
+            if (name?.isEmpty == false) || (arguments?.isEmpty == false) {
+                result.append(ToolCallDelta(index: index, name: name, arguments: arguments))
+            }
+        }
+        return result
     }
 
     /// Builds the `POST /v1/chat/completions` `URLRequest`, attaching `X-Clicky-Turn`

@@ -9,6 +9,7 @@
 
 import AppKit
 import ImageIO
+import LocalBrainKit
 import ScreenCaptureKit
 import UniformTypeIdentifiers
 
@@ -127,6 +128,50 @@ enum CompanionScreenCaptureUtility {
             return nil
         }
         return data as Data
+    }
+
+    struct CroppedZoomImage: Sendable {
+        let jpegData: Data
+        let fullImageSize: CGSize
+        let cropRect: CGRect
+        let cropWidthInPixels: Int
+        let cropHeightInPixels: Int
+    }
+
+    /// Crops a zoomed region around `normalizedPoint` (0...1000) using `CropZoomGeometry`
+    /// when the source JPEG is large enough (`max(w, h) >= minLongEdge`).
+    nonisolated static func makeCropZoomJPEG(
+        from jpegData: Data,
+        aroundNormalizedPoint normalizedPoint: CGPoint,
+        minLongEdge: Int = 640,
+        compressionQuality: CGFloat = 0.85
+    ) -> CroppedZoomImage? {
+        guard !jpegData.isEmpty,
+              let source = CGImageSourceCreateWithData(jpegData as CFData, nil),
+              let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            return nil
+        }
+        let width = cgImage.width
+        let height = cgImage.height
+        guard max(width, height) >= minLongEdge, width > 0, height > 0 else {
+            return nil
+        }
+        let fullSize = CGSize(width: width, height: height)
+        let rawCropRect = CropZoomGeometry.computeCropRect(around: normalizedPoint, imageSize: fullSize)
+        let integralRect = rawCropRect.integral.intersection(CGRect(origin: .zero, size: fullSize))
+        guard integralRect.width >= 32,
+              integralRect.height >= 32,
+              let cropped = cgImage.cropping(to: integralRect),
+              let croppedJPEG = encodeJPEG(cropped, compressionQuality: compressionQuality) else {
+            return nil
+        }
+        return CroppedZoomImage(
+            jpegData: croppedJPEG,
+            fullImageSize: fullSize,
+            cropRect: integralRect,
+            cropWidthInPixels: cropped.width,
+            cropHeightInPixels: cropped.height
+        )
     }
 
     private static func captureScreensAsJPEG(

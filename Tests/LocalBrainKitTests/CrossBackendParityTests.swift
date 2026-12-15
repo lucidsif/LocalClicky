@@ -644,7 +644,11 @@ final class CrossBackendParityTests: XCTestCase {
                     XCTAssertEqual(planned.messages.count, 2, "Pointing must omit history")
                     XCTAssertEqual(
                         planned.messages[0].content,
-                        LocalPrompts.screenPointResponse(imageWidthInPixels: 1920, imageHeightInPixels: 1080)
+                        LocalPrompts.screenPointResponse(
+                            imageWidthInPixels: 1920,
+                            imageHeightInPixels: 1080,
+                            normalized1000: isNorm1000
+                        )
                     )
                     if scenario.ink != nil {
                         XCTAssertTrue(planned.messages[1].content.contains("the user drew on the screen with a yellow marker"))

@@ -43,7 +43,13 @@ public enum PointingTagParser {
         // 2) Fall back to a bare bracket box/point like "[932,415,978,436:REC]"
         //    that vision models emit when they ignore the requested format.
         if let tag = parseBareBracket(in: response) { return tag }
-        // 3) No tag at all — the whole response is spoken text.
+        // 3) Fall back to Holo / Qwen3.5 XML tool call tags.
+        if let tag = parseXMLToolCall(in: response) { return tag }
+        // 4) Fall back to Holo native JSON ({"x":512,"y":340}, {"point":[...]}, {"coordinate":[...]}, 4-elem bbox).
+        if let tag = parseNativeJSON(in: response) { return tag }
+        // 5) Fall back to Click(x, y) / click(x, y) or <point>x y</point>.
+        if let tag = parseClickOrPointMarkup(in: response) { return tag }
+        // 6) No tag at all — the whole response is spoken text.
         return PointingTag(
             spokenText: response.trimmingCharacters(in: .whitespacesAndNewlines),
             centerInImagePixels: nil,
@@ -55,8 +61,8 @@ public enum PointingTagParser {
 
     /// Rescales a parsed `PointingTag` from normalized `0...1000` coordinates to
     /// screenshot pixel coordinates when `modelId` is a known normalized-coordinate
-    /// model (e.g. Gemma 4) and the parsed point/box lies within `0...1000`.
-    /// Models that already emit raw pixels (e.g. Qwen4, Qwen2.5-VL, Holo) are
+    /// model (e.g. Gemma 4, Holo) and the parsed point/box lies within `0...1000`.
+    /// Models that already emit raw pixels (e.g. Qwen4, Qwen2.5-VL) are
     /// returned untouched.
     public static func rescaledIfNeeded(
         _ tag: PointingTag,
@@ -196,6 +202,240 @@ public enum PointingTagParser {
             label: parsed.label,
             screenNumber: parsed.screenNumber
         )
+    }
+
+    // MARK: - Holo / Qwen3.5 XML <tool_call> fallback
+
+    private static func parseXMLToolCall(in response: String) -> PointingTag? {
+        let blockPattern = #"(?is)<tool_call>\s*(?:<function\s*=\s*[^>]+>)?(.*?)(?:</function>)?\s*</tool_call>"#
+        guard let blockRegex = try? NSRegularExpression(pattern: blockPattern),
+              let paramRegex = try? NSRegularExpression(pattern: #"(?is)<parameter\s*=\s*([a-z0-9_]+)\s*>(.*?)</parameter>"#) else {
+            return nil
+        }
+        let fullRange = NSRange(response.startIndex..., in: response)
+        let matches = blockRegex.matches(in: response, range: fullRange)
+        guard !matches.isEmpty else { return nil }
+
+        var parsedMatches: [(range: NSRange, payload: ParsedPayload)] = []
+        for match in matches {
+            guard let bodyRange = Range(match.range(at: 1), in: response) else { continue }
+            let body = String(response[bodyRange])
+            let paramMatches = paramRegex.matches(in: body, range: NSRange(body.startIndex..., in: body))
+            var params: [String: String] = [:]
+            for p in paramMatches {
+                guard let keyRange = Range(p.range(at: 1), in: body),
+                      let valRange = Range(p.range(at: 2), in: body) else { continue }
+                let key = body[keyRange].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let val = body[valRange].trimmingCharacters(in: .whitespacesAndNewlines)
+                params[key] = val
+            }
+            if let payload = extractPayloadFromKeyValues(params) {
+                parsedMatches.append((match.range, payload))
+            }
+        }
+        guard let last = parsedMatches.last else { return nil }
+        let spokenText = stripAllTagRanges(parsedMatches.map(\.range), from: response)
+        return PointingTag(
+            spokenText: spokenText,
+            centerInImagePixels: last.payload.center,
+            boundingBoxInImagePixels: last.payload.box,
+            label: last.payload.label,
+            screenNumber: last.payload.screenNumber
+        )
+    }
+
+    private static func extractPayloadFromKeyValues(_ params: [String: String]) -> ParsedPayload? {
+        var result = ParsedPayload()
+        if let label = params["label"], !label.isEmpty {
+            result.label = label
+        }
+        if let xStr = params["x"], let yStr = params["y"],
+           let x = Double(xStr), let y = Double(yStr), x.isFinite, y.isFinite {
+            result.center = CGPoint(x: x, y: y)
+            return result
+        }
+        for key in ["coordinate", "point", "bbox", "box"] {
+            if let raw = params[key],
+               let numbers = parseNumberList(from: raw),
+               let geometry = geometryFromNumbers(numbers) {
+                result.center = geometry.center
+                result.box = geometry.box
+                return result
+            }
+        }
+        return nil
+    }
+
+    // MARK: - Holo native JSON fallback
+
+    private static func parseNativeJSON(in response: String) -> PointingTag? {
+        let bytes = Array(response.utf8)
+        var found: [(range: NSRange, payload: ParsedPayload)] = []
+        var idx = 0
+        while idx < bytes.count {
+            guard bytes[idx] == UInt8(ascii: "{"),
+                  let end = balancedJSONEnd(bytes, from: idx) else {
+                idx += 1
+                continue
+            }
+            let sliceData = Data(bytes[idx...end])
+            if let obj = try? JSONSerialization.jsonObject(with: sliceData) as? [String: Any],
+               let payload = extractPayloadFromJSONObject(obj) {
+                let swiftStart = response.utf8.index(response.utf8.startIndex, offsetBy: idx)
+                let swiftEnd = response.utf8.index(response.utf8.startIndex, offsetBy: end + 1)
+                let nsRange = NSRange(swiftStart..<swiftEnd, in: response)
+                found.append((nsRange, payload))
+                idx = end + 1
+                continue
+            }
+            idx += 1
+        }
+        guard let last = found.last else { return nil }
+        let stripped = stripAllTagRanges(found.map(\.range), from: response)
+        let spokenText = cleanEmptyCodeFences(stripped)
+        return PointingTag(
+            spokenText: spokenText,
+            centerInImagePixels: last.payload.center,
+            boundingBoxInImagePixels: last.payload.box,
+            label: last.payload.label,
+            screenNumber: last.payload.screenNumber
+        )
+    }
+
+    private static func balancedJSONEnd(_ bytes: [UInt8], from start: Int) -> Int? {
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for i in start..<bytes.count {
+            let b = bytes[i]
+            if inString {
+                if escaped { escaped = false }
+                else if b == UInt8(ascii: "\\") { escaped = true }
+                else if b == UInt8(ascii: "\"") { inString = false }
+            } else if b == UInt8(ascii: "\"") {
+                inString = true
+            } else if b == UInt8(ascii: "{") {
+                depth += 1
+            } else if b == UInt8(ascii: "}") {
+                depth -= 1
+                if depth == 0 { return i }
+            }
+        }
+        return nil
+    }
+
+    private static func extractPayloadFromJSONObject(_ obj: [String: Any]) -> ParsedPayload? {
+        // Support wrapper {"name":"click","arguments":{...}} too.
+        let fields: [String: Any]
+        if let args = obj["arguments"] as? [String: Any] {
+            fields = args
+        } else if let argsStr = obj["arguments"] as? String,
+                  let parsedArgs = try? JSONSerialization.jsonObject(with: Data(argsStr.utf8)) as? [String: Any] {
+            fields = parsedArgs
+        } else {
+            fields = obj
+        }
+
+        var result = ParsedPayload()
+        if let label = (fields["label"] ?? obj["label"]) as? String,
+           !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            result.label = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        if let x = jsonDouble(fields["x"]), let y = jsonDouble(fields["y"]) {
+            result.center = CGPoint(x: x, y: y)
+            return result
+        }
+
+        for key in ["point", "coordinate", "bbox", "box"] {
+            if let arr = fields[key] as? [Any] {
+                let nums = arr.compactMap(jsonDouble)
+                if nums.count == arr.count, let geometry = geometryFromNumbers(nums) {
+                    result.center = geometry.center
+                    result.box = geometry.box
+                    return result
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func jsonDouble(_ value: Any?) -> Double? {
+        if let num = value as? NSNumber {
+            if CFGetTypeID(num) == CFBooleanGetTypeID() { return nil }
+            let d = num.doubleValue
+            return d.isFinite ? d : nil
+        }
+        if let s = value as? String, let d = Double(s.trimmingCharacters(in: .whitespaces)), d.isFinite {
+            return d
+        }
+        return nil
+    }
+
+    // MARK: - Click(x, y) and <point>x y</point> fallbacks
+
+    private static func parseClickOrPointMarkup(in response: String) -> PointingTag? {
+        let patterns: [String] = [
+            #"(?i)\bclick\s*\(\s*(?:x\s*=\s*)?(-?\d+(?:\.\d+)?)\s*,\s*(?:y\s*=\s*)?(-?\d+(?:\.\d+)?)\s*\)"#,
+            #"(?i)<point\b[^>]*>\s*(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)\s*</point>"#,
+        ]
+        for pattern in patterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+            let fullRange = NSRange(response.startIndex..., in: response)
+            let matches = regex.matches(in: response, range: fullRange)
+            guard let last = matches.last,
+                  let xRange = Range(last.range(at: 1), in: response),
+                  let yRange = Range(last.range(at: 2), in: response),
+                  let x = Double(response[xRange]),
+                  let y = Double(response[yRange]),
+                  x.isFinite, y.isFinite else {
+                continue
+            }
+            let spokenText = stripAllTagRanges(matches.map(\.range), from: response)
+            return PointingTag(
+                spokenText: spokenText,
+                centerInImagePixels: CGPoint(x: x, y: y),
+                boundingBoxInImagePixels: nil,
+                label: nil,
+                screenNumber: nil
+            )
+        }
+        return nil
+    }
+
+    private static func parseNumberList(from raw: String) -> [Double]? {
+        let cleaned = raw
+            .replacingOccurrences(of: "[", with: "")
+            .replacingOccurrences(of: "]", with: "")
+            .replacingOccurrences(of: "(", with: "")
+            .replacingOccurrences(of: ")", with: "")
+        let nums = cleaned
+            .split(whereSeparator: { $0 == "," || $0.isWhitespace })
+            .compactMap { Double($0) }
+            .filter(\.isFinite)
+        return nums.isEmpty ? nil : nums
+    }
+
+    private static func geometryFromNumbers(_ numbers: [Double]) -> (center: CGPoint, box: CGRect?)? {
+        if numbers.count == 4 {
+            let x1 = numbers[0], y1 = numbers[1], x2 = numbers[2], y2 = numbers[3]
+            let minX = min(x1, x2), maxX = max(x1, x2)
+            let minY = min(y1, y2), maxY = max(y1, y2)
+            let box = CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+            return (CGPoint(x: (minX + maxX) / 2.0, y: (minY + maxY) / 2.0), box)
+        }
+        if numbers.count == 2 {
+            return (CGPoint(x: numbers[0], y: numbers[1]), nil)
+        }
+        return nil
+    }
+
+    private static func cleanEmptyCodeFences(_ text: String) -> String {
+        text.replacingOccurrences(
+            of: #"(?is)```(?:json|xml)?\s*```"#,
+            with: "",
+            options: .regularExpression
+        ).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     // MARK: - Shared payload parsing

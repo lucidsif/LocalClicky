@@ -160,7 +160,10 @@ final class MediaAgentRun: MediaRunWorld {
         let adaptedKeyDowns = keyDowns
             .map { (userData: $0, flags: CGEventSource.flagsState(.combinedSessionState).rawValue) }
             .eraseToAnyPublisher()
-        interlockMonitor.start(keyDowns: adaptedKeyDowns) { [weak self] in
+        interlockMonitor.start(
+            keyDowns: adaptedKeyDowns,
+            sensitivity: ModelPreferences.interlockSensitivity
+        ) { [weak self] in
             self?.interrupt(.userInput)
         }
     }

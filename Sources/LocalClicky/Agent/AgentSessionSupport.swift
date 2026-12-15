@@ -91,18 +91,29 @@ final class AgentInterlockMonitor {
     private static let mousePollSeconds = 0.05
 
     private var mouseTimer: Timer?
-    private var mouseBaseline: CGPoint?
+    private var lastMouseLocation: CGPoint?
+    private var cumulativeMouseTravel: Double = 0
+    private var sensitivity: InterlockSensitivity = .standard
     private var keyDownCancellable: AnyCancellable?
     private(set) var isActive = false
-    var isPaused = false
+    var isPaused = false {
+        didSet {
+            if isPaused && !oldValue {
+                resetMouseBaseline()
+            }
+        }
+    }
 
     func start(
         keyDowns: AnyPublisher<(userData: Int64, flags: UInt64), Never>,
+        sensitivity: InterlockSensitivity = .standard,
         onUserTakeover: @escaping @MainActor () -> Void
     ) {
         guard !isActive else { return }
         isActive = true
-        mouseBaseline = nil
+        self.sensitivity = sensitivity
+        lastMouseLocation = nil
+        cumulativeMouseTravel = 0
 
         let timer = Timer(timeInterval: Self.mousePollSeconds, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -126,7 +137,8 @@ final class AgentInterlockMonitor {
     }
 
     func resetMouseBaseline() {
-        mouseBaseline = nil
+        lastMouseLocation = nil
+        cumulativeMouseTravel = 0
     }
 
     func stop() {
@@ -134,7 +146,8 @@ final class AgentInterlockMonitor {
         isPaused = false
         mouseTimer?.invalidate()
         mouseTimer = nil
-        mouseBaseline = nil
+        lastMouseLocation = nil
+        cumulativeMouseTravel = 0
         keyDownCancellable?.cancel()
         keyDownCancellable = nil
     }
@@ -142,12 +155,20 @@ final class AgentInterlockMonitor {
     private func checkMouse(onUserTakeover: @MainActor () -> Void) {
         guard isActive, !isPaused else { return }
         let location = NSEvent.mouseLocation
-        guard let baseline = mouseBaseline else {
-            mouseBaseline = location
+        guard let previous = lastMouseLocation else {
+            lastMouseLocation = location
             return
         }
-        let travel = hypot(location.x - baseline.x, location.y - baseline.y)
-        if InputInterlock.shouldStop(mouseTravel: travel) {
+        let stepTravel = hypot(location.x - previous.x, location.y - previous.y)
+        lastMouseLocation = location
+        if stepTravel > 0 {
+            cumulativeMouseTravel += stepTravel
+        }
+        if InputInterlock.shouldStop(
+            stepTravel: stepTravel,
+            cumulativeTravel: cumulativeMouseTravel,
+            sensitivity: sensitivity
+        ) {
             onUserTakeover()
         }
     }

@@ -3,9 +3,10 @@ id: TASK-69
 title: >-
   Add Zero-LLM Desktop Command fast-path (<15ms + 15s stateful repeat) and
   Frontmost App/Site SKILL.md spatial hint injection
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-15T07:04:46Z'
+updated_date: '2026-12-15T07:29:00Z'
 labels:
   - performance
   - ux

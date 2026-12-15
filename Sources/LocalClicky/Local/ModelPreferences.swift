@@ -20,6 +20,8 @@ enum ModelPreferences {
     static let driveBackendKey = "localClicky.driveBackend"
     static let driveCardTimeoutKey = "localClicky.driveCardTimeoutSeconds"
     static let driveSpeakEachStepKey = "localClicky.driveSpeakEachStep"
+    static let driveDryRunKey = "localClicky.driveDryRun"
+    static let interlockSensitivityKey = "localClicky.interlockSensitivity"
     // Multi-backend & capture settings. The panel's pickers use the same keys through @AppStorage.
     static let activeBackendKey = "localClicky.activeBackend"
     static let studioBrokerURLKey = "localClicky.studioBrokerURL"
@@ -92,6 +94,22 @@ enum ModelPreferences {
     static var driveSpeakEachStep: Bool {
         get { UserDefaults.standard.object(forKey: driveSpeakEachStepKey) == nil ? true : UserDefaults.standard.bool(forKey: driveSpeakEachStepKey) }
         set { UserDefaults.standard.set(newValue, forKey: driveSpeakEachStepKey) }
+    }
+
+    /// When enabled, Computer Use / Drive plans and previews steps (ghost pointer + narration)
+    /// without firing real OS clicks, key presses, scrolls, or Accessibility actions.
+    static var driveDryRun: Bool {
+        get { UserDefaults.standard.bool(forKey: driveDryRunKey) }
+        set { UserDefaults.standard.set(newValue, forKey: driveDryRunKey) }
+    }
+
+    /// Mouse takeover sensitivity during foreground Drive / Media agent runs.
+    static var interlockSensitivity: InterlockSensitivity {
+        get {
+            UserDefaults.standard.string(forKey: interlockSensitivityKey)
+                .flatMap(InterlockSensitivity.init(rawValue:)) ?? .standard
+        }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: interlockSensitivityKey) }
     }
 
     static var activeBackend: InferenceBackend {

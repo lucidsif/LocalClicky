@@ -189,6 +189,17 @@ final class VoiceSessionController {
         dictationManager.stopPushToTalkFromKeyboardShortcut()
     }
 
+    /// Cancels any active voice capture/audio tap without tearing down global shortcut monitoring
+    /// (used right before macOS sleeps so AVAudioEngine never wedges across sleep/wake).
+    func cancelActiveDictation() {
+        isTapToggleRecordingActive = false
+        wasRecordingFromKeyboardShortcut = false
+        wasPreparingToRecord = false
+        pendingKeyboardShortcutStartTask?.cancel()
+        pendingKeyboardShortcutStartTask = nil
+        dictationManager.cancelCurrentDictation()
+    }
+
     func stopAll() {
         isTapToggleRecordingActive = false
         wasRecordingFromKeyboardShortcut = false

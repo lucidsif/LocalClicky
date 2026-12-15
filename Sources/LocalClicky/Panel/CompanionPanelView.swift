@@ -75,6 +75,8 @@ struct CompanionPanelView: View {
     @AppStorage(ModelPreferences.driveBackendKey) private var driveBackendRaw: String = InferenceBackend.defaultBackend.rawValue
     @AppStorage(ModelPreferences.driveCardTimeoutKey) private var driveCardTimeout: Int = DriveSettings.defaultTimeoutChoice
     @AppStorage(ModelPreferences.driveSpeakEachStepKey) private var driveSpeakEachStep: Bool = true
+    @AppStorage(ModelPreferences.driveDryRunKey) private var driveDryRun: Bool = false
+    @AppStorage(ModelPreferences.interlockSensitivityKey) private var interlockSensitivityRaw: String = InterlockSensitivity.standard.rawValue
     @AppStorage(ModelPreferences.maxScreenshotEdgeKey) private var maxScreenshotEdge: Int = ModelPreferences.defaultMaxScreenshotEdge
     @AppStorage(ModelPreferences.autoFailoverToMapleKey) private var autoFailoverToMaple: Bool = true
     @AppStorage(ModelPreferences.autoWebSearchOnPageGapKey) private var autoWebSearchOnPageGap: Bool = false
@@ -2635,6 +2637,10 @@ struct CompanionPanelView: View {
         )
     }
 
+    private var interlockSensitivity: InterlockSensitivity {
+        InterlockSensitivity(rawValue: interlockSensitivityRaw) ?? .standard
+    }
+
     private var driveModeSection: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
@@ -2824,6 +2830,51 @@ struct CompanionPanelView: View {
                     .tint(DS.Colors.accent)
                     .scaleEffect(0.8)
                     .accessibilityLabel("Speak each step")
+            }
+            .padding(.vertical, 2)
+
+            HStack {
+                Text("Takeover sensitivity")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(DS.Colors.textSecondary)
+
+                Spacer()
+
+                Menu {
+                    ForEach(InterlockSensitivity.allCases, id: \.self) { level in
+                        Button(action: { interlockSensitivityRaw = level.rawValue }) {
+                            if level == interlockSensitivity {
+                                Label(level.displayName, systemImage: "checkmark")
+                            } else {
+                                Text(level.displayName)
+                            }
+                        }
+                    }
+                } label: {
+                    MenuChip(text: interlockSensitivity.displayName)
+                }
+                .accessibilityLabel("Takeover sensitivity")
+                .accessibilityValue(interlockSensitivity.displayName)
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(maxWidth: 185, alignment: .trailing)
+                .pointerCursor()
+            }
+            .padding(.vertical, 2)
+
+            HStack {
+                Text("Dry-run (plan only)")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(DS.Colors.textSecondary)
+
+                Spacer()
+
+                Toggle("", isOn: $driveDryRun)
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+                    .tint(DS.Colors.accent)
+                    .scaleEffect(0.8)
+                    .accessibilityLabel("Dry-run (plan only)")
             }
             .padding(.vertical, 2)
         }

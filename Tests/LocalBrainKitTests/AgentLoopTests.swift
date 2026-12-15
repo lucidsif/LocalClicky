@@ -267,7 +267,7 @@ final class AgentLoopTests: XCTestCase {
         world.replies = ["hmm", done]
         let end = await run(world)
         XCTAssertEqual(end, .done("added milk"))
-        XCTAssertEqual(world.modelCalls[1].history, ["your last reply was not one valid action."])
+        XCTAssertEqual(world.modelCalls[1].history, [ParseError.noAction.modelFeedback])
     }
 
     func testAShellReplyIsNeverRun() async {
@@ -384,12 +384,12 @@ final class AgentLoopTests: XCTestCase {
 
     // MARK: - history and records
 
-    func testTheModelSeesTheLastThreeStepsAsText() async {
+    func testTheModelSeesTheLastSixStepsAsText() async {
         let world = FakeWorld()
-        world.replies = [scrollDown, scrollDown, scrollDown, scrollDown, scrollDown, done]
+        world.replies = [scrollDown, scrollDown, scrollDown, scrollDown, scrollDown, scrollDown, scrollDown, done]
         _ = await run(world)
-        XCTAssertEqual(world.modelCalls.map(\.history.count), [0, 1, 2, 3, 3, 3])
-        XCTAssertEqual(world.modelCalls[5].history.last, "scroll down 3 -> confirmed")
+        XCTAssertEqual(world.modelCalls.map(\.history.count), [0, 1, 2, 3, 4, 5, 6, 6])
+        XCTAssertTrue(world.modelCalls[7].history.last?.hasPrefix("scroll down 3 -> confirmed") == true)
     }
 
     func testRecordsCarryNamesAndFlagsNeverScreenText() async {
@@ -407,12 +407,13 @@ final class AgentLoopTests: XCTestCase {
         XCTAssertEqual(world.records.map(\.index), Array(1...world.records.count))
     }
 
-    func testTheFirstOfSeveralActionsRunsAndIsMarked() async {
+    func testMultipleActionsInOneReplyRunAsABatchAndAreMarked() async {
         let world = FakeWorld()
         world.replies = [scrollDown + " " + clickAdd, done]
         _ = await run(world)
-        XCTAssertEqual(world.executed.map(\.action.caseName), ["scroll"])
-        XCTAssertEqual(world.records.first { $0.step == "scroll" }?.outcome, "executed.firstOfMany")
+        XCTAssertEqual(world.executed.map(\.action.caseName), ["scroll", "click"])
+        XCTAssertEqual(world.records.first { $0.step == "scroll" }?.outcome, "executed.batch")
+        XCTAssertEqual(world.records.first { $0.step == "click" }?.outcome, "executed.batch")
     }
 
     // MARK: - the prompt
