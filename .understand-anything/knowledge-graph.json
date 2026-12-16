@@ -12,8 +12,8 @@
       "sh",
       "mjs"
     ],
-    "analyzedAt": "2026-12-16T01:04:37.527Z",
-    "gitCommitHash": "82aa618"
+    "analyzedAt": "2026-12-16T01:58:27.506Z",
+    "gitCommitHash": "3a845c0"
   },
   "nodes": [
     {
@@ -37,9 +37,9 @@
       "name": "AGENTS.md",
       "filePath": "AGENTS.md",
       "layer": "config-docs",
-      "lines": 686,
+      "lines": 696,
       "exports": [],
-      "summary": "AGENTS.md (686 lines)",
+      "summary": "AGENTS.md (696 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -52,9 +52,9 @@
       "name": "README.md",
       "filePath": "README.md",
       "layer": "config-docs",
-      "lines": 664,
+      "lines": 689,
       "exports": [],
-      "summary": "README.md (664 lines)",
+      "summary": "README.md (689 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -67,9 +67,9 @@
       "name": "ARCHITECTURE.md",
       "filePath": "docs/ARCHITECTURE.md",
       "layer": "config-docs",
-      "lines": 1207,
+      "lines": 1269,
       "exports": [],
-      "summary": "docs/ARCHITECTURE.md (1207 lines)",
+      "summary": "docs/ARCHITECTURE.md (1269 lines)",
       "tags": [
         "config-docs",
         "md"

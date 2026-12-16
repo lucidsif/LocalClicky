@@ -474,6 +474,37 @@
       gap: 12px;
     }
 
+    .stats-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 12px;
+      margin-bottom: 28px;
+    }
+
+    .stat-card {
+      padding: 14px 16px;
+      background-color: var(--surface);
+      border: 1.5px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+    }
+
+    .stat-value {
+      display: block;
+      font-size: 1.25rem;
+      font-weight: 800;
+      color: var(--link);
+      line-height: 1.25;
+      margin-bottom: 4px;
+    }
+
+    .stat-label {
+      display: block;
+      font-size: 0.85rem;
+      color: var(--text-muted);
+      line-height: 1.35;
+    }
+
     .slice-box {
       padding: 14px 16px;
       background-color: var(--surface);
@@ -531,7 +562,7 @@
     }
 
     @media (forced-colors: active) {
-      .card, .commands-card, .plan-item, .offline-banner, .slice-box, .btn, .card-link, .copy-btn {
+      .card, .commands-card, .plan-item, .offline-banner, .slice-box, .stat-card, .btn, .card-link, .copy-btn {
         border: 2px solid CanvasText;
       }
       .pill-amber, .pill-neutral {
@@ -564,7 +595,7 @@
         <h1>LocalClicky Documentation Hub</h1>
         <p>
           Explore LocalClicky’s architecture from both angles: an interactive self-contained course for humans
-          and a deterministic zero-token knowledge graph for coding agents.
+          and a deterministic zero-token knowledge graph for coding agents — synced through <code>TASK-81</code> (<code>main @ 3a845c0</code>).
         </p>
       </div>
       <div class="header-actions">
@@ -575,6 +606,31 @@
     </header>
 
     <main id="main" tabindex="-1">
+      <section class="section" aria-label="Verified codebase snapshot">
+        <div class="stats-strip">
+          <div class="stat-card">
+            <span class="stat-value">3 Local Backends</span>
+            <span class="stat-label">Studio Broker (<code>:8895/v1</code>), T3 Pi (<code>pi-t3</code>), T3 Maple (<code>pi-maple</code>) — zero Ollama</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-value">1,433 Unit Tests</span>
+            <span class="stat-label"><code>1,397</code> <code>LocalBrainKitTests</code> + <code>36</code> <code>LocalClickyActionsTests</code> offline</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-value">296 Nodes · 857 Edges</span>
+            <span class="stat-label"><code>6</code> architectural layers &amp; <code>5</code> tour steps in <code>knowledge-graph.json</code></span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-value">6 CUA Suites (32/32)</span>
+            <span class="stat-label"><code>--cua-bench</code> PASS · <code>0.0 px</code> Holo error · <code>-66.7%</code> streaming TTFA</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-value">0 Cloud Dependencies</span>
+            <span class="stat-label">On-device Apple Speech / Whisper STT, Piper/Kokoro/VITS TTS, opt-in web reach</span>
+          </div>
+        </div>
+      </section>
+
       <section class="section" aria-labelledby="core-docs-heading">
         <div class="section-heading">
           <h2 id="core-docs-heading">Core Documentation &amp; Learning</h2>
@@ -586,16 +642,66 @@
             <div>
               <div class="card-meta">
                 <span class="pill-amber">Interactive Course</span>
-                <span class="pill-neutral">5 Modules · 15 Quizzes</span>
+                <span class="pill-neutral">5 Modules · 15 Quizzes · Simulator</span>
               </div>
               <h3>Interactive Codebase Course</h3>
               <p>
-                Walk through LocalClicky’s 5 vertical slices — voice/overlay, routing &amp; providers,
-                grounding &amp; sketches, deterministic actions, and computer use / Drive Mode — with 15 comprehension checks.
+                Walk through LocalClicky’s 5 vertical slices — Multilingual Voice &amp; Silent Advocate, Routing &amp; 3 Local Backends + System-1,
+                Vision/2D/3D Stage &amp; Privacy UI, Streaming Drive &amp; Freefall Guards, and Harnesses/1,433 Tests — with 15 recall checks.
               </p>
             </div>
             <div class="card-actions">
               <a class="card-link card-link-primary" href="course.html">Open course.html</a>
+            </div>
+          </article>
+
+          <article class="card">
+            <div>
+              <div class="card-meta">
+                <span class="pill-neutral">Reference</span>
+                <span class="pill-neutral">Shortcuts &amp; Matrix</span>
+              </div>
+              <h3>Shortcuts &amp; Capabilities</h3>
+              <p>
+                Complete reference for unified shortcuts (<code>Ctrl+Option</code>, <code>Shift+Ctrl+Space</code>, <code>Opt+Shift+Space</code>,
+                <code>Escape</code>, <code>Esc ×2</code>), per-engine capabilities, zero-LLM desktop commands, and App/Site <code>SKILL.md</code> hints.
+              </p>
+            </div>
+            <div class="card-actions">
+              <a class="card-link" href="SHORTCUTS-AND-CAPABILITIES.md">Read SHORTCUTS-AND-CAPABILITIES.md</a>
+            </div>
+          </article>
+
+          <article class="card">
+            <div>
+              <div class="card-meta">
+                <span class="pill-neutral">Voice &amp; HUD</span>
+                <span class="pill-neutral">EN + বাংলা</span>
+              </div>
+              <h3>Multilingual Voice &amp; Silent Advocate</h3>
+              <p>
+                Bilingual English + Bengali (<code>বাংলা</code>) STT/TTS stack, Maple-mode <code>0%</code> Studio GPU default, Silent Advocate &amp;
+                Answer Cue tactical moves, and Dual-World Speaker Diarization (<code>SystemAudioListener</code> + CAM++ up to 6 voices).
+              </p>
+            </div>
+            <div class="card-actions">
+              <a class="card-link" href="VOICE-AND-ADVOCATE.md">Read VOICE-AND-ADVOCATE.md</a>
+            </div>
+          </article>
+
+          <article class="card">
+            <div>
+              <div class="card-meta">
+                <span class="pill-neutral">Reference</span>
+              </div>
+              <h3>Technical Architecture</h3>
+              <p>
+                Deep dive into package targets (<code>LocalBrainKit</code>, <code>LocalClickyActions</code>,
+                <code>CSherpaOnnx</code>, <code>LocalClicky</code>), the answer pipeline, pointing, 2D/3D visual stages, and computer use.
+              </p>
+            </div>
+            <div class="card-actions">
+              <a class="card-link" href="ARCHITECTURE.md">Read ARCHITECTURE.md</a>
             </div>
           </article>
 
@@ -618,29 +724,13 @@
           <article class="card">
             <div>
               <div class="card-meta">
-                <span class="pill-neutral">Reference</span>
-              </div>
-              <h3>Technical Architecture</h3>
-              <p>
-                Deep dive into package targets (<code>LocalBrainKit</code>, <code>LocalClickyActions</code>,
-                <code>CSherpaOnnx</code>, <code>LocalClicky</code>), the answer pipeline, pointing, sketches, and computer use.
-              </p>
-            </div>
-            <div class="card-actions">
-              <a class="card-link" href="ARCHITECTURE.md">Read ARCHITECTURE.md</a>
-            </div>
-          </article>
-
-          <article class="card">
-            <div>
-              <div class="card-meta">
                 <span class="pill-neutral">LLM Repo Map</span>
-                <span class="pill-neutral">0 Tokens</span>
+                <span class="pill-neutral">296 Nodes · 857 Edges</span>
               </div>
               <h3>Deterministic Knowledge Graph</h3>
               <p>
-                Machine-readable JSON graph of LocalClicky’s Swift targets, files, routes, and dependencies
-                built by <code>scripts/repo-map/build-graph.mjs</code>.
+                Machine-readable JSON graph (<code>296</code> nodes, <code>857</code> edges, <code>6</code> layers, <code>5</code> tour steps) of
+                LocalClicky’s Swift targets, files, routes, and dependencies built by <code>scripts/repo-map/build-graph.mjs</code>.
               </p>
             </div>
             <div class="card-actions">
@@ -652,26 +742,51 @@
 
       <section class="section" aria-labelledby="plans-heading">
         <div class="section-heading">
-          <h2 id="plans-heading">Architecture &amp; Feature Plans</h2>
-          <p>Self-contained packed HTML design specs in <code>docs/plans/</code></p>
+          <h2 id="plans-heading">Architecture Plans &amp; Verified Benchmarks</h2>
+          <p>Self-contained HTML design specs in <code>docs/plans/</code> and offline evaluations in <code>docs/benchmarks/</code></p>
         </div>
 
         <div class="grid" style="margin-bottom: 16px;">
           <article class="card card-featured">
             <div>
               <div class="card-meta">
-                <span class="pill-amber">Latest $html-plan</span>
-                <span class="pill-neutral">Multi-Backend</span>
+                <span class="pill-amber">Latest Plan · TASK-78..81</span>
+                <span class="pill-neutral">System-1 + Streaming</span>
               </div>
-              <h3>T3 Pi, T3 Maple, Studio Broker &amp; Core Cleanup</h3>
+              <h3>System-One Fast Drive &amp; Streaming Line-Action Plan</h3>
               <p>
-                Converged plan for adding <code>pi-t3</code>, <code>pi-maple</code>, and Studio Broker inference
-                providers, model creation UI, security boundaries, and core architecture cleanup.
+                Loopback <code>/v1/systemone</code> sidecar + zero-extra-VRAM pinned Studio <code>oMLX</code> <code>gemma-4-e4b</code> 1-token
+                <code>logprobs</code>, Balanced <code>0.72/0.20</code> abstention, and <code>StreamingActionLineParser</code> (<code>-66.7%</code> TTFA).
               </p>
             </div>
             <div class="card-actions">
-              <a class="card-link card-link-primary" href="plans/t3-harnesses-and-modernization-plan.packed.html">
-                Open Latest Plan
+              <a class="card-link card-link-primary" href="plans/system-one-fast-drive-plan.html">
+                Open System-One Plan
+              </a>
+              <a class="card-link" href="benchmarks/system-one-fast-drive-eval.md">
+                Read Eval Report
+              </a>
+            </div>
+          </article>
+
+          <article class="card">
+            <div>
+              <div class="card-meta">
+                <span class="pill-neutral">Multi-Backend</span>
+                <span class="pill-neutral">3 Engines</span>
+              </div>
+              <h3>T3 Pi, T3 Maple, Studio Broker &amp; Core Cleanup</h3>
+              <p>
+                Converged plan for <code>pi-t3</code>, <code>pi-maple</code>, and Studio Broker inference
+                providers, Role Profile UI, security boundaries, and core architecture cleanup.
+              </p>
+            </div>
+            <div class="card-actions">
+              <a class="card-link" href="plans/t3-harnesses-and-modernization-plan.packed.html">
+                Open Harnesses Plan
+              </a>
+              <a class="card-link" href="benchmarks/cua-hybrid-baseline.md">
+                CUA Hybrid Baseline
               </a>
             </div>
           </article>
@@ -730,6 +845,38 @@
 
             <div class="cmd-row">
               <div class="cmd-info">
+                <span class="cmd-label">Run All 1,433 Offline Unit Tests (LocalBrainKitTests + LocalClickyActionsTests)</span>
+                <code class="cmd-code" id="cmd-test">swift test</code>
+              </div>
+              <button class="copy-btn" type="button" data-copy-target="cmd-test">Copy</button>
+            </div>
+
+            <div class="cmd-row">
+              <div class="cmd-info">
+                <span class="cmd-label">Run Offline CUA &amp; System-1 Benchmark (Suites 1–6, 32/32 Checks)</span>
+                <code class="cmd-code" id="cmd-cua">swift run localbrain-harness --cua-bench</code>
+              </div>
+              <button class="copy-btn" type="button" data-copy-target="cmd-cua">Copy</button>
+            </div>
+
+            <div class="cmd-row">
+              <div class="cmd-info">
+                <span class="cmd-label">Start Optional Loopback System-1 Sidecar (omlab/VLX-Decide-1.0-2B on 127.0.0.1:8311)</span>
+                <code class="cmd-code" id="cmd-sys1">scripts/run-systemone-sidecar.sh</code>
+              </div>
+              <button class="copy-btn" type="button" data-copy-target="cmd-sys1">Copy</button>
+            </div>
+
+            <div class="cmd-row">
+              <div class="cmd-info">
+                <span class="cmd-label">Install On-Device Whisper STT, Bengali VITS &amp; CAM++ Speaker ID</span>
+                <code class="cmd-code" id="cmd-voice">scripts/fetch-bengali-voice.sh</code>
+              </div>
+              <button class="copy-btn" type="button" data-copy-target="cmd-voice">Copy</button>
+            </div>
+
+            <div class="cmd-row">
+              <div class="cmd-info">
                 <span class="cmd-label">Refresh the Deterministic LLM Repo Map (0 tokens, &lt;100ms)</span>
                 <code class="cmd-code" id="cmd-graph">node scripts/repo-map/build-graph.mjs</code>
               </div>
@@ -738,10 +885,18 @@
 
             <div class="cmd-row">
               <div class="cmd-info">
-                <span class="cmd-label">Build LocalClicky.app Bundle</span>
+                <span class="cmd-label">Build LocalClicky.app Bundle or Clean Install to /Applications</span>
                 <code class="cmd-code" id="cmd-build">scripts/build-app.sh</code>
               </div>
               <button class="copy-btn" type="button" data-copy-target="cmd-build">Copy</button>
+            </div>
+
+            <div class="cmd-row">
+              <div class="cmd-info">
+                <span class="cmd-label">Clean Signed Install with Sticky TCC Permissions</span>
+                <code class="cmd-code" id="cmd-install">scripts/install.sh</code>
+              </div>
+              <button class="copy-btn" type="button" data-copy-target="cmd-install">Copy</button>
             </div>
           </div>
           <div id="copy-status" class="sr-only" aria-live="polite"></div>
@@ -756,32 +911,32 @@
 
         <div class="slices-grid">
           <div class="slice-box">
-            <h3>1. Voice, Capture &amp; Overlay</h3>
-            <p>Push-to-talk, Apple Speech STT, ScreenCaptureKit, blue cursor, and Piper TTS.</p>
+            <h3>1. Voice, Live Companion &amp; Advocate</h3>
+            <p>Hold/Tap PTT, Live Companion, EN+বাংলা Whisper/Apple STT, Kokoro/Piper/VITS TTS, Dual-World diarization, and Silent Advocate HUD.</p>
           </div>
           <div class="slice-box">
-            <h3>2. Routing &amp; Providers</h3>
-            <p><code>ConversationRouter</code>, Ollama, <code>pi-t3</code>, <code>pi-maple</code>, and Studio Broker.</p>
+            <h3>2. Routing, 3 Backends &amp; System-1</h3>
+            <p><code>ConversationRouter</code> (27 routes), zero-LLM <code>DesktopCommandPlanner</code>, Studio Broker, <code>pi-t3</code>, <code>pi-maple</code>, and System-1 fast choice.</p>
           </div>
           <div class="slice-box">
-            <h3>3. Grounding, Ink &amp; Sketch</h3>
-            <p><code>[POINT]</code> snapping, ink policies, template &amp; step-streamed sketches.</p>
+            <h3>3. Vision, 2D/3D Stage &amp; Privacy UI</h3>
+            <p><code>Holo-3.1</code> / <code>CropZoomGeometry</code>, AX+OCR fallback, <code>HandDrawnStroke</code>, offline WebGL1 <code>VisualStage3DEngine</code>, <code>sharingType = .none</code>, Chat Notch.</p>
           </div>
           <div class="slice-box">
-            <h3>4. Actions &amp; Drafts</h3>
-            <p>App/URL launchers, clipboard, opt-in web reach, Bear notes, and email drafts.</p>
+            <h3>4. Streaming Drive &amp; Freefall Guards</h3>
+            <p>Accelerated <code>AXBackend</code>, <code>StreamingActionLineParser</code> (<code>-66.7%</code> TTFA), <code>DriveTrustPolicy</code>, <code>AgentDirective</code>, <code>RiskGate</code>, <code>SendGuard</code>, and <code>Esc ×2</code>.</p>
           </div>
           <div class="slice-box">
-            <h3>5. Computer Use &amp; Drive</h3>
-            <p>YouTube media runs, <code>AXBackend</code> presses, <code>AgentLoop</code>, and <code>RiskGate</code>.</p>
+            <h3>5. Harnesses, 1,433 Tests &amp; Release</h3>
+            <p><code>1,433</code> unit tests, <code>--selftest</code>, <code>--drive-sim</code>, <code>--cua-bench</code> Suites 1–6 (<code>32/32</code> PASS), System-1 sidecar, and sticky-TCC signing.</p>
           </div>
         </div>
       </section>
     </main>
 
     <footer>
-      <span>LocalClicky Offline Docs Hub · Zero external dependencies</span>
-      <span>More references: <a href="README.md">docs/README.md</a> · <a href="benchmarks/before-after-2026-06-27.md">Benchmarks</a> · <a href="PR-115-REVIEW.md">PR-115 Review</a></span>
+      <span>LocalClicky Offline Docs Hub · Zero external dependencies · Synced through <code>TASK-81</code></span>
+      <span>More references: <a href="README.md">docs/README.md</a> · <a href="benchmarks/system-one-fast-drive-eval.md">System-1 Eval</a> · <a href="benchmarks/cua-hybrid-baseline.md">CUA Baseline</a> · <a href="PR-115-REVIEW.md">PR-115 Review</a></span>
     </footer>
   </div>
 

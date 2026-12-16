@@ -72,7 +72,7 @@ Key feature references:
 | Top-center Chat History notch (text + voice) | — | **slim dark-glass pull-down notch (`176 × 24` pt) flush below the menu bar: hover for a 50-turn live-streaming transcript (`Copy`, `Copy All`, `Pin`, 2-tap `Clear?` confirm, `You` / `You · Typed` / `You · Live` & emerald `⚡ Local · 0 LLM` badges) or click to type in a multiline `1...4`-line composer (`Escape` restores frontmost-app focus) with Mic, silent-by-default Speak Aloud toggle, and Send/Stop (focus-safe `.nonactivatingPanel` & screen-share-invisible)** |
 | Per-role routing & profiles | — | **mix engines per role (`chat`, `vision`, `grounding`, `drive`) with `· Grounder` badges, custom `ModelProfile`s (including `Drive` role in `ModelCreatorSheet`), collapsible popover drawers, and screen-share-invisible popover & overlays (`sharingType = .none`)** |
 | Open apps / browser / desktop commands / voice writing | — | **instant (`< 15 ms`, `0` LLM calls) deterministic actions: tabs, back/forward, zoom, scroll + `"a little more"` repeat, `"undo that"` / `"redo that"`, double/right click, copy screenshot, apps, URLs, clipboard, direct voice dictation (`"dictate …"` / `"type …"` at `0` LLM calls), plus 0-image in-place selection rewrite (`"make this shorter"`, `"fix grammar"`, `"translate this to Bengali"`)** |
-| Computer use & Drive mode | none | **unified `Vision + AX` (Studio Broker / T3 Pi) & text-only `AX-only` (`pi-maple`, 0 screenshots) with multi-action batching (up to 6/turn), native `AXMenuBar` + `drag` + `hover`, Per-App Trust Policies (`Always in <App>`), mid-flight Pause/Steer/Undo, live Drive telemetry, amber `DRY-RUN · NO CLICKS` badges, `DriveLoopGuard`, adaptive AX settle polling, and 10 built-in app/site `SKILL.md` hints built directly into Talk & Live Companion** |
+| Computer use & Drive mode | none | **unified `Vision + AX` (Studio Broker / T3 Pi) & text-only `AX-only` (`pi-maple`, 0 screenshots) with System-1 fast choice (optional loopback `/v1/systemone` sidecar or zero-extra-VRAM pinned `oMLX` 1-token `logprobs`, Balanced `0.72/0.20` abstention), streaming line-action execution (`-66.7%` TTFA on 3-action batches, up to 6/turn), native `AXMenuBar` + `drag` + `hover`, Per-App Trust Policies (`Always in <App>`), mid-flight Pause/Steer/Undo, live Drive telemetry (`System-1 · XX ms`), amber `DRY-RUN · NO CLICKS` badges, global `Esc × 2` kill switch + safe drag rollback, `DriveLoopGuard`, adaptive AX settle polling, and 10 built-in app/site `SKILL.md` hints built directly into Talk & Live Companion** |
 | Play a video on YouTube | none | **looks the video up, asks with its title, opens it after your yes, no model involved** |
 | Internet (opt-in) | — | **on request only** — *"what's the latest… online"* (the one cloud exception) |
 | Analytics / telemetry | PostHog (full transcript!) | **none** |
@@ -505,38 +505,62 @@ Computer Use pipeline across **Studio Broker**, **T3 Pi**, and text-only **T3 Ma
   models like **T3 Maple** skip screenshots (`0` images) and drive macOS apps and browser
   pages cleanly through AX refs, native `AXMenuBar` items, and `open_app`, `open_url`, `key`,
   `scroll`, `wait`, `ask_user`, and `done`.
-- **Multi-action batching, loop guard & app/site spatial hints:** models can emit up to **6
-  actions per turn** (`{"actions":[...]}` — cutting LLM round-trips by **60%** on 5-step tasks)
-  with strict per-action `RiskGate`, `SendGuard`, foreground, and target-unchanged checks.
-  `DriveLoopGuard` (clock-masked & ref-stripped signatures, stuck-repeat / 2- & 3-cycle
-  oscillation detection, empty-scroll reverse hints), `historySteps = 6`, specific parse-error
-  feedback, and **10 built-in App/Site `SKILL.md` spatial hints** (Xcode, Safari, Chrome, Finder,
-  Mail, Gmail, GitHub, Slack, Figma, Terminal — overridable via
-  `~/Library/Application Support/LocalClicky/app-skills/*/SKILL.md`, with a 1-line **App Skills**
-  row + **Open Folder** button in the Drive drawer) keep runs fast and accurate
-  across all three backends.
-- **Per-App Trust Policies, mid-flight Steering/Pause/Undo & live Drive HUD:** every action
-  passes through `RiskGate` and `SendGuard`, never allows shell/AppleScript execution or blocked
-  system/password apps, and asks explicit consent on the floating `DriveRunPanel` card
+- **System-1 fast choice (`SystemOneDecisionClient`, `DriveFastChoiceSelector`):** bounded
+  `2..52`-ref non-typing click turns can skip the heavy Drive LLM under the Balanced
+  threshold (`confidence >= 0.72`, `margin >= 0.20`, explicit `"__escalate__"` abstention) via
+  two zero-cloud local lanes (`ModelPreferences.systemOneBackendMode`: `.auto` default,
+  `.sidecarOnly`, `.omlxLogprobs`, `.off`):
+  - **Lane A (optional loopback sidecar):** `POST /v1/systemone` on `127.0.0.1:8311`
+    (`scripts/run-systemone-sidecar.sh` targeting `omlab/VLX-Decide-1.0-2B` by default, also
+    compatible with `LiquidAI/d1-2B`, `Cloudflare/clef-2`, `openjev/OpenJev-2`; rejects
+    non-loopback hosts and ports `3773`/`3774`).
+  - **Lane B (zero-extra-VRAM pinned `oMLX` 1-token `logprobs`):** queries already-pinned
+    Studio `oMLX` `gemma-4-e4b-it-OptiQ-4bit` (`6.39 GB`, `enable_thinking: false`, full top-k
+    probability mass normalization, `0` model evictions, `maxNonPinnedResident = 1` intact). Under
+    `.auto`, **T3 Maple** (`pi-maple`) clamps to `.sidecarOnly` (`0%` Studio load). Shows a subtle
+    `"System-1 · XX ms"` phase badge in `DriveRunPanel` with zero new UI drawers/hotkeys/windows
+    and full `RiskGate`/`SendGuard` parity.
+- **Streaming line-action execution & multi-action batching:** `StreamingActionLineParser` +
+  `ActionAdapter.parseActionLine` + `AgentWorld.askModelStreaming` execute streamed compact
+  one-line actions (`click_ref e3 "Compose"`, `type_ref e4 "text" submit`, `key cmd+f`,
+  `menu "File > Export..."`, etc.), NDJSON, and legacy JSON/XML line-by-line during model decode
+  (up to **`6` actions/turn**, cutting 3-action batch TTFA by **`-66.7%`** and LLM round-trips by
+  **60%** on 5-step tasks) while stripping `<think>`/`<thought>` tags, halting mid-stream on
+  validation errors (`haltedOnError`), halting on consecutive refusals
+  (`refusedChannelTurnsInARow`), and enforcing strict per-action `RiskGate`, `SendGuard`,
+  foreground, and target-unchanged checks. `DriveLoopGuard` (clock-masked & ref-stripped
+  signatures, stuck-repeat / 2- & 3-cycle oscillation detection, empty-scroll reverse hints),
+  `historySteps = 6`, specific parse-error feedback, and **10 built-in App/Site `SKILL.md` spatial
+  hints** (Xcode, Safari, Chrome, Finder, Mail, Gmail, GitHub, Slack, Figma, Terminal — overridable
+  via `~/Library/Application Support/LocalClicky/app-skills/*/SKILL.md`, with a 1-line **App
+  Skills** row + **Open Folder** button in the Drive drawer) keep runs fast and accurate across all
+  three backends.
+- **Per-App Trust Policies, mid-flight Steering/Pause/Undo, Freefall safety & live Drive HUD:**
+  every action passes through `RiskGate` and `SendGuard`, never allows shell/AppleScript execution
+  or blocked system/password apps, and asks explicit consent on the floating `DriveRunPanel` card
   (**`"Yes (Return)"`** / **`"No (Esc)"`** with a live timeout countdown bar). Soft-ask cards
   offer **`Always in <App>`** (`DriveTrustPolicy`, host-scoped for web pages, revocable as
   chips inside the Drive drawer; `SendGuard`, passwords, payments, delete, and blocked apps
   remain architecturally non-overridable). While a run is active, `DriveRunPanel` shows compact
-  active-only telemetry (`Step N / M`, `Batch i/k`, `Refining target · crop-zoom…`,
-  `Background AX` / `Foreground` / `Dry-Run`, `Skill: <Name>`) alongside live **Pause / Resume**,
-  **Steer**, and **Undo** controls (`AgentDirective`). Global **`Drive dry-run (plan only)`**
-  displays unmistakable amber **`DRY-RUN · NO CLICKS`** badges across the popover, Drive HUD,
-  and dashed amber `GhostPointerWindow`, embedded newlines or tab-then-submit payloads inside
-  `type`/`type_ref` always require explicit non-trustable consent, **pressing `Esc` twice within
-  1 s** acts as an always-on panic kill switch across both background and foreground runs (safely
-  rolling any in-flight drag back to its starting point before `mouseUp`), and foreground runs
+  active-only telemetry (`Step N / M`, `Batch i/k`, `System-1 · XX ms`,
+  `Refining target · crop-zoom…`, `Background AX` / `Foreground` / `Dry-Run`, `Skill: <Name>`)
+  alongside live **Pause / Resume**, **Steer**, and **Undo** controls (`AgentDirective`). Global
+  **`Drive dry-run (plan only)`** displays unmistakable amber **`DRY-RUN · NO CLICKS`** badges
+  across the popover, Drive HUD, and dashed amber `GhostPointerWindow`. Embedded newlines
+  (`\n`/`\r`) or tab-then-submit payloads inside `type`/`type_ref` always require explicit
+  non-trustable consent (`RiskGate` + `DriveTrustPolicy`), **`DoubleEscapeKillSwitch` (pressing
+  `Esc` twice within `1.0 s`)** acts as an always-on panic kill switch across both background and
+  foreground Drive, Draft, and Media runs (calling `DriveInputExecutor.releaseAllHeldInputs()` to
+  roll any in-flight drag back to its starting point before `.leftMouseUp`), and foreground runs
   also stop immediately on any user key or mouse movement according to your
   **`InterlockSensitivity`** preset (`Sensitive` 5 pt / `Standard` 12 pt / `Drift-tolerant`
   16 pt).
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) ("Unified cross-backend Computer Use &
-Drive mode"), [`docs/benchmarks/cua-hybrid-baseline.md`](docs/benchmarks/cua-hybrid-baseline.md),
-and `docs/plans/computer-use-unified-plan.md` for details.
+Drive mode"), [`docs/benchmarks/system-one-fast-drive-eval.md`](docs/benchmarks/system-one-fast-drive-eval.md),
+[`docs/benchmarks/cua-hybrid-baseline.md`](docs/benchmarks/cua-hybrid-baseline.md),
+[`docs/plans/system-one-fast-drive-plan.html`](docs/plans/system-one-fast-drive-plan.html),
+and [`docs/plans/computer-use-unified-plan.md`](docs/plans/computer-use-unified-plan.md) for details.
 
 ## Internet (the one opt-in online feature)
 
@@ -645,11 +669,12 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full pipeline.
 ## Verify the brain without the GUI
 
 ```bash
+swift test                                                # 1,433/1,433 offline unit tests (LocalBrainKitTests + LocalClickyActionsTests)
 swift run localbrain-harness --selftest                  # unit checks: parser, router, prompts, safety
 swift run localbrain-harness --providers                 # probe Studio Broker, T3 Pi, and T3 Maple
 swift run localbrain-harness --ping studio-broker        # live streaming turn against Studio Broker
-swift run localbrain-harness --drive-sim                 # headless AgentLoop + DriveModelGuard simulation (12 checks: Vision+AX & text-only Maple AX-only)
-swift run localbrain-harness --cua-bench                 # offline Hybrid CUA & Grounding benchmark (Holo-3.1, batching, loop/diff guards, zero-LLM commands, rich actions)
+swift run localbrain-harness --drive-sim                 # headless AgentLoop + DriveModelGuard simulation (Vision+AX & text-only Maple AX-only)
+swift run localbrain-harness --cua-bench                 # offline Hybrid CUA & System-1 benchmark (Suites 1-6, 32/32 PASS, -66.7% streaming TTFA)
 swift run localbrain-harness --visual-probe studio-broker # live Phase 1 & Phase 2 (2D/3D) visual probes (or pi-maple / pi-t3)
 swift run localbrain-harness --probe-browser-page        # zero-model local AX browser page read diagnostic (optional filter: safari|chrome|…)
 swift run localbrain-harness --webreach "latest mars news"  # the opt-in web tool, end-to-end

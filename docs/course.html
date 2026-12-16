@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>LocalClicky Codebase Course — 5 Vertical-Slice Modules (t3-harnesses @ b80e8af)</title>
+  <title>LocalClicky Codebase Course — 5 Vertical-Slice Modules (main @ 3a845c0 · TASK-81)</title>
   <style>
     :root {
       --bg: #f8fafc;
@@ -610,13 +610,14 @@
         <div>
           <div class="brand-eyebrow">
             <span>LocalClicky Onboarding Course</span>
-            <span class="pill">Branch: t3-harnesses @ b80e8af</span>
+            <span class="pill">main @ 3a845c0 (TASK-81)</span>
+            <span class="pill">3 Local Backends &bull; 1,433 Tests</span>
             <span class="pill">100% Offline &bull; WCAG 2.2 AA</span>
           </div>
           <h1>LocalClicky Architecture &amp; Vertical-Slice Codebase Guide</h1>
           <p class="subtitle">
-            A fully local macOS menu-bar voice, vision, and safe computer-use companion built with Swift Package Manager
-            (<code>LocalBrainKit</code>, <code>LocalClickyActions</code>, <code>CSherpaOnnx</code>, <code>LocalClicky</code>, <code>localbrain-harness</code>, and <code>LocalBrainKitTests</code>).
+            A fully local macOS menu-bar voice, vision, silent advocate, and safe computer-use companion built with Swift Package Manager
+            (<code>LocalBrainKit</code>, <code>LocalClickyActions</code>, <code>CSherpaOnnx</code>, <code>LocalClicky</code>, <code>localbrain-harness</code>, <code>LocalBrainKitTests</code>, and <code>LocalClickyActionsTests</code>).
           </p>
         </div>
 
@@ -645,11 +646,11 @@
   <nav class="course-nav" aria-label="Course modules">
     <div class="wrap">
       <ul>
-        <li><a href="#mod-1">1. App Shell &amp; Audio</a></li>
-        <li><a href="#mod-2">2. Routing &amp; 4 Backends</a></li>
-        <li><a href="#mod-3">3. Vision, Ink &amp; Panel UI</a></li>
-        <li><a href="#mod-4">4. Safe Drive &amp; Guards</a></li>
-        <li><a href="#mod-5">5. Harnesses, Tests &amp; Release</a></li>
+        <li><a href="#mod-1">1. Voice &amp; Silent Advocate</a></li>
+        <li><a href="#mod-2">2. Routing, 3 Backends &amp; System-1</a></li>
+        <li><a href="#mod-3">3. Vision, 2D/3D Stage &amp; UI</a></li>
+        <li><a href="#mod-4">4. Streaming Drive &amp; Safety</a></li>
+        <li><a href="#mod-5">5. Harnesses, 1,433 Tests &amp; Release</a></li>
       </ul>
     </div>
   </nav>
@@ -658,143 +659,152 @@
 
     <!-- ==================== MODULE 1 ==================== -->
     <section class="module" id="mod-1" aria-labelledby="mod-1-heading">
-      <p class="module-kicker">Module 1 &bull; Vertical Slice: Entrypoint, PTT &amp; Voice I/O</p>
-      <h2 id="mod-1-heading">App Shell, Voice Push-to-Talk &amp; Local Audio Pipeline</h2>
+      <p class="module-kicker">Module 1 &bull; Vertical Slice: App Shell, Multilingual Voice I/O, Live Companion &amp; Silent Advocate</p>
+      <h2 id="mod-1-heading">App Shell, Multilingual Voice I/O, Live Companion &amp; Silent Advocate</h2>
       <p>
-        LocalClicky is structured in <span class="cite">Package.swift:19-82</span> as a pure-Swift brain (<code>LocalBrainKit</code>),
-        an Accessibility action target (<code>LocalClickyActions</code>), a C shim for sherpa-onnx (<code>CSherpaOnnx</code>),
-        the menu-bar app (<code>LocalClicky</code>), a headless verification CLI (<code>localbrain-harness</code>), and <code>LocalBrainKitTests</code>.
-        On launch, <code>LocalClickyApp</code> (<span class="cite">Sources/LocalClicky/App/LocalClickyApp.swift:14-88</span>) runs with
+        LocalClicky is structured in <span class="cite">Package.swift:19-86</span> as a pure-Swift brain (<code>LocalBrainKit</code>),
+        a pure-Swift Accessibility action layer (<code>LocalClickyActions</code>), a C shim for sherpa-onnx (<code>CSherpaOnnx</code>),
+        the menu-bar app (<code>LocalClicky</code>), a headless verification CLI (<code>localbrain-harness</code>), and two offline test suites
+        (<code>LocalBrainKitTests</code> + <code>LocalClickyActionsTests</code>).
+        On launch, <code>LocalClickyApp</code> (<span class="cite">Sources/LocalClicky/App/LocalClickyApp.swift:14-85</span>) runs with
         <code>LSUIElement=true</code> and immediately calls <code>relaunchInstalledCopyIfNeeded()</code> so macOS TCC permissions
         always attach to the installed bundle path (<code>/Applications/LocalClicky.app</code> or <code>~/Applications/LocalClicky.app</code>) rather than a transient build or DMG copy.
       </p>
 
       <ul class="key-points">
-        <li><strong>Dual PTT Shortcuts &amp; Collision Guard:</strong> <code>GlobalPushToTalkShortcutMonitor</code> installs a listen-only <code>CGEvent.tapCreate</code> on <code>CFRunLoopGetMain()</code>, fires <code>shortcutTransitionPublisher</code> vs <code>driveShortcutTransitionPublisher</code>, suppresses Drive if it conflicts with Talk, and recovers from <code>.tapDisabledByTimeout</code> so listening never wedges (<span class="cite">Sources/LocalClicky/Voice/GlobalPushToTalkShortcutMonitor.swift:90-200</span>).</li>
-        <li><strong>Coordinator Separation:</strong> <code>VoiceSessionController</code> wires Audio Power, Recording/Finalizing state, Talk transitions, and Drive transitions into <code>BuddyDictationManager</code> (<span class="cite">Sources/LocalClicky/App/VoiceSessionController.swift:14-108</span>).</li>
-        <li><strong>Zero-Cloud STT &amp; Resident Neural TTS:</strong> <code>AppleSpeechTranscriptionSession</code> sets <code>recognitionRequest.requiresOnDeviceRecognition = true</code> (<span class="cite">Sources/LocalClicky/Voice/AppleSpeechTranscriptionProvider.swift:101</span>) so audio never leaves the Mac, while <code>PiperSpeechSynthesisClient</code> holds the Piper VITS model resident behind a serial <code>SynthesisEngine</code> actor (<span class="cite">Sources/LocalClicky/Local/PiperSpeechSynthesisClient.swift:147-160</span>).</li>
+        <li><strong>Hold / Tap-Toggle PTT &amp; Continuous Live Companion:</strong> <code>GlobalPushToTalkShortcutMonitor</code> installs a listen-only <code>CGEvent.tapCreate</code> on <code>CFRunLoopGetMain()</code> supporting both <code>Hold</code> and <code>Tap toggle</code> (<code>DictationTriggerMode</code>) on <code>Control+Option</code>, Continuous Live Companion (<code>Shift+Control+Space</code>, reusing <code>AdvocateAudioListener</code> + <code>LiveCompanionEchoGate</code> <code>0.55 s</code> post-speech guard + EN/BN <code>LiveCompanionPolicy</code>), and Silent Advocate (<code>Option+Shift+Space</code>), recovering cleanly from <code>.tapDisabledByTimeout</code> (<span class="cite">Sources/LocalClicky/Voice/GlobalPushToTalkShortcutMonitor.swift:131-210</span>, <span class="cite">Sources/LocalBrainKit/LiveCompanion.swift:51-140</span>).</li>
+        <li><strong>Bilingual EN + Bengali (বাংলা) Voice Stack &amp; Maple 0% Studio Default:</strong> <code>SpokenLanguageDetector</code> (<span class="cite">Sources/LocalBrainKit/SpokenLanguage.swift:275</span>) detects Bengali Unicode script (<code>U+0980..U+09FF</code>), Romanized Banglish, 3-turn sticky context, and voice switch directives. Explicit <code>VoiceSTTPreference</code> / <code>VoiceTTSPreference</code> pickers route between loopback <code>LocalSpeechServerClient</code> (<code>127.0.0.1:8301</code>), in-process <code>sherpa-onnx</code> (<code>WhisperTokenUTF8Bridge</code> + <code>SherpaWhisperTranscriptionProvider</code> PUA byte-token decoding &amp; <code>bn</code> auto-retry; <code>vits-coqui-bn-custom_female</code>, <code>Kokoro-82M</code>, and Piper with tightened <code>noise_scale = 0.45</code>), and Apple Speech (<code>requiresOnDeviceRecognition = true</code>, <span class="cite">Sources/LocalClicky/Voice/AppleSpeechTranscriptionProvider.swift:92-102</span>). When <code>activeBackend == .piMaple</code>, <code>Auto</code> STT/TTS strictly resolves to <code>.onDeviceCPU</code> (<code>0%</code> Studio load).</li>
+        <li><strong>Silent Conversational Advocate, Answer Cue &amp; Dual-World Speaker Diarization:</strong> Three silent audio-only overlay modes (<code>AdvocateMode</code>: <code>Coach</code> | <code>Answer Cue</code> | <code>Both</code>) share one 0-image, zero-TTS (<code>tts_enabled = false</code>), screen-share-invisible (<code>sharingType = .none</code>) HUD. <code>AnswerCueMove</code> (<span class="cite">Sources/LocalBrainKit/ConversationalAdvocate.swift:209</span>) chooses among 6 tactical moves (<code>ANSWER</code>, <code>STAY_SILENT</code>, <code>PAUSE</code>, <code>SLOW_DOWN</code>, <code>ASK_BACK</code>, <code>REFRAME</code>), while Dual-World Speaker Diarization pairs macOS 14+ <code>SystemAudioListener</code> (<code>ScreenCaptureKit</code> call audio) + <code>CallEchoDeduplicator</code> (<code>3.0 s</code> echo bleed filter) with CAM++ neural speaker embeddings (<code>SherpaSpeakerEmbeddingProvider</code>) and multi-member &ldquo;Our Side&rdquo; voiceprints (<code>SpeakerVoiceTracker</code>, up to <code>6</code> enrolled allies, <span class="cite">Sources/LocalBrainKit/SpeakerVoiceTracker.swift:802</span>) enforcing the Our-Side Loyalty Rule.</li>
       </ul>
 
       <div class="diagram-box">
         <svg viewBox="0 0 960 320" role="img" aria-labelledby="arch-title arch-desc">
           <title id="arch-title">LocalClicky End-to-End Local Pipeline Architecture</title>
-          <desc id="arch-desc">Flow diagram showing GlobalPushToTalkShortcutMonitor and on-device Apple Speech feeding ConversationRouter, which dispatches to four local inference backends (Ollama, T3 Pi, T3 Maple, Studio Broker) or deterministic actions, driving Piper neural TTS, the Blue Cursor and Ink overlay, and guarded AXBackend or Drive Mode execution.</desc>
+          <desc id="arch-desc">Flow diagram showing GlobalPushToTalkShortcutMonitor, Live Companion, Multilingual Whisper/Apple STT, and Dual-World Advocate audio feeding ConversationRouter and System-1 Fast Choice, which dispatch to three local inference backends (Studio Broker, T3 Pi, T3 Maple) or zero-LLM deterministic actions, driving Kokoro/Piper/Bengali VITS TTS, the Silent Advocate HUD, the Blue Cursor and 2D/3D Visual Stage, and Streaming Drive with RiskGate, SendGuard, and DoubleEscapeKillSwitch.</desc>
           <rect x="8" y="8" width="944" height="304" rx="12" fill="var(--surface)" stroke="var(--border-strong)" stroke-width="2"/>
 
-          <!-- Stage 1: Voice PTT -->
-          <rect x="24" y="42" width="185" height="236" rx="10" fill="var(--surface-alt)" stroke="var(--accent)" stroke-width="2"/>
-          <text x="116" y="68" text-anchor="middle" font-size="13" font-weight="700" fill="var(--accent)">1. VOICE INPUT</text>
-          <rect x="38" y="84" width="157" height="54" rx="8" fill="var(--surface)" stroke="var(--border)" stroke-width="1.5"/>
-          <text x="116" y="106" text-anchor="middle" font-size="12" font-weight="700" fill="var(--text)">CGEventTap PTT</text>
-          <text x="116" y="124" text-anchor="middle" font-size="10.5" fill="var(--text-muted)">Talk vs Drive + Collision</text>
-          <rect x="38" y="150" width="157" height="54" rx="8" fill="var(--surface)" stroke="var(--border)" stroke-width="1.5"/>
-          <text x="116" y="172" text-anchor="middle" font-size="12" font-weight="700" fill="var(--text)">Apple Speech STT</text>
-          <text x="116" y="190" text-anchor="middle" font-size="10.5" fill="var(--text-muted)">requiresOnDevice = true</text>
-          <rect x="38" y="216" width="157" height="46" rx="8" fill="var(--surface)" stroke="var(--border)" stroke-width="1.5"/>
-          <text x="116" y="238" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--text)">Press-Time Capture</text>
-          <text x="116" y="253" text-anchor="middle" font-size="10" fill="var(--text-muted)">sRGB + Ink Trail</text>
+          <!-- Stage 1: Voice, Live & Advocate Audio -->
+          <rect x="24" y="34" width="192" height="252" rx="10" fill="var(--surface-alt)" stroke="var(--accent)" stroke-width="2"/>
+          <text x="120" y="58" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--accent)">1. VOICE &amp; AUDIO INPUT</text>
+          <rect x="36" y="72" width="168" height="58" rx="8" fill="var(--surface)" stroke="var(--border)" stroke-width="1.5"/>
+          <text x="120" y="94" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--text)">CGEventTap Shortcuts</text>
+          <text x="120" y="110" text-anchor="middle" font-size="10" fill="var(--text-muted)">Hold/Tap PTT, Live &amp; Advocate</text>
+          <text x="120" y="123" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">+ Chat History Notch (Text)</text>
+
+          <rect x="36" y="140" width="168" height="62" rx="8" fill="var(--surface)" stroke="var(--border)" stroke-width="1.5"/>
+          <text x="120" y="161" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--text)">EN + বাংলা Local STT</text>
+          <text x="120" y="177" text-anchor="middle" font-size="10" fill="var(--text-muted)">Whisper CPU / Studio :8301</text>
+          <text x="120" y="191" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">Apple Speech (onDevice=true)</text>
+
+          <rect x="36" y="212" width="168" height="60" rx="8" fill="var(--surface)" stroke="var(--border)" stroke-width="1.5"/>
+          <text x="120" y="233" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--text)">Dual-World Diarization</text>
+          <text x="120" y="249" text-anchor="middle" font-size="10" fill="var(--text-muted)">SystemAudio + CAM++ (6 allies)</text>
+          <text x="120" y="263" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">Press-time Screen + Ink Trail</text>
 
           <!-- Arrow 1 -> 2 -->
-          <line x1="209" y1="160" x2="236" y2="160" stroke="var(--accent)" stroke-width="2.5"/>
-          <polygon points="236,154 248,160 236,166" fill="var(--accent)"/>
+          <line x1="216" y1="160" x2="240" y2="160" stroke="var(--accent)" stroke-width="2.5"/>
+          <polygon points="240,154 252,160 240,166" fill="var(--accent)"/>
 
-          <!-- Stage 2: Router -->
-          <rect x="248" y="68" width="175" height="184" rx="10" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="2"/>
-          <text x="335" y="96" text-anchor="middle" font-size="13" font-weight="700" fill="var(--accent-soft-text)">2. ROUTER</text>
-          <text x="335" y="120" text-anchor="middle" font-size="12" font-weight="700" fill="var(--accent-soft-text)">ConversationRouter</text>
-          <text x="335" y="140" text-anchor="middle" font-size="11" fill="var(--accent-soft-text)">22 pure routes</text>
-          <text x="335" y="162" text-anchor="middle" font-size="10.5" fill="var(--accent-soft-text)">Draft / Bear / SendGuard</text>
-          <text x="335" y="180" text-anchor="middle" font-size="10.5" fill="var(--accent-soft-text)">Point vs Action vs Text</text>
-          <text x="335" y="198" text-anchor="middle" font-size="10.5" fill="var(--accent-soft-text)">InkTurnPolicy + Sketch</text>
-          <text x="335" y="226" text-anchor="middle" font-size="10.5" font-weight="700" fill="var(--accent-soft-text)">&amp; AgentLoop (Drive)</text>
+          <!-- Stage 2: Router & Fast Paths -->
+          <rect x="252" y="42" width="188" height="236" rx="10" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="2"/>
+          <text x="346" y="68" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--accent-soft-text)">2. ROUTER &amp; FAST PATHS</text>
+          <text x="346" y="92" text-anchor="middle" font-size="12" font-weight="700" fill="var(--accent-soft-text)">ConversationRouter</text>
+          <text x="346" y="110" text-anchor="middle" font-size="10.5" fill="var(--accent-soft-text)">27 pure ConversationRoutes</text>
+          <text x="346" y="134" text-anchor="middle" font-size="10.5" fill="var(--accent-soft-text)">DesktopCommandPlanner (&lt;15ms)</text>
+          <text x="346" y="152" text-anchor="middle" font-size="10.5" fill="var(--accent-soft-text)">VoiceWritingIntent + Drafts</text>
+          <text x="346" y="170" text-anchor="middle" font-size="10.5" fill="var(--accent-soft-text)">BrowserPageContext + Skills</text>
+          <text x="346" y="188" text-anchor="middle" font-size="10.5" fill="var(--accent-soft-text)">InkTurnPolicy + 2D/3D Stage</text>
+          <text x="346" y="216" text-anchor="middle" font-size="10.5" font-weight="700" fill="var(--accent-soft-text)">SystemOneDecisionClient</text>
+          <text x="346" y="234" text-anchor="middle" font-size="10" fill="var(--accent-soft-text)">+ Streaming AgentLoop (Drive)</text>
 
           <!-- Arrow 2 -> 3 -->
-          <line x1="423" y1="160" x2="450" y2="160" stroke="var(--accent)" stroke-width="2.5"/>
-          <polygon points="450,154 462,160 450,166" fill="var(--accent)"/>
+          <line x1="440" y1="160" x2="464" y2="160" stroke="var(--accent)" stroke-width="2.5"/>
+          <polygon points="464,154 476,160 464,166" fill="var(--accent)"/>
 
-          <!-- Stage 3: 4 Local Backends -->
-          <rect x="462" y="34" width="210" height="252" rx="10" fill="var(--surface-alt)" stroke="var(--accent)" stroke-width="2"/>
-          <text x="567" y="58" text-anchor="middle" font-size="13" font-weight="700" fill="var(--accent)">3. 4 LOCAL BACKENDS</text>
-          <rect x="476" y="72" width="182" height="44" rx="7" fill="var(--surface)" stroke="var(--border)" stroke-width="1.5"/>
-          <text x="567" y="92" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--text)">Ollama (127.0.0.1:11434)</text>
-          <text x="567" y="107" text-anchor="middle" font-size="10" fill="var(--text-muted)">/api/chat, /api/create, num_ctx</text>
+          <!-- Stage 3: 3 Local Backends (Zero Ollama) -->
+          <rect x="476" y="34" width="210" height="252" rx="10" fill="var(--surface-alt)" stroke="var(--accent)" stroke-width="2"/>
+          <text x="581" y="58" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--accent)">3. 3 LOCAL BACKENDS</text>
 
-          <rect x="476" y="124" width="182" height="44" rx="7" fill="var(--surface)" stroke="var(--border)" stroke-width="1.5"/>
-          <text x="567" y="144" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--text)">T3 Pi (pi-t3 RPC)</text>
-          <text x="567" y="159" text-anchor="middle" font-size="10" fill="var(--text-muted)">Warm worker, LF-only JSONL</text>
+          <rect x="490" y="74" width="182" height="58" rx="7" fill="var(--surface)" stroke="var(--border)" stroke-width="1.5"/>
+          <text x="581" y="95" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--text)">Studio Broker (:8895/v1)</text>
+          <text x="581" y="111" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">Loopback SSE, NoRedirectDelegate</text>
+          <text x="581" y="124" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">gemma-4-e4b logprobs System-1</text>
 
-          <rect x="476" y="176" width="182" height="44" rx="7" fill="var(--surface)" stroke="var(--border)" stroke-width="1.5"/>
-          <text x="567" y="196" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--text)">T3 Maple (pi-maple)</text>
-          <text x="567" y="211" text-anchor="middle" font-size="10" fill="var(--text-muted)">Seatbelt cwd + stripped env</text>
+          <rect x="490" y="144" width="182" height="58" rx="7" fill="var(--surface)" stroke="var(--border)" stroke-width="1.5"/>
+          <text x="581" y="165" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--text)">T3 Pi (pi-t3 RPC)</text>
+          <text x="581" y="181" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">Warm worker, prewarm() + RPC cache</text>
+          <text x="581" y="194" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">LF-only JSONL, stripped env</text>
 
-          <rect x="476" y="228" width="182" height="44" rx="7" fill="var(--surface)" stroke="var(--border)" stroke-width="1.5"/>
-          <text x="567" y="248" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--text)">Studio Broker (:8895/v1)</text>
-          <text x="567" y="263" text-anchor="middle" font-size="10" fill="var(--text-muted)">Loopback SSE, filtered models</text>
+          <rect x="490" y="214" width="182" height="58" rx="7" fill="var(--surface)" stroke="var(--border)" stroke-width="1.5"/>
+          <text x="581" y="235" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--text)">T3 Maple (pi-maple)</text>
+          <text x="581" y="251" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">Seatbelt cwd + 0% Studio voice</text>
+          <text x="581" y="264" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">On-device AX+OCR fallback</text>
 
           <!-- Arrow 3 -> 4 -->
-          <line x1="672" y1="160" x2="699" y2="160" stroke="var(--accent)" stroke-width="2.5"/>
-          <polygon points="699,154 711,160 699,166" fill="var(--accent)"/>
+          <line x1="686" y1="160" x2="710" y2="160" stroke="var(--accent)" stroke-width="2.5"/>
+          <polygon points="710,154 722,160 710,166" fill="var(--accent)"/>
 
           <!-- Stage 4: Outputs & Guards -->
-          <rect x="711" y="42" width="225" height="236" rx="10" fill="var(--surface-alt)" stroke="var(--accent)" stroke-width="2"/>
-          <text x="823" y="68" text-anchor="middle" font-size="13" font-weight="700" fill="var(--accent)">4. OUTPUTS &amp; GUARDS</text>
-          <rect x="725" y="84" width="197" height="54" rx="8" fill="var(--surface)" stroke="var(--border)" stroke-width="1.5"/>
-          <text x="823" y="106" text-anchor="middle" font-size="12" font-weight="700" fill="var(--text)">Piper Neural TTS</text>
-          <text x="823" y="124" text-anchor="middle" font-size="10.5" fill="var(--text-muted)">CSherpaOnnx SynthesisEngine</text>
+          <rect x="722" y="34" width="214" height="252" rx="10" fill="var(--surface-alt)" stroke="var(--accent)" stroke-width="2"/>
+          <text x="829" y="58" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--accent)">4. OUTPUTS &amp; GUARDS</text>
 
-          <rect x="725" y="150" width="197" height="54" rx="8" fill="var(--surface)" stroke="var(--border)" stroke-width="1.5"/>
-          <text x="823" y="172" text-anchor="middle" font-size="12" font-weight="700" fill="var(--text)">Blue Cursor &amp; Sketches</text>
-          <text x="823" y="190" text-anchor="middle" font-size="10.5" fill="var(--text-muted)">[POINT] + PointSnap + Marks</text>
+          <rect x="735" y="74" width="188" height="58" rx="8" fill="var(--surface)" stroke="var(--border)" stroke-width="1.5"/>
+          <text x="829" y="95" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--text)">Neural TTS &amp; Silent HUD</text>
+          <text x="829" y="111" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">Kokoro / Piper / Bengali VITS</text>
+          <text x="829" y="124" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">Coach &amp; Answer Cue (sharing=.none)</text>
 
-          <rect x="725" y="216" width="197" height="46" rx="8" fill="var(--surface)" stroke="var(--border)" stroke-width="1.5"/>
-          <text x="823" y="236" text-anchor="middle" font-size="12" font-weight="700" fill="var(--text)">Guarded Actions</text>
-          <text x="823" y="252" text-anchor="middle" font-size="10.5" fill="var(--text-muted)">RiskGate, SendGuard, AXBackend</text>
+          <rect x="735" y="144" width="188" height="58" rx="8" fill="var(--surface)" stroke="var(--border)" stroke-width="1.5"/>
+          <text x="829" y="165" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--text)">Blue Cursor, 2D &amp; 3D Stage</text>
+          <text x="829" y="181" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">Holo / CropZoom / HandDrawnStroke</text>
+          <text x="829" y="194" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">WebGL1 LC3D Streaming Build</text>
+
+          <rect x="735" y="214" width="188" height="58" rx="8" fill="var(--surface)" stroke="var(--border)" stroke-width="1.5"/>
+          <text x="829" y="235" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--text)">Guarded Streaming Drive</text>
+          <text x="829" y="251" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">AXBackend, RiskGate, SendGuard</text>
+          <text x="829" y="264" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">DriveTrustPolicy + Esc x2 Panic</text>
         </svg>
       </div>
 
       <div class="split-pair">
         <div class="code-pane">
           <div class="code-pane-head">
-            <span>Sources/LocalClicky/Voice/GlobalPushToTalkShortcutMonitor.swift:139-200</span>
+            <span>Sources/LocalClicky/Voice/GlobalPushToTalkShortcutMonitor.swift:169-210</span>
             <span>Swift</span>
           </div>
-          <pre><code>func reloadDriveShortcut() {
-    let updated = ModelPreferences.driveShortcut
-    let changed = updated != driveShortcutOption
-    driveShortcutOption = updated
-    if isDriveShortcutPressed && (changed || updated.conflicts(with: BuddyPushToTalkShortcut.currentShortcutOption)) {
-        isDriveShortcutPressed = false
-        driveShortcutTransitionPublisher.send(.released)
+          <pre><code>/// Reloads the Conversational Advocate toggle shortcut from preferences.
+func reloadAdvocateShortcut() {
+    let updated = ModelPreferences.advocateShortcut
+    let changed = updated != advocateShortcutOption
+    advocateShortcutOption = updated
+    if isAdvocateShortcutPressed && (
+        changed
+            || updated.conflicts(with: BuddyPushToTalkShortcut.currentShortcutOption)
+    ) {
+        isAdvocateShortcutPressed = false
     }
 }
-...
-if !driveShortcutOption.conflicts(with: BuddyPushToTalkShortcut.currentShortcutOption) {
-    let driveTransition = BuddyPushToTalkShortcut.shortcutTransition(
-        for: eventType,
-        keyCode: eventKeyCode,
-        modifierFlagsRawValue: event.flags.rawValue,
-        wasShortcutPreviouslyPressed: isDriveShortcutPressed,
-        option: driveShortcutOption
-    )
-    if driveTransition == .pressed || driveTransition == .released {
-        isDriveShortcutPressed = driveTransition == .pressed
-        driveShortcutTransitionPublisher.send(driveTransition)
+
+/// Explicitly updates the Continuous Live Companion toggle shortcut.
+func setLiveCompanionShortcutOption(_ option: BuddyPushToTalkShortcut.ShortcutOption) {
+    hasExplicitLiveCompanionShortcutOverride = true
+    let changed = option != liveCompanionShortcutOption
+    liveCompanionShortcutOption = option
+    if isLiveCompanionShortcutPressed && (changed || liveCompanionShortcutConflicts(option)) {
+        isLiveCompanionShortcutPressed = false
     }
-} else if isDriveShortcutPressed {
-    isDriveShortcutPressed = false
-    driveShortcutTransitionPublisher.send(.released)
 }</code></pre>
         </div>
         <div class="explain-pane">
-          <h4>Plain English: Dual Shortcuts Without Stuck Keys</h4>
+          <h4>Plain English: Three Unified Shortcuts Without Stuck Keys</h4>
           <p>
-            A single listen-only <code>CGEventTap</code> watches both the normal Talk shortcut and the Drive Mode shortcut.
-            If a user reconfigures Drive to match Talk, <code>reloadDriveShortcut()</code> immediately emits <code>.released</code>
-            so Drive never stays stuck pressed.
+            A single listen-only <code>CGEventTap</code> watches Talk (<code>Control+Option</code>, Hold or Tap-toggle via
+            <code>DictationTriggerMode</code>), Continuous Live Companion (<code>Shift+Control+Space</code>), and Silent
+            Conversational Advocate (<code>Option+Shift+Space</code>). Computer Use / Drive needs no separate shortcut&mdash;it
+            routes automatically from Talk or Live Companion.
           </p>
           <p>
-            If macOS disables the tap due to a busy main thread (<code>.tapDisabledByTimeout</code> at lines 155–175),
-            the monitor re-enables the tap and synthesizes a release for any held shortcut so dictation never wedges.
+            Collision checks ensure changing any shortcut clears held state cleanly, and <code>.tapDisabledByTimeout</code>
+            re-enables the tap and synthesizes a release so listening never wedges.
           </p>
         </div>
       </div>
@@ -802,36 +812,39 @@ if !driveShortcutOption.conflicts(with: BuddyPushToTalkShortcut.currentShortcutO
       <div class="split-pair">
         <div class="code-pane">
           <div class="code-pane-head">
-            <span>Sources/LocalClicky/Local/PiperSpeechSynthesisClient.swift:105-158</span>
+            <span>Sources/LocalClicky/Local/PiperSpeechSynthesisClient.swift:127-179</span>
             <span>Swift</span>
           </div>
-          <pre><code>let isColdStart = (player == nil && clipQueue.isEmpty)
-let leadInSilenceSeconds = isColdStart ? 0.18 : 0.0
-
-guard let wav = await engine.synthesize(trimmed, leadInSilenceSeconds: leadInSilenceSeconds) else {
-    throw PiperError.synthesisFailed
-}
+          <pre><code>// Kokoro-82M English voice (when installed via --kokoro)
+var config = SherpaOnnxOfflineTtsConfig()
+config.model.kokoro.model = UnsafePointer(cModel)
+config.model.kokoro.voices = UnsafePointer(cVoices)
+config.model.kokoro.tokens = UnsafePointer(cTokens)
+config.model.kokoro.data_dir = UnsafePointer(cData)
+config.model.kokoro.lang = UnsafePointer(cLang)
+config.model.num_threads = 4
 ...
-private actor SynthesisEngine {
-    private let handle: TTSHandle
-    init(handle: TTSHandle) { self.handle = handle }
-    deinit { SherpaOnnxDestroyOfflineTts(handle.pointer) }
-
-    func synthesize(_ text: String, leadInSilenceSeconds: Double = 0) -> Data? {
-        guard let audio = text.withCString({
-            SherpaOnnxOfflineTtsGenerate(handle.pointer, $0, 0, 1.0)
-        }) else { return nil }</code></pre>
+// Piper / Bengali VITS voice inside SynthesisEngine actor
+config.model.vits.model = UnsafePointer(cModel)
+config.model.vits.tokens = UnsafePointer(cTokens)
+config.model.vits.data_dir = UnsafePointer(cData)
+// Tighter stochastic variance for English Piper VITS prevents second-half
+// duration-predictor blabber while keeping voices natural-sounding.
+config.model.vits.noise_scale = (language == .english) ? 0.45 : 0.55
+config.model.vits.noise_scale_w = (language == .english) ? 0.45 : 0.60
+config.model.vits.length_scale = 1.0</code></pre>
         </div>
         <div class="explain-pane">
-          <h4>Plain English: Resident Actor-Serialized Neural TTS</h4>
+          <h4>Plain English: Multilingual Neural TTS Inside an Actor</h4>
           <p>
-            Loading Piper's ~60 MB ONNX voice per sentence would add 2–3 seconds of stall. Instead,
-            <code>PiperSpeechSynthesisClient</code> loads it once in-process via <code>CSherpaOnnx</code>.
+            <code>PiperSpeechSynthesisClient</code> keeps English Piper / optional <code>Kokoro-82M</code> and Bengali
+            <code>vits-coqui-bn-custom_female</code> resident in-process via <code>CSherpaOnnx</code> behind the
+            serial <code>SynthesisEngine</code> actor (zero suspension points inside C generation).
           </p>
           <p>
-            Because VITS/ONNX crashes or outputs garbled audio if called concurrently, <code>SynthesisEngine</code>
-            is a Swift <code>actor</code> with no internal <code>await</code> inside <code>synthesize()</code>—structurally serializing
-            warm-up and streamed sentences. Cold starts prepend <code>0.18s</code> of silence so audio hardware spin-up doesn't clip the first syllable.
+            Tightening English Piper <code>noise_scale</code> and <code>noise_scale_w</code> to <code>0.45</code> prevents
+            second-half duration-predictor blabber, while <code>SpokenTextSanitizer</code> + <code>prepareForBengaliVITS</code>
+            normalize digits (including <code>৭</code>/<code>৯</code>) and unsupported punctuation before synthesis.
           </p>
         </div>
       </div>
@@ -844,7 +857,7 @@ private actor SynthesisEngine {
           <div class="quiz-options">
             <label class="quiz-opt"><input type="radio" name="q1" value="a"> To download the Piper ONNX voice into /Applications on first boot.</label>
             <label class="quiz-opt"><input type="radio" name="q1" value="b"> Because macOS TCC grants bind to the exact signed app path, preventing stale Accessibility/Screen Recording denials when launched from a DMG or duplicate bundle.</label>
-            <label class="quiz-opt"><input type="radio" name="q1" value="c"> To force Ollama to restart on port 11434 before the menu bar appears.</label>
+            <label class="quiz-opt"><input type="radio" name="q1" value="c"> To force Studio Broker to unload pinned models on port 8895 before the menu bar appears.</label>
           </div>
           <button type="button" class="btn btn-primary quiz-check">Check Answer</button>
           <div class="quiz-feedback" aria-live="polite"></div>
@@ -862,11 +875,11 @@ private actor SynthesisEngine {
         </fieldset>
 
         <fieldset class="quiz-card" data-quiz="q3" data-answer="a">
-          <legend>Q3. What happens in <code>AppleSpeechTranscriptionSession</code> if on-device speech recognition is unsupported for a locale?</legend>
+          <legend>Q3. How does Dual-World Speaker Diarization in Silent Advocate handle matched <code>[You]</code> or <code>[Our Side]</code> speech vs. untrained mic-only speech?</legend>
           <div class="quiz-options">
-            <label class="quiz-opt"><input type="radio" name="q3" value="a"> Recognition fails locally instead of falling back to Apple's cloud speech servers, because <code>requiresOnDeviceRecognition = true</code> is unconditional.</label>
-            <label class="quiz-opt"><input type="radio" name="q3" value="b"> It silently streams microphone buffers to Studio Broker's <code>audio_stt</code> endpoint.</label>
-            <label class="quiz-opt"><input type="radio" name="q3" value="c"> It switches the CGEventTap from <code>.listenOnly</code> to active interception.</label>
+            <label class="quiz-opt"><input type="radio" name="q3" value="a"> Matched allies log into <code>rollingTurns</code> with 0 LLM calls, while untrained mic-only speech stays <code>[Speaker (unverified)]</code> under the Our-Side Loyalty Rule instead of blindly locking a counterparty as <code>You</code>.</label>
+            <label class="quiz-opt"><input type="radio" name="q3" value="b"> It speaks a TTS chime through <code>PiperSpeechSynthesisClient</code> whenever a counterparty finishes a sentence.</label>
+            <label class="quiz-opt"><input type="radio" name="q3" value="c"> It captures a full-screen JPEG on every utterance to read participant names from Zoom.</label>
           </div>
           <button type="button" class="btn btn-primary quiz-check">Check Answer</button>
           <div class="quiz-feedback" aria-live="polite"></div>
@@ -876,28 +889,29 @@ private actor SynthesisEngine {
 
     <!-- ==================== MODULE 2 ==================== -->
     <section class="module" id="mod-2" aria-labelledby="mod-2-heading">
-      <p class="module-kicker">Module 2 &bull; Vertical Slice: Routing &amp; 4 Local Backends</p>
-      <h2 id="mod-2-heading">Conversation Routing &amp; Multi-Backend Inference</h2>
+      <p class="module-kicker">Module 2 &bull; Vertical Slice: Routing, 3 Local Backends, Fast Paths &amp; System-1</p>
+      <h2 id="mod-2-heading">Conversation Routing, Fast Paths, 3 Local Backends &amp; System-1 Choice</h2>
       <p>
         Before capturing any pixels or invoking an LLM, <code>ConversationRouter.route(transcript:context:)</code>
-        (<span class="cite">Sources/LocalBrainKit/ConversationRouter.swift:127-198</span>) maps every spoken turn across
-        22 <code>ConversationRoute</code> cases (<code>.draftEmail</code>, <code>.bearNote</code>, <code>.refuseSend</code>,
+        (<span class="cite">Sources/LocalBrainKit/ConversationRouter.swift:155-260</span>) maps every spoken or typed turn across
+        27 <code>ConversationRoute</code> cases (<code>.draftEmail</code>, <code>.bearNote</code>, <code>.refuseSend</code>,
+        <code>.desktopCommand</code>, <code>.directDictate</code>, <code>.rewriteSelection</code>, <code>.computerUse</code>,
         deterministic app/browser/timer/Spotify/media actions, and vision/text routes).
-        Inference runs behind the shared <code>InferenceProvider</code> protocol (<span class="cite">Sources/LocalBrainKit/InferenceProvider.swift:435-443</span>)
-        across four local backends:
+        Inference runs behind the shared <code>InferenceProvider</code> protocol (<span class="cite">Sources/LocalBrainKit/InferenceProvider.swift:458</span>)
+        across <strong>three local backends</strong> (zero Ollama, zero MLX):
       </p>
 
       <ul class="key-points">
-        <li><strong>Deterministic-First Order:</strong> Email drafts and Bear notes run first (so words like &ldquo;youtube&rdquo; inside a dictated email body don't hijack routing), followed by <code>SendGuard.clickTargetsSend</code> → <code>.refuseSend</code>, pointing checks before app/browser launches (e.g., &ldquo;where do I click to open settings&rdquo; points rather than launching Settings), and finally vision vs. default <code>.text</code> (<span class="cite">Sources/LocalBrainKit/ConversationRouter.swift:140-198</span>).</li>
-        <li><strong>Ollama Native Creation &amp; Chat:</strong> <code>OllamaClient.createModel</code> streams NDJSON progress from <code>POST /api/create</code> (<span class="cite">Sources/LocalBrainKit/OllamaClient.swift:650-696</span>), while chat calls pin <code>num_ctx</code> (<code>8192</code> default) to avoid model reloads.</li>
-        <li><strong>T3 Pi &amp; T3 Maple Subprocess Guards:</strong> <code>PiHarnessClient</code> &amp; <code>PiHarnessRuntime</code> keep warm JSON-RPC workers alive and tear them down on <code>NSApplication.willTerminateNotification</code> (<span class="cite">Sources/LocalClicky/Local/PiProcessTransport.swift:40-48</span>). <code>PiSecurityPolicy</code> enforces a minimal allowlist env, blocks ports <code>3773</code>/<code>3774</code>, intentionally omits <code>--no-extensions</code> so guard extensions stay active, validates Maple <code>cwd</code> against <code>~/code/*</code> (excluding <code>~/code/agent-guards</code>), <code>~/maple-projects/*</code>, <code>~/wiki/*</code>, and <code>~/mirat/*</code> (never <code>/tmp</code>), and frames records via strict LF-only <code>PiJSONLFramer</code> (<span class="cite">Sources/LocalBrainKit/PiHarnessClient.swift:19-170</span>).</li>
-        <li><strong>Studio Broker Loopback SSE:</strong> <code>OpenAICompatClient</code> targets loopback <code>127.0.0.1:8895/v1</code> over HTTP, rejects non-loopback or blocked ports via <code>isValidLoopbackURL</code>, filters out <code>audio_tts</code>, <code>audio_stt</code>, and <code>embedding</code> models, and caps streamed responses at <code>32 MiB</code> (<span class="cite">Sources/LocalBrainKit/OpenAICompatClient.swift:12-60,220</span>).</li>
+        <li><strong>Zero-LLM Fast Paths, Voice Writing &amp; Self-Guide:</strong> <code>DesktopCommandPlanner</code> (<span class="cite">Sources/LocalBrainKit/DesktopCommandPlanner.swift:93</span>) executes tabs, back/forward, zoom, scroll + 15 s stateful &ldquo;a little more&rdquo; repeat, undo/redo, bare double/right click, and copy screenshot in <code>&lt; 15 ms</code> with <code>0</code> LLM calls. <code>VoiceWritingIntent</code> supports <code>.directDictate</code> (<code>0</code> LLM calls) and <code>.rewriteSelection</code> (<code>0</code> images in EN + বাংলা, gated by <code>AXSecureFieldGate</code>), while <code>SelfIntrospectionIntent</code> / <code>LocalClickySelfGuide</code> (<span class="cite">Sources/LocalBrainKit/LocalClickySelfGuide.swift:473</span>) inject live capability/shortcut snapshots, and <code>AppSkillRegistry</code> (<span class="cite">Sources/LocalBrainKit/AppSkillRegistry.swift:37</span>) provides 10 built-in + user <code>SKILL.md</code> spatial hints.</li>
+        <li><strong>Studio Broker Loopback SSE:</strong> <code>OpenAICompatClient</code> (<span class="cite">Sources/LocalBrainKit/OpenAICompatClient.swift:12-65</span>) targets loopback <code>127.0.0.1:8895/v1</code> over HTTP with zero-redirect <code>NoRedirectDelegate</code> hardening, filters out <code>audio_tts</code>, <code>audio_stt</code>, and <code>embedding</code> models, classifies turns via <code>X-Clicky-Turn</code>, forwards <code>chat_template_kwargs</code>, and caps streamed responses at <code>32 MiB</code>.</li>
+        <li><strong>T3 Pi &amp; T3 Maple Pre-Warming &amp; Sandbox Guards:</strong> <code>PiHarnessClient</code> (<span class="cite">Sources/LocalBrainKit/PiHarnessClient.swift:19-175</span>) &amp; <code>PiHarnessRuntime</code> proactively warm only actively configured <code>pi-t3</code> / <code>pi-maple</code> workers via <code>prewarm()</code>, cache active <code>(provider, modelId)</code> and <code>thinkingLevel</code> to skip redundant RPC round-trips, enforce a stripped allowlist env (blocking ports <code>3773</code>/<code>3774</code>), omit <code>--no-extensions</code> so guard extensions stay active, constrain Maple <code>cwd</code> to allowed workspaces (never <code>/tmp</code> or <code>~/code/agent-guards</code>), and frame records via strict LF-only <code>PiJSONLFramer</code>.</li>
+        <li><strong>System-1 Fast Choice (Loopback Sidecar + Zero-VRAM Pinned <code>oMLX</code>):</strong> <code>DriveFastChoiceSelector</code> (<span class="cite">Sources/LocalBrainKit/DriveFastChoiceSelector.swift:14-122</span>) + <code>SystemOneDecisionClient</code> (<span class="cite">Sources/LocalBrainKit/SystemOneDecisionClient.swift:143-220</span>) resolve eligible <code>2..52</code>-ref clicks via a loopback <code>/v1/systemone</code> sidecar (<code>127.0.0.1:8311</code>) or zero-extra-VRAM 1-token <code>logprobs</code> on pinned Studio <code>gemma-4-e4b-it-OptiQ-4bit</code> (with full top-k mass denominator &amp; <code>"0"</code> &rarr; <code>__escalate__</code>). Under <code>.auto</code> when <code>inferenceBackend == .piMaple</code>, it clamps to <code>.sidecarOnly</code> (<code>0%</code> Studio load) and escalates whenever confidence <code>&lt; 0.72</code> or margin <code>&lt; 0.20</code>.</li>
       </ul>
 
       <div class="split-pair">
         <div class="code-pane">
           <div class="code-pane-head">
-            <span>Sources/LocalBrainKit/ConversationRouter.swift:140-189</span>
+            <span>Sources/LocalBrainKit/ConversationRouter.swift:168-247</span>
             <span>Swift</span>
           </div>
           <pre><code>if EmailDraftPlanner.request(from: transcript) != nil { return .draftEmail }
@@ -910,30 +924,42 @@ let isPointingQuestion = isClickCommand || wantsPointing(text)
 
 if wantsCopyLastAnswer(text) { return .copyLastAnswer }
 if wantsShowText(text) { return .showText }
-if !isPointingQuestion {
-    if ComputerActionPlanner.computerSearchQuery(from: text) != nil { return .browserCommand }
-    if wantsWebReach(text) { return .webReach }
-    if ComputerActionPlanner.timerRequest(from: text) != nil { return .setTimer }
-    if ComputerActionPlanner.spotifyAction(from: text) != nil { return .spotify }
-    if AgentTaskPlanner.mediaIntent(from: text) != nil { return .playMedia }
+let isComputerUse = ComputerUseIntent.wantsComputerUse(text)
+let referencesWebPage = BrowserPageIntent.explicitlyReferencesWebPage(text)
+let wantsPageWithWeb = referencesWebPage && BrowserPageIntent.wantsSupplementalWebSearch(text)
+let isDesktopCommand = DesktopCommandPlanner.plan(
+    transcript: transcript,
+    lastScroll: context.hasRecentDesktopScroll
+        ? DesktopScrollRepeatState(direction: .down, amount: 3, recordedAt: 0) : nil,
+    now: 0
+) != nil
+if !isPointingQuestion || isComputerUse {
+    if !isPointingQuestion, ComputerActionPlanner.computerSearchQuery(from: text) != nil { return .browserCommand }
+    if !isPointingQuestion {
+        if wantsPageWithWeb { return .webReach }
+        if !referencesWebPage, wantsWebReach(text) { return .webReach }
+    }
+    if !isPointingQuestion, ComputerActionPlanner.timerRequest(from: text) != nil { return .setTimer }
+    if !isPointingQuestion, ComputerActionPlanner.spotifyAction(from: text) != nil { return .spotify }
+    if !isPointingQuestion, AgentTaskPlanner.mediaIntent(from: text) != nil { return .playMedia }
+    if isComputerUse { return .computerUse }
     if AppCommandPlanner.isAppLaunch(text) { return .openApp }
-    if isBrowserCommand(text, customSites: context.customSites) { return .browserCommand }
+    if isDesktopCommand { return .desktopCommand }
+    if !referencesWebPage, isBrowserCommand(text, customSites: context.customSites) { return .browserCommand }
 }
-
-guard context.visionModeSelected, context.screenAvailable else { return .text }
-if isClickCommand { return .screenClick }
-if isPointingQuestion { return .screenPoint }</code></pre>
+if isDesktopCommand { return .desktopCommand }</code></pre>
         </div>
         <div class="explain-pane">
-          <h4>Plain English: Why Order Matters in Routing</h4>
+          <h4>Plain English: Priority Order Across 27 Pure Routes</h4>
           <p>
-            Pure keyword matching without ordering causes false triggers. Checking <code>EmailDraftPlanner</code> and
-            <code>BearNotePlanner</code> first prevents dictated body words (&ldquo;tell Bob the weather is nice&rdquo;)
-            from triggering <code>.webReach</code>.
+            Checking <code>EmailDraftPlanner</code> and <code>BearNotePlanner</code> first prevents dictated words inside a
+            message (&ldquo;tell Bob the weather is nice&rdquo;) from hijacking into <code>.webReach</code>, while
+            <code>BrowserPageIntent</code> keeps questions about the open tab grounded on <code>AXWebArea</code>.
           </p>
           <p>
-            Checking <code>isPointingQuestion</code> before <code>AppCommandPlanner</code> guarantees &ldquo;where do I click
-            to open settings?&rdquo; flies the blue cursor to the Settings icon rather than launching System Settings.
+            <code>ComputerUseIntent</code> routes multi-step workflows to <code>.computerUse</code> without stealing
+            single-shot zero-LLM <code>DesktopCommandPlanner</code> commands (&ldquo;next tab&rdquo;, &ldquo;zoom in&rdquo;,
+            &ldquo;a little more&rdquo; after a recent scroll, or safe bare double/right clicks).
           </p>
         </div>
       </div>
@@ -941,10 +967,11 @@ if isPointingQuestion { return .screenPoint }</code></pre>
       <div class="split-pair">
         <div class="code-pane">
           <div class="code-pane-head">
-            <span>Sources/LocalBrainKit/PiHarnessClient.swift:51-73,133-159</span>
+            <span>Sources/LocalBrainKit/PiHarnessClient.swift:51-73 &amp; DriveFastChoiceSelector.swift:23-33,96-122</span>
             <span>Swift</span>
           </div>
-          <pre><code>public static func sanitizedEnvironment(from env: [String: String]) -> [String: String] {
+          <pre><code>// PiHarnessClient.swift — Subprocess sandbox &amp; extensions kept intact
+public static func sanitizedEnvironment(from env: [String: String]) -> [String: String] {
     var result: [String: String] = [:]
     for (key, value) in env {
         guard allowedEnvironmentKeys.contains(key) else { continue }
@@ -955,41 +982,36 @@ if isPointingQuestion { return .screenPoint }</code></pre>
     return result
 }
 
-public static func launchArguments(mode: PiLaunchMode) -> [String] {
-    switch mode {
-    case .worker:
-        return ["--mode", "rpc", "--no-session", "--no-tools", "--no-skills"]
-    case .discoveryOffline:
-        return ["--mode", "rpc", "--no-session", "--offline"]
-    case .version:
-        return ["--version"]
-    }
-}
-...
-public mutating func append(_ chunk: Data) -> [Data] {
-    guard !chunk.isEmpty else { return [] }
-    buffer.append(chunk)
-    var lines: [Data] = []
-    var searchStart = buffer.startIndex
+// DriveFastChoiceSelector.swift — System-1 Fast Choice thresholds &amp; gate
+public static let balanced = FastChoiceThreshold(minConfidence: 0.72, minMargin: 0.20)
+public static let minCandidates = 2
+public static let maxCandidates = 52
+public static let escalateChoice = "__escalate__"
 
-    while let newlineIndex = buffer[searchStart...].firstIndex(of: 0x0A) {
-        var line = Data(buffer[searchStart..<newlineIndex])
-        if line.last == 0x0D { line.removeLast() }
-        if !line.isEmpty { lines.append(line) }
-        searchStart = buffer.index(after: newlineIndex)
-    }</code></pre>
+public static func isEligible(
+    task: String, elements: [AXIndexedElement], history: [String] = []
+) -> Bool {
+    guard (minCandidates...maxCandidates).contains(elements.count) else { return false }
+    let trimmed = task.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return false }
+    let lower = trimmed.lowercased()
+    for phrase in disallowedSubstrings where lower.contains(phrase) { return false }
+    let tokens = lower.split { !$0.isLetter && !$0.isNumber }.map(String.init)
+    for token in tokens where disallowedWordTokens.contains(token) { return false }
+    return true
+}</code></pre>
         </div>
         <div class="explain-pane">
-          <h4>Plain English: Subprocess Sandbox &amp; Strict LF Framing</h4>
+          <h4>Plain English: Sandboxed Workers &amp; Conservative System-1 Escalation</h4>
           <p>
-            <code>PiSecurityPolicy.sanitizedEnvironment</code> starts from an 8-key allowlist (<code>PATH</code>, <code>HOME</code>,
-            <code>USER</code>, etc.) and strips <code>NODE_OPTIONS</code>, <code>MAPLE_LOCAL_KEY</code>,
-            <code>STUDIO_BROKER_TOKEN</code>, <code>PYTHON*</code>, <code>PI_SRT_*</code>, and <code>T3_MCP_*</code>.
-            Notice <code>--no-extensions</code> is never passed so harness guard extensions stay active.
+            <code>PiSecurityPolicy.sanitizedEnvironment</code> strips <code>NODE_OPTIONS</code>, <code>MAPLE_LOCAL_KEY</code>,
+            <code>STUDIO_BROKER_TOKEN</code>, <code>PYTHON*</code>, <code>PI_SRT_*</code>, and <code>T3_MCP_*</code> while
+            never passing <code>--no-extensions</code> so guard extensions remain active.
           </p>
           <p>
-            <code>PiJSONLFramer</code> splits strictly on byte <code>0x0A</code> (<code>\n</code>), never treating Unicode
-            <code>U+2028</code> / <code>U+2029</code> inside model JSON strings as frame boundaries.
+            For System-1 Fast Choice, <code>DriveFastChoiceSelector.isEligible</code> blocks typing, dragging, scrolling,
+            hotkeys, or visual color/image queries, and abstains cleanly to the full Drive agent whenever confidence
+            falls below <code>0.72</code>, margin falls below <code>0.20</code>, or token <code>"0"</code> (<code>__escalate__</code>) wins.
           </p>
         </div>
       </div>
@@ -1020,11 +1042,11 @@ public mutating func append(_ chunk: Data) -> [Data] {
         </fieldset>
 
         <fieldset class="quiz-card" data-quiz="q6" data-answer="b">
-          <legend>Q6. What model types does <code>OpenAICompatClient</code> filter out when reading Studio Broker's <code>/v1/models</code>?</legend>
+          <legend>Q6. Under <code>.auto</code> mode, how does <code>SystemOneDecisionClient</code> resolve fast UI clicks without adding Studio VRAM or touching Studio during <code>pi-maple</code> runs?</legend>
           <div class="quiz-options">
-            <label class="quiz-opt"><input type="radio" name="q6" value="a"> Only models whose name starts with <code>drive:</code>.</label>
-            <label class="quiz-opt"><input type="radio" name="q6" value="b"> <code>audio_tts</code>, <code>audio_stt</code>, and <code>embedding</code>.</label>
-            <label class="quiz-opt"><input type="radio" name="q6" value="c"> All VLM models that report <code>supportsVision == true</code>.</label>
+            <label class="quiz-opt"><input type="radio" name="q6" value="a"> It always loads a separate 70B vision model on Studio Broker port 3773.</label>
+            <label class="quiz-opt"><input type="radio" name="q6" value="b"> It checks the loopback <code>/v1/systemone</code> sidecar or falls back to already-pinned <code>gemma-4-e4b-it-OptiQ-4bit</code> 1-token <code>logprobs</code> (using full top-k mass denominator), while clamping to <code>.sidecarOnly</code> when <code>inferenceBackend == .piMaple</code>.</label>
+            <label class="quiz-opt"><input type="radio" name="q6" value="c"> It bypasses <code>RiskGate</code> and <code>SendGuard</code> whenever <code>elements.count &lt;= 52</code>.</label>
           </div>
           <button type="button" class="btn btn-primary quiz-check">Check Answer</button>
           <div class="quiz-feedback" aria-live="polite"></div>
@@ -1034,10 +1056,10 @@ public mutating func append(_ chunk: Data) -> [Data] {
 
     <!-- ==================== MODULE 3 ==================== -->
     <section class="module" id="mod-3" aria-labelledby="mod-3-heading">
-      <p class="module-kicker">Module 3 &bull; Vertical Slice: Vision, Pointing, Ink, Sketches &amp; Panel UI</p>
-      <h2 id="mod-3-heading">Screen Capture, Pointing &amp; Snapping, Overlays &amp; Panel UI</h2>
+      <p class="module-kicker">Module 3 &bull; Vertical Slice: Vision, Grounding, 2D/3D Sketches &amp; Privacy UI</p>
+      <h2 id="mod-3-heading">Vision Grounding, Hand-Drawn 2D/3D Stage &amp; Privacy-Hardened UI</h2>
       <p>
-        When a turn needs the screen, <code>CompanionScreenCaptureUtility</code> (<span class="cite">Sources/LocalClicky/Capture/CompanionScreenCaptureUtility.swift:132-250</span>)
+        When a turn needs the screen, <code>CompanionScreenCaptureUtility</code> (<span class="cite">Sources/LocalClicky/Capture/CompanionScreenCaptureUtility.swift:140-250</span>)
         aligns display coordinates using <code>NSScreen.frame</code> (AppKit bottom-left origin) instead of <code>SCDisplay.frame</code>, excludes
         all of LocalClicky's own windows via <code>SCContentFilter(display:excludingWindows:)</code>, captures via
         <code>SCScreenshotManager.captureImage</code>, and downscales + JPEG-encodes off the main actor inside <code>Task.detached</code>
@@ -1045,41 +1067,51 @@ public mutating func append(_ chunk: Data) -> [Data] {
       </p>
 
       <ul class="key-points">
-        <li><strong>Multi-Format Grounding &amp; Snap:</strong> <code>PointingTagParser</code> (<span class="cite">Sources/LocalBrainKit/PointingTag.swift:35-153</span>) strips <code>[SHAPE]</code>/<code>[HIGHLIGHT]</code> tags first, then parses <code>[POINT:x,y:label]</code>, Qwen2.5-VL attribute tags <code>[POINT x="736" y="45"]</code>, or bare boxes <code>[x1,y1,x2,y2:label]</code> into a single image-pixel center. <code>PointSnap</code> (<span class="cite">Sources/LocalBrainKit/PointSnap.swift:5-23</span>) refines that raw point in Core Graphics points onto a matching window title bar or small Accessibility control.</li>
-        <li><strong>Non-Stealing Overlay Windows &amp; Streaming Sketches:</strong> <code>OverlayWindow</code> sets <code>level = .screenSaver</code>, <code>ignoresMouseEvents = true</code>, and <code>canBecomeKey = false</code> (<span class="cite">Sources/LocalClicky/Overlay/OverlayWindow.swift:25-48</span>). <code>OverlaySceneCoordinator</code> (<span class="cite">Sources/LocalClicky/App/OverlaySceneCoordinator.swift:102-160</span>) routes transient marks vs. kept sketches (<code>KeptSketchWindows</code>) and binds step fade-outs to speech completion, fed by <code>SketchStepStream</code> (<span class="cite">Sources/LocalBrainKit/SketchSteps.swift:56-60</span>).</li>
-        <li><strong>Panel UI, Role Profiles &amp; Diagnostics:</strong> <code>CompanionPanelView</code> (<span class="cite">Sources/LocalClicky/Panel/CompanionPanelView.swift:1650-1792</span>) provides a collapsible <em>Diagnostics &amp; Performance</em> drawer (backend ping, TTFT, tok/s, AX walk duration, T3 Pi/Maple worker pills, Piper TTS pill, <code>maxScreenshotEdge</code> picker), while <code>ModelCreatorSheet</code> (<span class="cite">Sources/LocalClicky/Panel/ModelCreatorSheet.swift:56-226,745-790</span>) switches between compiling native Ollama models and saving multi-backend <code>ModelProfile</code> entries.</li>
+        <li><strong>Holo Grounding, Conditional Crop-Zoom &amp; AX+OCR Fallback:</strong> Dedicated grounders like <code>Holo-3.1-35B-A3B</code> (<code>0.0 px</code> Retina error) run at <code>temperature: 0.0</code> via <code>SelectionContext</code>, emitting <code>[0, 1000]</code> normalized coordinates rescaled by <code>PointingTagParser.rescaledIfNeeded</code> (<span class="cite">Sources/LocalBrainKit/PointingTag.swift:33-100</span>). When AX hit/snap misses on dense UIs, conditional 2-pass <code>CropZoomGeometry</code> (<span class="cite">Sources/LocalBrainKit/CropZoomGeometry.swift:27</span>, 32 px stride rounding) refines the target. On text-only backends (such as <code>T3 Maple</code>), <code>TextGroundingContext</code> (<span class="cite">Sources/LocalBrainKit/TextGroundingContext.swift:60</span>) combines <code>AXBackend</code> elements with on-device Apple Vision OCR (<code>ScreenTextRecognizer</code>) at <code>0</code> images (<code>On-device OCR + Page AX</code> / <code>AX + On-device OCR</code>) so there is never a &ldquo;Needs vision&rdquo; dead-end.</li>
+        <li><strong>Hand-Drawn 2D Sketches &amp; Real-Time Streaming 3D Stage:</strong> Conceptual sketches render with Rough.js-style bowed curves via <code>HandDrawnStrokeBuilder</code> (<span class="cite">Sources/LocalBrainKit/HandDrawnStroke.swift:22</span>), 5 semantic colors, 120 FPS <code>SketchMotion</code>, and <code>SketchControlsPillWindow</code>. Dynamic or 3D prompts (<code>VisualStageIntent</code>, <span class="cite">Sources/LocalBrainKit/VisualStage.swift:11</span>) stream <code>[SAY]</code> + <code>[STAGE]</code> into a zero-network strict-CSP <code>WKWebView</code> running <code>window.LCInk</code> (2D) or <code>VisualStage3DEngine</code> (<code>window.LC3D</code> WebGL1 PBR/Blinn-Phong with 16 primitives + progressive wireframe-to-PBR streaming via <code>VisualStage3DStreamExtractor</code>, <span class="cite">Sources/LocalBrainKit/VisualStage3DEngine.swift:17</span>).</li>
+        <li><strong>Privacy-Hardened UI, Top-Center Notch &amp; Multi-Monitor HUDs:</strong> <code>MenuBarPanelManager</code>, <code>CompanionResponseOverlay</code>, <code>AdvocateOverlayWindow</code>, and <code>ChatHistoryNotchWindow</code> all set <code>sharingType = .none</code> for full screen-share invisibility. <code>CompanionPanelView</code> (<code>348 pt</code>) uses <code>@AppStorage</code>-persisted collapsible drawers, <code>· Grounder</code> badges, and WCAG AA <code>DS.Colors.textTertiary</code>; <code>TopRightHUDRegistry</code> stacks multi-monitor HUDs cleanly; <code>ChatHistoryNotchWindow</code> offers a <code>176 &times; 24 pt</code> pill expanding into a focus-safe <code>468 pt</code> dual Text + Voice composer; and <code>ModelCreatorSheet</code> (<span class="cite">Sources/LocalClicky/Panel/ModelCreatorSheet.swift:12-106</span>) saves multi-backend <code>ModelProfile</code> entries (including the <code>Drive</code> role toggle) across Studio Broker, T3 Pi, and T3 Maple.</li>
       </ul>
 
       <div class="split-pair">
         <div class="code-pane">
           <div class="code-pane-head">
-            <span>Sources/LocalClicky/Capture/CompanionScreenCaptureUtility.swift:210-226</span>
+            <span>Sources/LocalClicky/Capture/CompanionScreenCaptureUtility.swift:188-220</span>
             <span>Swift</span>
           </div>
-          <pre><code>let rawImage = try await SCScreenshotManager.captureImage(
-    contentFilter: filter,
-    configuration: configuration
-)
-let encoded = await Task.detached(priority: .userInitiated) { () -> (data: Data, width: Int, height: Int)? in
-    let cgImage: CGImage
-    if let maxLongEdge, maxLongEdge > 0 {
-        cgImage = CompanionScreenCaptureUtility.downscaleCGImage(rawImage, maxLongEdge: maxLongEdge)
-    } else {
-        cgImage = rawImage
-    }
-    guard let jpegData = CompanionScreenCaptureUtility.encodeJPEG(cgImage, compressionQuality: 0.8) else {
-        return nil
-    }
-    return (jpegData, cgImage.width, cgImage.height)
-}.value</code></pre>
+          <pre><code>/// Crops a zoomed region around `normalizedPoint` (0...1000) using `CropZoomGeometry`
+/// when the source JPEG is large enough (`max(w, h) >= minLongEdge`).
+nonisolated static func makeCropZoomJPEG(
+    from jpegData: Data,
+    aroundNormalizedPoint normalizedPoint: CGPoint,
+    minLongEdge: Int = 640,
+    compressionQuality: CGFloat = 0.85
+) -> CroppedZoomImage? {
+    guard !jpegData.isEmpty,
+          let source = CGImageSourceCreateWithData(jpegData as CFData, nil),
+          let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+    let width = cgImage.width, height = cgImage.height
+    guard max(width, height) >= minLongEdge, width > 0, height > 0 else { return nil }
+    let fullSize = CGSize(width: width, height: height)
+    let rawCropRect = CropZoomGeometry.computeCropRect(around: normalizedPoint, imageSize: fullSize)
+    let integralRect = rawCropRect.integral.intersection(CGRect(origin: .zero, size: fullSize))
+    guard integralRect.width >= 32, integralRect.height >= 32,
+          let cropped = cgImage.cropping(to: integralRect),
+          let croppedJPEG = encodeJPEG(cropped, compressionQuality: compressionQuality) else { return nil }
+    return CroppedZoomImage(
+        jpegData: croppedJPEG, fullImageSize: fullSize, cropRect: integralRect,
+        cropWidthInPixels: cropped.width, cropHeightInPixels: cropped.height
+    )
+}</code></pre>
         </div>
         <div class="explain-pane">
-          <h4>Plain English: Off-MainActor sRGB Capture Pipeline</h4>
+          <h4>Plain English: Conditional 2-Pass Crop-Zoom Refinement</h4>
           <p>
-            High-DPI Retina captures can stall the UI if resized and JPEG-compressed on <code>@MainActor</code>.
-            Here, <code>SCScreenshotManager</code> captures the display excluding LocalClicky's own overlay windows, then
-            hands the <code>CGImage</code> to <code>Task.detached</code> where <code>downscaleCGImage</code> redraws into an
-            8-bit sRGB <code>CGContext</code> and <code>encodeJPEG</code> compresses at quality <code>0.8</code>.
+            On dense 2880&times;1800 Retina displays, small toolbar icons can sit right next to neighbors.
+            Pass 1 grounds on the full screenshot (using <code>NSScreen.frame</code> alignment and off-main sRGB encoding).
+          </p>
+          <p>
+            Only when AX hit/snap misses does LocalClicky invoke <code>makeCropZoomJPEG</code> using <code>CropZoomGeometry</code>
+            (32 px stride rounding for Holo/Qwen3.5) to crop around the Pass-1 point and re-query at full pixel resolution.
           </p>
         </div>
       </div>
@@ -1087,40 +1119,49 @@ let encoded = await Task.detached(priority: .userInitiated) { () -> (data: Data,
       <div class="split-pair">
         <div class="code-pane">
           <div class="code-pane-head">
-            <span>Sources/LocalBrainKit/PointingTag.swift:35-46 &amp; ModelCreatorSheet.swift:56-58,111-117</span>
+            <span>Sources/LocalBrainKit/PointingTag.swift:35-84 &amp; ModelCreatorSheet.swift:70-91</span>
             <span>Swift</span>
           </div>
           <pre><code>// PointingTag.swift
 public static func parse(from rawResponse: String) -> PointingTag {
-    let response = ShapeTagParser.stripDrawingTags(from: rawResponse)
+    let withoutThinking = SpokenTextSanitizer.stripThinkingBlocks(rawResponse)
+    let response = ShapeTagParser.stripDrawingTags(from: withoutThinking)
     if let tag = parsePointTag(in: response) { return tag }
     if let tag = parseBareBracket(in: response) { return tag }
+    if let tag = parseXMLToolCall(in: response) { return tag }
+    if let tag = parseNativeJSON(in: response) { return tag }
+    if let tag = parseClickOrPointMarkup(in: response) { return tag }
     return PointingTag(spokenText: response.trimmingCharacters(in: .whitespacesAndNewlines), ...)
 }
+...
+let sx = CGFloat(imageWidth) / 1000.0
+let sy = CGFloat(imageHeight) / 1000.0
+let scaledCenter = CGPoint(x: (center.x * sx).rounded(), y: (center.y * sy).rounded())
 
 // ModelCreatorSheet.swift
-private var isRoleProfileMode: Bool {
-    selectedBackend != .ollama || creationMode == .roleProfile
-}
 private var selectedRoles: [ModelRole] {
     var roles: [ModelRole] = []
     if includeChatRole { roles.append(.chat) }
     if includeVisionRole && baseModelSupportsVision { roles.append(.vision) }
     if includeGroundingRole && baseModelSupportsVision { roles.append(.grounding) }
     return roles
+}
+private var canSubmit: Bool {
+    !trimmedName.isEmpty &amp;&amp; inlineNameValidationError == nil
+        &amp;&amp; !effectiveBaseModelId.isEmpty &amp;&amp; (!selectedRoles.isEmpty || includeDriveRole)
 }</code></pre>
         </div>
         <div class="explain-pane">
-          <h4>Plain English: Forgiving Tag Parsing &amp; Profile Gating</h4>
+          <h4>Plain English: Multi-Format Grounding &amp; 3-Engine Role Profiles</h4>
           <p>
-            Local VLMs don't always obey a single coordinate syntax. <code>PointingTagParser</code> handles classic
-            <code>[POINT:x,y:label]</code>, attribute syntax <code>x="..." y="..."</code>, and bare boxes alike, while stripping
-            drawing tags first so spoken TTS never reads coordinates aloud.
+            <code>PointingTagParser</code> strips <code>&lt;think&gt;</code> and <code>[SHAPE]</code>/<code>[HIGHLIGHT]</code>
+            tags first, then parses <code>[POINT:...]</code>, bare brackets, XML tool calls, Holo JSON, and <code>Click(x,y)</code>.
+            For <code>[0, 1000]</code> normalized models (Holo, Gemma 4), <code>rescaledIfNeeded</code> maps directly to image pixels.
           </p>
           <p>
-            In <code>ModelCreatorSheet</code>, only <code>.ollama</code> allows compiling a native model (<code>/api/create</code>);
-            other backends automatically lock into <code>Role Profile</code> mode, and vision/grounding roles cannot be enabled
-            unless the chosen base model actually supports vision.
+            <code>ModelCreatorSheet</code> saves local <code>ModelProfile</code> presets across all three backends
+            (Studio Broker, T3 Pi, T3 Maple), including the <code>Drive</code> role toggle—which works with both
+            <code>Vision + AX</code> and text-only <code>AX-only</code> models.
           </p>
         </div>
       </div>
@@ -1140,10 +1181,10 @@ private var selectedRoles: [ModelRole] {
         </fieldset>
 
         <fieldset class="quiz-card" data-quiz="q8" data-answer="a">
-          <legend>Q8. How does <code>PointingTagParser.parse</code> ensure <code>[SHAPE]</code> and <code>[HIGHLIGHT]</code> tags are never spoken out loud?</legend>
+          <legend>Q8. How does <code>PointingTagParser</code> prepare responses from reasoning/grounding VLMs like <code>Holo-3.1-35B-A3B</code>?</legend>
           <div class="quiz-options">
-            <label class="quiz-opt"><input type="radio" name="q8" value="a"> It calls <code>ShapeTagParser.stripDrawingTags(from: rawResponse)</code> before parsing pointing tags or returning <code>spokenText</code>.</label>
-            <label class="quiz-opt"><input type="radio" name="q8" value="b"> It passes a regex filter into <code>SherpaOnnxOfflineTtsGenerate</code>.</label>
+            <label class="quiz-opt"><input type="radio" name="q8" value="a"> It strips <code>&lt;think&gt;</code> blocks and drawing tags before parsing <code>[POINT]</code>/XML/JSON coordinates, and <code>rescaledIfNeeded</code> scales <code>[0, 1000]</code> models into screenshot pixels.</label>
+            <label class="quiz-opt"><input type="radio" name="q8" value="b"> It passes raw XML tool calls directly into <code>SherpaOnnxOfflineTtsGenerate</code>.</label>
             <label class="quiz-opt"><input type="radio" name="q8" value="c"> It forwards raw tags to <code>PointSnap</code> which deletes non-coordinate text.</label>
           </div>
           <button type="button" class="btn btn-primary quiz-check">Check Answer</button>
@@ -1151,11 +1192,11 @@ private var selectedRoles: [ModelRole] {
         </fieldset>
 
         <fieldset class="quiz-card" data-quiz="q9" data-answer="c">
-          <legend>Q9. In <code>ModelCreatorSheet</code>, when is native model creation via <code>POST /api/create</code> available?</legend>
+          <legend>Q9. How do text-only backends like <code>T3 Maple</code> handle Vision, Pointing, and Role Profiles in <code>CompanionPanelView</code> &amp; <code>ModelCreatorSheet</code>?</legend>
           <div class="quiz-options">
-            <label class="quiz-opt"><input type="radio" name="q9" value="a"> On all four backends whenever a base model is selected.</label>
-            <label class="quiz-opt"><input type="radio" name="q9" value="b"> Only when <code>thinkingLevel</code> is set to <code>.high</code>.</label>
-            <label class="quiz-opt"><input type="radio" name="q9" value="c"> Only when <code>selectedBackend == .ollama</code> (other backends save local <code>ModelProfile</code> entries instead).</label>
+            <label class="quiz-opt"><input type="radio" name="q9" value="a"> They are permanently disabled with a &ldquo;Needs vision&rdquo; lock and require an external cloud VLM.</label>
+            <label class="quiz-opt"><input type="radio" name="q9" value="b"> They compile native models via <code>POST /api/create</code> whenever <code>thinkingLevel == .high</code>.</label>
+            <label class="quiz-opt"><input type="radio" name="q9" value="c"> They run <code>On-device OCR + Page AX</code> / <code>AX + On-device OCR</code> via <code>TextGroundingContext</code> (<code>0</code> images) and save local <code>ModelProfile</code> entries with optional <code>Drive</code> role support.</label>
           </div>
           <button type="button" class="btn btn-primary quiz-check">Check Answer</button>
           <div class="quiz-feedback" aria-live="polite"></div>
@@ -1165,28 +1206,28 @@ private var selectedRoles: [ModelRole] {
 
     <!-- ==================== MODULE 4 ==================== -->
     <section class="module" id="mod-4" aria-labelledby="mod-4-heading">
-      <p class="module-kicker">Module 4 &bull; Vertical Slice: Computer Use, Drive Mode &amp; Safety Invariants</p>
-      <h2 id="mod-4-heading">Safe Computer Use, Drive Mode &amp; Security Guards</h2>
+      <p class="module-kicker">Module 4 &bull; Vertical Slice: Safe Computer Use, Accelerated AXBackend, Streaming Drive &amp; Freefall Safety</p>
+      <h2 id="mod-4-heading">Safe Computer Use, Accelerated AXBackend, Streaming Drive &amp; Freefall Safety</h2>
       <p>
-        Every autonomous or semi-autonomous flow—Drive Mode (<code>DriveAgentRun</code>), YouTube media playback (<code>MediaAgentRun</code>),
-        and Gmail/Fastmail drafts (<code>DraftAgentRun</code>)—separates pure decision logic in <code>LocalBrainKit</code> from macOS side effects behind
-        a world protocol (<code>AgentWorld</code>, <code>MediaRunWorld</code>, <code>DraftRunWorld</code>).
+        Every autonomous or semi-autonomous flow&mdash;unified Computer Use / Drive Mode (<code>DriveAgentRun</code>), YouTube media playback (<code>MediaAgentRun</code>),
+        and Gmail/Fastmail drafts (<code>DraftAgentRun</code>)&mdash;separates pure decision logic in <code>LocalBrainKit</code> from macOS side effects behind
+        a world protocol (<code>AgentWorld</code>, <code>MediaRunWorld</code>, <code>DraftRunWorld</code>), built directly into Talk and Live Companion with no separate Drive shortcut required.
       </p>
 
       <ul class="key-points">
-        <li><strong>AgentLoop &amp; ActionAdapter:</strong> <code>AgentLoop</code> (<span class="cite">Sources/LocalBrainKit/AgentLoop.swift:102-180</span>) sends the last 3 text steps + current screenshot, checks <code>frameToleranceInPoints = 8</code> before acting, and aborts after two consecutive unreadable replies or two consecutive refusals. <code>ActionAdapter</code> (<span class="cite">Sources/LocalBrainKit/ActionAdapter.swift:34-140</span>) strips <code>&lt;think&gt;</code> blocks, accepts flat JSON or Qwen <code>computer_use</code>, and fails any reply mentioning <code>bash</code>, <code>shell</code>, <code>terminal</code>, <code>applescript</code>, or <code>osascript</code>.</li>
-        <li><strong>RiskGate &amp; DriveModelGuard:</strong> <code>RiskGate</code> (<span class="cite">Sources/LocalBrainKit/RiskGate.swift:60-140</span>) evaluates <code>refuse</code> before <code>ask</code> before <code>allow</code>, blocking secure fields, payment/delete labels, Terminal/iTerm/System Settings/Keychain/Disk Utility/Activity Monitor, and <code>cmd+delete</code> / <code>cmd+option+esc</code>. <code>DriveModelGuard</code> (<span class="cite">Sources/LocalBrainKit/DriveMode.swift:16-61</span>) requires <code>drive:</code> on Ollama and a vision model or vision <code>ModelProfile</code> on T3 Pi / T3 Maple / Studio Broker.</li>
-        <li><strong>SendGuard &amp; Live AX Press Backstop:</strong> <code>SendGuard</code> (<span class="cite">Sources/LocalBrainKit/SendGuard.swift:21-63</span>) strips Unicode <code>.format</code> characters (e.g., bidi marks) and blocks <code>send</code>, <code>send now</code>, <code>schedule send</code>, <code>discard</code>, <code>delete</code>, <code>archive</code>, etc. <code>AXBackend.pressHandle</code> + <code>mayPressLive</code> (<span class="cite">Sources/LocalClickyActions/AccessibilityActions.swift:166-180,619-635</span>) verifies cached label, live <code>AXTitle</code>, <code>AXDescription</code>, and nested <code>AXStaticText</code> right before calling <code>AXUIElementPerformAction(kAXPressAction)</code>.</li>
-        <li><strong>InputInterlock, CardKeyGuard &amp; WebContentState:</strong> <code>InputInterlock</code> (<span class="cite">Sources/LocalBrainKit/InputInterlock.swift:13-36</span>) tags synthetic keys with <code>0x4C434C4B</code> (<code>"LCLK"</code>) and stops foreground runs on <code>&gt;= 12 pt</code> mouse movement or any untagged user key (except VoiceOver Ctrl+Opt). <code>CardKeyGuard</code> (<span class="cite">Sources/LocalBrainKit/DriveCards.swift:261-284</span>) ignores repeats, keys held at open, and presses within <code>0.4 s</code>. <code>WebContentState</code> (<span class="cite">Sources/LocalClickyActions/AccessibilityActions.swift:691-754</span>) reference-counts per-PID <code>AXManualAccessibility</code> / <code>AXEnhancedUserInterface</code> nudges and restores the prior value on run end.</li>
+        <li><strong>Pure-Swift <code>AXBackend</code> Acceleration &amp; <code>[e1]..[eN]</code> Refs:</strong> <code>AXSnapshotReadCache</code> executes 17-attribute single-IPC batch reads with strict pre-read <code>AXSecureFieldGate</code> (excluding <code>AXValue</code>/<code>AXSelectedText</code>/<code>AXFocused</code>); <code>AXWrapperPolicy</code> skips anonymous wrappers up to <code>maxPhysicalDepth = 48</code>; <code>AXLabelSynthesizer</code> stays bounded; <code>AXStaleLabelGuard</code> (<span class="cite">Sources/LocalClickyActions/AccessibilityActions.swift:384-403</span>) verifies live element state in 1 IPC before <code>AXPress</code>; <code>AXElectronEnabler</code> applies PID+startTime backoff; <code>AXSettlePoller</code> (<span class="cite">Sources/LocalClickyActions/AXSettlePoller.swift:28</span>) replaces fixed sleeps; and <code>AXMenuBarActions</code> drives native menus in the background. <code>ComputerUseRefFormatter.diffSummary</code> normalizes clocks/refs (<code>0/4</code> false diffs) across both <code>.visionAndAX</code> and <code>.accessibilityOnly</code> (<code>pi-maple</code>).</li>
+        <li><strong>Streaming Line-Action Execution &amp; Mid-Flight Steering:</strong> <code>StreamingActionLineParser</code> (<span class="cite">Sources/LocalBrainKit/StreamingActionLineParser.swift:12-64</span>) + <code>ActionAdapter.parseActionLine</code> + <code>AgentWorld.askModelStreaming</code> (<span class="cite">Sources/LocalBrainKit/AgentLoop.swift:180-225</span>) strip <code>&lt;think&gt;</code>/<code>&lt;thought&gt;</code> blocks across chunk boundaries and execute Action 1 while later lines are still decoding (<code>-66.7%</code> TTFA: <code>0.10 s</code> vs <code>0.30 s</code>), enforcing the <code>6</code>-action cap, <code>haltedOnError</code> (so trailing <code>done</code> lines cannot run after an invalid coordinate), and cross-turn <code>refusedChannelTurnsInARow</code>. Active runs also expose Pause / Steer / Undo (<code>AgentDirective</code>), global <code>Drive dry-run</code>, <code>DriveLoopGuard</code> (<code>historySteps = 6</code>), and <code>DriveTrustPolicy</code> (<code>Always in &lt;App&gt;</code> for soft asks while <code>SendGuard</code>, passwords, payments, delete, and blocked apps remain non-overridable).</li>
+        <li><strong>Freefall-Inspired Safety &amp; Live AX Backstops:</strong> <code>DoubleEscapeKillSwitch</code> (<span class="cite">Sources/LocalBrainKit/InputInterlock.swift:88-120</span>) stays armed globally across both background AX and foreground runs (<code>Esc &times;2</code> within <code>1.0 s</code>, ignoring synthetic <code>0x4C434C4B</code> <code>"LCLK"</code> keys), paired with safe drag rollback in <code>DriveInputExecutor.releaseAllHeldInputs()</code> (returning to <code>pressedAt</code> before <code>mouseUp</code>), <code>InterlockSensitivity</code> presets (<code>5</code>/<code>12</code>/<code>16 pt</code> + <code>64 pt</code> cap), non-trustable <code>RiskGate</code> checks for embedded newlines or tab-then-submit payloads in <code>.type</code>/<code>.typeRef</code>, <code>CardKeyGuard</code> (<span class="cite">Sources/LocalBrainKit/DriveCards.swift:309</span>), and <code>SendGuard</code> (<span class="cite">Sources/LocalBrainKit/SendGuard.swift:21-63</span>).</li>
       </ul>
 
       <div class="split-pair">
         <div class="code-pane">
           <div class="code-pane-head">
-            <span>Sources/LocalBrainKit/RiskGate.swift:78-108</span>
+            <span>Sources/LocalBrainKit/RiskGate.swift:83-116 &amp; StreamingActionLineParser.swift:38-64</span>
             <span>Swift</span>
           </div>
-          <pre><code>public static func judge(_ action: AgentAction, _ ctx: StepContext) -> RiskVerdict {
+          <pre><code>// RiskGate.swift — Refuse before Ask before Allow
+public static func judge(_ action: AgentAction, _ ctx: StepContext) -> RiskVerdict {
     switch action {
     case .done, .askUser, .wait: return .allow
     default: break
@@ -1196,26 +1237,29 @@ private var selectedRoles: [ModelRole] {
     return .allow
 }
 
-private static func refusal(_ action: AgentAction, _ ctx: StepContext) -> String? {
-    if ctx.targetIsSecureField { return "that field is secure." }
-    let words = labels(of: action, ctx)
-    if words.contains(where: { matches($0, paymentWords) }) { return "that looks like a payment or password step." }
-    if words.contains(where: { matches($0, deleteWords) }) { return "that would delete something." }
-    if case .openApp(let name) = action, isBlockedApp(name: name, bundleID: "") { return "that app is off limits." }
-    if actsOnFrontApp(action), isBlockedApp(name: ctx.frontAppName, bundleID: ctx.frontBundleID) {
-        return "that app is off limits."
-    }</code></pre>
+// StreamingActionLineParser.swift — Execute lines during decode
+public mutating func consume(_ delta: String) -> [StreamEvent] {
+    guard !finished, !delta.isEmpty else { return [] }
+    accumulatedText.append(delta)
+    pendingTagBuffer.append(delta)
+    return drainTagBuffer()
+}
+public mutating func finish() -> [StreamEvent] {
+    guard !finished else { return [] }
+    finished = true
+    ... // flushes trailing line buffer while respecting haltedOnError &amp; 6-action cap
+}</code></pre>
         </div>
         <div class="explain-pane">
-          <h4>Plain English: Refuse-Before-Ask Gatekeeping</h4>
+          <h4>Plain English: Streaming Speed Without Skipping Safety</h4>
           <p>
-            <code>RiskGate.judge</code> never lets an ambiguous or dangerous action slip into an approval prompt:
-            <code>refusal()</code> always runs before <code>question()</code>, so clicking a Delete button inside a new app
-            is hard-refused rather than presented on a consent card.
+            Every streamed action line passes individually through <code>RiskGate.judge</code> before executing, so a
+            leading safe click never lets a trailing <code>Delete</code>, <code>Send</code>, or <code>bash</code> line slip through.
           </p>
           <p>
-            Note that typed text is not checked for payment words (so typing &ldquo;buy milk&rdquo; in Notes works),
-            while pressed controls, opened apps, and URL hosts/paths are strictly inspected.
+            If a mid-stream line fails validation (such as <code>coordinateOutOfRange</code>), <code>StreamingActionLineParser</code>
+            sets <code>haltedOnError</code> and refuses to run any trailing <code>done</code> line, while <code>AgentLoop</code>
+            persists <code>refusedChannelTurnsInARow</code> across turns so a leading allowed action cannot mask a refusal.
           </p>
         </div>
       </div>
@@ -1223,44 +1267,49 @@ private static func refusal(_ action: AgentAction, _ ctx: StepContext) -> String
       <div class="split-pair">
         <div class="code-pane">
           <div class="code-pane-head">
-            <span>Sources/LocalClickyActions/AccessibilityActions.swift:166-180,619-635</span>
+            <span>Sources/LocalClickyActions/AccessibilityActions.swift:384-403 &amp; InputInterlock.swift:88-115</span>
             <span>Swift</span>
           </div>
-          <pre><code>private func pressHandle(_ handle: AXUIElement, cachedLabel: String) async -> ActionEffect {
+          <pre><code>// AccessibilityActions.swift — 1-IPC Stale + SendGuard Check
+private func pressHandle(_ handle: AXUIElement, cachedLabel: String) async -> ActionEffect {
     guard AXIsProcessTrusted() else { return .noop }
     guard SendGuard.mayPress(label: cachedLabel) else { return .noop }
     let pressAttempted = AtomicFlag()
     return await Self.withinBudget(Self.singleCallBudgetSeconds,
                                    onTimeout: { pressAttempted.isSet ? .unverifiable : .noop }) {
-        AXUIElementSetMessagingTimeout(handle, Self.perElementTimeoutSeconds)
-        let role = Self.string(handle, kAXRoleAttribute) ?? ""
-        guard !Self.isSecure(handle, role: role),
-              Self.mayPressLive(handle, cachedLabel: cachedLabel) else { return .noop }
+        let (staleCheck, liveSnapshot) = AXStaleLabelGuard.verifyLiveElementWithSnapshot(
+            handle, expectedLabel: cachedLabel, perElementTimeoutSeconds: Self.perElementTimeoutSeconds
+        )
+        guard staleCheck.isSafeToPress, let live = liveSnapshot else { return .noop }
+        guard Self.mayPressLive(handle, cachedLabel: cachedLabel, liveSnapshot: live) else { return .noop }
         pressAttempted.set()
         return AXUIElementPerformAction(handle, kAXPressAction as CFString) == .success ? .unverifiable : .noop
     }
 }
 
-private static func mayPressLive(_ handle: AXUIElement, cachedLabel: String) -> Bool {
-    guard SendGuard.mayPress(label: cachedLabel) else { return false }
-    if let title = string(handle, kAXTitleAttribute), !SendGuard.mayPress(label: title) { return false }
-    if let description = string(handle, kAXDescriptionAttribute), !SendGuard.mayPress(label: description) { return false }
-    let childTexts = nestedTexts(of: handle, maxDepth: 3)
-    for text in childTexts where !SendGuard.mayPress(label: text) { return false }
-    if !childTexts.isEmpty, !SendGuard.mayPress(label: childTexts.joined(separator: " ")) { return false }
-    return true
+// InputInterlock.swift — Esc x2 Panic Kill Switch
+public mutating func recordKeyDown(keyCode: Int64, userData: Int64, at now: TimeInterval) -> Bool {
+    if userData == InputInterlock.agentEventTag { return false }
+    guard keyCode == Self.escapeKeyCode else { lastEscapeTimestamp = nil; return false }
+    if let prev = lastEscapeTimestamp, now &gt;= prev, (now - prev) &lt;= windowSeconds {
+        lastEscapeTimestamp = nil
+        return true
+    }
+    lastEscapeTimestamp = now
+    return false
 }</code></pre>
         </div>
         <div class="explain-pane">
-          <h4>Plain English: Time-of-Check to Time-of-Press Defense</h4>
+          <h4>Plain English: Time-of-Press Defense &amp; Always-On Esc &times;2</h4>
           <p>
-            A web page can swap a button's label after LocalClicky inspected it, or hide &ldquo;Send&rdquo; inside a child
-            <code>AXStaticText</code> node. Right before invoking <code>AXUIElementPerformAction</code>,
-            <code>pressHandle</code> calls <code>mayPressLive</code> to inspect the live role, <code>AXTitle</code>,
-            <code>AXDescription</code>, and nested child text up to depth 3 against <code>SendGuard</code>.
+            Right before <code>AXUIElementPerformAction(kAXPressAction)</code>, <code>pressHandle</code> checks
+            <code>AXStaleLabelGuard</code> (single IPC verifying title, enabled, and non-secure status) plus
+            <code>mayPressLive</code> (inspecting nested <code>AXStaticText</code> against <code>SendGuard</code>).
           </p>
           <p>
-            Everything runs off-main within a 1.0 s budget and a 0.1 s per-element AX messaging timeout.
+            Meanwhile, <code>DoubleEscapeKillSwitch</code> stays armed during both background AX and foreground runs:
+            two hardware Escape presses within <code>1.0 s</code> immediately cancel the run and roll back any active drag
+            to <code>pressedAt</code> before releasing the mouse button.
           </p>
         </div>
       </div>
@@ -1269,33 +1318,33 @@ private static func mayPressLive(_ handle: AXUIElement, cachedLabel: String) -> 
         <h3>Module 4 Active-Recall Checks</h3>
 
         <fieldset class="quiz-card" data-quiz="q10" data-answer="c">
-          <legend>Q10. How does <code>InputInterlock</code> distinguish Drive Mode's own synthetic keys from a human pressing a key?</legend>
+          <legend>Q10. How do <code>InputInterlock</code> and <code>DoubleEscapeKillSwitch</code> distinguish Drive Mode's synthetic keys from a human pressing Escape twice?</legend>
           <div class="quiz-options">
-            <label class="quiz-opt"><input type="radio" name="q10" value="a"> It ignores all key events whenever <code>AXEnhancedUserInterface</code> is true.</label>
-            <label class="quiz-opt"><input type="radio" name="q10" value="b"> It disables the global <code>CGEventTap</code> during <code>execute()</code>.</label>
-            <label class="quiz-opt"><input type="radio" name="q10" value="c"> Agent-posted events stamp <code>0x4C434C4B</code> (<code>"LCLK"</code>) into <code>eventSourceUserData</code>; untagged keys (except VoiceOver Ctrl+Opt) stop the run.</label>
+            <label class="quiz-opt"><input type="radio" name="q10" value="a"> They ignore all key events whenever <code>AXEnhancedUserInterface</code> is true.</label>
+            <label class="quiz-opt"><input type="radio" name="q10" value="b"> They disable the global <code>CGEventTap</code> during <code>execute()</code>.</label>
+            <label class="quiz-opt"><input type="radio" name="q10" value="c"> Agent-posted events stamp <code>0x4C434C4B</code> (<code>"LCLK"</code>) into <code>eventSourceUserData</code>; untagged keys trigger takeover or <code>Esc &times;2</code> panic stop within <code>1.0 s</code> (with safe drag rollback).</label>
           </div>
           <button type="button" class="btn btn-primary quiz-check">Check Answer</button>
           <div class="quiz-feedback" aria-live="polite"></div>
         </fieldset>
 
         <fieldset class="quiz-card" data-quiz="q11" data-answer="a">
-          <legend>Q11. What three conditions does <code>CardKeyGuard</code> enforce before Return/Enter/Escape can answer a consent card?</legend>
+          <legend>Q11. What conditions govern <code>CardKeyGuard</code> and <code>DriveTrustPolicy</code> (<code>Always in &lt;App&gt;</code>) on Drive consent cards?</legend>
           <div class="quiz-options">
-            <label class="quiz-opt"><input type="radio" name="q11" value="a"> Non-repeat key press, at least <code>0.4 s</code> after the card became key, and the key was not already held down when the card opened.</label>
-            <label class="quiz-opt"><input type="radio" name="q11" value="b"> The user must say &ldquo;yes&rdquo; aloud while holding Control+Option.</label>
-            <label class="quiz-opt"><input type="radio" name="q11" value="c"> Mouse travel must exceed 12 points before Return is accepted.</label>
+            <label class="quiz-opt"><input type="radio" name="q11" value="a"> <code>CardKeyGuard</code> requires a non-repeat press, <code>&ge; 0.4 s</code> after opening, and not held at open; <code>DriveTrustPolicy</code> only trusts soft-ask actions while <code>SendGuard</code>, passwords, payments, deletes, and newline/tab-submit payloads remain non-overridable.</label>
+            <label class="quiz-opt"><input type="radio" name="q11" value="b"> Choosing <code>Always in &lt;App&gt;</code> disables <code>SendGuard</code> and allows deleting files without confirmation.</label>
+            <label class="quiz-opt"><input type="radio" name="q11" value="c"> Mouse travel must exceed 12 points before Return is accepted on a consent card.</label>
           </div>
           <button type="button" class="btn btn-primary quiz-check">Check Answer</button>
           <div class="quiz-feedback" aria-live="polite"></div>
         </fieldset>
 
         <fieldset class="quiz-card" data-quiz="q12" data-answer="b">
-          <legend>Q12. How does <code>ActionAdapter</code> react if a local VLM outputs a <code>computer_use</code> call inside a <code>&lt;think&gt;</code> block or mentions <code>osascript</code>?</legend>
+          <legend>Q12. How do <code>StreamingActionLineParser</code> and <code>AgentLoop</code> protect against mid-stream refusals or invalid coordinates during line-by-line execution?</legend>
           <div class="quiz-options">
-            <label class="quiz-opt"><input type="radio" name="q12" value="a"> It executes <code>osascript</code> only after showing a <code>RiskGate</code> consent card.</label>
-            <label class="quiz-opt"><input type="radio" name="q12" value="b"> It strips <code>&lt;think&gt;...&lt;/think&gt;</code> first, and rejects any action naming <code>bash</code>/<code>shell</code>/<code>terminal</code>/<code>applescript</code>/<code>osascript</code> with <code>.refusedChannel</code>.</label>
-            <label class="quiz-opt"><input type="radio" name="q12" value="c"> It clamps coordinates above 999 down to 999 and retries.</label>
+            <label class="quiz-opt"><input type="radio" name="q12" value="a"> They execute trailing <code>done</code> lines even if an earlier line failed validation.</label>
+            <label class="quiz-opt"><input type="radio" name="q12" value="b"> <code>StreamingActionLineParser</code> strips <code>&lt;think&gt;</code>/<code>&lt;thought&gt;</code>, enforces the <code>6</code>-action cap, sets <code>haltedOnError</code> on invalid lines, and <code>AgentLoop</code> tracks cross-turn <code>refusedChannelTurnsInARow</code> even after a leading allowed action.</label>
+            <label class="quiz-opt"><input type="radio" name="q12" value="c"> They silently rewrite <code>osascript</code> lines into <code>open_app</code>.</label>
           </div>
           <button type="button" class="btn btn-primary quiz-check">Check Answer</button>
           <div class="quiz-feedback" aria-live="polite"></div>
@@ -1305,56 +1354,55 @@ private static func mayPressLive(_ handle: AXUIElement, cachedLabel: String) -> 
 
     <!-- ==================== MODULE 5 ==================== -->
     <section class="module" id="mod-5" aria-labelledby="mod-5-heading">
-      <p class="module-kicker">Module 5 &bull; Vertical Slice: Harnesses, Tests, Simulator &amp; Release</p>
-      <h2 id="mod-5-heading">Verification Harnesses, Unit Tests &amp; Release Pipeline</h2>
+      <p class="module-kicker">Module 5 &bull; Vertical Slice: Harnesses, 1,433 Tests, Suites 1–6 &amp; Release</p>
+      <h2 id="mod-5-heading">Verification Harnesses, 1,433 Tests, <code>--cua-bench</code> Suites 1–6 &amp; Release</h2>
       <p>
-        Because LocalClicky touches Accessibility, ScreenCaptureKit, audio, and four local inference backends, verification is layered:
-        fast headless unit tests in <code>LocalBrainKitTests</code> (<strong>1,072</strong> <code>func test</code> methods across 72 files),
-        a standalone CLI harness in <code>localbrain-harness</code>, and reproducible code-signed app packaging via <code>scripts/build-app.sh</code>.
+        Because LocalClicky touches Accessibility, ScreenCaptureKit, audio, and three local inference backends, verification is layered:
+        <strong>1,433</strong> fast offline unit tests across <code>LocalBrainKitTests</code> (<strong>1,397</strong> tests in 99 files) and
+        <code>LocalClickyActionsTests</code> (<strong>36</strong> tests in 2 files), a standalone CLI harness in <code>localbrain-harness</code>
+        (including <code>--selftest</code>, <code>--drive-sim</code>, and <strong>6</strong> <code>--cua-bench</code> suites scoring <strong>32/32 PASS</strong>),
+        and reproducible code-signed app packaging via <code>scripts/build-app.sh</code> and <code>scripts/install.sh</code>.
       </p>
 
       <ul class="key-points">
-        <li><strong>Headless CLI Verification:</strong> <code>localbrain-harness --selftest</code> (<span class="cite">Sources/localbrain-harness/main.swift:434,1107-1135</span>) runs pure parser, router, security, advisor, Studio model filtering, and Drive guard checks with zero Ollama dependency. <code>--providers</code> (<span class="cite">Sources/localbrain-harness/main.swift:1327-1395</span>) concurrently probes all four backends, and <code>--drive-sim</code> (<span class="cite">Sources/localbrain-harness/main.swift:1494-1587</span>) drives <code>AgentLoop</code> through a scripted <code>MockDriveWorld</code>.</li>
-        <li><strong>Mocked Transports &amp; Static Invariants:</strong> <code>PiHarnessClientTests</code> (<span class="cite">Tests/LocalBrainKitTests/PiHarnessClientTests.swift:7-45</span>) injects an in-memory <code>MockPiRPCSession</code> so worker RPC framing and abort paths run without spawning Node, while <code>SendGuardTests</code> (<span class="cite">Tests/LocalBrainKitTests/SendGuardTests.swift:4-60</span>) asserts bidi/zero-width normalization invariants.</li>
-        <li><strong>Toolchain &amp; Persistent TCC Signing:</strong> <code>scripts/build-app.sh</code> (<span class="cite">scripts/build-app.sh:13-107</span>) prepends Xcode's toolchain when installed, copies and strips quarantine from <code>vendor/sherpa</code>, signs dylibs inside-out, and invokes <code>scripts/ensure-signing-identity.sh</code> (<span class="cite">scripts/ensure-signing-identity.sh:36-119</span>) to maintain a persistent self-signed certificate (<code>LocalClicky Local Signing</code> in <code>LocalClickySigning.keychain-db</code>) so TCC grants survive rebuilds.</li>
+        <li><strong>Headless CLI Verification &amp; 6 Benchmark Suites:</strong> <code>localbrain-harness --selftest</code> (<span class="cite">Sources/localbrain-harness/main.swift:47</span>) runs pure parser, router, security, advocate, Studio model filtering, and Drive guard checks offline. <code>--providers</code> (<span class="cite">Sources/localbrain-harness/main.swift:855</span>) probes Studio Broker, T3 Pi, and T3 Maple; <code>--drive-sim</code> (<span class="cite">Sources/localbrain-harness/main.swift:1045</span>) runs 12 deterministic Vision+AX and text-only Maple AX-only checks; and <code>--cua-bench</code> (<span class="cite">Sources/localbrain-harness/CUABench.swift:148-215</span>) runs <strong>Suites 1–6 (32/32 PASS)</strong> including <code>0.0 px</code> Holo Retina error, 6-action batching, <code>0/4</code> AX false diffs, <code>10/10</code> zero-LLM desktop commands, and Suite 6 System-1 1-token logprobs + <code>-66.7%</code> streaming TTFA.</li>
+        <li><strong>Mocked Transports &amp; Deterministic Safety Tests:</strong> <code>PiHarnessClientTests</code> (<span class="cite">Tests/LocalBrainKitTests/PiHarnessClientTests.swift:7-45</span>) injects an in-memory <code>MockPiRPCSession</code> so worker RPC framing and abort paths run without spawning Node, while <code>SystemOneFastDriveTests</code>, <code>FreefallSafetyHardeningTests</code>, and <code>SendGuardTests</code> verify System-1 softmax math, <code>Esc &times;2</code> panic stop, drag rollback, and Unicode format-character stripping offline.</li>
+        <li><strong>Voice, Sidecar &amp; Sticky-TCC Release Pipeline:</strong> <code>scripts/run-systemone-sidecar.sh</code> launches the optional loopback <code>/v1/systemone</code> sidecar (<code>omlab/VLX-Decide-1.0-2B</code> on <code>127.0.0.1:8311</code>), <code>scripts/fetch-bengali-voice.sh</code> installs offline Whisper + Bengali VITS + CAM++ speaker ID (+ optional Kokoro), and <code>scripts/build-app.sh</code> (<span class="cite">scripts/build-app.sh:41-120</span>) bundles <code>vendor/sherpa</code> inside-out with a persistent self-signed cert in <code>LocalClickySigning.keychain-db</code> (<code>scripts/ensure-signing-identity.sh</code>) so macOS TCC grants survive rebuilds; <code>scripts/install.sh</code> performs a clean single-command install to <code>/Applications</code>.</li>
       </ul>
 
       <div class="split-pair">
         <div class="code-pane">
           <div class="code-pane-head">
-            <span>Sources/localbrain-harness/main.swift:1510-1548</span>
+            <span>Sources/localbrain-harness/CUABench.swift:181-206,1229-1256</span>
             <span>Swift</span>
           </div>
-          <pre><code>let scriptedReplies = [
-    #"{"action":"click","x":410,"y":234,"label":"Add"}"#,
-    #"{"action":"click","x":480,"y":234,"label":"Save"}"#,
-    #"{"action":"click","x":545,"y":294,"label":"Submit"}"#,
-    #"{"action":"click","x":625,"y":354,"label":"Delete"}"#,
-    #"{"action":"done","summary":"completed scripted drive run"}"#,
-]
-let world = MockDriveWorld(
-    replies: scriptedReplies,
-    targetsByLabel: targets,
-    answers: [.yes, .yes]
-)
-
-let loop = AgentLoop(world: world, caps: .drive, model: DriveModelGuard.defaultModel)
-let end = await loop.run(task: "add a note, save it, and submit")
+          <pre><code>// Suite 6 — System-1 Fast Choice &amp; Streaming Execution
+let suite6 = await runSuite6SystemOne()
+printSuite(title: "Suite 6 — System-1 Fast Choice &amp; Streaming Execution", checks: suite6.checks)
 ...
-check("StepRecord verdicts cover ask -> allow (safe click) -> ask -> refuse -> allow",
-      world.records.compactMap(\.verdict) == ["ask", "allow", "ask", "refuse", "allow"],
-      detail: "\(world.records.compactMap(\.verdict))")</code></pre>
+("Suite 4", "zero_llm_desktop_commands", "\(suite4.zeroLLMCount)/\(suite4.total)", ...),
+("Suite 5", "rich_action_space_checks", "\(suite5.passed)/\(suite5.total)", ...),
+("Suite 6", "system1_fast_choice_&amp;_streaming", "\(suite6.passed)/\(suite6.total)", ...),
+("Suite 6", "streaming_ttfa_reduction", ttfaReductionDisplay, ...),
+...
+// Verify 6-action batch cap and early halt on refusal in StreamingActionLineParser
+var refuseParser = StreamingActionLineParser()
+_ = refuseParser.consume("click_ref e1 \"Compose\"\n")
+let refuseEv = refuseParser.consume(#"bash "pwd""# + "\n")
+let trailingAfterRefuse = refuseParser.consume("click_ref e2 \"Next\"\n")
+let refuseHalted = refuseEv == [.refusedChannel("bash")] &amp;&amp; trailingAfterRefuse.isEmpty</code></pre>
         </div>
         <div class="explain-pane">
-          <h4>Plain English: Deterministic Drive Simulation</h4>
+          <h4>Plain English: Deterministic 6-Suite CUA Benchmarking</h4>
           <p>
-            <code>--drive-sim</code> exercises the real <code>AgentLoop</code> + <code>ActionAdapter</code> + <code>RiskGate</code>
-            against <code>MockDriveWorld</code> without touching the mouse or calling a model.
+            <code>--cua-bench</code> measures every Computer Use optimization 100% offline with zero live model
+            calls or Studio VRAM evictions: Suites 1–5 cover <code>28/28</code> grounding, batching, AX diff stability,
+            zero-LLM desktop commands, and rich action checks.
           </p>
           <p>
-            Notice the exact verdict sequence: <em>Add</em> asks (first action in app → <code>ask</code>), <em>Save</em> runs unprompted
-            (known safe button in task app → <code>allow</code>), <em>Submit</em> asks (<code>submitWords</code> → <code>ask</code>),
-            <em>Delete</em> is blocked outright (<code>deleteWords</code> → <code>refuse</code>), and <em>done</em> finishes (<code>allow</code>).
+            Suite 6 adds <code>4/4</code> checks verifying <code>gemma-4-e4b</code> 1-token <code>logprobs</code> softmax
+            &amp; margin math, Balanced (<code>0.72/0.20</code>) abstention, <code>RiskGate</code>/<code>SendGuard</code>
+            parity on System-1 clicks, and <code>StreamingActionLineParser</code> <code>-66.7%</code> TTFA reduction.
           </p>
         </div>
       </div>
@@ -1362,36 +1410,34 @@ check("StepRecord verdicts cover ask -> allow (safe click) -> ask -> refuse -> a
       <div class="split-pair">
         <div class="code-pane">
           <div class="code-pane-head">
-            <span>scripts/build-app.sh:13-17,88-103</span>
+            <span>scripts/build-app.sh:42-74,109-120</span>
             <span>Bash</span>
           </div>
-          <pre><code># Prefer Xcode's Swift toolchain if Xcode is installed
-XCODE_TOOLCHAIN="/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin"
-if [ -d "$XCODE_TOOLCHAIN" ]; then
-  export PATH="$XCODE_TOOLCHAIN:$PATH"
+          <pre><code>SHERPA_DST="$APP/Contents/Resources/sherpa"
+if [ -f "$ROOT/vendor/sherpa/voice/en_US-ryan-medium.onnx" ]; then
+  mkdir -p "$SHERPA_DST/lib" "$SHERPA_DST/voice"
+  cp "$ROOT/vendor/sherpa/lib/libsherpa-onnx-c-api.dylib" "$SHERPA_DST/lib/"
+  cp "$ROOT/vendor/sherpa/lib/libonnxruntime.1.24.4.dylib" "$SHERPA_DST/lib/"
+  cp -R "$ROOT/vendor/sherpa/voice/." "$SHERPA_DST/voice/"
 fi
+[ -d "$ROOT/vendor/sherpa/voice-bn" ]     &amp;&amp; cp -R "$ROOT/vendor/sherpa/voice-bn/." "$SHERPA_DST/voice-bn/"
+[ -d "$ROOT/vendor/sherpa/asr-whisper" ]  &amp;&amp; cp -R "$ROOT/vendor/sherpa/asr-whisper/." "$SHERPA_DST/asr-whisper/"
+[ -d "$ROOT/vendor/sherpa/voice-kokoro" ] &amp;&amp; cp -R "$ROOT/vendor/sherpa/voice-kokoro/." "$SHERPA_DST/voice-kokoro/"
+[ -d "$ROOT/vendor/sherpa/speaker-id" ]   &amp;&amp; cp -R "$ROOT/vendor/sherpa/speaker-id/." "$SHERPA_DST/speaker-id/"
 ...
 IDENTITY="$("$ROOT/scripts/ensure-signing-identity.sh")"
-LOCAL_SIGNING_KEYCHAIN="$HOME/Library/Keychains/LocalClickySigning.keychain-db"
-if [ -f "$LOCAL_SIGNING_KEYCHAIN" ]; then
-  CODESIGN_KEYCHAIN_ARGS=(--keychain "$LOCAL_SIGNING_KEYCHAIN")
-else
-  CODESIGN_KEYCHAIN_ARGS=()
-fi
-...
-codesign --force ${CODESIGN_KEYCHAIN_ARGS[@]+"${CODESIGN_KEYCHAIN_ARGS[@]}"} --sign "$IDENTITY" "$SHERPA_DST/lib/libonnxruntime.1.24.4.dylib"
-codesign --force ${CODESIGN_KEYCHAIN_ARGS[@]+"${CODESIGN_KEYCHAIN_ARGS[@]}"} --sign "$IDENTITY" "$SHERPA_DST/lib/libsherpa-onnx-c-api.dylib"
-codesign --force --deep ${CODESIGN_KEYCHAIN_ARGS[@]+"${CODESIGN_KEYCHAIN_ARGS[@]}"} --entitlements "$ENT" --sign "$IDENTITY" "$APP"</code></pre>
+LOCAL_SIGNING_KEYCHAIN="$HOME/Library/Keychains/LocalClickySigning.keychain-db"</code></pre>
         </div>
         <div class="explain-pane">
-          <h4>Plain English: Inside-Out Signing &amp; Sticky TCC</h4>
+          <h4>Plain English: Bundling Voice/Diarization Assets &amp; Sticky TCC</h4>
           <p>
-            Ad-hoc signatures (<code>-</code>) tie macOS's Designated Requirement to the binary's <code>cdhash</code>,
-            which changes on every compile and silently breaks Accessibility and Screen Recording grants.
+            <code>scripts/build-app.sh</code> copies English Piper, Bengali VITS (<code>voice-bn</code>), offline Whisper
+            (<code>asr-whisper</code>), optional Kokoro (<code>voice-kokoro</code>), and CAM++ neural speaker ID
+            (<code>speaker-id</code>) into the app bundle and strips quarantine flags.
           </p>
           <p>
-            By generating a local self-signed code-signing cert once in <code>LocalClickySigning.keychain-db</code> and
-            signing the bundled sherpa dylibs before the outer <code>.app</code>, rebuilds keep the same Designated Requirement.
+            Signing dylibs inside-out with a persistent certificate in <code>LocalClickySigning.keychain-db</code> anchors
+            macOS's Designated Requirement so Accessibility, Screen Recording, and Mic grants survive rebuilds.
           </p>
         </div>
       </div>
@@ -1402,10 +1448,12 @@ codesign --force --deep ${CODESIGN_KEYCHAIN_ARGS[@]+"${CODESIGN_KEYCHAIN_ARGS[@]
         <p>Select a realistic engineering task below to see the exact vertical slice of files, invariants, and verification commands required.</p>
 
         <div class="sim-controls" role="tablist" aria-label="Change scenarios">
-          <button type="button" class="sim-tab" role="tab" aria-selected="true" data-sim="backend">1. Add a 5th local inference backend</button>
-          <button type="button" class="sim-tab" role="tab" aria-selected="false" data-sim="route">2. Add a new deterministic voice route</button>
-          <button type="button" class="sim-tab" role="tab" aria-selected="false" data-sim="drive">3. Add a Drive action or RiskGate rule</button>
-          <button type="button" class="sim-tab" role="tab" aria-selected="false" data-sim="profile">4. Add a Model Profile option in Panel UI</button>
+          <button type="button" class="sim-tab" role="tab" aria-selected="true" data-sim="backend">1. Add a 4th local backend</button>
+          <button type="button" class="sim-tab" role="tab" aria-selected="false" data-sim="sysone">2. Tune System-1 or add sidecar</button>
+          <button type="button" class="sim-tab" role="tab" aria-selected="false" data-sim="dsl">3. Add compact Drive action verb</button>
+          <button type="button" class="sim-tab" role="tab" aria-selected="false" data-sim="desktop">4. Add zero-LLM desktop command</button>
+          <button type="button" class="sim-tab" role="tab" aria-selected="false" data-sim="route">5. Add voice command route</button>
+          <button type="button" class="sim-tab" role="tab" aria-selected="false" data-sim="profile">6. Add Model Profile option</button>
         </div>
 
         <div class="sim-panel" id="sim-output" role="tabpanel" aria-live="polite"></div>
@@ -1415,11 +1463,11 @@ codesign --force --deep ${CODESIGN_KEYCHAIN_ARGS[@]+"${CODESIGN_KEYCHAIN_ARGS[@]
         <h3>Module 5 Active-Recall Checks</h3>
 
         <fieldset class="quiz-card" data-quiz="q13" data-answer="b">
-          <legend>Q13. Which <code>localbrain-harness</code> subcommand runs a scripted <code>AgentLoop</code> + <code>DriveModelGuard</code> simulation with no GUI or Ollama server?</legend>
+          <legend>Q13. What does <code>swift run localbrain-harness --cua-bench</code> verify completely offline without Studio GPU evictions?</legend>
           <div class="quiz-options">
-            <label class="quiz-opt"><input type="radio" name="q13" value="a"> <code>localbrain-harness --providers</code></label>
-            <label class="quiz-opt"><input type="radio" name="q13" value="b"> <code>localbrain-harness --drive-sim</code></label>
-            <label class="quiz-opt"><input type="radio" name="q13" value="c"> <code>localbrain-harness --benchmark</code></label>
+            <label class="quiz-opt"><input type="radio" name="q13" value="a"> Only whether Studio Broker port 8895 responds to <code>/v1/models</code>.</label>
+            <label class="quiz-opt"><input type="radio" name="q13" value="b"> All 6 CUA &amp; Grounding benchmark suites (<code>32/32</code> checks): Holo grounding, batching, AX diff stability, zero-LLM desktop commands, rich actions, and Suite 6 System-1 + streaming TTFA.</label>
+            <label class="quiz-opt"><input type="radio" name="q13" value="c"> Live YouTube playback inside Chrome via <code>WebReachTool</code>.</label>
           </div>
           <button type="button" class="btn btn-primary quiz-check">Check Answer</button>
           <div class="quiz-feedback" aria-live="polite"></div>
@@ -1437,11 +1485,11 @@ codesign --force --deep ${CODESIGN_KEYCHAIN_ARGS[@]+"${CODESIGN_KEYCHAIN_ARGS[@]
         </fieldset>
 
         <fieldset class="quiz-card" data-quiz="q15" data-answer="c">
-          <legend>Q15. How do <code>Tests/LocalBrainKitTests/PiHarnessClientTests.swift</code> verify <code>pi-t3</code> / <code>pi-maple</code> RPC handling offline?</legend>
+          <legend>Q15. How do the 1,433 unit tests (<code>LocalBrainKitTests</code> + <code>LocalClickyActionsTests</code>) verify RPC framing, System-1 softmax, and Freefall safety offline?</legend>
           <div class="quiz-options">
             <label class="quiz-opt"><input type="radio" name="q15" value="a"> By connecting to port <code>3773</code> on localhost.</label>
             <label class="quiz-opt"><input type="radio" name="q15" value="b"> By running a live Studio Broker HTTP server during <code>XCTestCase.setUp</code>.</label>
-            <label class="quiz-opt"><input type="radio" name="q15" value="c"> By injecting an in-memory <code>MockPiRPCSession</code> conforming to <code>PiRPCSession</code> / <code>PiRPCTransport</code>.</label>
+            <label class="quiz-opt"><input type="radio" name="q15" value="c"> By injecting deterministic mocks like <code>MockPiRPCSession</code> and testing pure brain/action primitives (<code>SystemOneFastDriveTests</code>, <code>FreefallSafetyHardeningTests</code>, <code>AXBackendAccelerationTests</code>) with zero network or Node spawns.</label>
           </div>
           <button type="button" class="btn btn-primary quiz-check">Check Answer</button>
           <div class="quiz-feedback" aria-live="polite"></div>
@@ -1453,7 +1501,7 @@ codesign --force --deep ${CODESIGN_KEYCHAIN_ARGS[@]+"${CODESIGN_KEYCHAIN_ARGS[@]
 
   <footer class="site-footer">
     <div class="wrap">
-      LocalClicky Onboarding Course &bull; Grounded in branch <code>t3-harnesses</code> (<code>b80e8af</code>) &bull;
+      LocalClicky Onboarding Course &bull; Grounded in <code>main</code> (<code>3a845c0</code>, <code>TASK-81</code>) &bull;
       Self-contained HTML5 (zero external requests, <code>localStorage</code> quiz state).
     </div>
   </footer>
@@ -1497,21 +1545,21 @@ codesign --force --deep ${CODESIGN_KEYCHAIN_ARGS[@]+"${CODESIGN_KEYCHAIN_ARGS[@]
       const TOTAL_QUIZZES = 15;
 
       const explanations = {
-        q1: "Correct! macOS TCC anchors grants to the signed app identity; launching a duplicate or DMG copy triggers stale permission mismatches (Sources/LocalClicky/App/LocalClickyApp.swift:66-88).",
-        q2: "Correct! SynthesisEngine is a Swift actor whose synthesize(_:leadInSilenceSeconds:) method has no suspension points, so SherpaOnnxOfflineTtsGenerate calls never overlap (Sources/LocalClicky/Local/PiperSpeechSynthesisClient.swift:147-160).",
-        q3: "Correct! recognitionRequest.requiresOnDeviceRecognition = true is unconditionally set so audio never leaks to cloud servers (Sources/LocalClicky/Voice/AppleSpeechTranscriptionProvider.swift:92-101).",
+        q1: "Correct! macOS TCC anchors grants to the signed app identity; launching a duplicate or DMG copy triggers stale permission mismatches (Sources/LocalClicky/App/LocalClickyApp.swift:58-85).",
+        q2: "Correct! SynthesisEngine is a Swift actor whose generate method has no suspension points, so SherpaOnnxOfflineTtsGenerate calls never overlap across Piper, Kokoro, or Bengali VITS (Sources/LocalClicky/Local/PiperSpeechSynthesisClient.swift:106-180).",
+        q3: "Correct! Dual-World Speaker Diarization logs matched [You]/[Our Side] allies with 0 LLM calls and keeps untrained mic-only speech as [Speaker (unverified)] under the Our-Side Loyalty Rule (Sources/LocalBrainKit/SpeakerVoiceTracker.swift & ConversationalAdvocate.swift).",
         q4: "Correct! PiSecurityPolicy.launchArguments intentionally omits --no-extensions so harness guard extensions remain active (Sources/LocalBrainKit/PiHarnessClient.swift:62-73).",
         q5: "Correct! /tmp, /private/tmp, and ~/code/agent-guards are explicitly blocked by isAllowedMapleWorkingDirectory (Sources/LocalBrainKit/PiHarnessClient.swift:78-108).",
-        q6: "Correct! OpenAICompatClient excludes audio_tts, audio_stt, and embedding model types (Sources/LocalBrainKit/OpenAICompatClient.swift:16-20).",
-        q7: "Correct! NSScreen.frame shares AppKit bottom-left coordinates with NSEvent.mouseLocation, avoiding multi-display Y-origin bugs in SCDisplay.frame (Sources/LocalClicky/Capture/CompanionScreenCaptureUtility.swift:153-164).",
-        q8: "Correct! PointingTagParser.parse calls ShapeTagParser.stripDrawingTags(from: rawResponse) before parsing POINT coordinates (Sources/LocalBrainKit/PointingTag.swift:35-39).",
-        q9: "Correct! Only .ollama supports native /api/create compilation; other backends use Role Profiles (Sources/LocalBrainKit/InferenceProvider.swift:39-41, Sources/LocalClicky/Panel/ModelCreatorSheet.swift:56-58).",
-        q10: "Correct! InputInterlock stamps agentEventTag = 0x4C434C4B (\"LCLK\"); untagged keyDown events stop the run unless VoiceOver Ctrl+Opt is held (Sources/LocalBrainKit/InputInterlock.swift:14-36).",
-        q11: "Correct! CardKeyGuard ignores key repeats, presses before 0.4s settleSeconds, and keys already held when the card became key (Sources/LocalBrainKit/DriveCards.swift:261-284).",
-        q12: "Correct! ActionAdapter strips <think> blocks and returns .failure(.refusedChannel(word)) if bash/shell/terminal/applescript/osascript appear (Sources/LocalBrainKit/ActionAdapter.swift:34,47-73).",
-        q13: "Correct! localbrain-harness --drive-sim exercises AgentLoop + DriveModelGuard against MockDriveWorld (Sources/localbrain-harness/main.swift:1494-1587).",
-        q14: "Correct! A dedicated keychain cert anchors the Designated Requirement across rebuilds without interactive codesign prompts (scripts/ensure-signing-identity.sh:17-36,100-108).",
-        q15: "Correct! PiHarnessClientTests injects MockPiRPCSession conforming to PiRPCSession to test framing and abort offline (Tests/LocalBrainKitTests/PiHarnessClientTests.swift:7-45)."
+        q6: "Correct! SystemOneDecisionClient queries loopback /v1/systemone or reuses pinned gemma-4-e4b-it-OptiQ-4bit 1-token logprobs (full top-k mass denominator), and clamps .auto to .sidecarOnly when inferenceBackend == .piMaple (Sources/LocalBrainKit/SystemOneDecisionClient.swift & DriveFastChoiceSelector.swift).",
+        q7: "Correct! NSScreen.frame shares AppKit bottom-left coordinates with NSEvent.mouseLocation, avoiding multi-display Y-origin bugs in SCDisplay.frame (Sources/LocalClicky/Capture/CompanionScreenCaptureUtility.swift:243-250).",
+        q8: "Correct! PointingTagParser.parse strips <think> blocks and drawing tags first, parses [POINT]/XML/JSON formats, and rescaledIfNeeded maps [0, 1000] coordinates into screenshot pixels (Sources/LocalBrainKit/PointingTag.swift:35-100).",
+        q9: "Correct! Text-only backends (like T3 Maple) use TextGroundingContext (On-device OCR + Page AX) at 0 images with no dead-end, and ModelCreatorSheet saves multi-backend Role Profiles including the Drive role toggle (Sources/LocalBrainKit/TextGroundingContext.swift & ModelCreatorSheet.swift).",
+        q10: "Correct! InputInterlock stamps agentEventTag = 0x4C434C4B (\"LCLK\"); untagged keys trigger takeover or Esc x2 panic stop within 1.0 s with safe drag rollback (Sources/LocalBrainKit/InputInterlock.swift:46-120).",
+        q11: "Correct! CardKeyGuard enforces non-repeat, >= 0.4 s settle, and not-held-at-open, while DriveTrustPolicy leaves SendGuard, passwords, payments, deletes, and newline/tab-submit payloads non-overridable (Sources/LocalBrainKit/DriveCards.swift:309 & RiskGate.swift).",
+        q12: "Correct! StreamingActionLineParser enforces the 6-action cap and sets haltedOnError on invalid lines, while AgentLoop tracks refusedChannelTurnsInARow across turns (Sources/LocalBrainKit/StreamingActionLineParser.swift & AgentLoop.swift).",
+        q13: "Correct! localbrain-harness --cua-bench runs Suites 1–6 (32/32 deterministic offline checks) covering Holo grounding, batching, AX diffs, zero-LLM desktop commands, rich actions, and Suite 6 System-1 + streaming TTFA (Sources/localbrain-harness/CUABench.swift:148-215).",
+        q14: "Correct! A dedicated keychain cert anchors the Designated Requirement across rebuilds without interactive codesign prompts (scripts/ensure-signing-identity.sh & scripts/build-app.sh:109-120).",
+        q15: "Correct! All 1,433 unit tests (1,397 in LocalBrainKitTests + 36 in LocalClickyActionsTests) run offline using in-memory mocks like MockPiRPCSession and deterministic safety/AX tests (Tests/LocalBrainKitTests & Tests/LocalClickyActionsTests)."
       };
 
       let savedQuizState = (function () {
@@ -1604,101 +1652,157 @@ codesign --force --deep ${CODESIGN_KEYCHAIN_ARGS[@]+"${CODESIGN_KEYCHAIN_ARGS[@]
       /* ---------- Interactive "Which Files Change If...?" Simulator ---------- */
       const scenarios = {
         backend: {
-          title: "Scenario 1: Add a 5th local inference backend",
-          summary: "Requires extending the pure provider enum, implementing InferenceProvider with strict loopback/sandbox boundaries, wiring the app catalog & Drive guard, and adding harness/unit coverage.",
+          title: "Scenario 1: Add a 4th local inference backend",
+          summary: "Requires extending the 3-backend enum (Studio Broker, T3 Pi, T3 Maple), implementing InferenceProvider with strict loopback/sandbox boundaries, wiring Drive/Advocate/routing parity, and adding harness/unit coverage.",
           cards: [
             {
-              heading: "1. Brain Protocol & Guard",
+              heading: "1. Brain Protocol & Guards",
               items: [
-                "Sources/LocalBrainKit/InferenceProvider.swift:13 — add case to InferenceBackend (displayName, shortName, supportsRealModelCreation).",
-                "Sources/LocalBrainKit/DriveMode.swift:32 — update DriveModelGuard.allows(model:backend:profile:isVisionCapable:).",
-                "New client file in Sources/LocalBrainKit/ conforming to InferenceProvider (loopback-only URL or stripped subprocess env)."
+                "Sources/LocalBrainKit/InferenceProvider.swift:13 — add case to InferenceBackend (displayName, shortName).",
+                "Sources/LocalBrainKit/DriveMode.swift:32 — update DriveModelGuard.allows and executionMode (.visionAndAX vs .accessibilityOnly).",
+                "New client file in Sources/LocalBrainKit/ conforming to InferenceProvider (loopback-only PiSecurityPolicy.isLoopbackURL or stripped subprocess env)."
               ]
             },
             {
               heading: "2. App Wiring & Panel UI",
               items: [
-                "Sources/LocalClicky/App/CompanionManager.swift — register provider in catalog probing and active chat/vision/drive dispatch.",
-                "Sources/LocalClicky/Panel/CompanionPanelView.swift & ModelCreatorSheet.swift — expose backend picker, status badge, and Role Profile saving."
+                "Sources/LocalClicky/App/CompanionManager.swift — register provider in catalog probing, prewarmActiveHarnesses, and per-role dispatch.",
+                "Sources/LocalClicky/Panel/CompanionPanelView.swift & ModelCreatorSheet.swift — expose backend picker, status chip, and Role Profile saving (including Drive role)."
               ]
             },
             {
               heading: "3. Verification & Tests",
               items: [
-                "Sources/localbrain-harness/main.swift:1327 — add provider to runProviders() (--providers) and --drive-sim loop.",
-                "Tests/LocalBrainKitTests/ModelProfileTests.swift:147 — test DriveModelGuard & ProviderCatalog for the new backend."
+                "Sources/localbrain-harness/main.swift:855,1045 — add provider to runProviders() (--providers) and --drive-sim checks.",
+                "Tests/LocalBrainKitTests/CrossBackendParityTests.swift & ModelProfileTests.swift — verify parity and DriveModelGuard."
+              ]
+            }
+          ]
+        },
+        sysone: {
+          title: "Scenario 2: Change System-1 confidence threshold or add a sidecar",
+          summary: "System-1 fast click selection spans pure threshold/softmax logic, loopback sidecar/logprobs transport, DriveAgentRun integration, and Suite 6 offline benchmarking.",
+          cards: [
+            {
+              heading: "1. Eligibility, Thresholds & Client",
+              items: [
+                "Sources/LocalBrainKit/DriveFastChoiceSelector.swift:14 — adjust FastChoiceThreshold (.balanced 0.72/0.20, .strict, .fast) or eligibility filters.",
+                "Sources/LocalBrainKit/SystemOneDecisionClient.swift:143 — configure sidecar /v1/systemone wire format, full top-k mass softmax, or Maple .sidecarOnly clamp."
+              ]
+            },
+            {
+              heading: "2. Drive Runner & Preferences",
+              items: [
+                "Sources/LocalClicky/Agent/DriveAgentRun.swift:751 — wire trySystemOneFastChoice (including AppKit-to-CG displayFrame mapping & !interrupted() guard).",
+                "Sources/LocalClicky/Local/ModelPreferences.swift:283 — persist SystemOneBackendMode, loopback sidecar URL, or pinned oMLX model ID.",
+                "scripts/run-systemone-sidecar.sh — add model alias or launch flag for local sidecar serving."
+              ]
+            },
+            {
+              heading: "3. Verification & Suite 6",
+              items: [
+                "Tests/LocalBrainKitTests/SystemOneFastDriveTests.swift — test softmax normalization, abstention, and Maple clamp.",
+                "Sources/localbrain-harness/CUABench.swift:895 — run swift run localbrain-harness --cua-bench (Suite 6)."
+              ]
+            }
+          ]
+        },
+        dsl: {
+          title: "Scenario 3: Add a new compact Drive action verb",
+          summary: "Compact DSL verbs power both streaming line-by-line execution (-66.7% TTFA) and batch JSON replies while staying gated by RiskGate and SendGuard.",
+          cards: [
+            {
+              heading: "1. Action Enum, DSL & Streaming Parser",
+              items: [
+                "Sources/LocalBrainKit/AgentAction.swift — add new AgentAction case and parameters.",
+                "Sources/LocalBrainKit/ActionAdapter.swift:67 — add verb to compactDSLVerbs / directToolNames and ActionAdapter.parseActionLine.",
+                "Sources/LocalBrainKit/StreamingActionLineParser.swift:12 — ensure chunked streaming emits the action cleanly while preserving haltedOnError & 6-action cap."
+              ]
+            },
+            {
+              heading: "2. RiskGate & Execution",
+              items: [
+                "Sources/LocalBrainKit/RiskGate.swift:83 — classify under refusal() or question() before .allow (preserving SendGuard & non-trustable invariants).",
+                "Sources/LocalClicky/Agent/DriveAgentRun.swift & Sources/LocalClickyActions/ — execute via AXBackend or tagged foreground DriveInputExecutor."
+              ]
+            },
+            {
+              heading: "3. Simulation & Suite 5/6",
+              items: [
+                "Tests/LocalBrainKitTests/ActionAdapterTests.swift & RiskGateTests.swift.",
+                "Sources/localbrain-harness/CUABench.swift — verify in --cua-bench Suites 5 & 6 and --drive-sim."
+              ]
+            }
+          ]
+        },
+        desktop: {
+          title: "Scenario 4: Add a new zero-LLM desktop command",
+          summary: "Instant commands execute in < 15 ms with 0 LLM calls and 0 screenshots while enforcing strict non-hijack and SendGuard safety.",
+          cards: [
+            {
+              heading: "1. Pure Planner & Router",
+              items: [
+                "Sources/LocalBrainKit/DesktopCommandPlanner.swift:93 — add intent case and matcher (preserving question/chain exclusions and dangerousWords guard).",
+                "Sources/LocalBrainKit/ConversationRouter.swift:186 — ensure routing sits cleanly between app launch / browser commands and pointing."
+              ]
+            },
+            {
+              heading: "2. Execution & Notch Badge",
+              items: [
+                "Sources/LocalClicky/App/CompanionManager.swift:3873 — execute the planned key combo, scroll, click, or clipboard action in < 15 ms.",
+                "Sources/LocalClicky/Overlay/ChatHistoryNotchWindow.swift — automatically surfaces the emerald \"Local · 0 LLM\" badge."
+              ]
+            },
+            {
+              heading: "3. Regression & Suite 4",
+              items: [
+                "Tests/LocalBrainKitTests/DesktopCommandAndAppSkillTests.swift — test positive triggers and non-hijack negatives.",
+                "Sources/localbrain-harness/CUABench.swift — verify in Suite 4 (zero-LLM desktop commands)."
               ]
             }
           ]
         },
         route: {
-          title: "Scenario 2: Add a new deterministic voice command route",
+          title: "Scenario 5: Add a new voice command route",
           summary: "Pure routing keeps screen capture and LLMs out of deterministic commands while preventing dictation body text from triggering false matches.",
           cards: [
             {
               heading: "1. Pure Planner & Route Enum",
               items: [
                 "Sources/LocalBrainKit/ConversationRouter.swift:27 — add case to ConversationRoute.",
-                "Sources/LocalBrainKit/ConversationRouter.swift:127 — insert pure matcher in exact priority order (after SendGuard/drafts, before vision/text fallback)."
+                "Sources/LocalBrainKit/ConversationRouter.swift:155 — insert pure matcher in exact priority order (after SendGuard/drafts, before vision/text fallback)."
               ]
             },
             {
               heading: "2. App Dispatch & Execution",
               items: [
-                "Sources/LocalClicky/App/CompanionManager.swift — handle the new ConversationRoute case in turn dispatch without capturing the screen."
+                "Sources/LocalClicky/App/CompanionManager.swift — handle the new ConversationRoute case in turn dispatch (voice + Chat History notch)."
               ]
             },
             {
               heading: "3. Regression & Harness Tests",
               items: [
-                "Tests/LocalBrainKitTests/VoiceRoutingRegressionTests.swift — add positive and negative transcripts (including dictation inside emails).",
-                "Sources/localbrain-harness/main.swift:434 — add check() to runSelfTest() (--selftest)."
-              ]
-            }
-          ]
-        },
-        drive: {
-          title: "Scenario 3: Add a Drive Mode action or RiskGate safety rule",
-          summary: "Every Drive action flows through ActionAdapter parsing, RiskGate triage, AgentLoop target verification, and guarded execution.",
-          cards: [
-            {
-              heading: "1. Action Model & Parser",
-              items: [
-                "Sources/LocalBrainKit/AgentAction.swift — add enum case & parameters.",
-                "Sources/LocalBrainKit/ActionAdapter.swift:141 — decode flat JSON / Qwen computer_use tool call; preserve refusedChannelWords."
-              ]
-            },
-            {
-              heading: "2. RiskGate & World Execution",
-              items: [
-                "Sources/LocalBrainKit/RiskGate.swift:78 — classify under refusal() or question() before .allow; keep reasons free of screen text.",
-                "Sources/LocalClicky/Agent/DriveAgentRun.swift & Sources/LocalClickyActions/AccessibilityActions.swift — execute via AXBackend or tagged CGEvent (InputInterlock.agentEventTag)."
-              ]
-            },
-            {
-              heading: "3. Simulation & Unit Tests",
-              items: [
-                "Tests/LocalBrainKitTests/ActionAdapterTests.swift, RiskGateTests.swift, AgentLoopTests.swift.",
-                "Sources/localbrain-harness/main.swift:1494 — verify verdict sequence in --drive-sim."
+                "Tests/LocalBrainKitTests/VoiceRoutingRegressionTests.swift — add positive and negative transcripts.",
+                "Sources/localbrain-harness/main.swift:47 — add check() to runSelfTest() (--selftest)."
               ]
             }
           ]
         },
         profile: {
-          title: "Scenario 4: Add a Model Profile option in the Panel UI",
-          summary: "ModelProfile persists backward-compatible JSON in Application Support and feeds runtime requests across Ollama, T3 Pi, T3 Maple, and Studio Broker.",
+          title: "Scenario 6: Add a Model Profile option in the Panel UI",
+          summary: "ModelProfile persists backward-compatible JSON in Application Support and feeds runtime requests across Studio Broker, T3 Pi, and T3 Maple.",
           cards: [
             {
               heading: "1. Persistence Schema",
               items: [
-                "Sources/LocalBrainKit/InferenceProvider.swift:153 — add Codable property (with safe default for older model-profiles.json files) to ModelProfile."
+                "Sources/LocalBrainKit/InferenceProvider.swift:160 — add Codable property (with safe default for older model-profiles.json files) to ModelProfile."
               ]
             },
             {
               heading: "2. Creator Sheet & Panel UI",
               items: [
-                "Sources/LocalClicky/Panel/ModelCreatorSheet.swift:23 — add @State control, validation, and profile builder assignment at line 778.",
-                "Sources/LocalClicky/Panel/CompanionPanelView.swift — surface badge or override picker if exposed in the drawer."
+                "Sources/LocalClicky/Panel/ModelCreatorSheet.swift:23 — add @State control, validation, and profile builder assignment.",
+                "Sources/LocalClicky/Panel/CompanionPanelView.swift — surface badge or override picker inside the collapsible drawer."
               ]
             },
             {

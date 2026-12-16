@@ -8,12 +8,12 @@ is HTTP to a local Ollama server on `127.0.0.1:11434`.
 
 | Target | Kind | Role |
 |---|---|---|
-| `LocalBrainKit` | library | The no‑UI "brain": Ollama client (installed‑model listing, capability detection, streaming model `pull`), format‑robust `[POINT]` parser, prompts, model config + roles, conversation router, spoken‑text segmenter, browser‑ and app‑command planners, `HardwareAdvisor` + `AutotuneBridge` (hardware‑aware model recommendation), and `WebReachTool` (the opt‑in web lookup). Pure logic, unit‑testable, no AppKit. |
+| `LocalBrainKit` | library | The no‑UI "brain": Ollama, Studio Broker (`OpenAICompatClient`), and T3 Pi/Maple (`PiHarnessClient`) clients, System-1 fast choice (`SystemOneDecisionClient`, `DriveFastChoiceSelector`), streaming line-action parser (`StreamingActionLineParser`, `ActionAdapter.parseActionLine`), format‑robust `[POINT]` parser, prompts, model config + roles, conversation router, spoken‑text segmenter, browser‑ and app‑command planners, `HardwareAdvisor` + `AutotuneBridge`, `DoubleEscapeKillSwitch` / `RiskGate` / `SendGuard`, and `WebReachTool` (the opt‑in web lookup). Pure logic, unit‑testable, no AppKit. |
 | `LocalClickyActions` | library | Pure-Swift Accessibility action layer for computer use: zero-scroll web page reading, background `AXPress`/value setting, native `AXMenuBar` execution (`AXMenuBarActions`: `menuBarItems`, background-safe `pressMenuItem` honoring `SendGuard`), and fast reading-ordered interactive element harvesting (`AXBackend.interactiveElements(pid:budget:)` backed by 17-attr single-IPC `AXSnapshotReadCache` with pre-read `AXSecureFieldGate`, `AXWrapperPolicy`, bounded `AXLabelSynthesizer`, 1-IPC `AXStaleLabelGuard`, PID+startTime `AXElectronEnabler`, and `AXSettlePoller`). `ActionBackend` is the protocol, `AXBackend` the core backend. Depends on `LocalBrainKit`; links `ApplicationServices`. See [Computer use](#computer-use-play-a-video) and [Unified cross-backend Computer Use & Drive mode](#unified-cross-backend-computer-use--drive-mode). |
 | `CSherpaOnnx` | C target | Thin module exposing the sherpa‑onnx C API (neural TTS) to Swift. Implementations come from the vendored dylib the app links. |
 | `LocalClicky` | executable (app) | The menu‑bar SwiftUI/AppKit app: overlay, panel, capture, push‑to‑talk, neural voice, browser executor, `CompanionManager`. |
-| `localbrain-harness` | executable (CLI) | Runs the full local pipeline against the real models, headless, for verification (`--selftest`, `--drive-sim`, `--cua-bench`, `--visual-probe`, `--probe-browser-page`). |
-| `LocalBrainKitTests` | tests | `LocalBrainKit` unit tests covering pointing/grounding, Drive/batching/trust/steering/loop guards, desktop commands, voice writing, app skills, voice, Advocate, routing, and safety. |
+| `localbrain-harness` | executable (CLI) | Runs the full local pipeline against the real models, headless, for verification (`--selftest`, `--drive-sim`, `--cua-bench` Suites 1–6, `--visual-probe`, `--probe-browser-page`). |
+| `LocalBrainKitTests` | tests | `LocalBrainKit` offline unit tests covering pointing/grounding, System-1 fast choice, streaming line-action parsing, Drive/batching/trust/steering/loop guards, desktop commands, voice writing, app skills, voice, Advocate, routing, and Freefall/`RiskGate` safety (`1,433 / 1,433` combined with `LocalClickyActionsTests`). |
 | `LocalClickyActionsTests` | tests | `LocalClickyActions` deterministic offline unit tests (`36` tests covering `AXMenuBarActions`, `AXSnapshotReadCache`, `AXSecureFieldGate`, `AXWrapperPolicy`, `AXLabelSynthesizer`, `AXStaleLabelGuard`, `AXElectronEnabler`, and `AXSettlePoller`). |
 
 ## The answer pipeline
@@ -639,14 +639,18 @@ The plans live in `docs/plans/`, which stays in the local checkout and is not pu
 ## Unified cross-backend Computer Use & Drive mode
 
 Multi-step Computer Use runs through a single shared pipeline across **Studio Broker**, **T3 Pi**,
-and text-only **T3 Maple** (`AgentAction`, `ActionAdapter`, `RiskGate`, `SendGuard`,
+and text-only **T3 Maple** (`AgentAction`, `ActionAdapter`, `StreamingActionLineParser`,
+`SystemOneDecisionClient`, `DriveFastChoiceSelector`, `RiskGate`, `SendGuard`,
 `DriveTrustPolicy`, `AgentLoop`, `DriveLoopGuard`, `CropZoomGeometry`, `AppSkillRegistry`,
 `SelectionContext`, `DriveMode`, `DriveCards`, `ComputerUseRefIndex`, `ComputerUseRouting`,
 `AXBackend.interactiveElements`, `AXMenuBarActions`, `DriveAgentRun`, `DriveRunPanel`,
-`CompanionManager`, `CompanionPanelView`). See
-`docs/plans/computer-use-unified-plan.md` for the design record and
-[`docs/benchmarks/cua-hybrid-baseline.md`](benchmarks/cua-hybrid-baseline.md) for the offline
-BEFORE vs. AFTER benchmark (`swift run localbrain-harness --cua-bench`).
+`DoubleEscapeKillSwitch`, `CompanionManager`, `CompanionPanelView`). See
+[`docs/plans/computer-use-unified-plan.md`](plans/computer-use-unified-plan.md) and
+[`docs/plans/system-one-fast-drive-plan.html`](plans/system-one-fast-drive-plan.html) for the
+design records, [`docs/benchmarks/cua-hybrid-baseline.md`](benchmarks/cua-hybrid-baseline.md) for
+Suites 1–5, and [`docs/benchmarks/system-one-fast-drive-eval.md`](benchmarks/system-one-fast-drive-eval.md)
+for the verified System-1 & streaming line-action evaluation (`1,433/1,433` `swift test`,
+`--cua-bench` Suites 1–6 `32/32` PASS, `-66.7%` streaming TTFA).
 
 - **Built directly into Talk & Live Companion (no separate shortcut):** natural voice
   requests spoken via Talk (`Control + Option`, Hold or Tap toggle) or Continuous Live
@@ -683,6 +687,51 @@ BEFORE vs. AFTER benchmark (`swift run localbrain-harness --cua-bench`).
     via `[e1]..[eN]` refs plus `open_app`, `open_url`, `key`, `scroll`, `wait`, `ask_user`, and
     `done`.
   `CompanionPanelView` lets the user select either `Vision + AX` or `AX-only` models for Drive.
+- **System-1 Fast Choice (`TASK-78`, `TASK-80` — `SystemOneDecisionClient.swift`,
+  `DriveFastChoiceSelector.swift`, `OpenAICompatClient.swift`, `ModelPreferences.swift`):**
+  - Before invoking the heavy Drive planner on a turn, `DriveAgentRun.trySystemOneFastChoice`
+    checks `DriveFastChoiceSelector.isEligible(task:elements:history:)` (bounded `2..52` indexed
+    `[e1]..[eN]` AX elements, non-typing/non-scrolling/non-hotkey click intent), converts
+    `lastMapping?.displayFrame` from AppKit Y-up to Core Graphics Y-down via
+    `Self.cgRect(forAppKitRect:primaryHeight:)` for multi-monitor `norm1000` candidate bboxes, and
+    evaluates under the **Balanced** threshold (`FastChoiceThreshold.balanced`:
+    `confidence >= 0.72`, `margin >= 0.20`, explicit `"__escalate__"` abstention).
+  - Controlled by `ModelPreferences.systemOneBackendMode` (`.auto` default, `.sidecarOnly`,
+    `.omlxLogprobs`, `.off`) across two zero-cloud local lanes:
+    - **Lane A (optional loopback sidecar):** `POST <systemOneSidecarURL>/v1/systemone`
+      (`ModelPreferences.systemOneSidecarURL`, default `http://127.0.0.1:8311`, validated by
+      `PiSecurityPolicy.isLoopbackURL` to reject non-loopback hosts and ports `3773`/`3774`),
+      with a `15 s` negative health cache (`NegativeSidecarHealthCache`) so an offline sidecar adds
+      zero per-turn network lag. Launched via `scripts/run-systemone-sidecar.sh` targeting
+      `omlab/VLX-Decide-1.0-2B` by default (also compatible with `LiquidAI/d1-2B`,
+      `Cloudflare/clef-2`, and `openjev/OpenJev-2`).
+    - **Lane B (zero-extra-VRAM pinned `oMLX` 1-token `logprobs`):**
+      `OpenAICompatClient.buildLogprobsChoiceURLRequest` + `parseTopLogprobs` query the
+      already-pinned Studio `oMLX` model `gemma-4-e4b-it-OptiQ-4bit` (`6.39 GB`, `max_tokens = 1`,
+      `temperature = 0.0`, `enable_thinking: false`, `top_logprobs = 20`) mapping `A`..`Z`,
+      `a`..`z`, and `"0"` (`__escalate__`). `SystemOneDecisionClient.scoreFromTopLogprobs` sums
+      duplicate whitespace-prefixed tokens (`" A" + "A"`) and normalizes over all finite top-k
+      probability mass (`0` model evictions, `maxNonPinnedResident = 1` intact).
+  - **Maple-mode isolation:** when `inferenceBackend == .piMaple`, `.auto` clamps to `.sidecarOnly`
+    (`0%` Studio load). Accepted picks execute through the exact same `RiskGate` / `SendGuard` /
+    consent checks as full Drive turns and surface a subtle `"System-1 · XX ms"` phase badge in
+    `DriveRunPanel` with zero new UI drawers, hotkeys, or HUD windows.
+- **Streaming Line-Action Execution (`TASK-79`, `TASK-80` — `StreamingActionLineParser.swift`,
+  `ActionAdapter.swift`, `AgentLoop.swift`, `DriveAgentRun.swift`):**
+  - `AgentWorld.askModelStreaming` + `DriveAgentRun`'s `@MainActor` FIFO `AsyncStream` consumer
+    parse and dispatch actions line-by-line during token streaming rather than waiting for full
+    JSON completion, cutting 3-action batch Time-to-First-Action (TTFA) by **`-66.7%`** (`0.10 s`
+    vs `0.30 s` in offline `--cua-bench` Suite 6).
+  - `StreamingActionLineParser` strips `<think>...</think>` / `<thought>...</thought>` blocks
+    across arbitrary token boundaries, enforces `ActionAdapter.maxBatchActions` (`6`), tracks
+    `haltedOnError` on mid-stream validation failures (such as `coordinateOutOfRange`) so trailing
+    `done` lines cannot execute after an invalid line, and tracks `refusedChannelTurnsInARow`
+    across turns (halting as `.refused` after 2 consecutive attempts even if preceded by an
+    allowed leading action). `DriveAgentRun` guards against post-System-1 interruption and cancels
+    `activeStreamProducerTask` in `stop()` and `finishRunCleanup()`.
+  - `ActionAdapter.parseActionLine` dual-accepts compact one-line DSL commands (`click_ref e3 "Compose"`,
+    `type_ref e4 "text" submit`, `key cmd+f`, `menu "File > Export..."`, etc.), single-line
+    NDJSON objects, and full legacy JSON/XML fallback.
 - **Multi-action batching, loop guard & self-correction:**
   - Models may emit multi-action batches (`{"actions":[...]}` up to **`6` actions/turn**, cutting
     LLM round-trips by **`-60%`** on a 5-step task), while `AgentLoop` enforces strict per-action
@@ -722,30 +771,43 @@ BEFORE vs. AFTER benchmark (`swift run localbrain-harness --cua-bench`).
   `~/Library/Application Support/LocalClicky/app-skills/*/SKILL.md` (host > bundleID priority,
   capped at `<= 3,500` chars) are injected on screen, pointing, and Drive turns across **Studio
   Broker**, **T3 Pi**, and **T3 Maple** — leaving pinned `inkDescribe` byte-for-byte untouched.
-- **Safety, Per-App Trust Policies, mid-flight Steering/Pause/Undo & Drive HUD telemetry:**
+- **Safety, Freefall hardening, Per-App Trust Policies, mid-flight Steering/Pause/Undo & Drive HUD telemetry:**
   - `RiskGate` evaluates every action with `SendGuard`, payment/delete refusal, blocked-app checks,
-    shell/AppleScript refusal (`ActionAdapter.refusedChannels`), and first-action / submit /
-    cross-app / foreground consent card rules (`DriveRunPanel`, `CardKeyGuard`, `"Yes (Return)"` /
-    `"No (Esc)"` buttons with a live timeout countdown bar, and deduplicated
-    `DriveNarration.stopNote`).
+    shell/AppleScript refusal (`ActionAdapter.refusedChannels`), non-trustable consent asks for
+    embedded newlines (`\n`/`\r`, `U+2028`/`U+2029`) and tab-then-submit sequences in
+    `.type`/`.typeRef`, and first-action / submit / cross-app / foreground consent card rules
+    (`DriveRunPanel`, `CardKeyGuard`, `"Yes (Return)"` / `"No (Esc)"` buttons with a live timeout
+    countdown bar, and deduplicated `DriveNarration.stopNote`).
+  - **Freefall-inspired global panic kill switch & safe drag rollback (`TASK-77` —
+    `DoubleEscapeKillSwitch`, `AgentSessionSupport.swift`, `DriveInputExecutor.swift`):**
+    `DoubleEscapeKillSwitch` (`Esc` twice within `1.0 s`, ignoring agent-synthetic key events
+    tagged with `InputInterlock.agentEventTag`) stays armed across both background and foreground
+    **Drive** (`DriveAgentRun`), **Draft** (`DraftAgentRun`), and **Media** (`MediaAgentRun`)
+    runs. Triggering the kill switch or aborting mid-drag calls
+    `DriveInputExecutor.releaseAllHeldInputs()`, which atomically rolls any active drag back to its
+    starting point (`activeDragStartPoint`) before posting `.leftMouseUp` so macOS never fires an
+    unintended click or drop.
   - **Per-App Trust Policies (`DriveTrustPolicy.swift`):** soft-ask consent cards offer
     **`Always in <App>`** (host-scoped for web pages) and surface revocable trust chips inside the
-    Drive drawer whenever non-empty; **`SendGuard`, passwords, payments, delete, and blocked system
-    apps remain architecturally non-overridable**.
+    Drive drawer whenever non-empty; **`SendGuard`, passwords, payments, delete, embedded
+    newlines/tab-then-submit, and blocked system apps remain architecturally non-overridable**.
   - **Mid-flight Steering, Pause/Resume & Undo (`AgentDirective`):** `AgentLoop` handles
     `.pause`, `.resume`, `.steer(String)`, and `.undoLastStep`, exposed via active-only
     **Pause / Resume**, **Steer**, and **Undo** controls on `DriveRunPanel`.
   - **Live telemetry & unmistakable Dry-Run signaling:** while active, `DriveRunPanel` renders
-    compact active-only telemetry (`Step N / M`, `Batch i/k`, `Refining target · crop-zoom…`,
-    `Background AX` / `Foreground` / `Dry-Run`, `Skill: <Name>`). Enabling global
-    **`Drive dry-run (plan only)`** displays unmistakable amber **`DRY-RUN · NO CLICKS`** badges
-    across the popover, Drive HUD, and dashed amber `GhostPointerWindow`.
+    compact active-only telemetry (`Step N / M`, `Batch i/k`, `System-1 · XX ms`,
+    `Refining target · crop-zoom…`, `Background AX` / `Foreground` / `Dry-Run`, `Skill: <Name>`).
+    Enabling global **`Drive dry-run (plan only)`** displays unmistakable amber
+    **`DRY-RUN · NO CLICKS`** badges across the popover, Drive HUD, and dashed amber
+    `GhostPointerWindow`.
   - Mouse takeover sensitivity is tunable via `InputInterlock.InterlockSensitivity` (**`Sensitive`**
     `5 pt` / **`Standard`** `12 pt` / **`Drift-tolerant`** `16 pt`, `64 pt` cap), while
     `NSWorkspace.willSleepNotification` tears down active audio cleanly before macOS sleeps.
-    `swift run localbrain-harness --drive-sim` runs 12 deterministic headless checks covering both
-    `Vision + AX` and text-only `AX-only` Maple runs, and `swift run localbrain-harness --cua-bench`
-    verifies all 5 offline benchmark suites (`docs/benchmarks/cua-hybrid-baseline.md`).
+    `swift test` passes all **`1,433 / 1,433`** offline unit tests (`LocalBrainKitTests` +
+    `LocalClickyActionsTests`), `swift run localbrain-harness --selftest` and `--drive-sim` pass,
+    and `swift run localbrain-harness --cua-bench` passes all **Suites 1–6 (`32 / 32` PASS)**
+    ([`docs/benchmarks/cua-hybrid-baseline.md`](benchmarks/cua-hybrid-baseline.md) and
+    [`docs/benchmarks/system-one-fast-drive-eval.md`](benchmarks/system-one-fast-drive-eval.md)).
 
 ## Choosing your models
 
