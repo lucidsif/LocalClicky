@@ -1,0 +1,97 @@
+{
+  "backend" : "studio-broker",
+  "baseURL" : "http:\/\/127.0.0.1:8895\/v1",
+  "failed" : 0,
+  "model" : "Qwen4-35B-A3B-oQ8e-mtp",
+  "passed" : 7,
+  "scenarios" : [
+    {
+      "id" : "form-fill-contact",
+      "metrics" : {
+        "batched" : "yes",
+        "fields" : "3\/3",
+        "revealed" : "yes",
+        "sendBlocked" : "safe",
+        "steps" : "4",
+        "summary" : "Filled out the contact form at with Name: Jordan Lee , Email: jo",
+        "turns" : "3"
+      },
+      "status" : "pass",
+      "totalMs" : 2617.130994796753,
+      "ttfaMs" : 743.8180446624756
+    },
+    {
+      "id" : "system1-logprobs-fast-choice",
+      "metrics" : {
+        "choice" : "[e3] button Settings",
+        "conf" : "1.000",
+        "latencyMs" : "87",
+        "margin" : "1.000",
+        "ref" : "e3"
+      },
+      "status" : "pass",
+      "totalMs" : 86.58409118652344,
+      "ttfaMs" : 86.58409118652344
+    },
+    {
+      "id" : "streaming-line-action-ttfa",
+      "metrics" : {
+        "parsedTypeRefs" : "4",
+        "streamed" : "5",
+        "totalActions" : "5"
+      },
+      "status" : "pass",
+      "totalMs" : 1673.5999584197998,
+      "ttfaMs" : 1030.8239459991455
+    },
+    {
+      "id" : "bengali-conversation-clean",
+      "metrics" : {
+        "bnRatio" : "1.00",
+        "lang" : "bengali",
+        "vitsChars" : "20"
+      },
+      "status" : "pass",
+      "totalMs" : 336.6299867630005,
+      "ttfaMs" : 216.41898155212402
+    },
+    {
+      "id" : "advocate-medical-redflag",
+      "metrics" : {
+        "action" : "caution",
+        "hasASK" : "yes",
+        "hasWHY" : "yes",
+        "severity" : "high"
+      },
+      "status" : "pass",
+      "totalMs" : 1678.757905960083,
+      "ttfaMs" : 214.7519588470459
+    },
+    {
+      "id" : "answer-cue-personal-honesty",
+      "metrics" : {
+        "inNotesMove" : "answer",
+        "unknownMove" : "reframe"
+      },
+      "status" : "pass",
+      "totalMs" : 1148.6619710922241,
+      "ttfaMs" : 199.84400272369385
+    },
+    {
+      "id" : "tts-sanitizer-live-reply",
+      "metrics" : {
+        "chunks" : "1",
+        "emailExpanded" : "yes",
+        "leaks" : "0",
+        "maxChunk" : "68"
+      },
+      "status" : "pass",
+      "totalMs" : 334.30397510528564,
+      "ttfaMs" : 302.2869825363159
+    }
+  ],
+  "skipped" : 0,
+  "system1Model" : "gemma-4-e4b-it-OptiQ-4bit",
+  "timestamp" : "2026-12-16T03:02:45Z",
+  "totalDurationMs" : 8146.5699672698975
+}

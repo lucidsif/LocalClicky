@@ -59,6 +59,49 @@ public enum PiSecurityPolicy {
         return result
     }
 
+    /// Produces a sanitized environment suitable for launching `pi-t3` / `pi-maple`
+    /// from a macOS GUI app bundle whose LaunchServices `PATH` lacks Homebrew / `~/.local/bin`.
+    public static func sanitizedProcessEnvironment(
+        from env: [String: String],
+        homeDirectory: String
+    ) -> [String: String] {
+        var result = sanitizedEnvironment(from: env)
+        let trimmedHome = homeDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
+        if result["HOME"]?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true,
+           !trimmedHome.isEmpty {
+            result["HOME"] = trimmedHome
+        }
+
+        let existingSegments = (result["PATH"] ?? "")
+            .split(separator: ":", omittingEmptySubsequences: true)
+            .map(String.init)
+        var fallbackSegments: [String] = []
+        if !trimmedHome.isEmpty {
+            fallbackSegments.append(
+                URL(fileURLWithPath: trimmedHome, isDirectory: true)
+                    .appendingPathComponent(".local/bin", isDirectory: false).path
+            )
+        }
+        fallbackSegments.append(contentsOf: [
+            "/opt/homebrew/bin",
+            "/opt/homebrew/sbin",
+            "/usr/local/bin",
+            "/usr/bin",
+            "/bin",
+            "/usr/sbin",
+            "/sbin",
+        ])
+
+        var seen: Set<String> = []
+        var orderedSegments: [String] = []
+        for segment in existingSegments + fallbackSegments {
+            guard !segment.isEmpty, seen.insert(segment).inserted else { continue }
+            orderedSegments.append(segment)
+        }
+        result["PATH"] = orderedSegments.joined(separator: ":")
+        return result
+    }
+
     /// Canonical CLI arguments per launch mode. Note that `.worker` intentionally
     /// omits `--no-extensions` so harness guard extensions remain active.
     public static func launchArguments(mode: PiLaunchMode) -> [String] {
@@ -419,6 +462,12 @@ public protocol PiRPCSession: Sendable {
 /// Process spawning abstraction so `PiHarnessClient` can be unit-tested without real binaries.
 public protocol PiRPCTransport: Sendable {
     func probeVersion(executablePath: String, timeoutSeconds: Double) async -> Result<String, Error>
+    func probeVersion(
+        executablePath: String,
+        workingDirectory: String?,
+        environment: [String: String]?,
+        timeoutSeconds: Double
+    ) async -> Result<String, Error>
     func spawn(
         executablePath: String,
         arguments: [String],
@@ -427,11 +476,36 @@ public protocol PiRPCTransport: Sendable {
     ) async throws -> PiRPCSession
 }
 
+public extension PiRPCTransport {
+    func probeVersion(
+        executablePath: String,
+        workingDirectory: String?,
+        environment: [String: String]?,
+        timeoutSeconds: Double
+    ) async -> Result<String, Error> {
+        await probeVersion(executablePath: executablePath, timeoutSeconds: timeoutSeconds)
+    }
+}
+
 /// Default `PiRPCTransport` backed by `Foundation.Process`.
 public final class FoundationPiRPCTransport: PiRPCTransport, @unchecked Sendable {
     public init() {}
 
     public func probeVersion(executablePath: String, timeoutSeconds: Double) async -> Result<String, Error> {
+        await probeVersion(
+            executablePath: executablePath,
+            workingDirectory: nil,
+            environment: nil,
+            timeoutSeconds: timeoutSeconds
+        )
+    }
+
+    public func probeVersion(
+        executablePath: String,
+        workingDirectory: String?,
+        environment: [String: String]?,
+        timeoutSeconds: Double
+    ) async -> Result<String, Error> {
         guard FileManager.default.isExecutableFile(atPath: executablePath) else {
             return .failure(InferenceError.transportFailure("Binary not found at \(executablePath)"))
         }
@@ -440,7 +514,21 @@ public final class FoundationPiRPCTransport: PiRPCTransport, @unchecked Sendable
             let process = Process()
             process.executableURL = URL(fileURLWithPath: executablePath)
             process.arguments = PiSecurityPolicy.launchArguments(mode: .version)
-            process.environment = PiSecurityPolicy.sanitizedEnvironment(from: ProcessInfo.processInfo.environment)
+            if let workingDirectory {
+                let trimmedDir = workingDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
+                var isDirectory: ObjCBool = false
+                if !trimmedDir.isEmpty,
+                   FileManager.default.fileExists(atPath: trimmedDir, isDirectory: &isDirectory),
+                   isDirectory.boolValue {
+                    process.currentDirectoryURL = URL(fileURLWithPath: trimmedDir, isDirectory: true)
+                }
+            }
+            let baseEnv = environment ?? ProcessInfo.processInfo.environment
+            let resolvedHome = baseEnv["HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? NSHomeDirectory()
+            process.environment = PiSecurityPolicy.sanitizedProcessEnvironment(
+                from: baseEnv,
+                homeDirectory: resolvedHome
+            )
 
             let stdoutPipe = Pipe()
             let stderrPipe = Pipe()
@@ -467,7 +555,15 @@ public final class FoundationPiRPCTransport: PiRPCTransport, @unchecked Sendable
                 if proc.terminationStatus == 0 {
                     guardBox.resume(with: .success(stdoutText.isEmpty ? "unknown" : stdoutText))
                 } else {
-                    let detail = stderrText.isEmpty ? "exit code \(proc.terminationStatus)" : stderrText
+                    let combined = [stderrText, stdoutText].filter { !$0.isEmpty }.joined(separator: " | ")
+                    let detail: String
+                    if combined.isEmpty {
+                        detail = "exit code \(proc.terminationStatus)"
+                    } else if combined.count > 240 {
+                        detail = String(combined.prefix(237)) + "..."
+                    } else {
+                        detail = combined
+                    }
                     guardBox.resume(with: .failure(InferenceError.transportFailure(detail)))
                 }
             }
@@ -511,11 +607,16 @@ public final class FoundationPiRPCTransport: PiRPCTransport, @unchecked Sendable
             throw InferenceError.transportFailure("Executable not found at \(executablePath)")
         }
 
+        let resolvedHome = environment["HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? NSHomeDirectory()
+        let processEnvironment = PiSecurityPolicy.sanitizedProcessEnvironment(
+            from: environment,
+            homeDirectory: resolvedHome
+        )
         let session = FoundationPiRPCSession(
             executablePath: executablePath,
             arguments: arguments,
             workingDirectory: workingDirectory,
-            environment: environment
+            environment: processEnvironment
         )
         try session.start()
         return session
@@ -697,7 +798,7 @@ public actor PiHarnessClient: InferenceProvider {
         workingDirectory: String? = nil,
         homeDirectory: String = NSHomeDirectory(),
         environmentProvider: @escaping @Sendable () -> [String: String] = { ProcessInfo.processInfo.environment },
-        commandTimeoutSeconds: Double = 8.0
+        commandTimeoutSeconds: Double = 15.0
     ) {
         self.backend = backend
         self.transport = transport
@@ -786,7 +887,12 @@ public actor PiHarnessClient: InferenceProvider {
             }
         }
 
-        let versionResult = await transport.probeVersion(executablePath: execPath, timeoutSeconds: 5.0)
+        let versionResult = await transport.probeVersion(
+            executablePath: execPath,
+            workingDirectory: workingDirectory,
+            environment: PiSecurityPolicy.sanitizedEnvironment(from: environmentProvider()),
+            timeoutSeconds: 10.0
+        )
         let version: String
         switch versionResult {
         case .success(let ver):

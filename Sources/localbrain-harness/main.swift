@@ -12,6 +12,7 @@
 //    localbrain-harness --ping <backend> [id]   # live streaming turn against a backend
 //    localbrain-harness --drive-sim             # headless AgentLoop + DriveModelGuard simulation
 //    localbrain-harness --cua-bench             # offline deterministic CUA & grounding benchmark
+//    localbrain-harness --live-e2e [options]    # autonomous live E2E self-test (Studio Broker & Maple)
 //    localbrain-harness --eval [options]        # run LocalClicky Role Eval Suite (26 tasks)
 //    localbrain-harness --eval-dryrun           # render scenes & verify all 26 tasks/graders offline
 //    localbrain-harness --visual-probe [modelId] # live Phase 1 & Phase 2 visual probes on Studio Broker
@@ -755,6 +756,11 @@ func printUsage() {
                                                 Probe backend and run a live streaming ping turn
       --drive-sim                               Headless AgentLoop + DriveModelGuard simulation
       --cua-bench                               Offline deterministic CUA & grounding benchmark (5 suites)
+      --live-e2e [--backend studio-broker|pi-maple|pi-t3] [--model id]
+                 [--system1-model id] [--base-url <loopback-url>]
+                 [--out path.json] [--compare baseline.json]
+                 [--export-prompts path.json] [--grade-responses path.json]
+                                                Run 7 live E2E production-pipeline checks
       --eval [--backend studio-broker|pi-maple|pi-t3|all] [--models id1,id2|all]
              [--roles chat,draft,vision,grounding,drive] [--reps 1] [--out path.json]
              [--base-url <loopback-url>] [--label <name>]
@@ -1498,6 +1504,10 @@ func runHarness() async {
     if arguments.first == "--cua-bench" {
         await CUABench.run()
         exit(0)
+    }
+    if arguments.first == "--live-e2e" {
+        let code = await LiveSelfTest.run(arguments: arguments)
+        exit(code)
     }
     if arguments.first == "--eval" || arguments.first == "--eval-dryrun" {
         do {

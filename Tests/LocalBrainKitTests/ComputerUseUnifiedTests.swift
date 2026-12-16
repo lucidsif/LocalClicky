@@ -772,7 +772,7 @@ final class ComputerUseUnifiedTests: XCTestCase {
             pixelHeight: 0,
             frontAppName: "Google Chrome",
             frontBundleID: "com.google.Chrome",
-            pageHost: "perenniala11y.com",
+            pageHost: "acme-widgets.example",
             accessibilitySummary: "[e1] text field \"Name\"\n[e2] text field \"Email\""
         )
         let userText = DriveModelInput.userText(history: [], observation: obs)
@@ -783,7 +783,7 @@ final class ComputerUseUnifiedTests: XCTestCase {
 
         // b) & c) ComputerUsePrompts.systemPrompt includes bottom-jump, multi-field batching, done summary,
         // and delimited capped personalFacts block across both modes.
-        let facts = "Name: Tawsif Ahmed\nEmail: tawsif@example.com"
+        let facts = "Name: Jordan Lee\nEmail: jordan@acme-widgets.example"
         let oversizedTail = "OVERFLOW_MARKER_SHOULD_BE_CAPPED"
         let oversizedFacts = String(repeating: "a", count: ComputerUsePrompts.maxPersonalFactsCharacters + 40) + oversizedTail
 
@@ -817,8 +817,8 @@ final class ComputerUseUnifiedTests: XCTestCase {
         }
 
         // d) URL form-filling request routes to Computer Use and extracts host cleanly.
-        let urlFormTask = "fill out the form at https://perenniala11y.com/"
+        let urlFormTask = "fill out the form at https://acme-widgets.example/contact"
         XCTAssertTrue(ComputerUseIntent.wantsComputerUse(urlFormTask))
-        XCTAssertEqual(DriveTask.host(in: urlFormTask), "perenniala11y.com")
+        XCTAssertEqual(DriveTask.host(in: urlFormTask), "acme-widgets.example")
     }
 }

@@ -110,6 +110,13 @@ private final class MockPiRPCSession: PiRPCSession, @unchecked Sendable {
 }
 
 private final class MockPiRPCTransport: PiRPCTransport, @unchecked Sendable {
+    struct ProbeVersionCall: Equatable, Sendable {
+        let executablePath: String
+        let workingDirectory: String?
+        let environment: [String: String]?
+        let timeoutSeconds: Double
+    }
+
     struct SpawnCall: Equatable, Sendable {
         let executablePath: String
         let arguments: [String]
@@ -120,6 +127,7 @@ private final class MockPiRPCTransport: PiRPCTransport, @unchecked Sendable {
     private let lock = NSLock()
     var versionResult: Result<String, Error> = .success("pi-t3 1.0.0")
     private(set) var probeVersionCalls: [(executablePath: String, timeoutSeconds: Double)] = []
+    private(set) var probeVersionDetailedCalls: [ProbeVersionCall] = []
     private(set) var spawnCalls: [SpawnCall] = []
     private var sessionFactory: @Sendable (SpawnCall) throws -> PiRPCSession
 
@@ -132,8 +140,29 @@ private final class MockPiRPCTransport: PiRPCTransport, @unchecked Sendable {
     }
 
     func probeVersion(executablePath: String, timeoutSeconds: Double) async -> Result<String, Error> {
+        await probeVersion(
+            executablePath: executablePath,
+            workingDirectory: nil,
+            environment: nil,
+            timeoutSeconds: timeoutSeconds
+        )
+    }
+
+    func probeVersion(
+        executablePath: String,
+        workingDirectory: String?,
+        environment: [String: String]?,
+        timeoutSeconds: Double
+    ) async -> Result<String, Error> {
+        let detailed = ProbeVersionCall(
+            executablePath: executablePath,
+            workingDirectory: workingDirectory,
+            environment: environment,
+            timeoutSeconds: timeoutSeconds
+        )
         lock.lock()
         probeVersionCalls.append((executablePath, timeoutSeconds))
+        probeVersionDetailedCalls.append(detailed)
         let result = versionResult
         lock.unlock()
         return result
@@ -257,6 +286,33 @@ final class PiHarnessClientTests: XCTestCase {
         XCTAssertNil(clean["PI_SRT_CONFIG"])
         XCTAssertNil(clean["T3_MCP_TOKEN"])
         XCTAssertNil(clean["UNLISTED_SECRET"])
+    }
+
+    func testSanitizedProcessEnvironmentAugmentsGUIPathWithoutWeakeningStripping() {
+        let clean = PiSecurityPolicy.sanitizedProcessEnvironment(
+            from: [
+                "PATH": "/usr/bin:/bin",
+                "NODE_OPTIONS": "--evil",
+                "MAPLE_LOCAL_KEY": "secret",
+                "STUDIO_BROKER_TOKEN": "secret-broker",
+                "PYTHONPATH": "/tmp/py",
+                "PI_SRT_CONFIG": "/tmp/srt.json",
+                "T3_MCP_TOKEN": "secret-mcp",
+            ],
+            homeDirectory: "/Users/tester"
+        )
+
+        XCTAssertEqual(clean["HOME"], "/Users/tester")
+        XCTAssertEqual(
+            clean["PATH"],
+            "/usr/bin:/bin:/Users/tester/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/sbin:/sbin"
+        )
+        XCTAssertNil(clean["NODE_OPTIONS"])
+        XCTAssertNil(clean["MAPLE_LOCAL_KEY"])
+        XCTAssertNil(clean["STUDIO_BROKER_TOKEN"])
+        XCTAssertNil(clean["PYTHONPATH"])
+        XCTAssertNil(clean["PI_SRT_CONFIG"])
+        XCTAssertNil(clean["T3_MCP_TOKEN"])
     }
 
     func testLaunchArgumentsMatchCanonicalSecurityPolicy() {
@@ -1707,6 +1763,57 @@ final class PiHarnessClientTests: XCTestCase {
             warmSession.sentObjects.filter { ($0["type"] as? String) == "get_available_models" }.count,
             1
         )
+
+        await client.shutdown()
+    }
+
+    func testMapleProbeForwardsWorkingDirectoryAndSanitizedEnvironmentToProbeVersion() async {
+        let discoverySession = MockPiRPCSession { cmd, session in
+            guard (cmd["type"] as? String) == "get_available_models",
+                  let id = cmd["id"] as? String else { return }
+            session.emitJSON([
+                "type": "response",
+                "id": id,
+                "command": "get_available_models",
+                "success": true,
+                "data": [
+                    "models": [
+                        ["provider": "maple", "id": "kimi-k3-1-pro", "input": ["text"]],
+                    ],
+                ],
+            ])
+        }
+
+        let transport = MockPiRPCTransport(versionResult: .success("pi-maple 1.2.3")) { _ in discoverySession }
+        let client = PiHarnessClient(
+            backend: .piMaple,
+            transport: transport,
+            workingDirectory: "/Users/tester/code/LocalClicky",
+            homeDirectory: "/Users/tester",
+            environmentProvider: {
+                [
+                    "PATH": "/usr/bin:/bin",
+                    "HOME": "/Users/tester",
+                    "NODE_OPTIONS": "--evil",
+                    "MAPLE_LOCAL_KEY": "secret",
+                    "T3_MCP_TOKEN": "secret-mcp",
+                ]
+            }
+        )
+
+        let status = await client.probe()
+        XCTAssertTrue(status.ready)
+        XCTAssertEqual(transport.probeVersionDetailedCalls.count, 1)
+
+        let call = transport.probeVersionDetailedCalls[0]
+        XCTAssertEqual(call.executablePath, "/Users/tester/.local/bin/pi-maple")
+        XCTAssertEqual(call.workingDirectory, "/Users/tester/code/LocalClicky")
+        XCTAssertEqual(call.timeoutSeconds, 10.0)
+        XCTAssertEqual(call.environment?["PATH"], "/usr/bin:/bin")
+        XCTAssertEqual(call.environment?["HOME"], "/Users/tester")
+        XCTAssertNil(call.environment?["NODE_OPTIONS"])
+        XCTAssertNil(call.environment?["MAPLE_LOCAL_KEY"])
+        XCTAssertNil(call.environment?["T3_MCP_TOKEN"])
 
         await client.shutdown()
     }

@@ -129,12 +129,15 @@ final class PiHarnessRuntime {
         }
 
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty, isExistingDirectory(trimmed) {
+        if !trimmed.isEmpty,
+           isExistingDirectory(trimmed),
+           PiSecurityPolicy.isAllowedMapleWorkingDirectory(trimmed, homeDirectory: home) {
             return trimmed
         }
 
         let defaultDir = ModelPreferences.defaultMapleWorkingDirectory
-        if isExistingDirectory(defaultDir) {
+        if isExistingDirectory(defaultDir),
+           PiSecurityPolicy.isAllowedMapleWorkingDirectory(defaultDir, homeDirectory: home) {
             return defaultDir
         }
 
@@ -155,6 +158,6 @@ final class PiHarnessRuntime {
             }
         }
 
-        return trimmed.isEmpty ? defaultDir : trimmed
+        return defaultDir
     }
 }

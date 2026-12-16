@@ -12,8 +12,8 @@
       "sh",
       "mjs"
     ],
-    "analyzedAt": "2026-12-16T02:39:51.378Z",
-    "gitCommitHash": "c7fc8e6"
+    "analyzedAt": "2026-12-16T03:06:58.185Z",
+    "gitCommitHash": "f34b456"
   },
   "nodes": [
     {
@@ -52,9 +52,9 @@
       "name": "README.md",
       "filePath": "README.md",
       "layer": "config-docs",
-      "lines": 689,
+      "lines": 691,
       "exports": [],
-      "summary": "README.md (689 lines)",
+      "summary": "README.md (691 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -500,7 +500,7 @@
       "name": "ComputerUseRefIndex.swift",
       "filePath": "Sources/LocalBrainKit/ComputerUseRefIndex.swift",
       "layer": "routing-inference",
-      "lines": 405,
+      "lines": 408,
       "exports": [
         "AXIndexedElement",
         "ComputerUseRefFormatter",
@@ -1354,7 +1354,7 @@
       "name": "PiHarnessClient.swift",
       "filePath": "Sources/LocalBrainKit/PiHarnessClient.swift",
       "layer": "routing-inference",
-      "lines": 1640,
+      "lines": 1746,
       "exports": [
         "PiLaunchMode",
         "PiSecurityPolicy",
@@ -2699,7 +2699,7 @@
       "name": "PiProcessTransport.swift",
       "filePath": "Sources/LocalClicky/Local/PiProcessTransport.swift",
       "layer": "app-shell-voice",
-      "lines": 161,
+      "lines": 164,
       "exports": [
         "PiHarnessRuntime"
       ],
@@ -3493,12 +3493,38 @@
       "complexity": "high"
     },
     {
+      "id": "Sources/localbrain-harness/LiveSelfTest.swift",
+      "type": "file",
+      "name": "LiveSelfTest.swift",
+      "filePath": "Sources/localbrain-harness/LiveSelfTest.swift",
+      "layer": "tests-harness-scripts",
+      "lines": 2293,
+      "exports": [
+        "LiveScenarioID",
+        "LiveScenarioStatus",
+        "LiveScenarioResult",
+        "LiveSelfTestReport",
+        "ExportedPromptItem",
+        "ExportedPromptBundle",
+        "ImportedScenarioResponse",
+        "ImportedResponsesBundle",
+        "LiveSelfTestOptions",
+        "LiveSelfTest"
+      ],
+      "summary": "LiveSelfTest.swift  localbrain-harness   Autonomous Live E2E Self-Test & Self-Improve Harness (`--live-e2e`) covering  Studio Broker (`http://127.0.0.1:8895/v1`), T3 Maple (`~/.local/bin/pi-maple`),  and T3 Pi (`~/.local/bin/pi-t3`), plus o",
+      "tags": [
+        "tests-harness-scripts",
+        "swift"
+      ],
+      "complexity": "high"
+    },
+    {
       "id": "Sources/localbrain-harness/main.swift",
       "type": "file",
       "name": "main.swift",
       "filePath": "Sources/localbrain-harness/main.swift",
       "layer": "tests-harness-scripts",
-      "lines": 1539,
+      "lines": 1549,
       "exports": [
         "inkJPEG",
         "runSelfTest",
@@ -4551,12 +4577,13 @@
       "name": "PiHarnessClientTests.swift",
       "filePath": "Tests/LocalBrainKitTests/PiHarnessClientTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 1714,
+      "lines": 1821,
       "exports": [
+        "ProbeVersionCall",
         "SpawnCall",
         "PiHarnessClientTests"
       ],
-      "summary": "Exports: SpawnCall, PiHarnessClientTests",
+      "summary": "Exports: ProbeVersionCall, SpawnCall, PiHarnessClientTests",
       "tags": [
         "tests-harness-scripts",
         "swift"
@@ -5387,6 +5414,23 @@
         "usage"
       ],
       "summary": "run-systemone-sidecar.sh — Launch the local loopback-only System-1 sidecar (`/v1/systemone`) for LocalClicky's DriveFastChoiceSelector.  Defaults:   SYSTEMONE_HOST=127.0.0.1   SYSTEMONE_PORT=8311   SYSTEMONE_MODEL=omlab/VLX-Decide-1.0-2B  S",
+      "tags": [
+        "tests-harness-scripts",
+        "sh"
+      ],
+      "complexity": "medium"
+    },
+    {
+      "id": "scripts/self-test-loop.sh",
+      "type": "file",
+      "name": "self-test-loop.sh",
+      "filePath": "scripts/self-test-loop.sh",
+      "layer": "tests-harness-scripts",
+      "lines": 167,
+      "exports": [
+        "usage"
+      ],
+      "summary": "self-test-loop.sh — Autonomous offline + live E2E self-test and baseline comparison runner for LocalClicky (Studio Broker and/or T3 Maple).  Never loads/unloads/evicts Studio Broker resident models.",
       "tags": [
         "tests-harness-scripts",
         "sh"
@@ -8518,6 +8562,66 @@
       "description": "references LocalModels"
     },
     {
+      "source": "Sources/localbrain-harness/LiveSelfTest.swift",
+      "target": "Sources/LocalBrainKit/InferenceProvider.swift",
+      "type": "dependency",
+      "description": "references InferenceBackend, InferenceProvider, InferenceChatRequest"
+    },
+    {
+      "source": "Sources/localbrain-harness/LiveSelfTest.swift",
+      "target": "Sources/LocalBrainKit/AgentLoop.swift",
+      "type": "dependency",
+      "description": "references Observation, AgentWorld, AgentTarget"
+    },
+    {
+      "source": "Sources/localbrain-harness/LiveSelfTest.swift",
+      "target": "Sources/LocalBrainKit/ConversationalAdvocate.swift",
+      "type": "dependency",
+      "description": "references AdvocateBrief, AdvocatePreset, AdvocatePromptBuilder"
+    },
+    {
+      "source": "Sources/localbrain-harness/LiveSelfTest.swift",
+      "target": "Sources/LocalBrainKit/AgentRun.swift",
+      "type": "dependency",
+      "description": "references StepRecord, ActionEffect, AgentCaps"
+    },
+    {
+      "source": "Sources/localbrain-harness/LiveSelfTest.swift",
+      "target": "Sources/LocalBrainKit/ComputerUseRefIndex.swift",
+      "type": "dependency",
+      "description": "references AXIndexedElement, ComputerUseRefFormatter, ComputerUsePrompts"
+    },
+    {
+      "source": "Sources/localbrain-harness/LiveSelfTest.swift",
+      "target": "Sources/LocalBrainKit/AgentAction.swift",
+      "type": "dependency",
+      "description": "references AgentAction, KeyCombo"
+    },
+    {
+      "source": "Sources/localbrain-harness/LiveSelfTest.swift",
+      "target": "Sources/LocalBrainKit/DriveMode.swift",
+      "type": "dependency",
+      "description": "references DriveSettings, DriveModelInput"
+    },
+    {
+      "source": "Sources/localbrain-harness/LiveSelfTest.swift",
+      "target": "Sources/LocalBrainKit/ActionAdapter.swift",
+      "type": "dependency",
+      "description": "references ActionAdapter"
+    },
+    {
+      "source": "Sources/localbrain-harness/LiveSelfTest.swift",
+      "target": "Sources/LocalBrainKit/ConsentAnswer.swift",
+      "type": "dependency",
+      "description": "references ConsentAnswer"
+    },
+    {
+      "source": "Sources/localbrain-harness/LiveSelfTest.swift",
+      "target": "Sources/LocalBrainKit/DriveFastChoiceSelector.swift",
+      "type": "dependency",
+      "description": "references DriveFastChoiceSelector"
+    },
+    {
       "source": "Sources/localbrain-harness/main.swift",
       "target": "Sources/LocalBrainKit/InferenceProvider.swift",
       "type": "dependency",
@@ -10811,6 +10915,7 @@
       "nodes": [
         "Sources/localbrain-harness/CUABench.swift",
         "Sources/localbrain-harness/EvalSuite.swift",
+        "Sources/localbrain-harness/LiveSelfTest.swift",
         "Sources/localbrain-harness/main.swift",
         "Tests/LocalBrainKitTests/AccessibilitySummaryTests.swift",
         "Tests/LocalBrainKitTests/AccessibilityTargetAppTests.swift",
@@ -10922,6 +11027,7 @@
         "scripts/release.sh",
         "scripts/repo-map/build-graph.mjs",
         "scripts/run-systemone-sidecar.sh",
+        "scripts/self-test-loop.sh",
         "scripts/setup.sh",
         "scripts/update.sh",
         "scripts/web-install.sh"

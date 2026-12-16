@@ -669,12 +669,14 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full pipeline.
 ## Verify the brain without the GUI
 
 ```bash
-swift test                                                # 1,441/1,441 offline unit tests (LocalBrainKitTests + LocalClickyActionsTests)
+swift test                                                # 1,443/1,443 offline unit tests (LocalBrainKitTests + LocalClickyActionsTests)
 swift run localbrain-harness --selftest                  # unit checks: parser, router, prompts, safety
 swift run localbrain-harness --providers                 # probe Studio Broker, T3 Pi, and T3 Maple
 swift run localbrain-harness --ping studio-broker        # live streaming turn against Studio Broker
 swift run localbrain-harness --drive-sim                 # headless AgentLoop + DriveModelGuard simulation (Vision+AX & text-only Maple AX-only)
 swift run localbrain-harness --cua-bench                 # offline Hybrid CUA & System-1 benchmark (Suites 1-6, 32/32 PASS, -66.7% streaming TTFA)
+swift run localbrain-harness --live-e2e --backend studio-broker  # 7-scenario live E2E self-test (form fill, System-1 logprobs, Bengali, Advocate, Answer Cue, TTS; supports pi-maple & --compare)
+./scripts/self-test-loop.sh --backend both               # autonomous offline + live Studio & Maple self-test and regression diff loop
 swift run localbrain-harness --visual-probe studio-broker # live Phase 1 & Phase 2 (2D/3D) visual probes (or pi-maple / pi-t3)
 swift run localbrain-harness --probe-browser-page        # zero-model local AX browser page read diagnostic (optional filter: safari|chrome|…)
 swift run localbrain-harness --webreach "latest mars news"  # the opt-in web tool, end-to-end
