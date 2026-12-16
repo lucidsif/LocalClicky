@@ -12,8 +12,8 @@
       "sh",
       "mjs"
     ],
-    "analyzedAt": "2026-12-16T03:06:58.185Z",
-    "gitCommitHash": "f34b456"
+    "analyzedAt": "2026-12-16T06:55:19.617Z",
+    "gitCommitHash": "4d40edb"
   },
   "nodes": [
     {
@@ -765,7 +765,7 @@
       "name": "DriveFastChoiceSelector.swift",
       "filePath": "Sources/LocalBrainKit/DriveFastChoiceSelector.swift",
       "layer": "agents-actions-safety",
-      "lines": 276,
+      "lines": 387,
       "exports": [
         "FastChoiceThreshold",
         "DriveFastChoiceSelector"
@@ -1768,6 +1768,23 @@
       "complexity": "high"
     },
     {
+      "id": "Sources/LocalBrainKit/SpeculativePrefetchPolicy.swift",
+      "type": "file",
+      "name": "SpeculativePrefetchPolicy.swift",
+      "filePath": "Sources/LocalBrainKit/SpeculativePrefetchPolicy.swift",
+      "layer": "routing-inference",
+      "lines": 60,
+      "exports": [
+        "SpeculativePrefetchPolicy"
+      ],
+      "summary": "SpeculativePrefetchPolicy.swift  LocalBrainKit   Rules for speculative read-only Accessibility, browser host, and screenshot  prefetching started on push-to-talk key down and reused on Drive Step 1.",
+      "tags": [
+        "routing-inference",
+        "swift"
+      ],
+      "complexity": "low"
+    },
+    {
       "id": "Sources/LocalBrainKit/SpeechMarkScheduler.swift",
       "type": "file",
       "name": "SpeechMarkScheduler.swift",
@@ -2347,8 +2364,9 @@
       "name": "DriveAgentRun.swift",
       "filePath": "Sources/LocalClicky/Agent/DriveAgentRun.swift",
       "layer": "agents-actions-safety",
-      "lines": 1963,
+      "lines": 2065,
       "exports": [
+        "DriveInitialPrefetch",
         "DriveAgentRun"
       ],
       "summary": "DriveAgentRun.swift  LocalClicky   One model-driven \"drive the mac\" run in the app: the AgentWorld that AgentLoop drives.  Per step it captures the display holding the front app's window, harvests a bounded  Accessibility summary, calls the",
@@ -2436,7 +2454,7 @@
       "name": "CompanionManager.swift",
       "filePath": "Sources/LocalClicky/App/CompanionManager.swift",
       "layer": "app-shell-voice",
-      "lines": 8095,
+      "lines": 8239,
       "exports": [
         "CompanionVoiceState",
         "RecentTurnSummary",
@@ -3449,7 +3467,7 @@
       "name": "CUABench.swift",
       "filePath": "Sources/localbrain-harness/CUABench.swift",
       "layer": "tests-harness-scripts",
-      "lines": 1323,
+      "lines": 1386,
       "exports": [
         "CUABench"
       ],
@@ -3498,7 +3516,7 @@
       "name": "LiveSelfTest.swift",
       "filePath": "Sources/localbrain-harness/LiveSelfTest.swift",
       "layer": "tests-harness-scripts",
-      "lines": 2293,
+      "lines": 4036,
       "exports": [
         "LiveScenarioID",
         "LiveScenarioStatus",
@@ -3509,6 +3527,7 @@
         "ImportedScenarioResponse",
         "ImportedResponsesBundle",
         "LiveSelfTestOptions",
+        "Stage",
         "LiveSelfTest"
       ],
       "summary": "LiveSelfTest.swift  localbrain-harness   Autonomous Live E2E Self-Test & Self-Improve Harness (`--live-e2e`) covering  Studio Broker (`http://127.0.0.1:8895/v1`), T3 Maple (`~/.local/bin/pi-maple`),  and T3 Pi (`~/.local/bin/pi-t3`), plus o",
@@ -4969,6 +4988,23 @@
       "complexity": "high"
     },
     {
+      "id": "Tests/LocalBrainKitTests/SpeculativePrefetchTests.swift",
+      "type": "file",
+      "name": "SpeculativePrefetchTests.swift",
+      "filePath": "Tests/LocalBrainKitTests/SpeculativePrefetchTests.swift",
+      "layer": "tests-harness-scripts",
+      "lines": 202,
+      "exports": [
+        "SpeculativePrefetchTests"
+      ],
+      "summary": "Exports: SpeculativePrefetchTests",
+      "tags": [
+        "tests-harness-scripts",
+        "swift"
+      ],
+      "complexity": "medium"
+    },
+    {
       "id": "Tests/LocalBrainKitTests/SpeechMarkSchedulerTests.swift",
       "type": "file",
       "name": "SpeechMarkSchedulerTests.swift",
@@ -5094,7 +5130,7 @@
       "name": "SystemOneFastDriveTests.swift",
       "filePath": "Tests/LocalBrainKitTests/SystemOneFastDriveTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 1117,
+      "lines": 1194,
       "exports": [
         "SystemOneFastDriveTests"
       ],
@@ -5145,7 +5181,7 @@
       "name": "VisualStageTests.swift",
       "filePath": "Tests/LocalBrainKitTests/VisualStageTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 1009,
+      "lines": 1016,
       "exports": [
         "VisualStageTests"
       ],
@@ -5409,11 +5445,11 @@
       "name": "run-systemone-sidecar.sh",
       "filePath": "scripts/run-systemone-sidecar.sh",
       "layer": "tests-harness-scripts",
-      "lines": 148,
+      "lines": 202,
       "exports": [
         "usage"
       ],
-      "summary": "run-systemone-sidecar.sh — Launch the local loopback-only System-1 sidecar (`/v1/systemone`) for LocalClicky's DriveFastChoiceSelector.  Defaults:   SYSTEMONE_HOST=127.0.0.1   SYSTEMONE_PORT=8311   SYSTEMONE_MODEL=omlab/VLX-Decide-1.0-2B  S",
+      "summary": "run-systemone-sidecar.sh — Launch the local loopback-only System-1 sidecar (`/v1/systemone`) for LocalClicky's DriveFastChoiceSelector.  Defaults:   SYSTEMONE_HOST=127.0.0.1   SYSTEMONE_PORT=8311   SYSTEMONE_MODEL=omlab/VLX-Decide-1.0-2B   ",
       "tags": [
         "tests-harness-scripts",
         "sh"
@@ -6084,6 +6120,12 @@
       "description": "references AgentAction"
     },
     {
+      "source": "Sources/LocalBrainKit/DriveFastChoiceSelector.swift",
+      "target": "Sources/LocalBrainKit/SendGuard.swift",
+      "type": "dependency",
+      "description": "references SendGuard"
+    },
+    {
       "source": "Sources/LocalBrainKit/DriveLoopGuard.swift",
       "target": "Sources/LocalBrainKit/AgentAction.swift",
       "type": "dependency",
@@ -6630,6 +6672,12 @@
       "description": "references SpokenLanguageDetector"
     },
     {
+      "source": "Sources/LocalBrainKit/SpeculativePrefetchPolicy.swift",
+      "target": "Sources/LocalBrainKit/RiskGate.swift",
+      "type": "dependency",
+      "description": "references RiskGate"
+    },
+    {
       "source": "Sources/LocalBrainKit/SpeechMarkScheduler.swift",
       "target": "Sources/LocalBrainKit/CustomSites.swift",
       "type": "dependency",
@@ -6799,6 +6847,12 @@
     },
     {
       "source": "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
+      "target": "Sources/localbrain-harness/LiveSelfTest.swift",
+      "type": "dependency",
+      "description": "references Stage"
+    },
+    {
+      "source": "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
       "target": "Sources/LocalBrainKit/InkStroke.swift",
       "type": "dependency",
       "description": "references InkMarkKind"
@@ -6808,12 +6862,6 @@
       "target": "Sources/LocalBrainKit/LocalPrompts.swift",
       "type": "dependency",
       "description": "references LocalPrompts"
-    },
-    {
-      "source": "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
-      "target": "Sources/LocalBrainKit/PointingTarget.swift",
-      "type": "dependency",
-      "description": "references PointingTarget"
     },
     {
       "source": "Sources/LocalBrainKit/VisualStage.swift",
@@ -7137,7 +7185,7 @@
       "source": "Sources/LocalClicky/Agent/DriveAgentRun.swift",
       "target": "Sources/LocalClickyActions/ActionBackend.swift",
       "type": "dependency",
-      "description": "references ActionBackend, ActionBackends, ScreenElement"
+      "description": "references ScreenElement, ActionBackend, ActionBackends"
     },
     {
       "source": "Sources/LocalClicky/Agent/DriveAgentRun.swift",
@@ -7329,7 +7377,7 @@
       "source": "Sources/LocalClicky/App/CompanionManager.swift",
       "target": "Sources/LocalBrainKit/BrowserPageContext.swift",
       "type": "dependency",
-      "description": "references BrowserPageIntent, BrowserPageSnapshot, BrowserPageContext"
+      "description": "references BrowserPageContext, BrowserPageIntent, BrowserPageSnapshot"
     },
     {
       "source": "Sources/LocalClicky/App/LocalClickyApp.swift",
@@ -8581,6 +8629,12 @@
     },
     {
       "source": "Sources/localbrain-harness/LiveSelfTest.swift",
+      "target": "Sources/LocalBrainKit/VisualStage.swift",
+      "type": "dependency",
+      "description": "references VisualStagePrompts, VisualStageIntent, VisualStageParser"
+    },
+    {
+      "source": "Sources/localbrain-harness/LiveSelfTest.swift",
       "target": "Sources/LocalBrainKit/AgentRun.swift",
       "type": "dependency",
       "description": "references StepRecord, ActionEffect, AgentCaps"
@@ -8590,6 +8644,12 @@
       "target": "Sources/LocalBrainKit/ComputerUseRefIndex.swift",
       "type": "dependency",
       "description": "references AXIndexedElement, ComputerUseRefFormatter, ComputerUsePrompts"
+    },
+    {
+      "source": "Sources/localbrain-harness/LiveSelfTest.swift",
+      "target": "Sources/LocalBrainKit/ActionAdapter.swift",
+      "type": "dependency",
+      "description": "references ActionAdapter, ParsedReply"
     },
     {
       "source": "Sources/localbrain-harness/LiveSelfTest.swift",
@@ -8605,21 +8665,9 @@
     },
     {
       "source": "Sources/localbrain-harness/LiveSelfTest.swift",
-      "target": "Sources/LocalBrainKit/ActionAdapter.swift",
-      "type": "dependency",
-      "description": "references ActionAdapter"
-    },
-    {
-      "source": "Sources/localbrain-harness/LiveSelfTest.swift",
       "target": "Sources/LocalBrainKit/ConsentAnswer.swift",
       "type": "dependency",
       "description": "references ConsentAnswer"
-    },
-    {
-      "source": "Sources/localbrain-harness/LiveSelfTest.swift",
-      "target": "Sources/LocalBrainKit/DriveFastChoiceSelector.swift",
-      "type": "dependency",
-      "description": "references DriveFastChoiceSelector"
     },
     {
       "source": "Sources/localbrain-harness/main.swift",
@@ -8665,6 +8713,12 @@
     },
     {
       "source": "Sources/localbrain-harness/main.swift",
+      "target": "Sources/localbrain-harness/LiveSelfTest.swift",
+      "type": "dependency",
+      "description": "references Stage, LiveSelfTest"
+    },
+    {
+      "source": "Sources/localbrain-harness/main.swift",
       "target": "Sources/LocalBrainKit/AccessibilitySummary.swift",
       "type": "dependency",
       "description": "references AccessibilitySummary, AccessibilityElementRecord"
@@ -8674,12 +8728,6 @@
       "target": "Sources/LocalBrainKit/AccessibilityTargetApp.swift",
       "type": "dependency",
       "description": "references AccessibilityWindowInfo, AccessibilityTargetApp"
-    },
-    {
-      "source": "Sources/localbrain-harness/main.swift",
-      "target": "Sources/LocalBrainKit/AccessibilityTreeWalk.swift",
-      "type": "dependency",
-      "description": "references AccessibilityTreeWalk, AccessibilityLinkResolver"
     },
     {
       "source": "Tests/LocalBrainKitTests/AccessibilitySummaryTests.swift",
@@ -10356,6 +10404,12 @@
       "description": "references AdvocateBrief, AdvocateSessionState, AdvocateTranscriptTurn"
     },
     {
+      "source": "Tests/LocalBrainKitTests/SpeculativePrefetchTests.swift",
+      "target": "Sources/LocalBrainKit/SpeculativePrefetchPolicy.swift",
+      "type": "dependency",
+      "description": "references SpeculativePrefetchPolicy"
+    },
+    {
       "source": "Tests/LocalBrainKitTests/SpeechMarkSchedulerTests.swift",
       "target": "Sources/LocalBrainKit/SpeechMarkScheduler.swift",
       "type": "dependency",
@@ -10558,6 +10612,12 @@
       "target": "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
       "type": "dependency",
       "description": "references TurnPromptPlanner, TurnTargetPlanner"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/VisualStageTests.swift",
+      "target": "Sources/localbrain-harness/LiveSelfTest.swift",
+      "type": "dependency",
+      "description": "references Stage"
     },
     {
       "source": "Tests/LocalBrainKitTests/VisualStageTests.swift",
@@ -10771,6 +10831,7 @@
         "Sources/LocalBrainKit/PiHarnessClient.swift",
         "Sources/LocalBrainKit/SelectionContext.swift",
         "Sources/LocalBrainKit/SpeakerVoiceTracker.swift",
+        "Sources/LocalBrainKit/SpeculativePrefetchPolicy.swift",
         "Sources/LocalBrainKit/SpokenLanguage.swift",
         "Sources/LocalBrainKit/SpokenTextSanitizer.swift",
         "Sources/LocalBrainKit/SpokenTextSegmenter.swift",
@@ -11000,6 +11061,7 @@
         "Tests/LocalBrainKitTests/SketchStreamTests.swift",
         "Tests/LocalBrainKitTests/SketchTemplateTests.swift",
         "Tests/LocalBrainKitTests/SpeakerVoiceTrackerTests.swift",
+        "Tests/LocalBrainKitTests/SpeculativePrefetchTests.swift",
         "Tests/LocalBrainKitTests/SpeechMarkSchedulerTests.swift",
         "Tests/LocalBrainKitTests/SpelledAddressTests.swift",
         "Tests/LocalBrainKitTests/SpokenTextSanitizerTests.swift",

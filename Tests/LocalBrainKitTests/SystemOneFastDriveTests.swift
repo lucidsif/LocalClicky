@@ -503,16 +503,20 @@ final class SystemOneFastDriveTests: XCTestCase {
     func testDriveFastChoiceSelectorEligibility() {
         let twoRefs = makeAXElements(count: 2)
         let fiftyTwoRefs = makeAXElements(count: 52)
+        let oneHundredEightyRefs = makeAXElements(count: 180)
+        let fiveHundredRefs = makeAXElements(count: 500)
         let oneRef = makeAXElements(count: 1)
-        let fiftyThreeRefs = makeAXElements(count: 53)
+        let fiveHundredOneRefs = makeAXElements(count: 501)
 
         XCTAssertTrue(DriveFastChoiceSelector.isEligible(task: "click Compose", elements: twoRefs))
         XCTAssertTrue(DriveFastChoiceSelector.isEligible(task: "select the Inbox tab", elements: fiftyTwoRefs))
+        XCTAssertTrue(DriveFastChoiceSelector.isEligible(task: "click Button 147", elements: oneHundredEightyRefs))
+        XCTAssertTrue(DriveFastChoiceSelector.isEligible(task: "click Button 500", elements: fiveHundredRefs))
 
         // Out-of-bounds element counts
         XCTAssertFalse(DriveFastChoiceSelector.isEligible(task: "click Compose", elements: []))
         XCTAssertFalse(DriveFastChoiceSelector.isEligible(task: "click Compose", elements: oneRef))
-        XCTAssertFalse(DriveFastChoiceSelector.isEligible(task: "click Compose", elements: fiftyThreeRefs))
+        XCTAssertFalse(DriveFastChoiceSelector.isEligible(task: "click Compose", elements: fiveHundredOneRefs))
 
         // Empty task
         XCTAssertFalse(DriveFastChoiceSelector.isEligible(task: "   \n ", elements: twoRefs))
@@ -580,6 +584,79 @@ final class SystemOneFastDriveTests: XCTestCase {
         )
         XCTAssertNil(reqWithoutDisplay.candidates[0].normalizedBBox)
         XCTAssertEqual(reqWithoutDisplay.options.last, DriveFastChoiceSelector.escalateChoice)
+    }
+
+    func testLargeScreenShortlistRetainsTargetRefUnderBudget() throws {
+        var elements: [AXIndexedElement] = []
+        elements.reserveCapacity(180)
+        let roles = ["AXStaticText", "AXMenuItem", "AXLink", "AXTab", "AXButton", "AXTextField"]
+
+        for i in 1...180 {
+            let role = roles[(i - 1) % roles.count]
+            let isTarget = (i == 147)
+            let isSecureDecoy = (i == 12)
+            let label: String
+            if isTarget {
+                label = "Export PDF"
+            } else if isSecureDecoy {
+                label = "Export PDF"
+            } else if i == 30 {
+                label = "Export Workspace"
+            } else if i == 75 {
+                label = "PDF Preview"
+            } else {
+                label = "Chrome Toolbar Item \(i)"
+            }
+            elements.append(AXIndexedElement(
+                ref: "e\(i)",
+                role: isTarget ? "AXButton" : role,
+                label: label,
+                frame: CGRect(x: Double((i % 10) * 110), y: Double((i / 10) * 34), width: 100, height: 28),
+                canPress: isTarget || role == "AXButton" || role == "AXMenuItem" || role == "AXTab",
+                isSecure: isSecureDecoy
+            ))
+        }
+
+        let task = "click Export PDF"
+        XCTAssertTrue(DriveFastChoiceSelector.isEligible(task: task, elements: elements))
+
+        let start = CFAbsoluteTimeGetCurrent()
+        let shortlisted = DriveFastChoiceSelector.shortlistCandidates(task: task, elements: elements)
+        let elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1000.0
+
+        XCTAssertEqual(shortlisted.count, DriveFastChoiceSelector.shortlistLimit)
+        XCTAssertLessThan(elapsedMs, 20.0, "Expected pre-shortlist < 20 ms, got \(elapsedMs) ms")
+        XCTAssertFalse(shortlisted.contains { $0.isSecure })
+        XCTAssertTrue(
+            shortlisted.prefix(3).contains { $0.ref == "e147" && $0.label == "Export PDF" },
+            "Expected e147 in top 3, got \(shortlisted.prefix(3).map { "\($0.ref):\($0.label)" })"
+        )
+
+        let request = DriveFastChoiceSelector.buildRequest(
+            task: task,
+            frontAppName: "Google Chrome",
+            elements: elements,
+            displayFrame: CGRect(x: 0, y: 0, width: 1440, height: 900)
+        )
+        XCTAssertLessThanOrEqual(request.options.count, DriveFastChoiceSelector.shortlistLimit + 1)
+        XCTAssertEqual(request.candidates.count, DriveFastChoiceSelector.shortlistLimit)
+        XCTAssertEqual(request.options.last, DriveFastChoiceSelector.escalateChoice)
+
+        let targetCandidate = try XCTUnwrap(request.candidates.first { $0.ref == "e147" })
+        XCTAssertEqual(targetCandidate.label, "Export PDF")
+
+        let resolved = DriveFastChoiceSelector.resolveAction(
+            result: SystemOneChoiceResult(
+                choice: "[e147] button Export PDF",
+                confidence: 0.91,
+                margin: 0.78,
+                latencyMs: 12.0,
+                source: .omlxLogprobs,
+                matchedCandidate: targetCandidate
+            ),
+            threshold: .balanced
+        )
+        XCTAssertEqual(resolved, .clickRef(ref: "e147", label: "Export PDF"))
     }
 
     func testDriveFastChoiceSelectorResolveActionAndBalancedThreshold() {

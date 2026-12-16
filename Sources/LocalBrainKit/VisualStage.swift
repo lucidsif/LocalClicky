@@ -39,7 +39,7 @@ public enum VisualStageIntent {
     ]
 
     private static let direct3DVisualNounPattern =
-        #"\b(?:3d|three[\s-]dimensional)\s+(?:model|visualization|visualisation|view|diagram|render|scene|cutaway|sketch|drawing)\s+of\b"#
+        #"\b(?:3d|three[\s-]dimensional)\s+(?:models?|visualizations?|visualisations?|views?|diagrams?|renders?|renderings?|scenes?|cutaways?|sketches?|drawings?|animations?|simulations?|sculpts?|sculptures?|figures?)\s+of\b"#
 
     private static let threeDGeometryPatterns: [String] = [
         // Mathematical & spatial geometry
@@ -263,7 +263,7 @@ public enum VisualStageIntent {
         #"\bmap\s+out\b"#,
     ]
 
-    private static let threeDDisplayVerbPattern = #"\b(?:show|render|display|model|plot|graph|build|create|make|rotate|spin)\b"#
+    private static let threeDDisplayVerbPattern = #"\b(?:show|render|display|model|plot|graph|build|create|make|generate|produce|sculpt|design|rotate|spin)\b|\bdo\s+(?:a|an|the|me\s+a|me\s+an|me\s+the)\b|\bgive\s+me\b"#
 
     private static let plainQuestionPrefixes: [String] = [
         "what is ", "what's ", "whats ", "what are ", "what does ", "what do ",

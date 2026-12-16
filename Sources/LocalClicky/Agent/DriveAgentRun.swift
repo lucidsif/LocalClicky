@@ -16,6 +16,32 @@ import Combine
 import LocalBrainKit
 import LocalClickyActions
 
+struct DriveInitialPrefetch: Sendable {
+    let pid: pid_t
+    let bundleID: String
+    let appName: String
+    let capturedAtNanoseconds: UInt64
+    let windowFrame: CGRect?
+    let pageHost: String?
+    let liveElements: [ScreenElement]
+    let capture: CompanionScreenCapture?
+    let axWalkMs: Double
+
+    func withCapture(_ capture: CompanionScreenCapture, capturedAtNanoseconds: UInt64) -> DriveInitialPrefetch {
+        DriveInitialPrefetch(
+            pid: pid,
+            bundleID: bundleID,
+            appName: appName,
+            capturedAtNanoseconds: min(self.capturedAtNanoseconds, capturedAtNanoseconds),
+            windowFrame: windowFrame,
+            pageHost: pageHost,
+            liveElements: liveElements,
+            capture: capture,
+            axWalkMs: axWalkMs
+        )
+    }
+}
+
 @MainActor
 final class DriveAgentRun: AgentWorld {
     private static let appLaunchSettleSeconds = 0.4
@@ -120,6 +146,7 @@ final class DriveAgentRun: AgentWorld {
     private var currentBatchTotal: Int = 0
     private var currentBatchIndex: Int = 0
     private var loadedUserAppSkills: [AppSkillHint] = []
+    private var pendingInitialPrefetch: DriveInitialPrefetch?
 
     private(set) var isActive = false
     private(set) var isAsking = false {
@@ -192,9 +219,11 @@ final class DriveAgentRun: AgentWorld {
         task: String,
         foreground: Bool,
         taskHost: String?,
+        initialPrefetch: DriveInitialPrefetch? = nil,
         onEnd: @escaping @MainActor (AgentRunEnd) -> Void
     ) {
         taskText = task
+        pendingInitialPrefetch = initialPrefetch
         steps = DriveStepList(total: caps.maxSteps)
         stopFlag = false
         isDismissed = false
@@ -248,9 +277,19 @@ final class DriveAgentRun: AgentWorld {
             if (initialHost?.isEmpty ?? true),
                initialPid != 0,
                let bundleID = initialBundleID,
-               Self.isBrowser(bundleIdentifier: bundleID),
-               let pageURL = await self.backend.pageState(pid: initialPid)?.pageURL {
-                initialHost = RiskGate.host(of: pageURL)
+               Self.isBrowser(bundleIdentifier: bundleID) {
+                if let initialPrefetch,
+                   initialPrefetch.pid == initialPid,
+                   let prefetchedHost = initialPrefetch.pageHost {
+                    let ageSeconds = Double(DispatchTime.now().uptimeNanoseconds &- initialPrefetch.capturedAtNanoseconds) / 1_000_000_000.0
+                    if ageSeconds >= 0 && ageSeconds <= SpeculativePrefetchPolicy.maxReuseAgeSeconds {
+                        initialHost = prefetchedHost
+                    }
+                }
+                if (initialHost?.isEmpty ?? true),
+                   let pageURL = await self.backend.pageState(pid: initialPid)?.pageURL {
+                    initialHost = RiskGate.host(of: pageURL)
+                }
             }
             self.panel.setActiveSkillName(
                 self.resolvedSkillBadge(bundleID: initialBundleID, pageHost: initialHost)
@@ -406,6 +445,7 @@ final class DriveAgentRun: AgentWorld {
         currentBatchTotal = 0
         currentBatchIndex = 0
         preferredTargetBundleID = nil
+        pendingInitialPrefetch = nil
         panel.setPhaseStatus(nil)
         panel.setBatchProgressLabel(nil)
         stopForegroundInterlocks()
@@ -501,11 +541,46 @@ final class DriveAgentRun: AgentWorld {
         indexedElements.removeAll()
         currentIndexedElements.removeAll()
 
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? NSScreen.main?.frame.height ?? 0
+
+        if currentStepNumber == 1, let prefetch = pendingInitialPrefetch {
+            pendingInitialPrefetch = nil
+            let ageSeconds = Double(DispatchTime.now().uptimeNanoseconds &- prefetch.capturedAtNanoseconds) / 1_000_000_000.0
+            if SpeculativePrefetchPolicy.shouldReuse(
+                ageSeconds: ageSeconds,
+                capturedPid: prefetch.pid,
+                currentPid: pid,
+                capturedBundleID: prefetch.bundleID,
+                currentBundleID: frontBundleID,
+                requiresCapture: executionMode != .accessibilityOnly,
+                hasCapture: prefetch.capture != nil
+            ) {
+                lastWindowFrame = prefetch.windowFrame
+                let focusAppKitPoint = prefetch.windowFrame.map {
+                    CGPoint(x: $0.midX, y: primaryHeight - $0.midY)
+                }
+                panel.setPhaseStatus("Prefetched · 0 ms observe")
+                return await buildObservation(
+                    frontAppName: frontAppName,
+                    frontBundleID: frontBundleID,
+                    windowFrame: prefetch.windowFrame,
+                    focusAppKitPoint: focusAppKitPoint,
+                    primaryHeight: primaryHeight,
+                    pageHost: prefetch.pageHost,
+                    capture: prefetch.capture,
+                    liveElements: prefetch.liveElements,
+                    measuredAXMs: prefetch.axWalkMs,
+                    allowGridFallback: false
+                )
+            }
+        } else if currentStepNumber == 1 {
+            pendingInitialPrefetch = nil
+        }
+
         if pid != 0, WebPageReading.needsAssistiveClientNudge(bundleIdentifier: frontBundleID) {
             await ensureWebContentAccess(pid: pid)
         }
 
-        let primaryHeight = NSScreen.screens.first?.frame.height ?? NSScreen.main?.frame.height ?? 0
         let windowFrame = pid != 0 ? await backend.focusedWindowFrame(pid: pid) : nil
         lastWindowFrame = windowFrame
 
@@ -543,6 +618,35 @@ final class DriveAgentRun: AgentWorld {
         }()
 
         let (pageHost, capture, liveElements) = await (pageHostTask, captureTask, elementsTask)
+        let axWalkMs = (ProcessInfo.processInfo.systemUptime - axStart) * 1000
+        return await buildObservation(
+            frontAppName: frontAppName,
+            frontBundleID: frontBundleID,
+            windowFrame: windowFrame,
+            focusAppKitPoint: focusAppKitPoint,
+            primaryHeight: primaryHeight,
+            pageHost: pageHost,
+            capture: capture,
+            liveElements: liveElements,
+            measuredAXMs: axWalkMs,
+            allowGridFallback: true,
+            gridFallbackStartTime: axStart
+        )
+    }
+
+    private func buildObservation(
+        frontAppName: String,
+        frontBundleID: String,
+        windowFrame: CGRect?,
+        focusAppKitPoint: CGPoint?,
+        primaryHeight: CGFloat,
+        pageHost: String?,
+        capture: CompanionScreenCapture?,
+        liveElements: [ScreenElement],
+        measuredAXMs: Double,
+        allowGridFallback: Bool,
+        gridFallbackStartTime: TimeInterval? = nil
+    ) async -> Observation {
         panel.setActiveSkillName(resolvedSkillBadge(bundleID: frontBundleID, pageHost: pageHost))
 
         let jpeg: Data
@@ -595,8 +699,7 @@ final class DriveAgentRun: AgentWorld {
 
         let summary: String
         if !indexed.isEmpty {
-            let axMs = (ProcessInfo.processInfo.systemUptime - axStart) * 1000
-            onAXWalkMeasured?(axMs)
+            onAXWalkMeasured?(measuredAXMs)
             summary = ComputerUseRefFormatter.diffSummary(
                 previous: previousIndexedElements,
                 current: indexed,
@@ -605,13 +708,13 @@ final class DriveAgentRun: AgentWorld {
             previousIndexedElements = indexed
         } else {
             previousIndexedElements = []
-            let probeRect: CGRect? = windowFrame ?? capture.map {
+            let probeRect: CGRect? = allowGridFallback ? (windowFrame ?? capture.map {
                 Self.cgRect(forAppKitRect: $0.displayFrame, primaryHeight: primaryHeight)
-            }
+            }) : nil
             if let probeRect {
                 let cgPoints = InkAccessibilityGrid.probePoints(in: probeRect, columns: 6, rows: 6)
                 let records = await AccessibilityHarvester.harvest(atCGPoints: cgPoints, inkRect: probeRect)
-                let axMs = (ProcessInfo.processInfo.systemUptime - axStart) * 1000
+                let axMs = gridFallbackStartTime.map { (ProcessInfo.processInfo.systemUptime - $0) * 1000 } ?? measuredAXMs
                 onAXWalkMeasured?(axMs)
                 let rawSummary = AccessibilitySummary.summarize(
                     records,
@@ -619,8 +722,7 @@ final class DriveAgentRun: AgentWorld {
                 )
                 summary = DriveSettings.clipped(summary: rawSummary, maxCharacters: maxChars)
             } else {
-                let axMs = (ProcessInfo.processInfo.systemUptime - axStart) * 1000
-                onAXWalkMeasured?(axMs)
+                onAXWalkMeasured?(measuredAXMs)
                 summary = ""
             }
         }

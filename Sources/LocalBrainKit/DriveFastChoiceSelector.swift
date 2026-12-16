@@ -30,7 +30,27 @@ public struct FastChoiceThreshold: Equatable, Sendable {
 public enum DriveFastChoiceSelector {
     public static let minCandidates = 2
     public static let maxCandidates = 52
+    public static let shortlistLimit = 32
+    public static let maxEligibleElements = 500
     public static let escalateChoice = "__escalate__"
+
+    private static let shortlistStopwords: Set<String> = [
+        "click", "press", "tap", "hit", "open", "select", "choose", "toggle",
+        "check", "uncheck", "go", "to", "the", "a", "an", "on", "in", "at",
+        "my", "this", "that", "please", "button", "link", "tab", "menu",
+        "item", "icon", "option",
+    ]
+
+    private static let interactiveRoles: Set<String> = [
+        "AXButton",
+        "AXLink",
+        "AXMenuItem",
+        "AXTab",
+        "AXRadioButton",
+        "AXCheckBox",
+        "AXPopUpButton",
+        "AXDisclosureTriangle",
+    ]
 
     private static let disallowedSubstrings: [String] = [
         "type ",
@@ -109,7 +129,7 @@ public enum DriveFastChoiceSelector {
         elements: [AXIndexedElement],
         history: [String] = []
     ) -> Bool {
-        guard (minCandidates...maxCandidates).contains(elements.count) else {
+        guard (minCandidates...maxEligibleElements).contains(elements.count) else {
             return false
         }
 
@@ -132,8 +152,95 @@ public enum DriveFastChoiceSelector {
         return true
     }
 
-    /// Converts up to `maxCandidates` (52) `AXIndexedElement` items into a
-    /// `SystemOneRequest` with normalized `0...1000` bounding boxes (when
+    /// Pure, deterministic Top-N lexical + interactive-role pre-shortlister for large
+    /// Accessibility trees. Drops secure fields, returns unchanged order when `<= maxCount`,
+    /// and preserves each element's original `ref` (`e147`, etc.).
+    public static func shortlistCandidates(
+        task: String,
+        elements: [AXIndexedElement],
+        maxCount: Int = shortlistLimit
+    ) -> [AXIndexedElement] {
+        guard maxCount > 0 else { return [] }
+
+        let safeElements = elements.filter { !$0.isSecure }
+        guard safeElements.count > maxCount else {
+            return safeElements
+        }
+
+        let taskNorm = SendGuard.normalize(task)
+        let taskTokens = taskNorm
+            .split(separator: " ")
+            .map(String.init)
+            .filter { !shortlistStopwords.contains($0) }
+        let targetPhrase = taskTokens.joined(separator: " ")
+
+        var seenTokens = Set<String>()
+        let uniqueTaskTokens = taskTokens.filter { seenTokens.insert($0).inserted }
+
+        var scored: [(index: Int, score: Int, element: AXIndexedElement)] = []
+        scored.reserveCapacity(safeElements.count)
+
+        for (index, element) in safeElements.enumerated() {
+            let labelNorm = SendGuard.normalize(element.label)
+            let labelWords = labelNorm.isEmpty ? [] : labelNorm.split(separator: " ").map(String.init)
+
+            let valueWords: [String]
+            if let rawValue = element.value, !rawValue.isEmpty {
+                let valueNorm = SendGuard.normalize(rawValue)
+                valueWords = valueNorm.isEmpty ? [] : valueNorm.split(separator: " ").map(String.init)
+            } else {
+                valueWords = []
+            }
+
+            let candidateWords = labelWords + valueWords
+            let candidateWordSet = Set(candidateWords)
+
+            var score = 0
+            if !labelNorm.isEmpty, !targetPhrase.isEmpty {
+                if labelNorm == targetPhrase {
+                    score += 100
+                } else if " \(labelNorm) ".contains(" \(targetPhrase) ")
+                    || " \(targetPhrase) ".contains(" \(labelNorm) ") {
+                    score += 65
+                }
+            }
+
+            for token in uniqueTaskTokens {
+                if candidateWordSet.contains(token) {
+                    score += 25
+                } else if token.count >= 3,
+                          candidateWords.contains(where: { word in
+                              word.contains(token) || (word.count >= 3 && token.contains(word))
+                          }) {
+                    score += 12
+                }
+            }
+
+            if interactiveRoles.contains(element.role) {
+                score += 8
+            }
+            if element.canPress {
+                score += 4
+            }
+            if element.label.contains(where: { !$0.isWhitespace && !$0.isNewline }) {
+                score += 2
+            }
+
+            scored.append((index: index, score: score, element: element))
+        }
+
+        scored.sort { lhs, rhs in
+            if lhs.score != rhs.score {
+                return lhs.score > rhs.score
+            }
+            return lhs.index < rhs.index
+        }
+
+        return scored.prefix(maxCount).map(\.element)
+    }
+
+    /// Converts up to `min(shortlistLimit, maxCandidates)` (32) pre-shortlisted `AXIndexedElement`
+    /// items into a `SystemOneRequest` with normalized `0...1000` bounding boxes (when
     /// `displayFrame` is non-empty), compact state text, and formatted options.
     public static func buildRequest(
         task: String,
@@ -143,7 +250,11 @@ public enum DriveFastChoiceSelector {
         displayFrame: CGRect? = nil,
         timeoutSeconds: Double = 0.35
     ) -> SystemOneRequest {
-        let cappedElements = Array(elements.prefix(maxCandidates))
+        let cappedElements = shortlistCandidates(
+            task: task,
+            elements: elements,
+            maxCount: min(shortlistLimit, maxCandidates)
+        )
 
         var candidates: [SystemOneCandidate] = []
         candidates.reserveCapacity(cappedElements.count)

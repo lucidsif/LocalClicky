@@ -452,6 +452,7 @@ final class CompanionManager: ObservableObject {
     private struct PressCapture {
         let task: Task<CompanionScreenCapture?, Never>
         let startedAtNanoseconds: UInt64
+        let maxLongEdge: Int?
     }
     private var pressCapture: PressCapture?
 
@@ -461,6 +462,7 @@ final class CompanionManager: ObservableObject {
     /// no transcript, or a newer press, discards it. Only in memory.
     private var pendingInkTask: Task<InkTurnPackage?, Never>?
     private var pendingSelectionTask: Task<SelectedTextSnapshot?, Never>?
+    private var pendingAXPrefetchTask: Task<DriveInitialPrefetch?, Never>?
 
     /// Decides when an idle voice state means the press was abandoned and its
     /// capture and ink can go (see bindVoiceStateObservation).
@@ -1896,19 +1898,69 @@ final class CompanionManager: ObservableObject {
         if hasAccessibilityPermission {
             pendingSelectionTask = Task { await SelectedTextReader.readFrontmostSelection() }
         }
-        guard PressCapturePolicy.shouldCapture(
+        if PressCapturePolicy.shouldCapture(
             textOnlyMode: isTextOnlyMode,
             screenPermissionGranted: hasScreenRecordingPermission
-        ) else { return }
-
-        let maxLongEdge = effectiveCaptureMaxLongEdge()
-        let task = Task { () -> CompanionScreenCapture? in
-            guard let capture = try? await CompanionScreenCaptureUtility.captureCursorScreenAsJPEG(maxLongEdge: maxLongEdge),
-                  !Task.isCancelled else { return nil }
-            timer?.mark(.screenshotReady)
-            return capture
+        ) {
+            let maxLongEdge = effectiveCaptureMaxLongEdge()
+            let task = Task { () -> CompanionScreenCapture? in
+                guard let capture = try? await CompanionScreenCaptureUtility.captureCursorScreenAsJPEG(maxLongEdge: maxLongEdge),
+                      !Task.isCancelled else { return nil }
+                timer?.mark(.screenshotReady)
+                return capture
+            }
+            pressCapture = PressCapture(
+                task: task,
+                startedAtNanoseconds: DispatchTime.now().uptimeNanoseconds,
+                maxLongEdge: maxLongEdge
+            )
         }
-        pressCapture = PressCapture(task: task, startedAtNanoseconds: DispatchTime.now().uptimeNanoseconds)
+
+        let ownPid = ProcessInfo.processInfo.processIdentifier
+        if let frontApp = NSWorkspace.shared.frontmostApplication,
+           frontApp.processIdentifier != ownPid {
+            let targetPid = frontApp.processIdentifier
+            let targetBundleID = frontApp.bundleIdentifier ?? ""
+            let targetAppName = frontApp.localizedName ?? ""
+            if SpeculativePrefetchPolicy.shouldPrefetchAX(
+                accessibilityGranted: hasAccessibilityPermission,
+                frontBundleID: targetBundleID,
+                frontAppName: targetAppName
+            ) {
+                pendingAXPrefetchTask = Task {
+                    let actionBackend = ActionBackends.current()
+                    let isBrowser = BrowserPageContext.isSupportedBrowser(bundleIdentifier: targetBundleID)
+                    let axStart = ProcessInfo.processInfo.systemUptime
+                    async let windowFrameTask = actionBackend.focusedWindowFrame(pid: targetPid)
+                    async let pageHostTask: String? = {
+                        guard isBrowser,
+                              let pageURL = await actionBackend.pageState(pid: targetPid)?.pageURL else {
+                            return nil
+                        }
+                        return RiskGate.host(of: pageURL)
+                    }()
+                    async let elementsTask = actionBackend.interactiveElements(
+                        pid: targetPid,
+                        budget: SpeculativePrefetchPolicy.axWalkBudgetSeconds
+                    )
+
+                    let (windowFrame, pageHost, liveElements) = await (windowFrameTask, pageHostTask, elementsTask)
+                    guard !Task.isCancelled else { return nil }
+                    let axWalkMs = (ProcessInfo.processInfo.systemUptime - axStart) * 1000
+                    return DriveInitialPrefetch(
+                        pid: targetPid,
+                        bundleID: targetBundleID,
+                        appName: targetAppName,
+                        capturedAtNanoseconds: DispatchTime.now().uptimeNanoseconds,
+                        windowFrame: windowFrame,
+                        pageHost: pageHost,
+                        liveElements: liveElements,
+                        capture: nil,
+                        axWalkMs: axWalkMs
+                    )
+                }
+            }
+        }
     }
 
     private func discardPressCapture() {
@@ -1918,6 +1970,8 @@ final class CompanionManager: ObservableObject {
         pendingInkTask = nil
         pendingSelectionTask?.cancel()
         pendingSelectionTask = nil
+        pendingAXPrefetchTask?.cancel()
+        pendingAXPrefetchTask = nil
     }
 
     /// At key up: if the user drew something real, start preparing it for the
@@ -2076,6 +2130,8 @@ final class CompanionManager: ObservableObject {
         } else {
             pendingSelectionTask = nil
         }
+        pendingAXPrefetchTask?.cancel()
+        pendingAXPrefetchTask = nil
 
         lastTranscript = normalized
         beginTurnTimer()
@@ -2173,6 +2229,8 @@ final class CompanionManager: ObservableObject {
         pendingInkTask = nil
         let claimedSelection = pendingSelectionTask
         pendingSelectionTask = nil
+        let claimedAXPrefetch = pendingAXPrefetchTask
+        pendingAXPrefetchTask = nil
         currentResponseTask = Task {
             voiceState = .processing
             var turnOutcome = "completed"
@@ -2182,7 +2240,11 @@ final class CompanionManager: ObservableObject {
                 ?? inferenceTurnBackend.shortName
             var inferenceTurnLabel = "Chat"
             var activeStreamingHistoryID: UUID? = nil
+            var handedOffAXPrefetch = false
             defer {
+                if !handedOffAXPrefetch {
+                    claimedAXPrefetch?.cancel()
+                }
                 if let orphanedID = activeStreamingHistoryID {
                     chatHistoryStore.cancelStreamingTurn(id: orphanedID)
                     activeStreamingHistoryID = nil
@@ -2300,8 +2362,9 @@ final class CompanionManager: ObservableObject {
 
                 // A follow-up answer to a drive run's question continues (or cancels) that run.
                 if pendingDriveFollowUp != nil {
-                    claimedPressCapture?.task.cancel()
                     if ConsentAnswer.parse(transcript) == .no {
+                        claimedPressCapture?.task.cancel()
+                        claimedAXPrefetch?.cancel()
                         pendingDriveFollowUp = nil
                         await speakReply(
                             "okay, i stopped.",
@@ -2315,14 +2378,27 @@ final class CompanionManager: ObservableObject {
                         settleAfterAction()
                         return
                     }
+                    let canHandOffPrefetch = !fromLiveCompanion && resolvedInputSource != .text
+                    if canHandOffPrefetch {
+                        handedOffAXPrefetch = true
+                    } else {
+                        claimedPressCapture?.task.cancel()
+                        claimedAXPrefetch?.cancel()
+                    }
                     await handleDriveTranscript(
                         transcript,
                         fromLiveCompanion: fromLiveCompanion,
                         speakAloud: speakAloud,
-                        inputSource: resolvedInputSource
+                        inputSource: resolvedInputSource,
+                        prefetchedAXTask: canHandOffPrefetch ? claimedAXPrefetch : nil,
+                        prefetchedPressCapture: canHandOffPrefetch ? claimedPressCapture : nil
                     )
                     settleAfterAction()
                     return
+                }
+
+                if route != .computerUse {
+                    claimedAXPrefetch?.cancel()
                 }
 
                 // Deterministic action requests (direct dictation, desktop
@@ -2504,12 +2580,20 @@ final class CompanionManager: ObservableObject {
                     return
                 }
                 if route == .computerUse {
-                    claimedPressCapture?.task.cancel()
+                    let canHandOffPrefetch = !fromLiveCompanion && resolvedInputSource != .text
+                    if canHandOffPrefetch {
+                        handedOffAXPrefetch = true
+                    } else {
+                        claimedPressCapture?.task.cancel()
+                        claimedAXPrefetch?.cancel()
+                    }
                     await handleDriveTranscript(
                         transcript,
                         fromLiveCompanion: fromLiveCompanion,
                         speakAloud: speakAloud,
-                        inputSource: resolvedInputSource
+                        inputSource: resolvedInputSource,
+                        prefetchedAXTask: canHandOffPrefetch ? claimedAXPrefetch : nil,
+                        prefetchedPressCapture: canHandOffPrefetch ? claimedPressCapture : nil
                     )
                     settleAfterAction()
                     return
@@ -6840,8 +6924,17 @@ final class CompanionManager: ObservableObject {
         _ transcript: String,
         fromLiveCompanion: Bool = false,
         speakAloud: Bool = true,
-        inputSource: ChatInputSource? = nil
+        inputSource: ChatInputSource? = nil,
+        prefetchedAXTask: Task<DriveInitialPrefetch?, Never>? = nil,
+        prefetchedPressCapture: PressCapture? = nil
     ) async {
+        var handedOffPrefetch = false
+        defer {
+            if !handedOffPrefetch {
+                prefetchedAXTask?.cancel()
+                prefetchedPressCapture?.task.cancel()
+            }
+        }
         let resolvedInputSource = inputSource ?? (fromLiveCompanion ? .liveCompanion : .voice)
         let trimmed = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
@@ -6922,7 +7015,8 @@ final class CompanionManager: ObservableObject {
             return
         }
 
-        startDriveRun(
+        handedOffPrefetch = true
+        await startDriveRun(
             task: task,
             originalTranscript: trimmed,
             backend: driveBackend,
@@ -6933,7 +7027,9 @@ final class CompanionManager: ObservableObject {
             accessibilityAvailable: accessibilityAvailable,
             fromLiveCompanion: fromLiveCompanion,
             speakAloud: speakAloud,
-            inputSource: resolvedInputSource
+            inputSource: resolvedInputSource,
+            prefetchedAXTask: prefetchedAXTask,
+            prefetchedPressCapture: prefetchedPressCapture
         )
     }
 
@@ -6948,8 +7044,10 @@ final class CompanionManager: ObservableObject {
         accessibilityAvailable: Bool,
         fromLiveCompanion: Bool = false,
         speakAloud: Bool = true,
-        inputSource: ChatInputSource? = nil
-    ) {
+        inputSource: ChatInputSource? = nil,
+        prefetchedAXTask: Task<DriveInitialPrefetch?, Never>? = nil,
+        prefetchedPressCapture: PressCapture? = nil
+    ) async {
         let resolvedInputSource = inputSource ?? (fromLiveCompanion ? .liveCompanion : .voice)
         previousTurnUsedScreen = false
         mediaAgentRun?.interrupt(.pushToTalk)
@@ -6959,6 +7057,52 @@ final class CompanionManager: ObservableObject {
         driveAgentRun?.dismiss()
 
         let edgeCap = driveProfile?.maxScreenshotEdge ?? ModelPreferences.maxScreenshotEdge
+        var initialPrefetch = await prefetchedAXTask?.value
+        guard !Task.isCancelled else {
+            prefetchedPressCapture?.task.cancel()
+            return
+        }
+        if executionMode == .accessibilityOnly {
+            prefetchedPressCapture?.task.cancel()
+        } else if let pressCapture = prefetchedPressCapture {
+            let captureAge = Double(DispatchTime.now().uptimeNanoseconds &- pressCapture.startedAtNanoseconds) / 1_000_000_000.0
+            if captureAge >= 0,
+               captureAge <= SpeculativePrefetchPolicy.maxReuseAgeSeconds,
+               let basePrefetch = initialPrefetch,
+               let rawCapture = await pressCapture.task.value {
+                guard !Task.isCancelled else { return }
+                let primaryHeight = NSScreen.screens.first?.frame.height ?? NSScreen.main?.frame.height ?? 0
+                let matchesDisplay: Bool = {
+                    guard let windowFrame = basePrefetch.windowFrame else { return true }
+                    let focusAppKitPoint = CGPoint(x: windowFrame.midX, y: primaryHeight - windowFrame.midY)
+                    return rawCapture.displayFrame.contains(focusAppKitPoint)
+                }()
+                if matchesDisplay {
+                    let fittedCapture: CompanionScreenCapture?
+                    if edgeCap == pressCapture.maxLongEdge {
+                        fittedCapture = rawCapture
+                    } else if edgeCap > 0,
+                              (pressCapture.maxLongEdge == nil && edgeCap <= 1152)
+                                || pressCapture.maxLongEdge == 0
+                                || (pressCapture.maxLongEdge ?? 0) > edgeCap {
+                        fittedCapture = await Task.detached(priority: .userInitiated) {
+                            CompanionScreenCaptureUtility.capped(rawCapture, maxLongEdge: edgeCap)
+                        }.value
+                        guard !Task.isCancelled else { return }
+                    } else {
+                        fittedCapture = nil
+                    }
+                    if let fittedCapture {
+                        initialPrefetch = basePrefetch.withCapture(
+                            fittedCapture,
+                            capturedAtNanoseconds: pressCapture.startedAtNanoseconds
+                        )
+                    }
+                }
+            } else {
+                pressCapture.task.cancel()
+            }
+        }
         let driveContextWindow = (executionMode == .accessibilityOnly)
             ? LocalModels.textContextWindow
             : LocalModels.visionContextWindow
@@ -7006,7 +7150,7 @@ final class CompanionManager: ObservableObject {
         isDriving = true
         let foreground = DriveTask.wantsForeground(task)
         let taskHost = DriveTask.host(in: task)
-        run.start(task: task, foreground: foreground, taskHost: taskHost) { [weak self] end in
+        run.start(task: task, foreground: foreground, taskHost: taskHost, initialPrefetch: initialPrefetch) { [weak self] end in
             guard let self, self.driveAgentRun === run else { return }
             self.isDriving = false
             switch end {

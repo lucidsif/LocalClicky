@@ -237,6 +237,7 @@ enum CUABench {
             "suite6_abstention_ok": suite6.selectorAbstainedCleanly,
             "suite6_safety_parity": suite6.safetyParityPassed,
             "suite6_ttfa_reduction_pct": roundedTTFAReduction,
+            "suite6_large_screen_shortlist": suite6.largeScreenShortlistPassed,
         ]
 
         if let data = try? JSONSerialization.data(withJSONObject: summaryJSON, options: [.sortedKeys]),
@@ -902,6 +903,7 @@ enum CUABench {
         let selectorAbstainedCleanly: Bool
         let safetyParityPassed: Bool
         let ttfaReductionPercent: Double
+        let largeScreenShortlistPassed: Bool
     }
 
     @MainActor
@@ -996,14 +998,18 @@ enum CUABench {
 
         // 2. DriveFastChoiceSelector eligibility + Balanced (0.72/0.20) abstention
         let twoRefs = Array(elements26.prefix(2))
-        let fiftyThreeRefs = (1...53).map { idx in
+        let oneHundredEightyRefs = (1...180).map { idx in
+            AXIndexedElement(ref: "e\(idx)", role: "AXButton", label: "Btn \(idx)", frame: .zero, canPress: true)
+        }
+        let fiveHundredOneRefs = (1...501).map { idx in
             AXIndexedElement(ref: "e\(idx)", role: "AXButton", label: "Btn \(idx)", frame: .zero, canPress: true)
         }
         let eligibleClick = DriveFastChoiceSelector.isEligible(task: "click Compose", elements: twoRefs)
+        let eligibleLargeScreen = DriveFastChoiceSelector.isEligible(task: "click Btn 147", elements: oneHundredEightyRefs)
         let ineligibleTyping = !DriveFastChoiceSelector.isEligible(task: "type hello into To", elements: twoRefs)
         let ineligibleScroll = !DriveFastChoiceSelector.isEligible(task: "scroll down", elements: twoRefs)
         let ineligibleTooFew = !DriveFastChoiceSelector.isEligible(task: "click Compose", elements: Array(elements26.prefix(1)))
-        let ineligibleTooMany = !DriveFastChoiceSelector.isEligible(task: "click Compose", elements: fiftyThreeRefs)
+        let ineligibleTooMany = !DriveFastChoiceSelector.isEligible(task: "click Compose", elements: fiveHundredOneRefs)
 
         let cand1 = SystemOneCandidate(ref: "e1", role: "button", label: "Compose")
         let acceptedAction = DriveFastChoiceSelector.resolveAction(
@@ -1051,6 +1057,7 @@ enum CUABench {
             threshold: .balanced
         ) == nil
         let selectorAbstainedCleanly = eligibleClick
+            && eligibleLargeScreen
             && ineligibleTyping
             && ineligibleScroll
             && ineligibleTooFew
@@ -1264,6 +1271,61 @@ enum CUABench {
             )
         ))
 
+        // 5. Large-screen Top-32 pre-shortlist (180 AX elements -> top 32 + e147 preserved)
+        let largeElements180: [AXIndexedElement] = (1...180).map { idx in
+            let isTarget = (idx == 147)
+            return AXIndexedElement(
+                ref: "e\(idx)",
+                role: isTarget ? "AXButton" : (idx.isMultiple(of: 3) ? "AXMenuItem" : "AXStaticText"),
+                label: isTarget ? "Export PDF" : "Item \(idx)",
+                frame: CGRect(x: Double((idx % 10) * 100), y: Double((idx / 10) * 30), width: 90, height: 24),
+                canPress: isTarget || idx.isMultiple(of: 3)
+            )
+        }
+        let shortlistTask = "click Export PDF"
+        let shortlistEligible = DriveFastChoiceSelector.isEligible(task: shortlistTask, elements: largeElements180)
+        let shortlistStart = CFAbsoluteTimeGetCurrent()
+        let shortlisted32 = DriveFastChoiceSelector.shortlistCandidates(task: shortlistTask, elements: largeElements180)
+        let shortlistMs = (CFAbsoluteTimeGetCurrent() - shortlistStart) * 1000.0
+        let largeRequest = DriveFastChoiceSelector.buildRequest(
+            task: shortlistTask,
+            frontAppName: "Google Chrome",
+            elements: largeElements180,
+            displayFrame: CGRect(x: 0, y: 0, width: 1440, height: 900)
+        )
+        let preservedTarget = largeRequest.candidates.first { $0.ref == "e147" && $0.label == "Export PDF" }
+        let resolvedLargeAction = preservedTarget.flatMap {
+            DriveFastChoiceSelector.resolveAction(
+                result: SystemOneChoiceResult(
+                    choice: "[e147] button Export PDF",
+                    confidence: 0.92,
+                    margin: 0.80,
+                    latencyMs: 9.0,
+                    source: .omlxLogprobs,
+                    matchedCandidate: $0
+                ),
+                threshold: .balanced
+            )
+        }
+        let largeScreenShortlistPassed = shortlistEligible
+            && shortlisted32.count == DriveFastChoiceSelector.shortlistLimit
+            && shortlisted32.prefix(3).contains { $0.ref == "e147" }
+            && shortlistMs < 20.0
+            && largeRequest.options.count == DriveFastChoiceSelector.shortlistLimit + 1
+            && resolvedLargeAction == .clickRef(ref: "e147", label: "Export PDF")
+        checks.append(CheckResult(
+            id: "s6_large_screen_shortlist",
+            name: "Large-screen Top-32 pre-shortlist (180 AX elements -> top 32 + e147 preserved)",
+            passed: largeScreenShortlistPassed,
+            detail: String(
+                format: "shortlisted=%d options=%d e147_top3=%@ time=%.2fms",
+                shortlisted32.count,
+                largeRequest.options.count,
+                shortlisted32.prefix(3).contains { $0.ref == "e147" } ? "true" : "false",
+                shortlistMs
+            )
+        ))
+
         let passed = checks.filter(\.passed).count
         return Suite6Result(
             checks: checks,
@@ -1272,7 +1334,8 @@ enum CUABench {
             logprobsChoiceAccurate: logprobsChoiceAccurate,
             selectorAbstainedCleanly: selectorAbstainedCleanly,
             safetyParityPassed: safetyParityPassed,
-            ttfaReductionPercent: ttfaReductionPercent
+            ttfaReductionPercent: ttfaReductionPercent,
+            largeScreenShortlistPassed: largeScreenShortlistPassed
         )
     }
 

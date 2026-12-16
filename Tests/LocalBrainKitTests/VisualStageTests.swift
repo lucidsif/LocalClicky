@@ -954,6 +954,11 @@ final class VisualStageTests: XCTestCase {
             "3D visualization of a bicycle",
             "3D model of a bicycle",
             "build a three-dimensional castle",
+            "do a 3d rendering of a cat",
+            "can you do a 3d rendering of a cat",
+            "give me a 3d rendering of a cat",
+            "3d rendering of a cat",
+            "do a 3d cat",
         ]
         for phrase in arbitraryExplicit3D {
             XCTAssertTrue(VisualStageIntent.wantsSimulation(phrase), "Expected wantsSimulation == true for explicit 3D: \(phrase)")
@@ -974,6 +979,8 @@ final class VisualStageTests: XCTestCase {
             "what is 3D printing?",
             "how does 3D rendering work?",
             "what is a 3D printer",
+            "what is a 3d rendering?",
+            "do you know what 3d printing is?",
         ]
         for phrase in plain3DQuestions {
             XCTAssertFalse(VisualStageIntent.wantsSimulation(phrase), "Plain 3D question must stay false: \(phrase)")
