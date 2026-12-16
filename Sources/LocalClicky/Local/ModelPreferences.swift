@@ -34,6 +34,9 @@ enum ModelPreferences {
     static let voiceSTTPreferenceKey = "localClicky.voiceSTTPreference"
     static let voiceTTSPreferenceKey = "localClicky.voiceTTSPreference"
     static let speechServerURLKey = "localClicky.speechServerURL"
+    static let systemOneBackendModeKey = "localClicky.systemOneBackendMode"
+    static let systemOneSidecarURLKey = "localClicky.systemOneSidecarURL"
+    static let systemOneOMLXModelKey = "localClicky.systemOneOMLXModel"
     static let advocateShortcutKey = "localClicky.advocateShortcut"
     static let advocateBackendKey = "localClicky.advocateBackend"
     static let advocateBriefKey = "localClicky.advocateBrief"
@@ -260,6 +263,61 @@ enum ModelPreferences {
             return LocalSpeechServerClient.defaultBaseURL
         }
         return url
+    }
+
+    /// Execution backend mode for System-1 fast UI choice selection (`auto`, `sidecarOnly`, `omlxLogprobs`, `off`).
+    static var systemOneBackendMode: SystemOneBackendMode {
+        get {
+            UserDefaults.standard.string(forKey: systemOneBackendModeKey)
+                .flatMap(SystemOneBackendMode.init(rawValue:)) ?? .auto
+        }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: systemOneBackendModeKey) }
+    }
+
+    /// Loopback URL for the optional local VLX-Decide / System-1 sidecar (default `http://127.0.0.1:8311`).
+    static var systemOneSidecarURL: String {
+        get {
+            let stored = UserDefaults.standard.string(forKey: systemOneSidecarURLKey)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if let stored, !stored.isEmpty { return stored }
+            return SystemOneDecisionClient.defaultSidecarURL.absoluteString
+        }
+        set {
+            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                UserDefaults.standard.removeObject(forKey: systemOneSidecarURLKey)
+            } else {
+                UserDefaults.standard.set(trimmed, forKey: systemOneSidecarURLKey)
+            }
+        }
+    }
+
+    /// Validated loopback-only URL for the System-1 sidecar. Falls back to `defaultSidecarURL`
+    /// if the stored URL is invalid or targets a non-loopback host.
+    static var resolvedSystemOneSidecarURL: URL {
+        guard let url = URL(string: systemOneSidecarURL),
+              SystemOneDecisionClient.isValidLoopbackURL(url) else {
+            return SystemOneDecisionClient.defaultSidecarURL
+        }
+        return url
+    }
+
+    /// Pinned Studio Broker model ID used for 1-token oMLX logprobs System-1 fast choice selection.
+    static var systemOneOMLXModel: String {
+        get {
+            let stored = UserDefaults.standard.string(forKey: systemOneOMLXModelKey)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if let stored, !stored.isEmpty { return stored }
+            return SystemOneDecisionClient.defaultPinnedOMLXModel
+        }
+        set {
+            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                UserDefaults.standard.removeObject(forKey: systemOneOMLXModelKey)
+            } else {
+                UserDefaults.standard.set(trimmed, forKey: systemOneOMLXModelKey)
+            }
+        }
     }
 
     /// Universal toggle hotkey for Silent Conversational Advocate. Defaults to `option + shift + space`.
@@ -565,6 +623,8 @@ enum ModelPreferences {
         clearAllRoleBackendOverrides()
         UserDefaults.standard.removeObject(forKey: advocateBackendKey)
         UserDefaults.standard.removeObject(forKey: driveBackendKey)
+        UserDefaults.standard.removeObject(forKey: systemOneBackendModeKey)
+        UserDefaults.standard.removeObject(forKey: systemOneOMLXModelKey)
         for backend in InferenceBackend.allCases {
             for role in ModelRole.allCases {
                 UserDefaults.standard.removeObject(forKey: backendModelKey(for: backend, role: role))

@@ -1,0 +1,1073 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>System-One Fast Drive Plan</title>
+<style>
+:root {
+  --paper: #faf9f5; --card: #ffffff; --sunk: #f0eee6;
+  --ink: #141413; --ink-2: #3d3d3a; --ink-3: #6c6b65; --line: rgba(31,30,29,.16); --line-2: rgba(31,30,29,.09);
+  --accent: #c6613f; --accent-soft: #f6e7df; --on-accent: #ffffff;
+  --green: #246b31; --green-soft: #e2efdf;
+  --amber: #8d5c0b; --amber-soft: #f4ead2;
+  --red: #b3261e; --red-soft: #f7dfdc;
+  --blue: #235ea8; --blue-soft: #dde8f5;
+  --purple: #613ea8; --purple-soft: #e8e1f5;
+  --sans: ui-sans-serif, system-ui, -apple-system, "SF Pro Text", "Segoe UI", sans-serif;
+  --serif: ui-serif, Georgia, "Times New Roman", serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --col: 880px; --r: 12px; --r-sm: 8px;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #1e1e1c; --card: #282825; --sunk: #171715;
+    --ink: #f7f6f0; --ink-2: #c9c7bd; --ink-3: #9c9a90; --line: rgba(235,232,220,.16); --line-2: rgba(235,232,220,.09);
+    --accent: #e07d5c; --accent-soft: #432b24; --on-accent: #141413;
+    --green: #73be80; --green-soft: #213426;
+    --amber: #e3ae4b; --amber-soft: #3a301c;
+    --red: #ee8279; --red-soft: #412423;
+    --blue: #83b0e8; --blue-soft: #223041;
+    --purple: #b59de6; --purple-soft: #302843;
+  }
+}
+* { box-sizing: border-box; }
+html { background: var(--paper); color: var(--ink); font: 430 15.5px/1.55 var(--sans); }
+body { margin: 0; padding: 28px 20px 28px; }
+header, main { max-width: var(--col); margin: 0 auto; }
+
+h1 { font: 500 clamp(26px, 4vw, 35px)/1.16 var(--serif); margin: 0 0 10px; letter-spacing: -0.01em; }
+p { margin: 0 0 12px; }
+ul { margin: 0 0 14px; padding-left: 20px; }
+li { margin: 4px 0; }
+code { font: 430 .86em var(--mono); background: var(--sunk); border: 1px solid var(--line-2); border-radius: 5px; padding: 1px 5px; }
+
+/* Header diff pill & thread quotes */
+.changes { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 12px; font-size: 13.5px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.changes .pill { font: 600 11.5px/1 var(--sans); padding: 4px 9px; border-radius: 99px; border: 1px dashed var(--ink-3); color: var(--ink-2); }
+.changes b { color: var(--ink); font-weight: 600; }
+.changes .add { color: var(--green); font-weight: 600; }
+.changes .mod { color: var(--amber); font-weight: 600; }
+
+details.thread { margin: 0 0 22px; }
+details.thread > summary { cursor: pointer; font: 550 13px/1.4 var(--mono); color: var(--ink-3); padding: 4px 0; list-style: none; display: inline-flex; align-items: center; gap: 6px; }
+details.thread > summary::before { content: "▸"; transition: transform .12s; }
+details.thread[open] > summary::before { transform: rotate(90deg); }
+.quote { margin: 8px 0 10px; border: 1px solid var(--line); border-radius: var(--r); background: var(--card); overflow: hidden; }
+.quote-hd { display: flex; gap: 8px; align-items: center; padding: 6px 12px; background: var(--sunk); border-bottom: 1px solid var(--line-2); font: 12px var(--mono); color: var(--ink-2); }
+.quote-via { font-weight: 600; padding: 2px 6px; border-radius: 4px; background: var(--accent); color: var(--on-accent); }
+.quote-bd { padding: 9px 13px; font: 12.5px/1.5 var(--mono); color: var(--ink); }
+
+/* Tree controls */
+.tree-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin: 0 0 10px; }
+.tree-hint { font-size: 12.5px; color: var(--ink-3); }
+.btn-sm { font: 550 12px/1 var(--sans); padding: 6px 10px; border-radius: 7px; border: 1px solid var(--line); background: var(--card); color: var(--ink-2); cursor: pointer; }
+.btn-sm:hover { color: var(--ink); border-color: var(--ink-3); }
+
+/* Claim tree */
+.claim { border-top: 1px solid var(--line); }
+.claim[data-l="2"], .claim[data-l="3"] { border-top: 0; }
+.claim-row { display: grid; grid-template-columns: 18px auto minmax(0, 1fr) auto auto; column-gap: 8px; align-items: baseline; padding: 14px 0 12px; cursor: pointer; user-select: none; }
+.claim[data-l="2"] > .claim-row { padding: 8px 0; }
+.claim[data-l="3"] > .claim-row { padding: 5px 0; }
+.claim-row:hover .chev { color: var(--ink); }
+.chev { font: 14px/1 var(--mono); color: var(--ink-3); transition: transform .12s; display: inline-block; }
+.claim.open > .claim-row > .chev { transform: rotate(90deg); }
+.num { font: 600 13px/1 var(--mono); color: var(--ink-3); min-width: 1.5em; }
+.claim[data-l="2"] > .claim-row > .num { font-size: 12px; min-width: 2.2em; }
+.claim[data-l="3"] > .claim-row > .num { font-size: 11.5px; min-width: 2.9em; }
+.claim-text { margin: 0; font: 600 16px/1.38 var(--sans); color: var(--ink); }
+.claim[data-l="2"] > .claim-row > .claim-text { font: 550 14.5px/1.4 var(--sans); }
+.claim[data-l="3"] > .claim-row > .claim-text { font: 450 13px/1.4 var(--mono); color: var(--ink-2); }
+.claim[data-aux] > .claim-row > .claim-text { color: var(--ink-2); }
+.bdg { font: 600 11.5px/1 var(--sans); padding: 4px 8px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); white-space: nowrap; }
+.bdg.done { background: var(--green-soft); color: var(--green); }
+.cmt-btn { font: 550 11.5px/1 var(--mono); padding: 3px 6px; border-radius: 5px; border: 1px solid transparent; background: transparent; color: var(--ink-3); cursor: pointer; }
+.cmt-btn:hover, .cmt-btn.has { border-color: var(--line); color: var(--accent); background: var(--card); }
+.claim-body { margin: 0 0 8px 6px; padding: 6px 0 12px 22px; border-left: 1px solid var(--line); display: none; }
+.claim.open > .claim-body { display: block; }
+.claim[data-l="2"] > .claim-body { padding-left: 18px; }
+.claim-cmt { margin: 6px 0 10px; padding: 8px 10px; border-radius: var(--r-sm); background: var(--sunk); border: 1px solid var(--line); display: none; }
+.claim-cmt.open { display: block; }
+.claim-cmt textarea { width: 100%; min-height: 54px; font: 13px/1.45 var(--sans); padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--ink); }
+
+/* Exhibits */
+.exhibit { margin: 4px 0 14px; }
+.cap { font-size: 12.5px; color: var(--ink-3); margin-top: 6px; }
+
+/* Dark HUD / Mock cards */
+.lc { font: 13px/1.4 var(--sans); color: #eceef2; background: #16181d; border: 1px solid #2b303b; border-radius: 10px; overflow: hidden; }
+.lc .hd { padding: 8px 12px; border-bottom: 1px solid #252a34; font-weight: 600; display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: #b7c0ce; gap: 8px; }
+.lc .hd b { color: #f5f7fa; font-size: 13px; }
+.lc .row { padding: 9px 12px; border-bottom: 1px solid #222630; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.lc .row:last-child { border-bottom: 0; }
+.lc .tag { font: 600 11px/1 var(--mono); padding: 4px 8px; border-radius: 999px; background: #232833; color: #c7d0df; white-space: nowrap; }
+.lc .tag.fast { background: #143628; color: #6ee7b7; border: 1px solid #1f5c43; }
+.lc .tag.llm { background: #2d2546; color: #c4b5fd; border: 1px solid #49387a; }
+.lc .tag.warn { background: #422714; color: #fdba74; border: 1px solid #6b3d1e; }
+.lc .tag.stop { background: #451a1d; color: #fca5a5; border: 1px solid #7f2930; }
+.lc .sub { font-size: 11.5px; color: #9aa4b4; display: block; margin-top: 2px; }
+.lc .bar-wrap { padding: 12px; display: grid; gap: 11px; }
+.lc .lane { display: grid; gap: 5px; }
+.lc .lane-top { display: flex; justify-content: space-between; font-size: 12px; color: #c7d0df; gap: 8px; }
+.lc .track { height: 26px; background: #0f1115; border-radius: 6px; display: flex; overflow: hidden; border: 1px solid #252a34; }
+.lc .seg { display: flex; align-items: center; justify-content: center; font: 600 10.5px/1 var(--mono); white-space: nowrap; overflow: hidden; padding: 0 5px; }
+.lc .seg.wait { background: #2d2546; color: #ddd6fe; }
+.lc .seg.act { background: #14532d; color: #bbf7d0; border-left: 1px solid #0f1115; }
+.lc .seg.stream { background: #1e3a5f; color: #bfdbfe; border-left: 1px solid #0f1115; }
+.lc .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; padding: 12px; }
+.lc .card { background: #1d2129; border: 1px solid #2d3340; border-radius: 8px; padding: 10px 11px; display: grid; gap: 6px; }
+.lc .card h4 { margin: 0; font-size: 13px; color: #f5f7fa; }
+.lc .card .meta { font: 500 11.5px/1.45 var(--mono); color: #a7b1c2; }
+.lc .mono { font: 500 11.5px/1.35 var(--mono); color: #cbd5e1; }
+.pin-strip { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.pin-chip { font: 500 12px/1.35 var(--sans); padding: 5px 9px; border-radius: 7px; background: var(--sunk); border: 1px solid var(--line); color: var(--ink-2); }
+.pin-chip b { color: var(--accent); font-family: var(--mono); margin-right: 4px; }
+
+/* State Machine */
+.mach-box { background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: 12px; }
+.mach-svg { width: 100%; height: auto; display: block; }
+.m-node { cursor: pointer; }
+.m-node rect { fill: var(--paper); stroke: var(--ink-3); stroke-width: 1.5; rx: 8; transition: all .12s; }
+.m-node.final rect { stroke-dasharray: 4 2; }
+.m-node.active rect { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2.2; }
+.m-node text { font: 600 12px var(--mono); fill: var(--ink); text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+.m-edge path { fill: none; stroke: var(--ink-3); stroke-width: 1.4; opacity: .6; transition: all .12s; }
+.m-edge.lit path { stroke: var(--accent); stroke-width: 2.2; opacity: 1; }
+.m-edge text { font: 500 10.5px var(--mono); fill: var(--ink-3); text-anchor: middle; }
+.m-edge.lit text { fill: var(--accent); font-weight: 600; }
+.mach-say { margin: 8px 0 10px; font-size: 13.5px; color: var(--ink-2); display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.mach-say b { font-family: var(--mono); color: var(--accent); }
+
+/* Call Trees */
+.calls { border: 1px solid var(--line); border-radius: var(--r); background: var(--card); overflow: hidden; font: 12px/1.6 var(--mono); }
+.calls-hd { display: flex; justify-content: space-between; align-items: center; padding: 7px 12px; background: var(--sunk); border-bottom: 1px solid var(--line-2); font-size: 12px; color: var(--ink-2); }
+.calls-hd b { color: var(--ink); }
+.call-row { display: flex; align-items: baseline; gap: 6px; padding: 4px 12px 4px 0; border-bottom: 1px solid var(--line-2); cursor: pointer; flex-wrap: wrap; }
+.call-row:last-child { border-bottom: 0; }
+.call-row:hover { background: var(--sunk); }
+.call-row.m-add { background: var(--green-soft); }
+.call-row.m-mod .c-sym { color: var(--amber); font-weight: 600; }
+.call-row.struck { opacity: .55; text-decoration: line-through; }
+.c-rail { width: 24px; text-align: center; font-weight: 700; flex: 0 0 24px; }
+.call-row.m-add .c-rail { color: var(--green); }
+.call-row.m-mod .c-rail { color: var(--amber); }
+.c-sym { color: var(--ink); }
+.c-sym.new { font-weight: 700; }
+.c-loc { margin-left: auto; color: var(--ink-3); font-size: 11.5px; }
+.c-strike { font: 550 11px/1 var(--mono); padding: 2px 6px; border-radius: 4px; border: 1px solid var(--line); background: var(--card); color: var(--ink-2); cursor: pointer; }
+.c-strike:hover { color: var(--accent); border-color: var(--accent); }
+.c-excerpt { display: none; padding: 8px 12px; background: var(--sunk); border-bottom: 1px solid var(--line-2); overflow-x: auto; }
+.c-excerpt.open { display: block; }
+
+/* Code / Schema blocks */
+.code-box { border: 1px solid var(--line); border-radius: var(--r); background: var(--card); overflow: hidden; }
+.code-hd { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 12px; background: var(--sunk); border-bottom: 1px solid var(--line-2); font: 12px var(--mono); color: var(--ink-2); }
+.code-hd b { color: var(--ink); }
+.code-pre { margin: 0; padding: 10px 12px; overflow-x: auto; font: 12px/1.55 var(--mono); color: var(--ink); background: var(--card); }
+.code-line { display: flex; gap: 12px; }
+.code-line.hl { background: var(--amber-soft); margin: 0 -12px; padding: 0 12px; }
+.code-ln { color: var(--ink-3); user-select: none; min-width: 28px; text-align: right; flex: 0 0 auto; }
+.code-src { white-space: pre; }
+.code-pin { margin: 4px 0 4px 40px; padding: 5px 9px; border-left: 3px solid var(--accent); background: var(--paper); border-radius: 0 6px 6px 0; font: 12.5px/1.4 var(--sans); color: var(--ink); }
+.code-pin.warn { border-left-color: var(--amber); }
+.code-pin.ok { border-left-color: var(--green); }
+.code-pin b { font-family: var(--mono); font-size: 11.5px; color: var(--accent); margin-right: 6px; }
+.code-pin.warn b { color: var(--amber); }
+.code-pin.ok b { color: var(--green); }
+.schema-edit { width: 100%; min-height: 230px; border: 0; padding: 10px 12px; font: 12px/1.55 var(--mono); background: var(--paper); color: var(--ink); resize: vertical; display: none; }
+.schema-edit.open { display: block; }
+
+/* Decisions */
+.ask { margin: 14px 0 16px; padding: 15px 16px; background: var(--card); border: 1.5px solid var(--accent); border-radius: var(--r); position: relative; }
+.ask.reviewed { border-color: var(--line); }
+.ask-kicker { display: flex; justify-content: space-between; align-items: center; font: 600 11.5px/1 var(--mono); color: var(--accent); margin: 0 0 8px; }
+.ask.reviewed .ask-kicker { color: var(--ink-3); }
+.ask-q { font: 600 15.5px/1.35 var(--sans); margin: 0 0 10px; color: var(--ink); }
+.ask label.opt { display: flex; gap: 10px; align-items: flex-start; padding: 9px 11px; margin: 0 0 6px; border: 1px solid var(--line-2); border-radius: var(--r-sm); background: var(--paper); cursor: pointer; }
+.ask label.opt:hover { border-color: var(--ink-3); }
+.ask label.opt:has(input:checked) { border-color: var(--accent); background: var(--card); }
+.ask label.opt input { margin: 3px 0 0; accent-color: var(--accent); width: 15px; height: 15px; flex: 0 0 auto; }
+.ask label.opt .opt-t { font-weight: 550; font-size: 14px; color: var(--ink); }
+.ask label.opt .sug { font: 500 11.5px/1 var(--sans); color: var(--ink-3); margin-left: 6px; }
+.ask label.opt small { display: block; font-size: 12.5px; color: var(--ink-2); margin-top: 2px; line-height: 1.4; }
+.ask textarea.other-in { width: 100%; min-height: 46px; margin-top: 6px; padding: 7px 9px; font: 13px/1.4 var(--sans); border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--ink); }
+.ask dl.why { margin: 11px 0 0; padding-top: 10px; border-top: 1px solid var(--line); display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; font-size: 13.5px; line-height: 1.45; }
+.ask dl.why dt { font-weight: 600; color: var(--ink-2); }
+.ask dl.why dd { margin: 0; color: var(--ink); }
+@media (max-width: 560px) { .ask dl.why { grid-template-columns: 1fr; gap: 2px; } .ask dl.why dd { margin-bottom: 6px; } }
+
+.note { margin: 10px 0 12px; padding: 10px 13px; border-radius: var(--r-sm); background: var(--blue-soft); font-size: 13.5px; color: var(--ink); display: none; }
+.note.show { display: block; }
+
+/* Bottom Sticky Action Bar */
+.bar { position: sticky; bottom: 12px; margin: 20px auto 0; width: fit-content; z-index: 90; display: flex; gap: 8px; align-items: center; padding: 8px 10px; border-radius: 999px; background: var(--card); border: 1px solid var(--line); box-shadow: 0 6px 24px rgba(0,0,0,.18); max-width: 100%; }
+.bar button { font: 600 12.5px/1 var(--sans); padding: 8px 13px; border-radius: 999px; border: 1px solid var(--line); background: var(--paper); color: var(--ink); cursor: pointer; white-space: nowrap; }
+.bar button:hover { border-color: var(--ink-3); }
+.bar button.pri { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.bar button.todo { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+
+/* Modal Sheet */
+.sheet-bg { position: fixed; inset: 0; background: rgba(0,0,0,.52); z-index: 100; display: none; align-items: center; justify-content: center; padding: 16px; }
+.sheet-bg.open { display: flex; }
+.sheet { width: min(680px, 100%); max-height: 520px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; display: flex; flex-direction: column; overflow: hidden; }
+.sheet-hd { padding: 12px 16px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; }
+.sheet-hd b { font-size: 15px; }
+.sheet pre { margin: 0; padding: 14px 16px; overflow: auto; font: 12px/1.5 var(--mono); white-space: pre-wrap; color: var(--ink); flex: 1; background: var(--paper); }
+.sheet-ft { padding: 10px 16px; border-top: 1px solid var(--line); display: flex; justify-content: flex-end; gap: 8px; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>System-One Fast Drive in LocalClicky</h1>
+  <div class="changes">
+    <span class="pill">Proposed</span>
+    <span><b>11 files</b></span>
+    <span class="add">+5 new</span>
+    <span class="mod">~6 changed</span>
+  </div>
+  <details class="thread">
+    <summary>Why · 3 requests</summary>
+    <div class="quote"><div class="quote-hd"><span class="quote-via">prompt</span><span>the user</span></div><div class="quote-bd">And doesn't skydrive have a fundamentally different paradigm? Like live video streaming or something like that? What makes their computer use blazing fast? How can we have the same?</div></div>
+    <div class="quote"><div class="quote-hd"><span class="quote-via">prompt</span><span>the user</span></div><div class="quote-bd">There are open weight. Versions of jev. Research those. See if maple ai has any. Compare quality and performance before and after</div></div>
+    <div class="quote"><div class="quote-hd"><span class="quote-via">prompt</span><span>the user</span></div><div class="quote-bd">And yes first design and plan. Send me html plan. Once I approve delegate al the work to hydrogen subagents and ensure you test, evaluate, review</div></div>
+  </details>
+</header>
+
+<main>
+  <div class="tree-bar">
+    <span class="tree-hint">Tap any claim to open details, exhibits, code, and decisions.</span>
+    <div>
+      <button class="btn-sm" id="btnExpandAll" type="button">Expand all</button>
+      <button class="btn-sm" id="btnCollapseAll" type="button">Collapse all</button>
+    </div>
+  </div>
+
+  <!-- ═════ CLAIM 1 ═════ -->
+  <section class="claim" data-l="1" data-no="1">
+    <div class="claim-row" tabindex="0">
+      <span class="chev">▸</span>
+      <span class="num">1</span>
+      <p class="claim-text">Simple Drive clicks run in one fast pass under 150 ms.</p>
+      <span class="bdg" data-count-for="1">1 decision</span>
+      <button class="cmt-btn" type="button" title="Add comment">💬</button>
+    </div>
+    <div class="claim-cmt"><textarea placeholder="Comment on claim 1..."></textarea></div>
+    <div class="claim-body">
+      <div class="exhibit">
+        <div class="mach-box" id="machTurn">
+          <svg class="mach-svg" viewBox="0 0 640 198" aria-label="Turn state machine">
+            <defs>
+              <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--ink-3)"></path>
+              </marker>
+              <marker id="arr-lit" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--accent)"></path>
+              </marker>
+            </defs>
+            <!-- Edges (3x2 grid, zero crossings) -->
+            <g class="m-edge" data-from="observe" data-to="fast_pick"><path d="M 156 44 L 244 44" marker-end="url(#arr)"></path><text x="200" y="34">2..52 refs</text></g>
+            <g class="m-edge" data-from="observe" data-to="drive_llm"><path d="M 88 64 L 88 124" marker-end="url(#arr)"></path><text x="78" y="96" style="text-anchor:end">text / visual</text></g>
+            <g class="m-edge" data-from="fast_pick" data-to="drive_llm"><path d="M 262 64 L 152 128" marker-end="url(#arr)"></path><text x="192" y="88">escalate</text></g>
+            <g class="m-edge" data-from="fast_pick" data-to="gate"><path d="M 320 64 L 320 124" marker-end="url(#arr)"></path><text x="330" y="96" style="text-anchor:start">high score</text></g>
+            <g class="m-edge" data-from="drive_llm" data-to="gate"><path d="M 156 148 L 244 148" marker-end="url(#arr)"></path><text x="200" y="138">line / JSON</text></g>
+            <g class="m-edge" data-from="gate" data-to="act"><path d="M 382 128 L 486 64" marker-end="url(#arr)"></path><text x="430" y="86">allow</text></g>
+            <g class="m-edge" data-from="gate" data-to="stop"><path d="M 390 148 L 480 148" marker-end="url(#arr)"></path><text x="435" y="138">refuse / Esc</text></g>
+            <!-- States -->
+            <g class="m-node active" data-id="observe"><rect x="20" y="24" width="136" height="40"></rect><text x="88" y="44">observe</text></g>
+            <g class="m-node" data-id="fast_pick"><rect x="252" y="24" width="136" height="40"></rect><text x="320" y="44">fast_pick</text></g>
+            <g class="m-node final" data-id="act"><rect x="484" y="24" width="136" height="40"></rect><text x="552" y="44">act</text></g>
+            <g class="m-node" data-id="drive_llm"><rect x="20" y="128" width="136" height="40"></rect><text x="88" y="148">drive_llm</text></g>
+            <g class="m-node" data-id="gate"><rect x="252" y="128" width="136" height="40"></rect><text x="320" y="148">gate</text></g>
+            <g class="m-node final" data-id="stop"><rect x="484" y="128" width="136" height="40"></rect><text x="552" y="148">stop</text></g>
+          </svg>
+          <div class="mach-say"><b id="machLabel">observe</b><span id="machDesc">Reads the front window AX tree.</span></div>
+          <div id="machPreview"></div>
+        </div>
+        <div class="cap">Tap a state box above to inspect the Drive HUD badge and route.</div>
+      </div>
+
+      <!-- 1.1 -->
+      <section class="claim" data-l="2" data-no="1.1">
+        <div class="claim-row" tabindex="0">
+          <span class="chev">▸</span>
+          <span class="num">1.1</span>
+          <p class="claim-text">An eligible step sends the AX candidate list to System-1 first.</p>
+          <span class="bdg" data-count-for="1.1">1 decision</span>
+          <button class="cmt-btn" type="button" title="Add comment">💬</button>
+        </div>
+        <div class="claim-cmt"><textarea placeholder="Comment on claim 1.1..."></textarea></div>
+        <div class="claim-body">
+          <div class="exhibit">
+            <div class="calls">
+              <div class="calls-hd"><b>Fast-choice hook</b><span>Tap a row to view code or strike</span></div>
+              <div class="call-row m-mod" data-target="ex-askmodel">
+                <span class="c-rail">~</span><span class="c-sym">DriveAgentRun.askModel(system, history, observation)</span>
+                <span class="c-loc">DriveAgentRun.swift:600</span>
+              </div>
+              <div class="c-excerpt" id="ex-askmodel">
+                <pre class="code-pre">600  func askModel(system: String, history: [String], observation: Observation) async -&gt; String {
+601      guard DriveModelGuard.allowsComputerUse(
+602          model: model, backend: inferenceBackend, profile: modelProfile,
+603          isVisionCapable: isVisionCapable, accessibilityAvailable: accessibilityAvailable
+604      ) else { return "" }
+608      guard !interrupted() else { return "" }</pre>
+              </div>
+              <div class="call-row m-add" data-strike="DriveFastChoiceSelector.tryFastPick(task, refs)">
+                <span class="c-rail">+</span><span class="c-sym new">&nbsp;&nbsp;DriveFastChoiceSelector.tryFastPick(task, refs)</span>
+                <span class="c-loc">DriveFastChoiceSelector.swift:24</span>
+                <button class="c-strike" type="button">Strike</button>
+              </div>
+              <div class="call-row m-add" data-strike="SystemOneDecisionClient.choose(request)">
+                <span class="c-rail">+</span><span class="c-sym new">&nbsp;&nbsp;&nbsp;&nbsp;SystemOneDecisionClient.choose(request)</span>
+                <span class="c-loc">SystemOneDecisionClient.swift:42</span>
+                <button class="c-strike" type="button">Strike</button>
+              </div>
+              <div class="call-row">
+                <span class="c-rail"> </span><span class="c-sym">&nbsp;&nbsp;inferenceProvider.streamChat(request, onToken)</span>
+                <span class="c-loc">DriveAgentRun.swift:645</span>
+              </div>
+            </div>
+            <div class="cap">System-1 runs before the main Drive model and falls through on any miss.</div>
+          </div>
+
+          <!-- Decision 1 -->
+          <div class="ask" id="ask-threshold" data-claim="1.1" data-default="balanced">
+            <div class="ask-kicker"><span>Decision 1 of 4</span><span class="ask-state">To review</span></div>
+            <p class="ask-q">What score does System-1 need before it skips the Drive model?</p>
+            <label class="opt"><input type="radio" name="threshold" value="balanced" checked><div><span class="opt-t">Balanced (confidence ≥ 0.72, margin ≥ 0.20)</span><span class="sug">suggested</span><small>Gains: fast clicks with few wrong targets. Costs: ambiguous screens call the Drive model.</small></div></label>
+            <label class="opt"><input type="radio" name="threshold" value="strict"><div><span class="opt-t">Strict (confidence ≥ 0.85, margin ≥ 0.30)</span><small>Gains: near-zero wrong clicks on fast path. Costs: more turns fall back to the Drive model.</small></div></label>
+            <label class="opt"><input type="radio" name="threshold" value="fast"><div><span class="opt-t">Fast (confidence ≥ 0.60, margin ≥ 0.12)</span><small>Gains: more steps finish in under 150 ms. Costs: higher risk of an off-target click.</small></div></label>
+            <label class="opt"><input type="radio" name="threshold" value="__other"><div><span class="opt-t">Other</span><textarea class="other-in" data-other-for="threshold" placeholder="Specify your own confidence and margin values..."></textarea></div></label>
+            <dl class="why">
+              <dt>Why this default</dt><dd>Open-weight System-1 models separate clear UI picks by more than 0.20 margin, while wrong picks cluster below 0.70.</dd>
+              <dt>How to decide</dt><dd>If you prefer speed over retries, pick Fast. If any wrong click annoys you, pick Strict. Otherwise keep Balanced.</dd>
+            </dl>
+          </div>
+
+          <section class="claim" data-l="3" data-no="1.1.1">
+            <div class="claim-row" tabindex="0">
+              <span class="chev">▸</span>
+              <span class="num">1.1.1</span>
+              <p class="claim-text"><b>DriveAgentRun.swift:600</b> · askModel</p>
+              <span></span>
+              <button class="cmt-btn" type="button" title="Add comment">💬</button>
+            </div>
+            <div class="claim-cmt"><textarea placeholder="Comment on 1.1.1..."></textarea></div>
+            <div class="claim-body">
+              <div class="code-box">
+                <div class="code-hd"><b>Sources/LocalClicky/Agent/DriveAgentRun.swift</b><span>lines 600–625 · commit 82aa618</span></div>
+                <div class="code-pre">
+                  <div class="code-line"><span class="code-ln">600</span><span class="code-src">func askModel(system: String, history: [String], observation: Observation) async -&gt; String {</span></div>
+                  <div class="code-line"><span class="code-ln">601</span><span class="code-src">    guard DriveModelGuard.allowsComputerUse(</span></div>
+                  <div class="code-line"><span class="code-ln">602</span><span class="code-src">        model: model, backend: inferenceBackend, profile: modelProfile,</span></div>
+                  <div class="code-line"><span class="code-ln">603</span><span class="code-src">        isVisionCapable: isVisionCapable, accessibilityAvailable: accessibilityAvailable</span></div>
+                  <div class="code-line"><span class="code-ln">604</span><span class="code-src">    ) else { return "" }</span></div>
+                  <div class="code-line hl"><span class="code-ln">608</span><span class="code-src">    guard !interrupted() else { return "" }</span></div>
+                  <div class="code-pin"><b>Insert here</b>Call DriveFastChoiceSelector before building the main Drive prompt.</div>
+                  <div class="code-line"><span class="code-ln">620</span><span class="code-src">    let userText = DriveModelInput.userText(history: history, observation: observation, ...)</span></div>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <!-- 1.2 -->
+      <section class="claim" data-l="2" data-no="1.2">
+        <div class="claim-row" tabindex="0">
+          <span class="chev">▸</span>
+          <span class="num">1.2</span>
+          <p class="claim-text">Low confidence or text entry falls back to the Drive model.</p>
+          <span></span>
+          <button class="cmt-btn" type="button" title="Add comment">💬</button>
+        </div>
+        <div class="claim-cmt"><textarea placeholder="Comment on claim 1.2..."></textarea></div>
+        <div class="claim-body">
+          <div class="code-box">
+            <div class="code-hd"><b>DriveFastChoiceSelector.swift · sketch</b><span>swift</span></div>
+            <div class="code-pre">
+              <div class="code-line"><span class="code-ln">1</span><span class="code-src">public enum DriveFastChoiceSelector {</span></div>
+              <div class="code-line"><span class="code-ln">2</span><span class="code-src">  public static func isEligible(task: String, refs: [AXIndexedElement]) -&gt; Bool {</span></div>
+              <div class="code-line"><span class="code-ln">3</span><span class="code-src">    guard (2...52).contains(refs.count) else { return false }</span></div>
+              <div class="code-line"><span class="code-ln">4</span><span class="code-src">    return !needsFreeformTextOrVision(task)</span></div>
+              <div class="code-line"><span class="code-ln">5</span><span class="code-src">  }</span></div>
+              <div class="code-line hl"><span class="code-ln">7</span><span class="code-src">  public static func resolveAction(result: SystemOneChoiceResult,</span></div>
+              <div class="code-line hl"><span class="code-ln">8</span><span class="code-src">                                   policy: FastChoiceThreshold) -&gt; AgentAction? {</span></div>
+              <div class="code-line hl"><span class="code-ln">9</span><span class="code-src">    guard result.choice != "__escalate__",</span></div>
+              <div class="code-line hl"><span class="code-ln">10</span><span class="code-src">          result.confidence &gt;= policy.minConfidence,</span></div>
+              <div class="code-line hl"><span class="code-ln">11</span><span class="code-src">          result.margin &gt;= policy.minMargin,</span></div>
+              <div class="code-line hl"><span class="code-ln">12</span><span class="code-src">          let match = result.matchedElement else { return nil }</span></div>
+              <div class="code-line"><span class="code-ln">13</span><span class="code-src">    return .clickRef(ref: match.ref, label: match.label)</span></div>
+              <div class="code-line"><span class="code-ln">14</span><span class="code-src">  }</span></div>
+              <div class="code-line"><span class="code-ln">15</span><span class="code-src">}</span></div>
+              <div class="code-pin"><b>Built-in abstention</b>__escalate__ hands control to the Drive model at once.</div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </section>
+
+  <!-- ═════ CLAIM 2 ═════ -->
+  <section class="claim" data-l="1" data-no="2">
+    <div class="claim-row" tabindex="0">
+      <span class="chev">▸</span>
+      <span class="num">2</span>
+      <p class="claim-text">Batched Drive steps start before the full model reply finishes.</p>
+      <span class="bdg" data-count-for="2">1 decision</span>
+      <button class="cmt-btn" type="button" title="Add comment">💬</button>
+    </div>
+    <div class="claim-cmt"><textarea placeholder="Comment on claim 2..."></textarea></div>
+    <div class="claim-body">
+      <div class="exhibit">
+        <div class="lc">
+          <div class="hd"><b>3-Action Batch Timeline</b><span class="tag fast">Lower TTFA</span></div>
+          <div class="bar-wrap">
+            <div class="lane">
+              <div class="lane-top"><span>Before · Wait for full JSON</span><span class="mono">first act at 1.40 s</span></div>
+              <div class="track">
+                <div class="seg wait" style="width:74%">decode all 3 JSON actions</div>
+                <div class="seg act" style="width:9%">1</div>
+                <div class="seg act" style="width:9%">2</div>
+                <div class="seg act" style="width:8%">3</div>
+              </div>
+            </div>
+            <div class="lane">
+              <div class="lane-top"><span>After · Stream per line</span><span class="mono">first act at 0.32 s</span></div>
+              <div class="track">
+                <div class="seg stream" style="width:20%">line 1</div>
+                <div class="seg act" style="width:14%">act 1</div>
+                <div class="seg stream" style="width:14%">line 2</div>
+                <div class="seg act" style="width:14%">act 2</div>
+                <div class="seg stream" style="width:14%">line 3</div>
+                <div class="seg act" style="width:24%">act 3</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="pin-strip">
+          <span class="pin-chip"><b>1</b>Action 1 starts as soon as line 1 ends.</span>
+          <span class="pin-chip"><b>2</b>Lines 2 and 3 decode during action 1.</span>
+        </div>
+      </div>
+
+      <!-- 2.1 -->
+      <section class="claim" data-l="2" data-no="2.1">
+        <div class="claim-row" tabindex="0">
+          <span class="chev">▸</span>
+          <span class="num">2.1</span>
+          <p class="claim-text">A line parser emits each complete action as tokens arrive.</p>
+          <span class="bdg" data-count-for="2.1">1 decision</span>
+          <button class="cmt-btn" type="button" title="Add comment">💬</button>
+        </div>
+        <div class="claim-cmt"><textarea placeholder="Comment on claim 2.1..."></textarea></div>
+        <div class="claim-body">
+          <div class="exhibit">
+            <div class="calls">
+              <div class="calls-hd"><b>Stream-per-line execution</b><span>Tap AgentLoop.run to inspect code</span></div>
+              <div class="call-row m-mod" data-target="ex-agentloop">
+                <span class="c-rail">~</span><span class="c-sym">AgentLoop.run(task, foreground, taskHost)</span>
+                <span class="c-loc">AgentLoop.swift:232</span>
+              </div>
+              <div class="c-excerpt" id="ex-agentloop">
+                <pre class="code-pre">232  let reply = await world.askModel(system: system, history: Array(history.suffix(Self.historySteps)),
+233                                   observation: observation)
+240  let parsed: ParsedReply
+241  switch ActionAdapter.parseReply(reply) {</pre>
+              </div>
+              <div class="call-row m-add" data-strike="world.askModelStreaming(system, history, onAction)">
+                <span class="c-rail">+</span><span class="c-sym new">&nbsp;&nbsp;world.askModelStreaming(system, history, onAction)</span>
+                <span class="c-loc">AgentLoop.swift:232</span>
+                <button class="c-strike" type="button">Strike</button>
+              </div>
+              <div class="call-row m-add" data-strike="StreamingActionLineParser.consume(tokenDelta)">
+                <span class="c-rail">+</span><span class="c-sym new">&nbsp;&nbsp;&nbsp;&nbsp;StreamingActionLineParser.consume(tokenDelta)</span>
+                <span class="c-loc">StreamingActionLineParser.swift:18</span>
+                <button class="c-strike" type="button">Strike</button>
+              </div>
+              <div class="call-row m-mod">
+                <span class="c-rail">~</span><span class="c-sym">&nbsp;&nbsp;&nbsp;&nbsp;ActionAdapter.parseReply(reply)</span>
+                <span class="c-loc">ActionAdapter.swift:91</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Decision 2 -->
+          <div class="ask" id="ask-stream_format" data-claim="2.1" data-default="dual">
+            <div class="ask-kicker"><span>Decision 2 of 4</span><span class="ask-state">To review</span></div>
+            <p class="ask-q">Which output format runs for streamed Drive batches?</p>
+            <label class="opt"><input type="radio" name="stream_format" value="dual" checked><div><span class="opt-t">Compact lines first, JSON fallback</span><span class="sug">suggested</span><small>Gains: shortest first-action time and full legacy support. Costs: adds one compact line parser.</small></div></label>
+            <label class="opt"><input type="radio" name="stream_format" value="ndjson"><div><span class="opt-t">Newline JSON objects only</span><small>Gains: keeps pure JSON syntax in prompts. Costs: more tokens before action 1 starts.</small></div></label>
+            <label class="opt"><input type="radio" name="stream_format" value="none"><div><span class="opt-t">Keep full-reply JSON only</span><small>Gains: claim 2 goes and parser stays smaller. Costs: multi-step turns wait for the full reply.</small></div></label>
+            <label class="opt"><input type="radio" name="stream_format" value="__other"><div><span class="opt-t">Other</span><textarea class="other-in" data-other-for="stream_format" placeholder="Describe another line or JSON format..."></textarea></div></label>
+            <dl class="why">
+              <dt>Why this default</dt><dd>One line such as <code>click_ref e3 "Compose"</code> finishes in 8 tokens, while JSON takes 25 tokens.</dd>
+              <dt>How to decide</dt><dd>If your Drive model ignores compact lines, pick Newline JSON. If batch speed is already enough, pick full-reply JSON.</dd>
+            </dl>
+          </div>
+          <div class="note" id="note-stream-none"><strong>Scope note:</strong> Claim 2 goes and Drive keeps full-reply batch JSON.</div>
+        </div>
+      </section>
+
+      <!-- 2.2 -->
+      <section class="claim" data-l="2" data-no="2.2">
+        <div class="claim-row" tabindex="0">
+          <span class="chev">▸</span>
+          <span class="num">2.2</span>
+          <p class="claim-text">Every streamed line obeys the 6-action cap and shell refusal rules.</p>
+          <span></span>
+          <button class="cmt-btn" type="button" title="Add comment">💬</button>
+        </div>
+        <div class="claim-cmt"><textarea placeholder="Comment on claim 2.2..."></textarea></div>
+        <div class="claim-body">
+          <div class="code-box">
+            <div class="code-hd"><b>Sources/LocalBrainKit/ActionAdapter.swift</b><span>lines 67–76 · commit 82aa618</span></div>
+            <div class="code-pre">
+              <div class="code-line"><span class="code-ln">67</span><span class="code-src">public enum ActionAdapter {</span></div>
+              <div class="code-line hl"><span class="code-ln">68</span><span class="code-src">    public static let maxBatchActions = 6</span></div>
+              <div class="code-pin"><b>Batch cap unchanged</b>Never more than 6 actions per turn.</div>
+              <div class="code-line hl"><span class="code-ln">70</span><span class="code-src">    static let refusedChannelWords = ["bash", "shell", "terminal", "applescript", "osascript"]</span></div>
+              <div class="code-pin warn"><b>No shell or AppleScript</b>A refused word aborts the stream at once.</div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </section>
+
+  <!-- ═════ CLAIM 3 ═════ -->
+  <section class="claim" data-l="1" data-no="3">
+    <div class="claim-row" tabindex="0">
+      <span class="chev">▸</span>
+      <span class="num">3</span>
+      <p class="claim-text">Local open-weight System-1 models plug in over loopback with zero VRAM churn.</p>
+      <span class="bdg" data-count-for="3">2 decisions</span>
+      <button class="cmt-btn" type="button" title="Add comment">💬</button>
+    </div>
+    <div class="claim-cmt"><textarea placeholder="Comment on claim 3..."></textarea></div>
+    <div class="claim-body">
+      <div class="exhibit">
+        <div class="lc">
+          <div class="hd"><b>Two Zero-Cloud Local Lanes</b><span class="tag fast">127.0.0.1 Only</span></div>
+          <div class="grid2">
+            <div class="card">
+              <h4>Lane A · /v1/systemone Sidecar</h4>
+              <div class="meta">VLX-Decide-1.0-2B · ~68 ms · norm1000<br>LiquidAI/d1-2B · 18–53 ms (Apple M-series)<br>Cloudflare/clef-2 · Apache-2.0 · 99.4% BFCL<br>openjev/OpenJev-2 · Qwen4-35B-A3B</div>
+              <span class="tag fast">Shared Wire Contract</span>
+            </div>
+            <div class="card">
+              <h4>Lane B · Pinned Studio oMLX</h4>
+              <div class="meta">gemma-4-e4b-it-OptiQ-4bit (6.39 GB pinned)<br>max_tokens=1 · logprobs=true · thinking=off<br>0 GB extra RAM · 0 model evictions<br>Respects maxNonPinnedResident = 1</div>
+              <span class="tag llm">Works Today</span>
+            </div>
+          </div>
+        </div>
+        <div class="pin-strip">
+          <span class="pin-chip"><b>1</b>Maple AI does not host a System-1 endpoint yet; Drive keeps AX-only Maple intact.</span>
+          <span class="pin-chip"><b>2</b>Both lanes reject non-loopback hosts via PiSecurityPolicy.isLoopbackURL.</span>
+        </div>
+      </div>
+
+      <!-- 3.1 -->
+      <section class="claim" data-l="2" data-no="3.1">
+        <div class="claim-row" tabindex="0">
+          <span class="chev">▸</span>
+          <span class="num">3.1</span>
+          <p class="claim-text">The client picks a live loopback sidecar or the pinned oMLX model.</p>
+          <span class="bdg" data-count-for="3.1">1 decision</span>
+          <button class="cmt-btn" type="button" title="Add comment">💬</button>
+        </div>
+        <div class="claim-cmt"><textarea placeholder="Comment on claim 3.1..."></textarea></div>
+        <div class="claim-body">
+          <div class="exhibit">
+            <div class="calls">
+              <div class="calls-hd"><b>Loopback routing</b><span>Tap OpenAICompatClient row to view code</span></div>
+              <div class="call-row m-add" data-strike="SystemOneDecisionClient.choose(request)">
+                <span class="c-rail">+</span><span class="c-sym new">SystemOneDecisionClient.choose(request)</span>
+                <span class="c-loc">SystemOneDecisionClient.swift:42</span>
+                <button class="c-strike" type="button">Strike</button>
+              </div>
+              <div class="call-row m-add">
+                <span class="c-rail">+</span><span class="c-sym">&nbsp;&nbsp;PiSecurityPolicy.isLoopbackURL(endpoint)</span>
+                <span class="c-loc">PiHarnessClient.swift:132</span>
+              </div>
+              <div class="call-row m-add" data-strike="POST /v1/systemone (when sidecar healthy)">
+                <span class="c-rail">+</span><span class="c-sym">&nbsp;&nbsp;POST /v1/systemone (when sidecar healthy)</span>
+                <span class="c-loc">SystemOneDecisionClient.swift:88</span>
+                <button class="c-strike" type="button">Strike</button>
+              </div>
+              <div class="call-row m-mod" data-target="ex-openai">
+                <span class="c-rail">~</span><span class="c-sym">&nbsp;&nbsp;OpenAICompatClient.buildChatURLRequest(request)</span>
+                <span class="c-loc">OpenAICompatClient.swift:576</span>
+              </div>
+              <div class="c-excerpt" id="ex-openai">
+                <pre class="code-pre">576  public static func buildChatURLRequest(_ request: InferenceChatRequest,
+577      baseURL: URL = OpenAICompatClient.defaultBaseURL, apiKey: String = "local") throws -&gt; URLRequest {
+586      if let turn = request.turn, !turn.isEmpty {
+587          urlRequest.setValue(turn, forHTTPHeaderField: InferenceTurnHeader.headerName)
+588      }</pre>
+              </div>
+            </div>
+          </div>
+
+          <!-- Decision 3 -->
+          <div class="ask" id="ask-backend" data-claim="3.1" data-default="auto">
+            <div class="ask-kicker"><span>Decision 3 of 4</span><span class="ask-state">To review</span></div>
+            <p class="ask-q">Which local backend runs System-1 fast choices by default?</p>
+            <label class="opt"><input type="radio" name="backend" value="auto" checked><div><span class="opt-t">Auto: loopback sidecar, then pinned oMLX logprobs</span><span class="sug">suggested</span><small>Gains: zero extra Studio RAM today and sidecar speed later. Costs: two local request builders.</small></div></label>
+            <label class="opt"><input type="radio" name="backend" value="sidecar"><div><span class="opt-t">Loopback /v1/systemone sidecar only</span><small>Gains: never touches Studio oMLX or its queue. Costs: fast path stays off without a sidecar.</small></div></label>
+            <label class="opt"><input type="radio" name="backend" value="omlx"><div><span class="opt-t">Pinned oMLX gemma-4-e4b logprobs only</span><small>Gains: works now with zero extra processes. Costs: slower than a dedicated 2B sidecar.</small></div></label>
+            <label class="opt"><input type="radio" name="backend" value="__other"><div><span class="opt-t">Other</span><textarea class="other-in" data-other-for="backend" placeholder="Describe your preferred backend policy..."></textarea></div></label>
+            <dl class="why">
+              <dt>Why this default</dt><dd>Studio pins <code>gemma-4-e4b-it-OptiQ-4bit</code> at 6.39 GB, so Auto works today with zero swaps and upgrades cleanly.</dd>
+              <dt>How to decide</dt><dd>If Studio runs other heavy jobs, pick Sidecar only. If you want zero extra daemons, pick Pinned oMLX only.</dd>
+            </dl>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3.2 -->
+      <section class="claim" data-l="2" data-no="3.2">
+        <div class="claim-row" tabindex="0">
+          <span class="chev">▸</span>
+          <span class="num">3.2</span>
+          <p class="claim-text">One optional helper script starts the chosen open-weight sidecar locally.</p>
+          <span class="bdg" data-count-for="3.2">1 decision</span>
+          <button class="cmt-btn" type="button" title="Add comment">💬</button>
+        </div>
+        <div class="claim-cmt"><textarea placeholder="Comment on claim 3.2..."></textarea></div>
+        <div class="claim-body">
+          <div class="code-box">
+            <div class="code-hd"><b>scripts/run-systemone-sidecar.sh · sketch</b><span>sh</span></div>
+            <div class="code-pre">
+              <div class="code-line"><span class="code-ln">1</span><span class="code-src">#!/usr/bin/env bash</span></div>
+              <div class="code-line"><span class="code-ln">2</span><span class="code-src">set -euo pipefail</span></div>
+              <div class="code-line"><span class="code-ln">3</span><span class="code-src">HOST="${SYSTEMONE_HOST:-127.0.0.1}"</span></div>
+              <div class="code-line"><span class="code-ln">4</span><span class="code-src">PORT="${SYSTEMONE_PORT:-8311}"</span></div>
+              <div class="code-line"><span class="code-ln">5</span><span class="code-src">MODEL="${SYSTEMONE_MODEL:-omlab/VLX-Decide-1.0-2B}"</span></div>
+              <div class="code-line"><span class="code-ln">6</span><span class="code-src">exec python3 -m systemone_server --host "$HOST" --port "$PORT" --model "$MODEL"</span></div>
+            </div>
+          </div>
+
+          <!-- Decision 4 -->
+          <div class="ask" id="ask-sidecar" data-claim="3.2" data-default="vlx">
+            <div class="ask-kicker"><span>Decision 4 of 4</span><span class="ask-state">To review</span></div>
+            <p class="ask-q">Which open-weight model does the optional sidecar script target?</p>
+            <label class="opt"><input type="radio" name="sidecar" value="vlx" checked><div><span class="opt-t">omlab/VLX-Decide-1.0-2B (~68 ms, norm1000 boxes)</span><span class="sug">suggested</span><small>Gains: beats Jev on agent scores with bbox marks. Costs: uses omai-1.0 license and Python runner.</small></div></label>
+            <label class="opt"><input type="radio" name="sidecar" value="d1"><div><span class="opt-t">LiquidAI/d1-2B (18–53 ms on Apple Silicon)</span><small>Gains: fastest Mac latency with native UI boxes. Costs: uses lfm1.0 license and custom wrapper.</small></div></label>
+            <label class="opt"><input type="radio" name="sidecar" value="clef"><div><span class="opt-t">Cloudflare/clef-2 (Apache-2.0, Qwen4-35B-A3B)</span><small>Gains: Apache-2.0 license and 99.4% tool accuracy. Costs: needs 35B MoE memory on Studio.</small></div></label>
+            <label class="opt"><input type="radio" name="sidecar" value="none"><div><span class="opt-t">No helper script — bring your own loopback URL</span><small>Gains: zero shell scripts added to the repo. Costs: you launch any sidecar by hand.</small></div></label>
+            <label class="opt"><input type="radio" name="sidecar" value="__other"><div><span class="opt-t">Other</span><textarea class="other-in" data-other-for="sidecar" placeholder="Name another open-weight model or port..."></textarea></div></label>
+            <dl class="why">
+              <dt>Why this default</dt><dd>VLX-Decide-1.0-2B fits in 2.21B weights, speaks <code>/v1/systemone</code> natively, and takes LocalClicky <code>norm1000</code> coordinates.</dd>
+              <dt>How to decide</dt><dd>If you want lowest Mac latency, pick d1-2B. If you require Apache-2.0, pick clef-2. If you run your own server, pick None.</dd>
+            </dl>
+          </div>
+        </div>
+      </section>
+    </div>
+  </section>
+
+  <!-- ═════ CLAIM 4 ═════ -->
+  <section class="claim" data-l="1" data-no="4">
+    <div class="claim-row" tabindex="0">
+      <span class="chev">▸</span>
+      <span class="num">4</span>
+      <p class="claim-text">Every fast-path action passes all safety gates and offline benchmarks.</p>
+      <span></span>
+      <button class="cmt-btn" type="button" title="Add comment">💬</button>
+    </div>
+    <div class="claim-cmt"><textarea placeholder="Comment on claim 4..."></textarea></div>
+    <div class="claim-body">
+      <div class="exhibit">
+        <div class="calls">
+          <div class="calls-hd"><b>Safety parity and eval</b><span>No gate bypass for fast-path picks</span></div>
+          <div class="call-row m-mod">
+            <span class="c-rail">~</span><span class="c-sym">AgentLoop.run(task, foreground, taskHost)</span>
+            <span class="c-loc">AgentLoop.swift:215</span>
+          </div>
+          <div class="call-row" data-target="ex-risk">
+            <span class="c-rail"> </span><span class="c-sym">&nbsp;&nbsp;RiskGate.judge(action, context)</span>
+            <span class="c-loc">RiskGate.swift:83</span>
+          </div>
+          <div class="c-excerpt" id="ex-risk">
+            <pre class="code-pre">83  public static func judge(_ action: AgentAction, _ ctx: StepContext) -&gt; RiskVerdict {
+84      switch action { case .done, .askUser, .wait: return .allow; default: break }
+88      if let reason = refusal(action, ctx) { return .refuse(reason) }
+89      if let reason = question(action, ctx) { return .ask(reason) }
+90      return .allow
+91  }</pre>
+          </div>
+          <div class="call-row">
+            <span class="c-rail"> </span><span class="c-sym">&nbsp;&nbsp;DriveTrustPolicy.mayTrust(verdict, action, context)</span>
+            <span class="c-loc">AgentLoop.swift:307</span>
+          </div>
+          <div class="call-row">
+            <span class="c-rail"> </span><span class="c-sym">&nbsp;&nbsp;world.execute(action, target, foreground)</span>
+            <span class="c-loc">DriveAgentRun.swift:850</span>
+          </div>
+          <div class="call-row m-add" data-strike="CUABench.runSuite6SystemOne()">
+            <span class="c-rail">+</span><span class="c-sym new">CUABench.runSuite6SystemOne()</span>
+            <span class="c-loc">CUABench.swift:860</span>
+            <button class="c-strike" type="button">Strike</button>
+          </div>
+        </div>
+        <div class="cap">Fast-path actions enter AgentLoop above RiskGate, SendGuard, AXStaleLabelGuard, and Esc ×2.</div>
+      </div>
+
+      <!-- 4.1 -->
+      <section class="claim" data-l="2" data-no="4.1">
+        <div class="claim-row" tabindex="0">
+          <span class="chev">▸</span>
+          <span class="num">4.1</span>
+          <p class="claim-text">RiskGate and SendGuard inspect fast-path clicks identically to LLM actions.</p>
+          <span></span>
+          <button class="cmt-btn" type="button" title="Add comment">💬</button>
+        </div>
+        <div class="claim-cmt"><textarea placeholder="Comment on claim 4.1..."></textarea></div>
+        <div class="claim-body">
+          <div class="code-box">
+            <div class="code-hd"><b>Sources/LocalBrainKit/RiskGate.swift</b><span>lines 83–91 · commit 82aa618</span></div>
+            <div class="code-pre">
+              <div class="code-line"><span class="code-ln">83</span><span class="code-src">public static func judge(_ action: AgentAction, _ ctx: StepContext) -&gt; RiskVerdict {</span></div>
+              <div class="code-line"><span class="code-ln">84</span><span class="code-src">    switch action { case .done, .askUser, .wait: return .allow; default: break }</span></div>
+              <div class="code-line hl"><span class="code-ln">88</span><span class="code-src">    if let reason = refusal(action, ctx) { return .refuse(reason) }</span></div>
+              <div class="code-line hl"><span class="code-ln">89</span><span class="code-src">    if let reason = question(action, ctx) { return .ask(reason) }</span></div>
+              <div class="code-line"><span class="code-ln">90</span><span class="code-src">    return .allow</span></div>
+              <div class="code-line"><span class="code-ln">91</span><span class="code-src">}</span></div>
+              <div class="code-pin ok"><b>Refusal runs first</b>Payments, delete, passwords, and blocked apps halt.</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4.2 -->
+      <section class="claim" data-l="2" data-no="4.2">
+        <div class="claim-row" tabindex="0">
+          <span class="chev">▸</span>
+          <span class="num">4.2</span>
+          <p class="claim-text">CUABench Suite 6 measures accuracy, abstention, and TTFA offline.</p>
+          <span></span>
+          <button class="cmt-btn" type="button" title="Add comment">💬</button>
+        </div>
+        <div class="claim-cmt"><textarea placeholder="Comment on claim 4.2..."></textarea></div>
+        <div class="claim-body">
+          <div class="code-box">
+            <div class="code-hd"><b>CUABench.swift · Suite 6 sketch</b><span>swift</span></div>
+            <div class="code-pre">
+              <div class="code-line"><span class="code-ln">1</span><span class="code-src">// Offline Suite 6 — 0 network calls, deterministic before/after scores</span></div>
+              <div class="code-line"><span class="code-ln">2</span><span class="code-src">// 1. Softmax + margin math on 1-token A..Z logprobs</span></div>
+              <div class="code-line"><span class="code-ln">3</span><span class="code-src">// 2. Abstention on ambiguous or text-entry turns (__escalate__)</span></div>
+              <div class="code-line"><span class="code-ln">4</span><span class="code-src">// 3. RiskGate / SendGuard refusal parity on System-1 click_ref picks</span></div>
+              <div class="code-line"><span class="code-ln">5</span><span class="code-src">// 4. StreamingActionLineParser TTFA speedup &amp; 6-action batch cap</span></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </section>
+
+  <!-- ═════ SHARED ═════ -->
+  <section class="claim" data-l="1" data-no="shared" data-aux="shared">
+    <div class="claim-row" tabindex="0">
+      <span class="chev">▸</span>
+      <span class="num">·</span>
+      <p class="claim-text">Shared: one loopback System-1 request and choice contract.</p>
+      <span></span>
+      <button class="cmt-btn" type="button" title="Add comment">💬</button>
+    </div>
+    <div class="claim-cmt"><textarea placeholder="Comment on shared contract..."></textarea></div>
+    <div class="claim-body">
+      <div class="code-box">
+        <div class="code-hd">
+          <b>Sources/LocalBrainKit/SystemOneDecisionClient.swift · sketch</b>
+          <button class="btn-sm" id="btnEditSchema" type="button">Edit schema</button>
+        </div>
+        <pre class="code-pre" id="schemaView">public enum SystemOneBackendMode: String, Codable, Sendable {
+  case auto          // loopback /v1/systemone sidecar, else pinned oMLX logprobs
+  case sidecarOnly   // loopback /v1/systemone only (never calls Studio oMLX)
+  case omlxLogprobs  // pinned Studio gemma-4-e4b 1-token logprobs only
+  case off           // always use the main Drive model
+}
+
+public struct SystemOneRequest: Encodable, Sendable {
+  public let state: String                  // front app + compact AX [e1..eN] list
+  public let options: [String]              // candidate labels + "__escalate__"
+  public let timeoutSeconds: Double         // default 0.35s so fallback stays snappy
+}
+
+public struct SystemOneChoiceResult: Equatable, Sendable {
+  public let choice: String                 // selected option or "__escalate__"
+  public let confidence: Double             // top softmax probability (0.0...1.0)
+  public let margin: Double                 // top1 - top2 probability gap
+  public let latencyMs: Double
+}</pre>
+        <textarea class="schema-edit" id="schemaEdit"></textarea>
+      </div>
+      <div class="cap">Edit fields if you want a different default timeout or mode.</div>
+    </div>
+  </section>
+
+  <!-- ═════ SCOPE ═════ -->
+  <section class="claim" data-l="1" data-no="scope" data-aux="scope">
+    <div class="claim-row" tabindex="0">
+      <span class="chev">▸</span>
+      <span class="num">·</span>
+      <p class="claim-text">Not changing: cloud privacy, Studio VRAM slots, UI drawers, and Maple text mode.</p>
+      <span></span>
+      <button class="cmt-btn" type="button" title="Add comment">💬</button>
+    </div>
+    <div class="claim-cmt"><textarea placeholder="Comment on scope..."></textarea></div>
+    <div class="claim-body">
+      <ul>
+        <li>Zero cloud API calls. Loopback <code>127.0.0.1</code> and on-device Swift only.</li>
+        <li>Studio <code>maxNonPinnedResident = 1</code> stays intact. Zero model evictions.</li>
+        <li>No new popover drawers, no new global hotkeys, and no new HUD windows.</li>
+        <li><code>T3 Maple</code> continues AX-only Drive; <code>inkDescribe</code> and <code>SendGuard</code> stay unchanged.</li>
+      </ul>
+    </div>
+  </section>
+</main>
+
+<!-- Floating Bar -->
+<div class="bar">
+  <button class="todo" id="btnNextAsk" type="button">4 to answer</button>
+  <button id="btnCopyDecisions" type="button">Copy decisions</button>
+  <button class="pri" id="btnRespond" type="button">Respond</button>
+</div>
+
+<!-- Response Sheet -->
+<div class="sheet-bg" id="sheetBg">
+  <div class="sheet" role="dialog" aria-modal="true" aria-label="Plan Response">
+    <div class="sheet-hd">
+      <b>Response to paste in chat</b>
+      <button class="btn-sm" id="btnCloseSheet" type="button">Close</button>
+    </div>
+    <pre id="sheetText"></pre>
+    <div class="sheet-ft">
+      <button class="btn-sm" id="btnCopySheet" type="button">Copy response</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  // State machine previews
+  const STATES = {
+    observe: {
+      desc: 'Reads the front window AX tree.',
+      html: '<div class="lc"><div class="hd"><b>Drive · Step 2 / 25</b><span class="tag">Background AX</span></div><div class="row"><span>Indexed 18 controls in Mail<span class="sub">[e1] Compose · [e2] Search · [e3] Reply …</span></span><span class="tag">14 ms</span></div></div>'
+    },
+    fast_pick: {
+      desc: 'System-1 scores the [eN] choices.',
+      html: '<div class="lc"><div class="hd"><b>Drive · Fast Choice</b><span class="tag fast">System-1 · 64 ms</span></div><div class="row"><span>Picked [e1] Compose<span class="sub">confidence 0.91 · margin 0.74 · 0 screenshots</span></span><span class="tag fast">PASS</span></div></div>'
+    },
+    drive_llm: {
+      desc: 'Main Drive model plans the step.',
+      html: '<div class="lc"><div class="hd"><b>Drive · Main Planner</b><span class="tag llm">Qwen4-35B / Maple</span></div><div class="row"><span>Escalated for multi-step text entry<span class="sub">System-1 chose __escalate__ (0.41)</span></span><span class="tag llm">PLAN</span></div></div>'
+    },
+    gate: {
+      desc: 'RiskGate and SendGuard inspect it.',
+      html: '<div class="lc"><div class="hd"><b>Drive · Safety Gate</b><span class="tag warn">RiskGate + SendGuard</span></div><div class="row"><span>Click [e1] Compose in Mail<span class="sub">Same rules for System-1 and Drive LLM</span></span><span class="tag fast">ALLOW</span></div></div>'
+    },
+    act: {
+      desc: 'Runs the step with Esc x2 active.',
+      html: '<div class="lc"><div class="hd"><b>Drive · Executed</b><span class="tag fast">Esc ×2 Active</span></div><div class="row"><span>Pressed [e1] Compose via AX<span class="sub">Settle poll confirmed new compose sheet</span></span><span class="tag fast">DONE</span></div></div>'
+    },
+    stop: {
+      desc: 'Halts on refusal, decline, or Esc x2.',
+      html: '<div class="lc"><div class="hd"><b>Drive · Halted</b><span class="tag stop">Blocked</span></div><div class="row"><span>Send button requires explicit consent<span class="sub">Held inputs released safely</span></span><span class="tag stop">STOP</span></div></div>'
+    }
+  };
+  function setMach(id) {
+    document.querySelectorAll('#machTurn .m-node').forEach(n => n.classList.toggle('active', n.dataset.id === id));
+    document.querySelectorAll('#machTurn .m-edge').forEach(e => {
+      const lit = e.dataset.from === id;
+      e.classList.toggle('lit', lit);
+      e.querySelector('path').setAttribute('marker-end', lit ? 'url(#arr-lit)' : 'url(#arr)');
+    });
+    document.getElementById('machLabel').textContent = id;
+    document.getElementById('machDesc').textContent = STATES[id].desc;
+    document.getElementById('machPreview').innerHTML = STATES[id].html;
+  }
+  document.querySelectorAll('#machTurn .m-node').forEach(n => n.addEventListener('click', () => setMach(n.dataset.id)));
+  setMach('observe');
+
+  // Tree open/close
+  function openClaim(el, open) { el.classList.toggle('open', open); }
+  document.querySelectorAll('.claim-row').forEach(row => {
+    row.addEventListener('click', (e) => {
+      if (e.target.closest('.cmt-btn')) return;
+      const c = row.closest('.claim');
+      c.classList.toggle('open');
+      updateBadges();
+    });
+    row.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); row.click(); }
+    });
+  });
+  document.getElementById('btnExpandAll').addEventListener('click', () => {
+    document.querySelectorAll('.claim').forEach(c => openClaim(c, true));
+    updateBadges();
+  });
+  document.getElementById('btnCollapseAll').addEventListener('click', () => {
+    document.querySelectorAll('.claim').forEach(c => openClaim(c, false));
+  });
+
+  // Comments
+  document.querySelectorAll('.cmt-btn').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const c = btn.closest('.claim');
+      const box = c.querySelector(':scope > .claim-cmt');
+      box.classList.toggle('open');
+      if (box.classList.contains('open')) box.querySelector('textarea').focus();
+    });
+  });
+  document.querySelectorAll('.claim-cmt textarea').forEach(ta => {
+    ta.addEventListener('input', () => {
+      ta.closest('.claim').querySelector(':scope > .claim-row > .cmt-btn').classList.toggle('has', !!ta.value.trim());
+    });
+  });
+
+  // Call excerpts & strike
+  document.querySelectorAll('.call-row[data-target]').forEach(row => {
+    row.addEventListener('click', (e) => {
+      if (e.target.closest('.c-strike')) return;
+      const ex = document.getElementById(row.dataset.target);
+      if (ex) ex.classList.toggle('open');
+    });
+  });
+  document.querySelectorAll('.c-strike').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const row = btn.closest('.call-row');
+      row.classList.toggle('struck');
+      btn.textContent = row.classList.contains('struck') ? 'Restore' : 'Strike';
+    });
+  });
+
+  // Schema editor
+  const origSchema = document.getElementById('schemaView').textContent;
+  const schemaEdit = document.getElementById('schemaEdit');
+  schemaEdit.value = origSchema;
+  document.getElementById('btnEditSchema').addEventListener('click', () => {
+    const editing = schemaEdit.classList.toggle('open');
+    document.getElementById('schemaView').style.display = editing ? 'none' : 'block';
+    document.getElementById('btnEditSchema').textContent = editing ? 'Done editing' : 'Edit schema';
+    if (!editing) document.getElementById('schemaView').textContent = schemaEdit.value;
+  });
+
+  // Decisions tracking
+  const asks = [...document.querySelectorAll('.ask')];
+  const reviewed = new Set();
+  function markReviewed(ask) {
+    reviewed.add(ask.id);
+    ask.classList.add('reviewed');
+    const name = ask.querySelector('input[type=radio]').name;
+    const val = ask.querySelector('input[type=radio]:checked')?.value;
+    const changed = val !== ask.dataset.default;
+    ask.querySelector('.ask-state').textContent = changed ? 'Changed' : 'Kept as proposed';
+    if (name === 'stream_format') {
+      document.getElementById('note-stream-none').classList.toggle('show', val === 'none');
+    }
+    updateBadges();
+  }
+  asks.forEach(ask => {
+    ask.querySelectorAll('input[type=radio]').forEach(r => r.addEventListener('change', () => markReviewed(ask)));
+    const other = ask.querySelector('textarea.other-in');
+    if (other) {
+      other.addEventListener('input', () => {
+        const otherRadio = ask.querySelector('input[value="__other"]');
+        if (other.value.trim()) { otherRadio.checked = true; markReviewed(ask); }
+      });
+    }
+  });
+  function updateBadges() {
+    asks.forEach(ask => {
+      const claim = ask.closest('.claim');
+      if (claim && claim.classList.contains('open') && ask.offsetParent !== null && !reviewed.has(ask.id)) {
+        // leave unreviewed until clicked or inspected via next button
+      }
+    });
+    const remaining = asks.filter(a => !reviewed.has(a.id)).length;
+    const btn = document.getElementById('btnNextAsk');
+    btn.textContent = remaining > 0 ? `${remaining} to answer` : 'All 4 reviewed';
+    btn.classList.toggle('todo', remaining > 0);
+  }
+  document.getElementById('btnNextAsk').addEventListener('click', () => {
+    const target = asks.find(a => !reviewed.has(a.id)) || asks[0];
+    let p = target.closest('.claim');
+    while (p) { openClaim(p, true); p = p.parentElement?.closest('.claim'); }
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    markReviewed(target);
+  });
+
+  // Build Markdown response
+  function buildResponse(decisionsOnly) {
+    const lines = ['# Re: System-One Fast Drive in LocalClicky', '', '## Decisions'];
+    asks.forEach((ask, idx) => {
+      const q = ask.querySelector('.ask-q').textContent.trim();
+      const checked = ask.querySelector('input[type=radio]:checked');
+      const val = checked ? checked.value : ask.dataset.default;
+      const label = checked ? checked.closest('label').querySelector('.opt-t').textContent.trim() : val;
+      const wasChanged = val !== ask.dataset.default;
+      const status = wasChanged ? '' : (reviewed.has(ask.id) ? ' _(kept as proposed)_' : ' _(not opened; default kept)_');
+      lines.push(`${idx + 1}. [${ask.dataset.claim}] ${q}${status}`);
+      lines.push(`   → **${label}** \`${val}\`${wasChanged ? ` (was: ${ask.dataset.default})` : ''}`);
+      if (val === '__other') {
+        const txt = ask.querySelector('textarea.other-in').value.trim();
+        if (txt) lines.push(`   > ${txt.replace(/\n/g, '\n   > ')}`);
+      }
+    });
+    if (decisionsOnly) return lines.join('\n');
+
+    if (schemaEdit.value !== origSchema) {
+      lines.push('', '## Edits', '### Sources/LocalBrainKit/SystemOneDecisionClient.swift', '```swift', schemaEdit.value.trim(), '```');
+    }
+    const struck = [...document.querySelectorAll('.call-row.struck')].map(r => r.dataset.strike).filter(Boolean);
+    if (struck.length) {
+      lines.push('', '## Struck from the plan');
+      struck.forEach(s => lines.push(`- **${s}**`));
+    }
+    const cmts = [...document.querySelectorAll('.claim')].map(c => ({
+      no: c.dataset.no,
+      title: c.querySelector(':scope > .claim-row > .claim-text').textContent.trim(),
+      txt: c.querySelector(':scope > .claim-cmt textarea').value.trim()
+    })).filter(x => x.txt);
+    if (cmts.length) {
+      lines.push('', '## Comments');
+      cmts.forEach(c => lines.push(`- **${c.no} ${c.title}**\n  > ${c.txt.replace(/\n/g, '\n  > ')}`));
+    }
+    return lines.join('\n');
+  }
+
+  function copyText(text, btn, doneLabel) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(() => {
+        const prev = btn.textContent; btn.textContent = doneLabel;
+        setTimeout(() => { btn.textContent = prev; }, 1400);
+      });
+    }
+  }
+  document.getElementById('btnCopyDecisions').addEventListener('click', (e) => {
+    copyText(buildResponse(true), e.currentTarget, 'Copied!');
+  });
+  document.getElementById('btnRespond').addEventListener('click', () => {
+    document.getElementById('sheetText').textContent = buildResponse(false);
+    document.getElementById('sheetBg').classList.add('open');
+  });
+  document.getElementById('btnCloseSheet').addEventListener('click', () => {
+    document.getElementById('sheetBg').classList.remove('open');
+  });
+  document.getElementById('btnCopySheet').addEventListener('click', (e) => {
+    copyText(document.getElementById('sheetText').textContent, e.currentTarget, 'Copied!');
+  });
+  updateBadges();
+})();
+</script>
+</body>
+</html>

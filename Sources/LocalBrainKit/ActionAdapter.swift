@@ -82,6 +82,18 @@ public enum ActionAdapter {
         "done", "terminate", "answer",
     ]
 
+    private static let compactDSLVerbs: Set<String> = [
+        "click_ref", "click", "left_click", "double_click", "right_click",
+        "type_ref", "type", "key", "scroll",
+        "menu", "drag", "hover",
+        "open_app", "open_url", "wait", "ask_user",
+        "done", "terminate", "answer",
+    ]
+
+    private static let commandDispatchVerbs: Set<String> = [
+        "run", "exec", "execute", "call", "use", "invoke", "tool", "computer_use",
+    ]
+
     public static func parse(_ reply: String) -> Result<AgentAction, ParseError> {
         parseReply(reply).map(\.action)
     }
@@ -95,6 +107,23 @@ public enum ActionAdapter {
         let xmlObjects = xmlToolCallObjects(in: cleaned)
         let candidateObjects: [[String: Any]] = xmlObjects.isEmpty ? jsonObjects(in: cleaned) : xmlObjects
 
+        if candidateObjects.isEmpty {
+            var lineThought: String?
+            var decodedLines: [Result<[AgentAction], ParseError>] = []
+            for rawLine in cleaned.components(separatedBy: .newlines) {
+                let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+                if lineThought == nil, trimmed.lowercased().hasPrefix("thought:") {
+                    let body = String(trimmed.dropFirst("thought:".count))
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !body.isEmpty { lineThought = body }
+                }
+                if let result = parseActionLine(rawLine) {
+                    decodedLines.append(result)
+                }
+            }
+            return finalizeParsedBatches(decodedLines, thought: lineThought)
+        }
+
         var thought: String?
         var decodedBatches: [Result<[AgentAction], ParseError>] = []
 
@@ -105,35 +134,97 @@ public enum ActionAdapter {
                 if !trimmed.isEmpty { thought = trimmed }
             }
 
-            if let rawBatch = object["actions"] {
-                guard let items = rawBatch as? [[String: Any]], !items.isEmpty else {
-                    decodedBatches.append(.failure(.malformed("actions")))
-                    continue
-                }
-                let itemResults = items.map { decode($0) ?? .failure(.malformed("action")) }
-                for case .failure(.refusedChannel(let word)) in itemResults {
-                    return .failure(.refusedChannel(word))
-                }
-                var batchActions: [AgentAction] = []
-                var batchFailure: ParseError?
-                for res in itemResults {
-                    switch res {
-                    case .success(let expanded):
-                        batchActions.append(contentsOf: expanded)
-                    case .failure(let err):
-                        if batchFailure == nil { batchFailure = err }
-                    }
-                }
-                if let batchFailure {
-                    decodedBatches.append(.failure(batchFailure))
-                } else if !batchActions.isEmpty {
-                    decodedBatches.append(.success(batchActions))
-                }
-            } else if let result = decode(object) {
+            if let result = decodeObjectOrBatch(object) {
                 decodedBatches.append(result)
             }
         }
 
+        return finalizeParsedBatches(decodedBatches, thought: thought)
+    }
+
+    /// Parses a single completed line as either a single-line JSON/XML action object or a compact
+    /// one-line action DSL command (e.g. `click_ref e3 "Compose"`).
+    ///
+    /// Returns `nil` for blank lines, markdown fences, comments, `thought:` lines, partial
+    /// multi-line JSON/XML fragments, or non-action prose.
+    public static func parseActionLine(_ rawLine: String) -> Result<[AgentAction], ParseError>? {
+        let cleaned = rawLine.contains("<")
+            ? withoutThinking(rawLine)
+            : rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return nil }
+        if cleaned.hasPrefix("```") || cleaned.hasPrefix("//") || cleaned.hasPrefix("#") {
+            return nil
+        }
+        if cleaned.lowercased().hasPrefix("thought:") {
+            return nil
+        }
+
+        if cleaned.range(of: "<function=", options: .caseInsensitive) != nil {
+            let xmlObjects = xmlToolCallObjects(in: cleaned)
+            guard !xmlObjects.isEmpty else { return nil }
+            return decodeCandidateObjects(xmlObjects)
+        }
+
+        if cleaned.hasPrefix("{") || cleaned.range(of: "<tool_call", options: .caseInsensitive) != nil {
+            let objects = jsonObjects(in: cleaned)
+            guard !objects.isEmpty else { return nil }
+            return decodeCandidateObjects(objects)
+        }
+
+        return parseCompactActionLine(cleaned)
+    }
+
+    private static func decodeObjectOrBatch(_ object: [String: Any]) -> Result<[AgentAction], ParseError>? {
+        if let rawBatch = object["actions"] {
+            guard let items = rawBatch as? [[String: Any]], !items.isEmpty else {
+                return .failure(.malformed("actions"))
+            }
+            let itemResults = items.map { decode($0) ?? .failure(.malformed("action")) }
+            for case .failure(.refusedChannel(let word)) in itemResults {
+                return .failure(.refusedChannel(word))
+            }
+            var batchActions: [AgentAction] = []
+            var batchFailure: ParseError?
+            for res in itemResults {
+                switch res {
+                case .success(let expanded):
+                    batchActions.append(contentsOf: expanded)
+                case .failure(let err):
+                    if batchFailure == nil { batchFailure = err }
+                }
+            }
+            if let batchFailure {
+                return .failure(batchFailure)
+            } else if !batchActions.isEmpty {
+                return .success(batchActions)
+            }
+            return nil
+        }
+        return decode(object)
+    }
+
+    private static func decodeCandidateObjects(_ objects: [[String: Any]]) -> Result<[AgentAction], ParseError>? {
+        let decoded = objects.compactMap { decodeObjectOrBatch($0) }
+        guard !decoded.isEmpty else { return nil }
+        for case .failure(.refusedChannel(let word)) in decoded {
+            return .failure(.refusedChannel(word))
+        }
+        if case .failure(let error) = decoded[0] {
+            return .failure(error)
+        }
+        var actions: [AgentAction] = []
+        for entry in decoded {
+            if case .success(let list) = entry {
+                actions.append(contentsOf: list)
+            }
+        }
+        return actions.isEmpty ? nil : .success(actions)
+    }
+
+    private static func finalizeParsedBatches(
+        _ decodedBatches: [Result<[AgentAction], ParseError>],
+        thought: String?
+    ) -> Result<ParsedReply, ParseError> {
         for case .failure(.refusedChannel(let word)) in decodedBatches {
             return .failure(.refusedChannel(word))
         }
@@ -615,5 +706,349 @@ public enum ActionAdapter {
             return num.doubleValue
         }
         return nil
+    }
+
+    // MARK: - Compact one-line action DSL
+
+    private struct LineToken {
+        let text: String
+        let isQuoted: Bool
+    }
+
+    private static func parseCompactActionLine(_ line: String) -> Result<[AgentAction], ParseError>? {
+        let (tokens, hasUnclosedQuote) = tokenizeCompactLine(line)
+        guard let first = tokens.first, !first.isQuoted else { return nil }
+
+        let rawVerb = first.text.lowercased()
+        let verbForChannel = rawVerb.hasSuffix(":") ? String(rawVerb.dropLast()) : rawVerb
+
+        if let word = refusedChannelWords.first(where: { verbForChannel.contains($0) }) {
+            return .failure(.refusedChannel(word))
+        }
+
+        if rawVerb != "open_app" && (compactDSLVerbs.contains(rawVerb) || commandDispatchVerbs.contains(verbForChannel) || verbForChannel.contains("_")) {
+            for token in tokens.dropFirst() where !token.isQuoted {
+                let lowered = token.text.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ":;,()"))
+                let parts = lowered.split(whereSeparator: { $0 == "_" || $0 == "-" }).map(String.init)
+                if let word = refusedChannelWords.first(where: { lowered == $0 || parts.contains($0) }) {
+                    return .failure(.refusedChannel(word))
+                }
+            }
+        }
+
+        guard compactDSLVerbs.contains(rawVerb) else { return nil }
+        if hasUnclosedQuote { return .failure(.malformed("quote")) }
+
+        let args = Array(tokens.dropFirst())
+        switch rawVerb {
+        case "click_ref":
+            guard let firstArg = args.first, let ref = normalizedRef(firstArg.text) else {
+                return .failure(.malformed("ref"))
+            }
+            return .success([.clickRef(ref: ref, label: labelFrom(args.dropFirst()))])
+
+        case "click", "left_click":
+            if let firstArg = args.first,
+               isRefLiteral(firstArg.text),
+               args.count == 1 || Double(args[1].text.trimmingCharacters(in: .whitespacesAndNewlines)) == nil {
+                guard let ref = normalizedRef(firstArg.text) else { return .failure(.malformed("ref")) }
+                return .success([.clickRef(ref: ref, label: labelFrom(args.dropFirst()))])
+            }
+            return parsePointArgs(args).map { [.click(x: $0.x, y: $0.y, label: $0.label)] }
+
+        case "double_click":
+            return parsePointArgs(args).map { [.doubleClick(x: $0.x, y: $0.y, label: $0.label)] }
+
+        case "right_click":
+            return parsePointArgs(args).map { [.rightClick(x: $0.x, y: $0.y, label: $0.label)] }
+
+        case "type_ref":
+            guard let refArg = args.first, let ref = normalizedRef(refArg.text) else {
+                return .failure(.malformed("ref"))
+            }
+            guard args.count >= 2, !args[1].text.isEmpty else {
+                return .failure(.malformed("text"))
+            }
+            let (into, shouldSubmit) = parseTypeTrailingArgs(Array(args.dropFirst(2)))
+            let primary = AgentAction.typeRef(ref: ref, text: args[1].text, into: into)
+            return .success(shouldSubmit ? [primary, .key(combo: "return")] : [primary])
+
+        case "type":
+            guard let textArg = args.first else {
+                return .failure(.malformed("text"))
+            }
+            let (into, shouldSubmit) = parseTypeTrailingArgs(Array(args.dropFirst(1)))
+            let primary = AgentAction.type(text: textArg.text, into: into)
+            return .success(shouldSubmit ? [primary, .key(combo: "return")] : [primary])
+
+        case "key":
+            guard !args.isEmpty else { return .failure(.malformed("combo")) }
+            let raw = args.count == 1 ? args[0].text : args.map(\.text).joined(separator: "+")
+            let combo = KeyCombo(raw)
+            guard !combo.key.isEmpty else { return .failure(.malformed("combo")) }
+            return .success([.key(combo: combo.canonical)])
+
+        case "scroll":
+            return parseCompactScroll(args).map { [$0] }
+
+        case "menu":
+            let rawPath = args.count == 1 ? args[0].text : args.map(\.text).joined(separator: " ")
+            let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return .failure(.malformed("path")) }
+            return .success([.menu(path: trimmed)])
+
+        case "drag":
+            guard args.count >= 1 else { return .failure(.malformed("from_x")) }
+            let fx: Int
+            switch parseCoordinate(args[0].text, field: "from_x") {
+            case .success(let val): fx = val
+            case .failure(let err): return .failure(err)
+            }
+            guard args.count >= 2 else { return .failure(.malformed("from_y")) }
+            let fy: Int
+            switch parseCoordinate(args[1].text, field: "from_y") {
+            case .success(let val): fy = val
+            case .failure(let err): return .failure(err)
+            }
+            guard args.count >= 3 else { return .failure(.malformed("to_x")) }
+            let tx: Int
+            switch parseCoordinate(args[2].text, field: "to_x") {
+            case .success(let val): tx = val
+            case .failure(let err): return .failure(err)
+            }
+            guard args.count >= 4 else { return .failure(.malformed("to_y")) }
+            let ty: Int
+            switch parseCoordinate(args[3].text, field: "to_y") {
+            case .success(let val): ty = val
+            case .failure(let err): return .failure(err)
+            }
+            return .success([.drag(fromX: fx, fromY: fy, toX: tx, toY: ty, label: labelFrom(args.dropFirst(4)))])
+
+        case "hover":
+            guard let firstArg = args.first else { return .failure(.malformed("x")) }
+            if Double(firstArg.text.trimmingCharacters(in: .whitespacesAndNewlines)) != nil {
+                return parsePointArgs(args).map { [.hover(x: $0.x, y: $0.y, ref: nil, label: $0.label)] }
+            }
+            guard let ref = normalizedRef(firstArg.text) else { return .failure(.malformed("ref")) }
+            return .success([.hover(x: 0, y: 0, ref: ref, label: labelFrom(args.dropFirst()))])
+
+        case "open_app":
+            let rawName = args.count == 1 ? args[0].text : args.map(\.text).joined(separator: " ")
+            let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return .failure(.malformed("name")) }
+            return .success([.openApp(name: trimmed)])
+
+        case "open_url":
+            guard let firstArg = args.first else { return .failure(.malformed("url")) }
+            let trimmed = firstArg.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return .failure(.malformed("url")) }
+            return .success([.openURL(trimmed)])
+
+        case "wait":
+            guard let firstArg = args.first,
+                  let seconds = number(firstArg.text),
+                  seconds.isFinite,
+                  seconds >= 0,
+                  seconds <= maxWaitSeconds else {
+                return .failure(.malformed("seconds"))
+            }
+            return .success([.wait(seconds: seconds)])
+
+        case "ask_user":
+            guard !args.isEmpty else { return .failure(.malformed("question")) }
+            let question = args.count == 1 ? args[0].text : args.map(\.text).joined(separator: " ")
+            return .success([.askUser(question: question)])
+
+        case "done", "terminate", "answer":
+            let summary = args.isEmpty ? "" : (args.count == 1 ? args[0].text : args.map(\.text).joined(separator: " "))
+            return .success([.done(summary: summary)])
+
+        default:
+            return nil
+        }
+    }
+
+    private static func tokenizeCompactLine(_ line: String) -> (tokens: [LineToken], hasUnclosedQuote: Bool) {
+        var tokens: [LineToken] = []
+        var index = line.startIndex
+        while index < line.endIndex {
+            while index < line.endIndex, line[index].isWhitespace {
+                index = line.index(after: index)
+            }
+            guard index < line.endIndex else { break }
+
+            let ch = line[index]
+            if ch == "\"" || ch == "'" {
+                let quote = ch
+                index = line.index(after: index)
+                var buffer = ""
+                var closed = false
+                while index < line.endIndex {
+                    let current = line[index]
+                    if current == "\\" {
+                        let next = line.index(after: index)
+                        if next < line.endIndex {
+                            switch line[next] {
+                            case "n": buffer.append("\n")
+                            case "r": buffer.append("\r")
+                            case "t": buffer.append("\t")
+                            case "\"": buffer.append("\"")
+                            case "'": buffer.append("'")
+                            case "\\": buffer.append("\\")
+                            case let other:
+                                buffer.append("\\")
+                                buffer.append(other)
+                            }
+                            index = line.index(after: next)
+                            continue
+                        }
+                    }
+                    if current == quote {
+                        closed = true
+                        index = line.index(after: index)
+                        break
+                    }
+                    buffer.append(current)
+                    index = line.index(after: index)
+                }
+                guard closed else {
+                    return (tokens, true)
+                }
+                tokens.append(LineToken(text: buffer, isQuoted: true))
+            } else {
+                var buffer = ""
+                while index < line.endIndex, !line[index].isWhitespace {
+                    buffer.append(line[index])
+                    index = line.index(after: index)
+                }
+                tokens.append(LineToken(text: buffer, isQuoted: false))
+            }
+        }
+        return (tokens, false)
+    }
+
+    private static func isRefLiteral(_ raw: String) -> Bool {
+        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("[") && trimmed.hasSuffix("]") && trimmed.count >= 2 {
+            trimmed = String(trimmed.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard trimmed.count >= 2 else { return false }
+        let lower = trimmed.lowercased()
+        guard lower.first == "e" else { return false }
+        return lower.dropFirst().allSatisfy(\.isNumber)
+    }
+
+    private static func labelFrom(_ tokens: ArraySlice<LineToken>) -> String {
+        guard !tokens.isEmpty else { return "" }
+        if tokens.count == 1 { return tokens[tokens.startIndex].text }
+        return tokens.map(\.text).joined(separator: " ")
+    }
+
+    private static func parseTypeTrailingArgs(_ trailing: [LineToken]) -> (into: String?, submit: Bool) {
+        guard !trailing.isEmpty else { return (nil, false) }
+        var shouldSubmit = false
+        var remaining: [LineToken] = []
+        for token in trailing {
+            let lowered = token.text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if !token.isQuoted && (lowered == "submit" || lowered == "submit=true") {
+                shouldSubmit = true
+            } else {
+                remaining.append(token)
+            }
+        }
+        guard !remaining.isEmpty else { return (nil, shouldSubmit) }
+        if remaining.count == 1 {
+            let text = remaining[0].text
+            return (text.isEmpty ? nil : text, shouldSubmit)
+        }
+        return (remaining.map(\.text).joined(separator: " "), shouldSubmit)
+    }
+
+    private static func parseCoordinate(_ raw: String, field: String) -> Result<Int, ParseError> {
+        guard let value = Double(raw.trimmingCharacters(in: .whitespacesAndNewlines)), !value.isNaN else {
+            return .failure(.malformed(field))
+        }
+        let range = Double(AgentAction.coordinateRange.lowerBound)...Double(AgentAction.coordinateRange.upperBound)
+        let rounded = value.rounded()
+        guard range.contains(rounded) else {
+            return .failure(.coordinateOutOfRange)
+        }
+        return .success(Int(rounded))
+    }
+
+    private static func parsePointArgs(_ args: [LineToken]) -> Result<(x: Int, y: Int, label: String), ParseError> {
+        guard args.count >= 1 else { return .failure(.malformed("x")) }
+        let x: Int
+        switch parseCoordinate(args[0].text, field: "x") {
+        case .success(let val): x = val
+        case .failure(let err): return .failure(err)
+        }
+        guard args.count >= 2 else { return .failure(.malformed("y")) }
+        let y: Int
+        switch parseCoordinate(args[1].text, field: "y") {
+        case .success(let val): y = val
+        case .failure(let err): return .failure(err)
+        }
+        return .success((x, y, labelFrom(args.dropFirst(2))))
+    }
+
+    private static func parseCompactScroll(_ args: [LineToken]) -> Result<AgentAction, ParseError> {
+        guard let dirArg = args.first,
+              let direction = ScrollDirection(rawValue: dirArg.text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) else {
+            return .failure(.malformed("direction"))
+        }
+        var idx = 1
+        var amount = defaultScrollAmount
+        if idx < args.count,
+           let parsedAmount = Double(args[idx].text.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            let rounded = parsedAmount.rounded()
+            guard parsedAmount.isFinite, rounded > 0 else {
+                return .failure(.malformed("amount"))
+            }
+            amount = rounded >= Double(maxScrollAmount) ? maxScrollAmount : Int(rounded)
+            idx += 1
+        }
+
+        let rest = Array(args.dropFirst(idx))
+        if rest.isEmpty {
+            return .success(.scroll(direction: direction, amount: amount))
+        }
+        if rest.count == 1 {
+            if Double(rest[0].text.trimmingCharacters(in: .whitespacesAndNewlines)) != nil {
+                return .failure(.malformed("y"))
+            }
+            guard let ref = normalizedRef(rest[0].text) else {
+                return .failure(.malformed("ref"))
+            }
+            return .success(.scrollAt(direction: direction, amount: amount, ref: ref, x: nil, y: nil))
+        }
+        if rest.count == 2 {
+            let x: Int
+            switch parseCoordinate(rest[0].text, field: "x") {
+            case .success(let val): x = val
+            case .failure(let err): return .failure(err)
+            }
+            let y: Int
+            switch parseCoordinate(rest[1].text, field: "y") {
+            case .success(let val): y = val
+            case .failure(let err): return .failure(err)
+            }
+            return .success(.scrollAt(direction: direction, amount: amount, ref: nil, x: x, y: y))
+        }
+        if Double(rest[0].text.trimmingCharacters(in: .whitespacesAndNewlines)) == nil,
+           let ref = normalizedRef(rest[0].text) {
+            let x: Int
+            switch parseCoordinate(rest[1].text, field: "x") {
+            case .success(let val): x = val
+            case .failure(let err): return .failure(err)
+            }
+            let y: Int
+            switch parseCoordinate(rest[2].text, field: "y") {
+            case .success(let val): y = val
+            case .failure(let err): return .failure(err)
+            }
+            return .success(.scrollAt(direction: direction, amount: amount, ref: ref, x: x, y: y))
+        }
+        return .failure(.malformed("scroll"))
     }
 }

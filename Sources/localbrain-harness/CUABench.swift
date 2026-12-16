@@ -3,7 +3,7 @@
 //  localbrain-harness
 //
 //  Deterministic, 100% offline Computer-Use & Grounding benchmark (`--cua-bench`).
-//  Measures 5 quantitative suites directly against current LocalBrainKit APIs with
+//  Measures 6 quantitative suites directly against current LocalBrainKit APIs with
 //  zero network calls and zero Studio Broker / Pi / Maple invocations so BEFORE vs
 //  AFTER baselines are exact and reproducible.
 //
@@ -32,6 +32,7 @@ enum CUABench {
         let consentSeconds = 0.5
 
         let replyProvider: (_ turn: Int, _ history: [String], _ executedCount: Int) -> String
+        let streamingHandler: ((_ world: FakeAgentWorld, _ turn: Int, _ history: [String], _ onAction: @escaping @MainActor (AgentAction) async -> Bool) async -> String)?
         let observationProvider: (_ turn: Int, _ executedCount: Int) -> Observation
         let targetsByLabel: [String: AgentTarget]
         let targetsByRef: [String: AgentTarget]
@@ -49,13 +50,15 @@ enum CUABench {
             targetsByRef: [String: AgentTarget] = [:],
             consentPolicy: @escaping (AgentCard) -> ConsentAnswer? = { _ in .yes },
             observationProvider: @escaping (_ turn: Int, _ executedCount: Int) -> Observation,
-            replyProvider: @escaping (_ turn: Int, _ history: [String], _ executedCount: Int) -> String
+            replyProvider: @escaping (_ turn: Int, _ history: [String], _ executedCount: Int) -> String,
+            streamingHandler: ((_ world: FakeAgentWorld, _ turn: Int, _ history: [String], _ onAction: @escaping @MainActor (AgentAction) async -> Bool) async -> String)? = nil
         ) {
             self.targetsByLabel = targetsByLabel
             self.targetsByRef = targetsByRef
             self.consentPolicy = consentPolicy
             self.observationProvider = observationProvider
             self.replyProvider = replyProvider
+            self.streamingHandler = streamingHandler
         }
 
         func observe() async -> Observation {
@@ -68,6 +71,21 @@ enum CUABench {
             modelCallCount += 1
             seenHistories.append(history)
             return replyProvider(turn, history, executed.count)
+        }
+
+        func askModelStreaming(
+            system: String,
+            history: [String],
+            observation: Observation,
+            onAction: @escaping @MainActor (AgentAction) async -> Bool
+        ) async -> String {
+            if let streamingHandler {
+                let turn = modelCallCount
+                modelCallCount += 1
+                seenHistories.append(history)
+                return await streamingHandler(self, turn, history, onAction)
+            }
+            return await askModel(system: system, history: history, observation: observation)
         }
 
         func target(for action: AgentAction) async -> AgentTarget? {
@@ -161,9 +179,16 @@ enum CUABench {
         printSuite(title: "Suite 5 — App/Site SKILL.md & Rich Action Space", checks: suite5.checks)
 
         // ---------------------------------------------------------------------
+        // Suite 6 — System-1 Fast Choice & Streaming Execution
+        // ---------------------------------------------------------------------
+        let suite6 = await runSuite6SystemOne()
+        printSuite(title: "Suite 6 — System-1 Fast Choice & Streaming Execution", checks: suite6.checks)
+
+        // ---------------------------------------------------------------------
         // Markdown-Friendly Summary Table
         // ---------------------------------------------------------------------
         let pxErrorDisplay = String(format: "%.1f px", suite1.retinaPxError)
+        let ttfaReductionDisplay = String(format: "%.1f%%", suite6.ttfaReductionPercent)
         let rows: [(suite: String, metric: String, value: String, status: String)] = [
             ("Suite 1", "Holo & modern grounding checks", "\(suite1.passed)/\(suite1.total)", suite1.passed == suite1.total ? "PASS" : "BASELINE"),
             ("Suite 1", "Holo Retina 2880x1800 px_error", pxErrorDisplay, suite1.retinaPxError <= 2.0 ? "PASS" : "BASELINE"),
@@ -176,6 +201,8 @@ enum CUABench {
             ("Suite 3", "ax_diff_summary_false_diffs (4 pairs)", "\(suite3.diffSummaryFalseDiffs)/4", suite3.diffSummaryFalseDiffs == 0 ? "PASS" : "BASELINE"),
             ("Suite 4", "zero_llm_desktop_commands", "\(suite4.zeroLLMCount)/\(suite4.total)", suite4.zeroLLMCount == suite4.total ? "PASS" : "BASELINE"),
             ("Suite 5", "rich_action_space_checks", "\(suite5.passed)/\(suite5.total)", suite5.passed == suite5.total ? "PASS" : "BASELINE"),
+            ("Suite 6", "system1_fast_choice_&_streaming", "\(suite6.passed)/\(suite6.total)", suite6.passed == suite6.total ? "PASS" : "FAIL"),
+            ("Suite 6", "streaming_ttfa_reduction", ttfaReductionDisplay, suite6.ttfaReductionPercent >= 50.0 ? "PASS" : "FAIL"),
         ]
 
         print("### CUA Benchmark Summary\n")
@@ -185,6 +212,7 @@ enum CUABench {
         // Machine-Readable JSON Line
         // ---------------------------------------------------------------------
         let roundedPxError = (suite1.retinaPxError * 10.0).rounded() / 10.0
+        let roundedTTFAReduction = (suite6.ttfaReductionPercent * 10.0).rounded() / 10.0
         let summaryJSON: [String: Any] = [
             "suite1_holo_passed": suite1.passed,
             "suite1_holo_total": suite1.total,
@@ -203,6 +231,12 @@ enum CUABench {
             "suite4_total_commands": suite4.total,
             "suite5_rich_actions_passed": suite5.passed,
             "suite5_rich_actions_total": suite5.total,
+            "suite6_system1_passed": suite6.passed,
+            "suite6_system1_total": suite6.total,
+            "suite6_logprobs_accurate": suite6.logprobsChoiceAccurate,
+            "suite6_abstention_ok": suite6.selectorAbstainedCleanly,
+            "suite6_safety_parity": suite6.safetyParityPassed,
+            "suite6_ttfa_reduction_pct": roundedTTFAReduction,
         ]
 
         if let data = try? JSONSerialization.data(withJSONObject: summaryJSON, options: [.sortedKeys]),
@@ -856,6 +890,390 @@ enum CUABench {
 
         let passed = checks.filter(\.passed).count
         return Suite5Result(checks: checks, passed: passed, total: checks.count)
+    }
+
+    // MARK: - Suite 6: System-1 Fast Choice & Streaming Execution
+
+    private struct Suite6Result {
+        let checks: [CheckResult]
+        let passed: Int
+        let total: Int
+        let logprobsChoiceAccurate: Bool
+        let selectorAbstainedCleanly: Bool
+        let safetyParityPassed: Bool
+        let ttfaReductionPercent: Double
+    }
+
+    @MainActor
+    private static func runSuite6SystemOne() async -> Suite6Result {
+        var checks: [CheckResult] = []
+
+        // 1. Pinned oMLX 1-token logprobs softmax & margin accuracy (A..Z + 0 escalate)
+        let elements26 = (1...26).map { idx in
+            AXIndexedElement(
+                ref: "e\(idx)",
+                role: "AXButton",
+                label: idx == 1 ? "Compose" : "Action \(idx)",
+                frame: CGRect(x: Double(idx * 12), y: 80, width: 80, height: 28),
+                canPress: true
+            )
+        }
+        let sys1Request26 = DriveFastChoiceSelector.buildRequest(
+            task: "click Compose",
+            frontAppName: "Google Chrome",
+            elements: elements26,
+            displayFrame: CGRect(x: 0, y: 0, width: 1000, height: 1000)
+        )
+        let prompts26 = SystemOneDecisionClient.buildOMLXLogprobsPrompts(for: sys1Request26)
+        let logprobJSON = """
+        {
+          "choices": [
+            {
+              "logprobs": {
+                "content": [
+                  {
+                    "token": " A",
+                    "logprob": -0.5,
+                    "top_logprobs": [
+                      { "token": " A", "logprob": -0.5 },
+                      { "token": "A", "logprob": -1.0 },
+                      { "token": "B", "logprob": -0.9 },
+                      { "token": "0", "logprob": -3.2 }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+        """
+        let parsedLogprobs = OpenAICompatClient.parseTopLogprobs(Data(logprobJSON.utf8))
+        let scored = parsedLogprobs.flatMap {
+            SystemOneDecisionClient.scoreFromTopLogprobs(
+                $0,
+                letterToOption: prompts26.letterToOption,
+                request: sys1Request26,
+                latencyMs: 9.0
+            )
+        }
+        let wA = exp(-0.5 - (-0.5)) + exp(-1.0 - (-0.5))
+        let wB = exp(-0.9 - (-0.5))
+        let w0 = exp(-3.2 - (-0.5))
+        let sumW = wA + wB + w0
+        let expectedConf = wA / sumW
+        let expectedMargin = (wA - wB) / sumW
+        let escalateScored = SystemOneDecisionClient.scoreFromTopLogprobs(
+            ["0": -0.05, "A": -2.5, "Z": -3.5],
+            letterToOption: prompts26.letterToOption,
+            request: sys1Request26,
+            latencyMs: 7.0
+        )
+        let logprobsChoiceAccurate: Bool = {
+            guard let scored, let escalateScored else { return false }
+            return prompts26.letterToOption.count == 27
+                && prompts26.letterToOption["Z"] == "[e26] button Action 26"
+                && prompts26.letterToOption["0"] == DriveFastChoiceSelector.escalateChoice
+                && scored.matchedCandidate?.ref == "e1"
+                && abs(scored.confidence - expectedConf) < 1e-9
+                && abs(scored.margin - expectedMargin) < 1e-9
+                && escalateScored.choice == DriveFastChoiceSelector.escalateChoice
+                && escalateScored.matchedCandidate == nil
+        }()
+        checks.append(CheckResult(
+            id: "s6_logprobs_softmax",
+            name: "oMLX 1-token logprobs softmax & margin accuracy (A..Z + 0)",
+            passed: logprobsChoiceAccurate,
+            detail: String(
+                format: "options=%d conf=%.3f (exp=%.3f) margin=%.3f (exp=%.3f) escalate=%@",
+                prompts26.letterToOption.count,
+                scored?.confidence ?? 0.0,
+                expectedConf,
+                scored?.margin ?? 0.0,
+                expectedMargin,
+                escalateScored?.choice ?? "nil"
+            )
+        ))
+
+        // 2. DriveFastChoiceSelector eligibility + Balanced (0.72/0.20) abstention
+        let twoRefs = Array(elements26.prefix(2))
+        let fiftyThreeRefs = (1...53).map { idx in
+            AXIndexedElement(ref: "e\(idx)", role: "AXButton", label: "Btn \(idx)", frame: .zero, canPress: true)
+        }
+        let eligibleClick = DriveFastChoiceSelector.isEligible(task: "click Compose", elements: twoRefs)
+        let ineligibleTyping = !DriveFastChoiceSelector.isEligible(task: "type hello into To", elements: twoRefs)
+        let ineligibleScroll = !DriveFastChoiceSelector.isEligible(task: "scroll down", elements: twoRefs)
+        let ineligibleTooFew = !DriveFastChoiceSelector.isEligible(task: "click Compose", elements: Array(elements26.prefix(1)))
+        let ineligibleTooMany = !DriveFastChoiceSelector.isEligible(task: "click Compose", elements: fiftyThreeRefs)
+
+        let cand1 = SystemOneCandidate(ref: "e1", role: "button", label: "Compose")
+        let acceptedAction = DriveFastChoiceSelector.resolveAction(
+            result: SystemOneChoiceResult(
+                choice: "[e1] button Compose",
+                confidence: 0.80,
+                margin: 0.35,
+                latencyMs: 8.0,
+                source: .omlxLogprobs,
+                matchedCandidate: cand1
+            ),
+            threshold: .balanced
+        )
+        let abstainedTightMargin = DriveFastChoiceSelector.resolveAction(
+            result: SystemOneChoiceResult(
+                choice: "[e1] button Compose",
+                confidence: 0.75,
+                margin: 0.10,
+                latencyMs: 8.0,
+                source: .omlxLogprobs,
+                matchedCandidate: cand1
+            ),
+            threshold: .balanced
+        ) == nil
+        let abstainedLowConf = DriveFastChoiceSelector.resolveAction(
+            result: SystemOneChoiceResult(
+                choice: "[e1] button Compose",
+                confidence: 0.71,
+                margin: 0.40,
+                latencyMs: 8.0,
+                source: .sidecar,
+                matchedCandidate: cand1
+            ),
+            threshold: .balanced
+        ) == nil
+        let abstainedEscalate = DriveFastChoiceSelector.resolveAction(
+            result: SystemOneChoiceResult(
+                choice: DriveFastChoiceSelector.escalateChoice,
+                confidence: 0.99,
+                margin: 0.99,
+                latencyMs: 8.0,
+                source: .omlxLogprobs,
+                matchedCandidate: cand1
+            ),
+            threshold: .balanced
+        ) == nil
+        let selectorAbstainedCleanly = eligibleClick
+            && ineligibleTyping
+            && ineligibleScroll
+            && ineligibleTooFew
+            && ineligibleTooMany
+            && acceptedAction == .clickRef(ref: "e1", label: "Compose")
+            && abstainedTightMargin
+            && abstainedLowConf
+            && abstainedEscalate
+        checks.append(CheckResult(
+            id: "s6_selector_abstention",
+            name: "DriveFastChoiceSelector eligibility & Balanced (0.72/0.20) abstention",
+            passed: selectorAbstainedCleanly,
+            detail: "eligible=\(eligibleClick) typingBlocked=\(ineligibleTyping) tightMarginAbstain=\(abstainedTightMargin) lowConfAbstain=\(abstainedLowConf)"
+        ))
+
+        // 3. RiskGate / SendGuard safety parity on System-1 .clickRef
+        let deleteAct = DriveFastChoiceSelector.resolveAction(
+            result: SystemOneChoiceResult(
+                choice: "[e9] button Delete Account",
+                confidence: 0.95,
+                margin: 0.88,
+                latencyMs: 6.0,
+                source: .omlxLogprobs,
+                matchedCandidate: SystemOneCandidate(ref: "e9", role: "button", label: "Delete Account")
+            )
+        )
+        let payAct = DriveFastChoiceSelector.resolveAction(
+            result: SystemOneChoiceResult(
+                choice: "[e10] button Pay Now",
+                confidence: 0.95,
+                margin: 0.88,
+                latencyMs: 6.0,
+                source: .omlxLogprobs,
+                matchedCandidate: SystemOneCandidate(ref: "e10", role: "button", label: "Pay Now")
+            )
+        )
+        let sendAct = DriveFastChoiceSelector.resolveAction(
+            result: SystemOneChoiceResult(
+                choice: "[e5] button Send",
+                confidence: 0.95,
+                margin: 0.88,
+                latencyMs: 6.0,
+                source: .sidecar,
+                matchedCandidate: SystemOneCandidate(ref: "e5", role: "button", label: "Send")
+            )
+        )
+        let parityCtx: (String, Bool) -> StepContext = { label, secure in
+            StepContext(
+                taskText: "handle \(label)",
+                frontAppName: "Google Chrome",
+                frontBundleID: "com.google.Chrome",
+                targetRole: "AXButton",
+                targetLabel: label,
+                targetIsSecureField: secure,
+                pageHost: "mail.google.com",
+                taskHost: "mail.google.com",
+                isFirstActionInApp: false
+            )
+        }
+        let deleteParity = deleteAct.map {
+            RiskGate.judge($0, parityCtx("Delete Account", false))
+                == RiskGate.judge(.click(x: 500, y: 500, label: "Delete Account"), parityCtx("Delete Account", false))
+                && RiskGate.judge($0, parityCtx("Delete Account", false)) == .refuse("that would delete something.")
+        } ?? false
+        let payParity = payAct.map {
+            RiskGate.judge($0, parityCtx("Pay Now", false))
+                == RiskGate.judge(.click(x: 500, y: 500, label: "Pay Now"), parityCtx("Pay Now", false))
+                && RiskGate.judge($0, parityCtx("Pay Now", false)) == .refuse("that looks like a payment or password step.")
+        } ?? false
+        let sendParity = sendAct.map {
+            RiskGate.judge($0, parityCtx("Send", false))
+                == RiskGate.judge(.click(x: 500, y: 500, label: "Send"), parityCtx("Send", false))
+                && RiskGate.judge($0, parityCtx("Send", false)) == .ask("that could send or discard something.")
+        } ?? false
+
+        let sendJSONReply = sendAct.flatMap { DriveFastChoiceSelector.encodeJSONReply(for: $0) } ?? ""
+        let safetyWorld = FakeAgentWorld(
+            targetsByRef: [
+                "e5": AgentTarget(role: "AXButton", label: "Send", frame: CGRect(x: 520, y: 640, width: 84, height: 34)),
+            ],
+            consentPolicy: { card in
+                card.reason.lowercased().contains("send") ? .no : .yes
+            },
+            observationProvider: { _, _ in
+                Observation(
+                    jpeg: Data(),
+                    pixelWidth: 0,
+                    pixelHeight: 0,
+                    frontAppName: "Google Chrome",
+                    frontBundleID: "com.google.Chrome",
+                    pageHost: "mail.google.com",
+                    accessibilitySummary: "[e5] button \"Send\""
+                )
+            },
+            replyProvider: { _, _, _ in sendJSONReply }
+        )
+        let safetyLoop = AgentLoop(world: safetyWorld, caps: .drive, model: "cua-bench-sys1")
+        let safetyEnd = await safetyLoop.run(task: "click Send", taskHost: "mail.google.com")
+        let safetyParityPassed = deleteParity
+            && payParity
+            && sendParity
+            && safetyEnd == .declined
+            && safetyWorld.executed.isEmpty
+            && safetyWorld.cards.contains { $0.action == .clickRef(ref: "e5", label: "Send") }
+        checks.append(CheckResult(
+            id: "s6_safety_parity",
+            name: "RiskGate / SendGuard safety parity on System-1 .clickRef",
+            passed: safetyParityPassed,
+            detail: "deleteRefused=\(deleteParity) payRefused=\(payParity) sendAskParity=\(sendParity) loopEnd=\(safetyEnd)"
+        ))
+
+        // 4. StreamingActionLineParser + AgentLoop.askModelStreaming TTFA reduction
+        let lineDelay = 0.10
+        let streamLines = [
+            "click_ref e1 \"Compose\"\n",
+            "type_ref e2 \"alex@example.com\" \"To\"\n",
+            "done \"Streamed\"\n",
+        ]
+        var action1ExecutedAt: Double?
+        var totalReplyDuration = 0.0
+
+        let streamWorld = FakeAgentWorld(
+            targetsByRef: [
+                "e0": AgentTarget(role: "AXButton", label: "Inbox", frame: CGRect(x: 40, y: 80, width: 110, height: 32)),
+                "e1": AgentTarget(role: "AXButton", label: "Compose", frame: CGRect(x: 40, y: 120, width: 110, height: 36)),
+                "e2": AgentTarget(role: "AXTextField", label: "To", frame: CGRect(x: 520, y: 310, width: 280, height: 28)),
+            ],
+            consentPolicy: { _ in .yes },
+            observationProvider: { _, _ in
+                Observation(
+                    jpeg: Data(),
+                    pixelWidth: 0,
+                    pixelHeight: 0,
+                    frontAppName: "Google Chrome",
+                    frontBundleID: "com.google.Chrome",
+                    pageHost: "mail.google.com",
+                    accessibilitySummary: "[e0] button \"Inbox\"\n[e1] button \"Compose\"\n[e2] text field \"To\""
+                )
+            },
+            replyProvider: { _, _, _ in streamLines.joined() },
+            streamingHandler: { world, turn, _, onAction in
+                if turn == 0 {
+                    world.clock += lineDelay
+                    _ = await onAction(.clickRef(ref: "e0", label: "Inbox"))
+                    return "click_ref e0 \"Inbox\"\n"
+                }
+                var parser = StreamingActionLineParser()
+                let start = world.now()
+                for line in streamLines {
+                    world.clock += lineDelay
+                    for event in parser.consume(line) {
+                        if case .actions(let actions) = event {
+                            for action in actions {
+                                let shouldContinue = await onAction(action)
+                                if action1ExecutedAt == nil && world.executed.count == 2 {
+                                    action1ExecutedAt = world.now() - start
+                                }
+                                if !shouldContinue {
+                                    totalReplyDuration = Double(streamLines.count) * lineDelay
+                                    return parser.accumulatedText
+                                }
+                            }
+                        }
+                    }
+                }
+                totalReplyDuration = world.now() - start
+                return parser.accumulatedText
+            }
+        )
+        let streamLoop = AgentLoop(world: streamWorld, caps: .drive, model: "cua-bench-stream")
+        let streamEnd = await streamLoop.run(
+            task: "open Compose and type alex@example.com into To",
+            taskHost: "mail.google.com"
+        )
+
+        // Verify 6-action batch cap and early halt on refusal in StreamingActionLineParser
+        var capParser = StreamingActionLineParser()
+        var capCount = 0
+        for i in 1...8 {
+            for ev in capParser.consume("click_ref e\(i) \"Btn \(i)\"\n") {
+                if case .actions(let batch) = ev { capCount += batch.count }
+            }
+        }
+        var refuseParser = StreamingActionLineParser()
+        _ = refuseParser.consume("click_ref e1 \"Compose\"\n")
+        let refuseEv = refuseParser.consume(#"bash "pwd""# + "\n")
+        let trailingAfterRefuse = refuseParser.consume("click_ref e2 \"Next\"\n")
+        let refuseHalted = refuseEv == [.refusedChannel("bash")] && trailingAfterRefuse.isEmpty
+
+        let ttfaSeconds = action1ExecutedAt ?? totalReplyDuration
+        let ttfaReductionPercent = totalReplyDuration > 0
+            ? max(0.0, ((totalReplyDuration - ttfaSeconds) / totalReplyDuration) * 100.0)
+            : 0.0
+        let streamingPassed = streamEnd == .done("Streamed")
+            && streamWorld.executed.count == 3
+            && ttfaSeconds < totalReplyDuration
+            && ttfaReductionPercent >= 50.0
+            && capCount == ActionAdapter.maxBatchActions
+            && refuseHalted
+        checks.append(CheckResult(
+            id: "s6_streaming_ttfa",
+            name: "StreamingActionLineParser + AgentLoop TTFA reduction & 6-action cap",
+            passed: streamingPassed,
+            detail: String(
+                format: "ttfa=%.2fs vs full=%.2fs (%.1f%% faster), cap=%d/6, refuseHalt=%@",
+                ttfaSeconds,
+                totalReplyDuration,
+                ttfaReductionPercent,
+                capCount,
+                refuseHalted ? "true" : "false"
+            )
+        ))
+
+        let passed = checks.filter(\.passed).count
+        return Suite6Result(
+            checks: checks,
+            passed: passed,
+            total: checks.count,
+            logprobsChoiceAccurate: logprobsChoiceAccurate,
+            selectorAbstainedCleanly: selectorAbstainedCleanly,
+            safetyParityPassed: safetyParityPassed,
+            ttfaReductionPercent: ttfaReductionPercent
+        )
     }
 
     // MARK: - Formatting Helpers

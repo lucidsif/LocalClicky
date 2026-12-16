@@ -636,4 +636,108 @@ public final class OpenAICompatClient: InferenceProvider, @unchecked Sendable {
         ]
         return try JSONSerialization.data(withJSONObject: body, options: [])
     }
+
+    /// Builds a non-streaming 1-token `POST /v1/chat/completions` `URLRequest` requesting
+    /// `top_logprobs` with `enable_thinking: false`, `temperature: 0.0`, and optional `X-Clicky-Turn`.
+    public static func buildLogprobsChoiceURLRequest(
+        modelId: String,
+        systemPrompt: String,
+        userPrompt: String,
+        baseURL: URL = OpenAICompatClient.defaultBaseURL,
+        apiKey: String = "local",
+        topLogprobs: Int = 20,
+        turn: String? = InferenceTurnHeader.drive
+    ) throws -> URLRequest {
+        var encodedMessages: [[String: Any]] = []
+        if !systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            encodedMessages.append([
+                "role": "system",
+                "content": systemPrompt,
+            ])
+        }
+        encodedMessages.append([
+            "role": "user",
+            "content": userPrompt,
+        ])
+
+        let clampedTopLogprobs = min(max(topLogprobs, 1), 20)
+        let body: [String: Any] = [
+            "model": modelId,
+            "messages": encodedMessages,
+            "stream": false,
+            "max_tokens": 1,
+            "temperature": 0.0,
+            "logprobs": true,
+            "top_logprobs": clampedTopLogprobs,
+            "chat_template_kwargs": [
+                "enable_thinking": false,
+            ],
+        ]
+        let bodyData = try JSONSerialization.data(withJSONObject: body, options: [])
+
+        var urlRequest = URLRequest(url: chatCompletionsURL(from: baseURL))
+        urlRequest.httpMethod = "POST"
+        urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        urlRequest.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        if let turn, !turn.isEmpty {
+            urlRequest.setValue(turn, forHTTPHeaderField: InferenceTurnHeader.headerName)
+        }
+        urlRequest.httpBody = bodyData
+        return urlRequest
+    }
+
+    /// Parses OpenAI `choices[0].logprobs.content[0].top_logprobs` (array of `{"token": String, "logprob": Double}`),
+    /// and also gracefully handles legacy dictionary form `choices[0].logprobs.top_logprobs[0]`.
+    /// Returns `nil` if empty or malformed.
+    public static func parseTopLogprobs(_ data: Data) -> [String: Double]? {
+        guard !data.isEmpty,
+              let root = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
+              let choices = root["choices"] as? [[String: Any]],
+              let firstChoice = choices.first,
+              let logprobsObj = firstChoice["logprobs"] as? [String: Any] else {
+            return nil
+        }
+
+        var result: [String: Double] = [:]
+
+        // Modern OpenAI Chat Completions format:
+        // choices[0].logprobs.content[0].top_logprobs = [{"token": "A", "logprob": -0.1}, ...]
+        if let contentArray = logprobsObj["content"] as? [[String: Any]],
+           let firstContent = contentArray.first,
+           let topArray = firstContent["top_logprobs"] as? [[String: Any]] {
+            for entry in topArray {
+                guard let token = entry["token"] as? String,
+                      let logprob = finiteLogprob(entry["logprob"]) else {
+                    continue
+                }
+                if let existing = result[token] {
+                    result[token] = max(existing, logprob)
+                } else {
+                    result[token] = logprob
+                }
+            }
+            return result.isEmpty ? nil : result
+        }
+
+        // Legacy OpenAI Completions format:
+        // choices[0].logprobs.top_logprobs[0] = {"A": -0.1, ...}
+        if let legacyArray = logprobsObj["top_logprobs"] as? [[String: Any]],
+           let firstDict = legacyArray.first {
+            for (token, rawValue) in firstDict {
+                guard let logprob = finiteLogprob(rawValue) else { continue }
+                result[token] = logprob
+            }
+            return result.isEmpty ? nil : result
+        }
+
+        return nil
+    }
+
+    private static func finiteLogprob(_ rawValue: Any?) -> Double? {
+        guard let rawValue, !(rawValue is Bool), let number = rawValue as? NSNumber else {
+            return nil
+        }
+        let value = number.doubleValue
+        return value.isFinite ? value : nil
+    }
 }

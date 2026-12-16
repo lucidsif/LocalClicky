@@ -573,7 +573,17 @@ request Chrome would make, ephemeral session, no cookies, sent only on a play re
   16 pt + 64 pt cap; always-on global `DoubleEscapeKillSwitch` [`Esc` twice within `1.0 s`] across
   both background and foreground Drive/Draft/Media runs with `DriveInputExecutor.releaseAllHeldInputs()`
   safe drag rollback to `pressedAt` before `mouseUp`; and non-trustable `RiskGate` asks for
-  embedded newlines / tab-then-submit payloads in `.type`/`.typeRef`). LocalClicky intentionally keeps pure-Swift `AXBackend` as its core
+  embedded newlines / tab-then-submit payloads in `.type`/`.typeRef`), **System-1 Fast Choice**
+  (`SystemOneDecisionClient` + `DriveFastChoiceSelector` + `ModelPreferences.systemOneBackendMode`,
+  loopback-only `/v1/systemone` sidecar [`scripts/run-systemone-sidecar.sh` targeting
+  `omlab/VLX-Decide-1.0-2B` on `127.0.0.1:8311`] with zero-extra-VRAM fallback to pinned Studio
+  `oMLX` `gemma-4-e4b-it-OptiQ-4bit` 1-token `logprobs` [clamped to `.sidecarOnly` under `.auto`
+  when `inferenceBackend == .piMaple`], resolving eligible `2..52`-ref clicks under Balanced
+  `0.72`/`0.20` threshold with full `RiskGate`/`SendGuard` parity and subtle `"System-1 · XX ms"`
+  HUD phase badge), and **Streaming Line-Action Execution** (`StreamingActionLineParser` +
+  `ActionAdapter.parseActionLine` + `AgentWorld.askModelStreaming`, executing Action 1 as lines
+  arrive while enforcing the `6`-action cap, `haltedOnError`, and `refusedChannelTurnsInARow`,
+  verified by `CUABench` Suite 6 with `-66.7%` TTFA). LocalClicky intentionally keeps pure-Swift `AXBackend` as its core
   engine (zero TCC permission split, Safari + native desktop app parity), while allowing
   optional vetted `vercel-labs/agent-browser` CDP tooling for Chromium-specific workflows.
 

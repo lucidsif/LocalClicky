@@ -38,6 +38,7 @@ final class DriveAgentRun: AgentWorld {
     private let speak: (String) async -> Void
     private let onAXWalkMeasured: (@MainActor (Double) -> Void)?
     private let onTurnMetrics: (@MainActor (InferenceTurnMetrics) -> Void)?
+    private let systemOneClient: SystemOneDecisionClient
 
     private let backend: ActionBackend = ActionBackends.current()
     private let ghost = GhostPointerWindow()
@@ -70,6 +71,7 @@ final class DriveAgentRun: AgentWorld {
     private var taskText = ""
     private var steps = DriveStepList(total: AgentCaps.drive.maxSteps)
     private var runTask: Task<Void, Never>?
+    private var activeStreamProducerTask: Task<(text: String, metrics: InferenceTurnMetrics)?, Never>?
     private var stopFlag = false
     private var isDismissed = false
     private var interruptedByTalkPress = false
@@ -110,6 +112,7 @@ final class DriveAgentRun: AgentWorld {
     private var lastClickCGPoint: CGPoint?
     private var cachedElement: (originalTarget: AgentTarget, element: ScreenElement)?
     private var indexedElements: [String: ScreenElement] = [:]
+    private var currentIndexedElements: [AXIndexedElement] = []
     private var previousIndexedElements: [AXIndexedElement] = []
     private var accessBegunPids: Set<pid_t> = []
     private var currentStepNumber: Int = 0
@@ -141,7 +144,8 @@ final class DriveAgentRun: AgentWorld {
         keyDowns: AnyPublisher<(userData: Int64, flags: UInt64), Never>,
         speak: @escaping (String) async -> Void,
         onAXWalkMeasured: (@MainActor (Double) -> Void)? = nil,
-        onTurnMetrics: (@MainActor (InferenceTurnMetrics) -> Void)? = nil
+        onTurnMetrics: (@MainActor (InferenceTurnMetrics) -> Void)? = nil,
+        systemOneClient: SystemOneDecisionClient? = nil
     ) {
         self.inferenceProvider = inferenceProvider
         self.inferenceBackend = backend
@@ -168,6 +172,17 @@ final class DriveAgentRun: AgentWorld {
         self.speak = speak
         self.onAXWalkMeasured = onAXWalkMeasured
         self.onTurnMetrics = onTurnMetrics
+
+        let configuredSystemOneMode = ModelPreferences.systemOneBackendMode
+        let effectiveSystemOneMode: SystemOneBackendMode = (backend == .piMaple && configuredSystemOneMode == .auto)
+            ? .sidecarOnly
+            : configuredSystemOneMode
+        self.systemOneClient = systemOneClient ?? SystemOneDecisionClient(
+            mode: effectiveSystemOneMode,
+            sidecarURL: ModelPreferences.resolvedSystemOneSidecarURL,
+            omlxBaseURL: ModelPreferences.resolvedStudioBrokerURL,
+            omlxModelId: ModelPreferences.systemOneOMLXModel
+        )
     }
 
     // MARK: - Lifecycle
@@ -190,6 +205,7 @@ final class DriveAgentRun: AgentWorld {
         isSteeringInputActive = false
         resumePauseWaiters()
         indexedElements.removeAll()
+        currentIndexedElements.removeAll()
         previousIndexedElements.removeAll()
         currentStepNumber = 0
         currentBatchTotal = 0
@@ -267,6 +283,8 @@ final class DriveAgentRun: AgentWorld {
         isPaused = false
         resumePauseWaiters()
         if isAsking { resolveConsent(nil) }
+        activeStreamProducerTask?.cancel()
+        activeStreamProducerTask = nil
         abortInFlightModelRequest()
     }
 
@@ -369,6 +387,8 @@ final class DriveAgentRun: AgentWorld {
 
     private func finishRunCleanup() {
         DriveInputExecutor.releaseAllHeldInputs()
+        activeStreamProducerTask?.cancel()
+        activeStreamProducerTask = nil
         isActive = false
         isAsking = false
         isPaused = false
@@ -378,6 +398,7 @@ final class DriveAgentRun: AgentWorld {
         resumePauseWaiters()
         lastCapturedJPEG = nil
         indexedElements.removeAll()
+        currentIndexedElements.removeAll()
         previousIndexedElements.removeAll()
         currentBatchTotal = 0
         currentBatchIndex = 0
@@ -474,6 +495,7 @@ final class DriveAgentRun: AgentWorld {
         cachedElement = nil
         lastClickCGPoint = nil
         indexedElements.removeAll()
+        currentIndexedElements.removeAll()
 
         if pid != 0, WebPageReading.needsAssistiveClientNudge(bundleIdentifier: frontBundleID) {
             await ensureWebContentAccess(pid: pid)
@@ -553,6 +575,7 @@ final class DriveAgentRun: AgentWorld {
         let liveElements = pid != 0 ? await backend.interactiveElements(pid: pid, budget: 0.35) : []
         let (indexed, refLookup) = Self.buildIndexedElements(from: liveElements)
         indexedElements = refLookup
+        currentIndexedElements = indexed
 
         let summary: String
         if !indexed.isEmpty {
@@ -598,15 +621,173 @@ final class DriveAgentRun: AgentWorld {
     }
 
     func askModel(system: String, history: [String], observation: Observation) async -> String {
+        guard canRunDriveModelTurn() else { return "" }
+
+        if let fastAction = await trySystemOneFastChoice(history: history, observation: observation) {
+            resetBatchProgress()
+            return DriveFastChoiceSelector.encodeJSONReply(for: fastAction) ?? ""
+        }
+        guard !interrupted() else { return "" }
+
+        let request = buildDriveChatRequest(system: system, history: history, observation: observation)
+        do {
+            let (text, metrics) = try await inferenceProvider.streamChat(request, onToken: { _ in })
+            onTurnMetrics?(metrics)
+            updateBatchProgress(forFullReply: text)
+            return text
+        } catch InferenceError.cancelled, is CancellationError {
+            return ""
+        } catch {
+            print("⚠️ Drive model call error (\(inferenceBackend.rawValue)): \(error)")
+            return ""
+        }
+    }
+
+    func askModelStreaming(
+        system: String,
+        history: [String],
+        observation: Observation,
+        onAction: @escaping @MainActor (AgentAction) async -> Bool
+    ) async -> String {
+        guard canRunDriveModelTurn() else { return "" }
+
+        if let fastAction = await trySystemOneFastChoice(history: history, observation: observation) {
+            resetBatchProgress()
+            _ = await onAction(fastAction)
+            return DriveFastChoiceSelector.encodeJSONReply(for: fastAction) ?? ""
+        }
+        guard !interrupted() else { return "" }
+
+        let request = buildDriveChatRequest(system: system, history: history, observation: observation)
+        let (deltaStream, continuation) = AsyncStream<String>.makeStream()
+        let provider = inferenceProvider
+        let backendLabel = inferenceBackend.rawValue
+
+        let producerTask = Task<(text: String, metrics: InferenceTurnMetrics)?, Never> {
+            defer { continuation.finish() }
+            do {
+                return try await provider.streamChat(request) { delta in
+                    continuation.yield(delta)
+                }
+            } catch InferenceError.cancelled, is CancellationError {
+                return nil
+            } catch {
+                print("⚠️ Drive model call error (\(backendLabel)): \(error)")
+                return nil
+            }
+        }
+        activeStreamProducerTask = producerTask
+        defer {
+            if activeStreamProducerTask == producerTask {
+                activeStreamProducerTask = nil
+            }
+        }
+
+        return await withTaskCancellationHandler {
+            var parser = StreamingActionLineParser()
+            var abortedEarly = false
+            var stoppedByConsumer = false
+
+            for await delta in deltaStream {
+                if Task.isCancelled || interrupted() {
+                    abortedEarly = true
+                    break
+                }
+                let events = parser.consume(delta)
+                let keepConsuming = await dispatchStreamEvents(events, onAction: onAction)
+                if !keepConsuming || parser.haltedOnError != nil {
+                    stoppedByConsumer = true
+                    break
+                }
+            }
+
+            if abortedEarly || stoppedByConsumer || Task.isCancelled || interrupted() {
+                continuation.finish()
+                producerTask.cancel()
+                await provider.abortActiveRequest()
+            } else {
+                let trailingEvents = parser.finish()
+                let keepConsuming = await dispatchStreamEvents(trailingEvents, onAction: onAction)
+                if !keepConsuming || parser.haltedOnError != nil {
+                    continuation.finish()
+                    producerTask.cancel()
+                    await provider.abortActiveRequest()
+                }
+            }
+
+            let outcome = await producerTask.value
+            if let outcome {
+                onTurnMetrics?(outcome.metrics)
+                if parser.emittedCount == 0 {
+                    updateBatchProgress(forFullReply: outcome.text)
+                }
+                return outcome.text
+            }
+
+            if parser.wasRefused || parser.haltedOnError != nil {
+                return parser.accumulatedText
+            }
+            return ""
+        } onCancel: {
+            continuation.finish()
+            producerTask.cancel()
+            Task {
+                await provider.abortActiveRequest()
+            }
+        }
+    }
+
+    private func canRunDriveModelTurn() -> Bool {
         guard DriveModelGuard.allowsComputerUse(
             model: model,
             backend: inferenceBackend,
             profile: modelProfile,
             isVisionCapable: isVisionCapable,
             accessibilityAvailable: accessibilityAvailable
-        ) else { return "" }
-        guard !interrupted() else { return "" }
+        ) else { return false }
+        return !interrupted()
+    }
 
+    private func trySystemOneFastChoice(
+        history: [String],
+        observation: Observation
+    ) async -> AgentAction? {
+        guard !interrupted(),
+              !currentIndexedElements.isEmpty,
+              DriveFastChoiceSelector.isEligible(
+                  task: taskText,
+                  elements: currentIndexedElements,
+                  history: history
+              ) else {
+            return nil
+        }
+
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? NSScreen.main?.frame.height ?? 0
+        let cgDisplayFrame = lastMapping.map {
+            Self.cgRect(forAppKitRect: $0.displayFrame, primaryHeight: primaryHeight)
+        }
+        let request = DriveFastChoiceSelector.buildRequest(
+            task: taskText,
+            frontAppName: observation.frontAppName,
+            elements: currentIndexedElements,
+            history: history,
+            displayFrame: cgDisplayFrame
+        )
+        guard let result = await systemOneClient.choose(request),
+              !interrupted(),
+              let action = DriveFastChoiceSelector.resolveAction(result: result, threshold: .balanced) else {
+            return nil
+        }
+
+        panel.setPhaseStatus("System-1 · \(Int(result.latencyMs.rounded())) ms")
+        return action
+    }
+
+    private func buildDriveChatRequest(
+        system: String,
+        history: [String],
+        observation: Observation
+    ) -> InferenceChatRequest {
         let effectiveSystem: String = {
             if let custom = modelProfile?.systemPrompt?.trimmingCharacters(in: .whitespacesAndNewlines),
                !custom.isEmpty {
@@ -626,7 +807,7 @@ final class DriveAgentRun: AgentWorld {
         let imageData: [Data] = (executionMode == .accessibilityOnly || observation.jpeg.isEmpty)
             ? []
             : [observation.jpeg]
-        let request = InferenceChatRequest(
+        return InferenceChatRequest(
             backend: inferenceBackend,
             provider: modelProfile?.provider ?? providerName,
             modelId: model,
@@ -641,24 +822,44 @@ final class DriveAgentRun: AgentWorld {
             resetSession: true,
             turn: InferenceTurnHeader.drive
         )
-        do {
-            let (text, metrics) = try await inferenceProvider.streamChat(request, onToken: { _ in })
-            onTurnMetrics?(metrics)
-            if case .success(let parsed) = ActionAdapter.parseReply(text), parsed.actions.count > 1 {
-                currentBatchTotal = parsed.actions.count
-                currentBatchIndex = 0
-            } else {
-                currentBatchTotal = 0
-                currentBatchIndex = 0
-                panel.setBatchProgressLabel(nil)
+    }
+
+    private func dispatchStreamEvents(
+        _ events: [StreamingActionLineParser.StreamEvent],
+        onAction: @escaping @MainActor (AgentAction) async -> Bool
+    ) async -> Bool {
+        for event in events {
+            switch event {
+            case .refusedChannel:
+                return false
+            case .actions(let batch):
+                for action in batch {
+                    if Task.isCancelled || interrupted() {
+                        return false
+                    }
+                    let keepGoing = await onAction(action)
+                    if !keepGoing {
+                        return false
+                    }
+                }
             }
-            return text
-        } catch InferenceError.cancelled, is CancellationError {
-            return ""
-        } catch {
-            print("⚠️ Drive model call error (\(inferenceBackend.rawValue)): \(error)")
-            return ""
         }
+        return true
+    }
+
+    private func updateBatchProgress(forFullReply text: String) {
+        if case .success(let parsed) = ActionAdapter.parseReply(text), parsed.actions.count > 1 {
+            currentBatchTotal = parsed.actions.count
+            currentBatchIndex = 0
+        } else {
+            resetBatchProgress()
+        }
+    }
+
+    private func resetBatchProgress() {
+        currentBatchTotal = 0
+        currentBatchIndex = 0
+        panel.setBatchProgressLabel(nil)
     }
 
     func target(for action: AgentAction) async -> AgentTarget? {

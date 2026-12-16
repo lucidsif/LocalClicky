@@ -12,8 +12,8 @@
       "sh",
       "mjs"
     ],
-    "analyzedAt": "2026-12-15T23:55:40.860Z",
-    "gitCommitHash": "94226af"
+    "analyzedAt": "2026-12-16T01:04:37.527Z",
+    "gitCommitHash": "82aa618"
   },
   "nodes": [
     {
@@ -198,7 +198,7 @@
       "name": "ActionAdapter.swift",
       "filePath": "Sources/LocalBrainKit/ActionAdapter.swift",
       "layer": "agents-actions-safety",
-      "lines": 620,
+      "lines": 1055,
       "exports": [
         "ParseError",
         "ParsedReply",
@@ -236,7 +236,7 @@
       "name": "AgentLoop.swift",
       "filePath": "Sources/LocalBrainKit/AgentLoop.swift",
       "layer": "agents-actions-safety",
-      "lines": 633,
+      "lines": 770,
       "exports": [
         "Observation",
         "AgentTarget",
@@ -500,7 +500,7 @@
       "name": "ComputerUseRefIndex.swift",
       "filePath": "Sources/LocalBrainKit/ComputerUseRefIndex.swift",
       "layer": "routing-inference",
-      "lines": 378,
+      "lines": 380,
       "exports": [
         "AXIndexedElement",
         "ComputerUseRefFormatter",
@@ -753,6 +753,24 @@
         "CardKeyGuard"
       ],
       "summary": "DriveCards.swift  LocalBrainKit   The words and rules of the drive-mode cards, all pure so they can be tested: the question and its  labels, what the app voice says (fixed wording, never screen text), announcement priorities, the  step list",
+      "tags": [
+        "agents-actions-safety",
+        "swift"
+      ],
+      "complexity": "high"
+    },
+    {
+      "id": "Sources/LocalBrainKit/DriveFastChoiceSelector.swift",
+      "type": "file",
+      "name": "DriveFastChoiceSelector.swift",
+      "filePath": "Sources/LocalBrainKit/DriveFastChoiceSelector.swift",
+      "layer": "agents-actions-safety",
+      "lines": 265,
+      "exports": [
+        "FastChoiceThreshold",
+        "DriveFastChoiceSelector"
+      ],
+      "summary": "DriveFastChoiceSelector.swift  LocalBrainKit   Pure-Swift eligibility gate, request builder, threshold resolver, and JSON  formatter for System-1 fast UI choice selection over indexed AX elements.",
       "tags": [
         "agents-actions-safety",
         "swift"
@@ -1293,7 +1311,7 @@
       "name": "OpenAICompatClient.swift",
       "filePath": "Sources/LocalBrainKit/OpenAICompatClient.swift",
       "layer": "routing-inference",
-      "lines": 640,
+      "lines": 744,
       "exports": [
         "NoRedirectDelegate",
         "OpenAICompatClient",
@@ -1843,6 +1861,24 @@
       "complexity": "medium"
     },
     {
+      "id": "Sources/LocalBrainKit/StreamingActionLineParser.swift",
+      "type": "file",
+      "name": "StreamingActionLineParser.swift",
+      "filePath": "Sources/LocalBrainKit/StreamingActionLineParser.swift",
+      "layer": "vision-overlays-ui",
+      "lines": 289,
+      "exports": [
+        "StreamingActionLineParser",
+        "StreamEvent"
+      ],
+      "summary": "StreamingActionLineParser.swift  LocalBrainKit   Incremental, Sendable value-type parser for streamed Computer Use model replies.  Strips `<think>...</think>` / `<thought>...</thought>` blocks across arbitrary token  chunk boundaries and em",
+      "tags": [
+        "vision-overlays-ui",
+        "swift"
+      ],
+      "complexity": "high"
+    },
+    {
       "id": "Sources/LocalBrainKit/StreamingPointDetector.swift",
       "type": "file",
       "name": "StreamingPointDetector.swift",
@@ -1911,6 +1947,28 @@
         "swift"
       ],
       "complexity": "low"
+    },
+    {
+      "id": "Sources/LocalBrainKit/SystemOneDecisionClient.swift",
+      "type": "file",
+      "name": "SystemOneDecisionClient.swift",
+      "filePath": "Sources/LocalBrainKit/SystemOneDecisionClient.swift",
+      "layer": "routing-inference",
+      "lines": 595,
+      "exports": [
+        "SystemOneBackendMode",
+        "SystemOneChoiceSource",
+        "SystemOneCandidate",
+        "SystemOneRequest",
+        "SystemOneChoiceResult",
+        "SystemOneDecisionClient"
+      ],
+      "summary": "SystemOneDecisionClient.swift  LocalBrainKit   Pure-Swift loopback-only System-1 fast decision client.  Routes bounded UI choice steps either to the local VLX-Decide / System-1  sidecar (`http://127.0.0.1:8311/v1/systemone`) or to pinned St",
+      "tags": [
+        "routing-inference",
+        "swift"
+      ],
+      "complexity": "high"
     },
     {
       "id": "Sources/LocalBrainKit/TextGroundingContext.swift",
@@ -2289,7 +2347,7 @@
       "name": "DriveAgentRun.swift",
       "filePath": "Sources/LocalClicky/Agent/DriveAgentRun.swift",
       "layer": "agents-actions-safety",
-      "lines": 1708,
+      "lines": 1909,
       "exports": [
         "DriveAgentRun"
       ],
@@ -2624,7 +2682,7 @@
       "name": "ModelPreferences.swift",
       "filePath": "Sources/LocalClicky/Local/ModelPreferences.swift",
       "layer": "app-shell-voice",
-      "lines": 578,
+      "lines": 638,
       "exports": [
         "ModelPreferences"
       ],
@@ -3391,11 +3449,11 @@
       "name": "CUABench.swift",
       "filePath": "Sources/localbrain-harness/CUABench.swift",
       "layer": "tests-harness-scripts",
-      "lines": 905,
+      "lines": 1323,
       "exports": [
         "CUABench"
       ],
-      "summary": "CUABench.swift  localbrain-harness   Deterministic, 100% offline Computer-Use & Grounding benchmark (`--cua-bench`).  Measures 5 quantitative suites directly against current LocalBrainKit APIs with  zero network calls and zero Studio Broker",
+      "summary": "CUABench.swift  localbrain-harness   Deterministic, 100% offline Computer-Use & Grounding benchmark (`--cua-bench`).  Measures 6 quantitative suites directly against current LocalBrainKit APIs with  zero network calls and zero Studio Broker",
       "tags": [
         "tests-harness-scripts",
         "swift"
@@ -5004,6 +5062,23 @@
       "complexity": "medium"
     },
     {
+      "id": "Tests/LocalBrainKitTests/SystemOneFastDriveTests.swift",
+      "type": "file",
+      "name": "SystemOneFastDriveTests.swift",
+      "filePath": "Tests/LocalBrainKitTests/SystemOneFastDriveTests.swift",
+      "layer": "tests-harness-scripts",
+      "lines": 1117,
+      "exports": [
+        "SystemOneFastDriveTests"
+      ],
+      "summary": "Exports: SystemOneFastDriveTests",
+      "tags": [
+        "tests-harness-scripts",
+        "swift"
+      ],
+      "complexity": "high"
+    },
+    {
       "id": "Tests/LocalBrainKitTests/TextGroundingTests.swift",
       "type": "file",
       "name": "TextGroundingTests.swift",
@@ -5302,6 +5377,23 @@
       "complexity": "high"
     },
     {
+      "id": "scripts/run-systemone-sidecar.sh",
+      "type": "file",
+      "name": "run-systemone-sidecar.sh",
+      "filePath": "scripts/run-systemone-sidecar.sh",
+      "layer": "tests-harness-scripts",
+      "lines": 148,
+      "exports": [
+        "usage"
+      ],
+      "summary": "run-systemone-sidecar.sh — Launch the local loopback-only System-1 sidecar (`/v1/systemone`) for LocalClicky's DriveFastChoiceSelector.  Defaults:   SYSTEMONE_HOST=127.0.0.1   SYSTEMONE_PORT=8311   SYSTEMONE_MODEL=omlab/VLX-Decide-1.0-2B  S",
+      "tags": [
+        "tests-harness-scripts",
+        "sh"
+      ],
+      "complexity": "medium"
+    },
+    {
       "id": "scripts/setup.sh",
       "type": "file",
       "name": "setup.sh",
@@ -5535,15 +5627,15 @@
     },
     {
       "source": "Sources/LocalBrainKit/AgentLoop.swift",
-      "target": "Sources/LocalBrainKit/RiskGate.swift",
+      "target": "Sources/LocalBrainKit/ActionAdapter.swift",
       "type": "dependency",
-      "description": "references StepContext, RiskGate, RiskVerdict"
+      "description": "references ActionAdapter, ParsedReply, ParseError"
     },
     {
       "source": "Sources/LocalBrainKit/AgentLoop.swift",
-      "target": "Sources/LocalBrainKit/ActionAdapter.swift",
+      "target": "Sources/LocalBrainKit/RiskGate.swift",
       "type": "dependency",
-      "description": "references ParsedReply, ActionAdapter"
+      "description": "references StepContext, RiskGate, RiskVerdict"
     },
     {
       "source": "Sources/LocalBrainKit/AgentLoop.swift",
@@ -5922,6 +6014,30 @@
       "target": "Sources/LocalBrainKit/RiskGate.swift",
       "type": "dependency",
       "description": "references RiskGate"
+    },
+    {
+      "source": "Sources/LocalBrainKit/DriveFastChoiceSelector.swift",
+      "target": "Sources/LocalBrainKit/SystemOneDecisionClient.swift",
+      "type": "dependency",
+      "description": "references SystemOneRequest, SystemOneCandidate, SystemOneChoiceResult"
+    },
+    {
+      "source": "Sources/LocalBrainKit/DriveFastChoiceSelector.swift",
+      "target": "Sources/LocalBrainKit/AccessibilitySummary.swift",
+      "type": "dependency",
+      "description": "references AccessibilitySummary, AccessibilityElementRecord"
+    },
+    {
+      "source": "Sources/LocalBrainKit/DriveFastChoiceSelector.swift",
+      "target": "Sources/LocalBrainKit/ComputerUseRefIndex.swift",
+      "type": "dependency",
+      "description": "references AXIndexedElement, ComputerUseRefFormatter"
+    },
+    {
+      "source": "Sources/LocalBrainKit/DriveFastChoiceSelector.swift",
+      "target": "Sources/LocalBrainKit/AgentAction.swift",
+      "type": "dependency",
+      "description": "references AgentAction"
     },
     {
       "source": "Sources/LocalBrainKit/DriveLoopGuard.swift",
@@ -6512,6 +6628,18 @@
       "description": "references SpokenTextSanitizer"
     },
     {
+      "source": "Sources/LocalBrainKit/StreamingActionLineParser.swift",
+      "target": "Sources/LocalBrainKit/ActionAdapter.swift",
+      "type": "dependency",
+      "description": "references ParseError, ActionAdapter"
+    },
+    {
+      "source": "Sources/LocalBrainKit/StreamingActionLineParser.swift",
+      "target": "Sources/LocalBrainKit/AgentAction.swift",
+      "type": "dependency",
+      "description": "references AgentAction"
+    },
+    {
       "source": "Sources/LocalBrainKit/StreamingPointDetector.swift",
       "target": "Sources/LocalBrainKit/PointingTag.swift",
       "type": "dependency",
@@ -6546,6 +6674,30 @@
       "target": "Sources/LocalBrainKit/LocalModels.swift",
       "type": "dependency",
       "description": "references ModelRole"
+    },
+    {
+      "source": "Sources/LocalBrainKit/SystemOneDecisionClient.swift",
+      "target": "Sources/LocalBrainKit/OpenAICompatClient.swift",
+      "type": "dependency",
+      "description": "references OpenAICompatClient, NoRedirectDelegate"
+    },
+    {
+      "source": "Sources/LocalBrainKit/SystemOneDecisionClient.swift",
+      "target": "Sources/LocalBrainKit/DriveFastChoiceSelector.swift",
+      "type": "dependency",
+      "description": "references DriveFastChoiceSelector"
+    },
+    {
+      "source": "Sources/LocalBrainKit/SystemOneDecisionClient.swift",
+      "target": "Sources/LocalBrainKit/InferenceProvider.swift",
+      "type": "dependency",
+      "description": "references InferenceTurnHeader"
+    },
+    {
+      "source": "Sources/LocalBrainKit/SystemOneDecisionClient.swift",
+      "target": "Sources/LocalBrainKit/PiHarnessClient.swift",
+      "type": "dependency",
+      "description": "references PiSecurityPolicy"
     },
     {
       "source": "Sources/LocalBrainKit/TextGroundingContext.swift",
@@ -7401,6 +7553,12 @@
     },
     {
       "source": "Sources/LocalClicky/Local/ModelPreferences.swift",
+      "target": "Sources/LocalBrainKit/SystemOneDecisionClient.swift",
+      "type": "dependency",
+      "description": "references SystemOneBackendMode, SystemOneDecisionClient"
+    },
+    {
+      "source": "Sources/LocalClicky/Local/ModelPreferences.swift",
       "target": "Sources/LocalClicky/Voice/BuddyDictationManager.swift",
       "type": "dependency",
       "description": "references BuddyPushToTalkShortcut, ShortcutOption"
@@ -7434,12 +7592,6 @@
       "target": "Sources/LocalBrainKit/InferenceProvider.swift",
       "type": "dependency",
       "description": "references InferenceBackend"
-    },
-    {
-      "source": "Sources/LocalClicky/Local/ModelPreferences.swift",
-      "target": "Sources/LocalBrainKit/InputInterlock.swift",
-      "type": "dependency",
-      "description": "references InterlockSensitivity"
     },
     {
       "source": "Sources/LocalClicky/Local/PiProcessTransport.swift",
@@ -8265,6 +8417,12 @@
     },
     {
       "source": "Sources/localbrain-harness/CUABench.swift",
+      "target": "Sources/LocalBrainKit/SystemOneDecisionClient.swift",
+      "type": "dependency",
+      "description": "references SystemOneDecisionClient, SystemOneCandidate, SystemOneChoiceResult"
+    },
+    {
+      "source": "Sources/localbrain-harness/CUABench.swift",
       "target": "Sources/LocalBrainKit/ActionAdapter.swift",
       "type": "dependency",
       "description": "references ActionAdapter, ParseError"
@@ -8283,6 +8441,12 @@
     },
     {
       "source": "Sources/localbrain-harness/CUABench.swift",
+      "target": "Sources/LocalBrainKit/RiskGate.swift",
+      "type": "dependency",
+      "description": "references StepContext, RiskGate"
+    },
+    {
+      "source": "Sources/localbrain-harness/CUABench.swift",
       "target": "Sources/LocalBrainKit/AgentAction.swift",
       "type": "dependency",
       "description": "references AgentAction"
@@ -8292,18 +8456,6 @@
       "target": "Sources/LocalBrainKit/BearNotePlanner.swift",
       "type": "dependency",
       "description": "references Mode"
-    },
-    {
-      "source": "Sources/localbrain-harness/CUABench.swift",
-      "target": "Sources/LocalBrainKit/ConsentAnswer.swift",
-      "type": "dependency",
-      "description": "references ConsentAnswer"
-    },
-    {
-      "source": "Sources/localbrain-harness/CUABench.swift",
-      "target": "Sources/LocalBrainKit/DriveLoopGuard.swift",
-      "type": "dependency",
-      "description": "references DriveLoopGuard"
     },
     {
       "source": "Sources/localbrain-harness/EvalSuite.swift",
@@ -10154,6 +10306,66 @@
       "description": "references StudioFailoverPolicy"
     },
     {
+      "source": "Tests/LocalBrainKitTests/SystemOneFastDriveTests.swift",
+      "target": "Sources/LocalBrainKit/AgentLoop.swift",
+      "type": "dependency",
+      "description": "references AgentWorld, AgentTarget, AgentCard"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/SystemOneFastDriveTests.swift",
+      "target": "Sources/LocalBrainKit/SystemOneDecisionClient.swift",
+      "type": "dependency",
+      "description": "references SystemOneDecisionClient, SystemOneCandidate, SystemOneRequest"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/SystemOneFastDriveTests.swift",
+      "target": "Sources/LocalBrainKit/RiskGate.swift",
+      "type": "dependency",
+      "description": "references RiskGate, StepContext, RiskVerdict"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/SystemOneFastDriveTests.swift",
+      "target": "Sources/LocalBrainKit/AgentRun.swift",
+      "type": "dependency",
+      "description": "references StepRecord, ActionEffect"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/SystemOneFastDriveTests.swift",
+      "target": "Sources/LocalBrainKit/StreamingActionLineParser.swift",
+      "type": "dependency",
+      "description": "references StreamingActionLineParser, StreamEvent"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/SystemOneFastDriveTests.swift",
+      "target": "Sources/LocalBrainKit/ActionAdapter.swift",
+      "type": "dependency",
+      "description": "references ActionAdapter"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/SystemOneFastDriveTests.swift",
+      "target": "Sources/LocalBrainKit/AgentAction.swift",
+      "type": "dependency",
+      "description": "references AgentAction"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/SystemOneFastDriveTests.swift",
+      "target": "Sources/LocalBrainKit/ComputerUseRefIndex.swift",
+      "type": "dependency",
+      "description": "references AXIndexedElement"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/SystemOneFastDriveTests.swift",
+      "target": "Sources/LocalBrainKit/ConsentAnswer.swift",
+      "type": "dependency",
+      "description": "references ConsentAnswer"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/SystemOneFastDriveTests.swift",
+      "target": "Sources/LocalBrainKit/DriveFastChoiceSelector.swift",
+      "type": "dependency",
+      "description": "references DriveFastChoiceSelector"
+    },
+    {
       "source": "Tests/LocalBrainKitTests/TextGroundingTests.swift",
       "target": "Sources/LocalBrainKit/TextGroundingContext.swift",
       "type": "dependency",
@@ -10453,6 +10665,7 @@
         "Sources/LocalBrainKit/SpokenTextSanitizer.swift",
         "Sources/LocalBrainKit/SpokenTextSegmenter.swift",
         "Sources/LocalBrainKit/StudioFailoverPolicy.swift",
+        "Sources/LocalBrainKit/SystemOneDecisionClient.swift",
         "Sources/LocalBrainKit/TextGroundingContext.swift",
         "Sources/LocalBrainKit/TurnActivityStatus.swift",
         "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
@@ -10494,6 +10707,7 @@
         "Sources/LocalBrainKit/SketchPrompts.swift",
         "Sources/LocalBrainKit/SketchSteps.swift",
         "Sources/LocalBrainKit/SpeechMarkScheduler.swift",
+        "Sources/LocalBrainKit/StreamingActionLineParser.swift",
         "Sources/LocalBrainKit/StreamingPointDetector.swift",
         "Sources/LocalBrainKit/StreamingShapeDetector.swift",
         "Sources/LocalClicky/Capture/AccessibilityHarvester.swift",
@@ -10541,6 +10755,7 @@
         "Sources/LocalBrainKit/DraftRun.swift",
         "Sources/LocalBrainKit/DraftWriter.swift",
         "Sources/LocalBrainKit/DriveCards.swift",
+        "Sources/LocalBrainKit/DriveFastChoiceSelector.swift",
         "Sources/LocalBrainKit/DriveLoopGuard.swift",
         "Sources/LocalBrainKit/DriveMode.swift",
         "Sources/LocalBrainKit/DriveTrustPolicy.swift",
@@ -10681,6 +10896,7 @@
         "Tests/LocalBrainKitTests/StreamingPointDetectorTests.swift",
         "Tests/LocalBrainKitTests/StrictURLEncoderTests.swift",
         "Tests/LocalBrainKitTests/StudioFailoverPolicyTests.swift",
+        "Tests/LocalBrainKitTests/SystemOneFastDriveTests.swift",
         "Tests/LocalBrainKitTests/TextGroundingTests.swift",
         "Tests/LocalBrainKitTests/TurnTimerTests.swift",
         "Tests/LocalBrainKitTests/VisualStageTests.swift",
@@ -10699,6 +10915,7 @@
         "scripts/package-dmg.sh",
         "scripts/release.sh",
         "scripts/repo-map/build-graph.mjs",
+        "scripts/run-systemone-sidecar.sh",
         "scripts/setup.sh",
         "scripts/update.sh",
         "scripts/web-install.sh"

@@ -137,6 +137,15 @@ public protocol AgentWorld: AnyObject {
     func observe() async -> Observation
     /// One model call. `history` is the last three steps as text; the screenshot is the observation's.
     func askModel(system: String, history: [String], observation: Observation) async -> String
+    /// Streaming variant of `askModel`: invokes `onAction` as complete actions arrive so the loop
+    /// can execute them immediately. Returning `false` from `onAction` tells the streamer to stop
+    /// executing further actions this turn. Returns the full raw reply text.
+    func askModelStreaming(
+        system: String,
+        history: [String],
+        observation: Observation,
+        onAction: @escaping @MainActor (AgentAction) async -> Bool
+    ) async -> String
     /// The element a click lands on (hit test at its point), or the focused field for a type. Nil when
     /// there is none, and always nil for the other actions.
     func target(for action: AgentAction) async -> AgentTarget?
@@ -168,6 +177,14 @@ public protocol AgentWorld: AnyObject {
 }
 
 public extension AgentWorld {
+    func askModelStreaming(
+        system: String,
+        history: [String],
+        observation: Observation,
+        onAction: @escaping @MainActor (AgentAction) async -> Bool
+    ) async -> String {
+        await askModel(system: system, history: history, observation: observation)
+    }
     func nextDirective() async -> AgentDirective? { nil }
     func waitWhilePaused() async {}
     func undoLastExecutedStep() async -> String? { nil }
@@ -189,6 +206,7 @@ public final class AgentLoop {
     private var history: [String] = []
     private var unreadableInARow = 0
     private var refusedInARow = 0
+    private var refusedChannelTurnsInARow = 0
     private var taskApp: String?
     /// Apps already acted in; the first action in any other app asks.
     private var actedApps: Set<String> = []
@@ -196,7 +214,21 @@ public final class AgentLoop {
     private var justOpened = false
     private var preOpenFrontAppName: String?
     private var preOpenForeground = false
+    private var loopGuard = DriveLoopGuard()
     private let runId = UUID().uuidString
+
+    @MainActor
+    private final class StreamTurnState {
+        var dispatchedCount = 0
+        var terminalEnd: AgentRunEnd?
+        var stoppedBatch = false
+    }
+
+    private enum StepExecutionOutcome {
+        case continueBatch
+        case breakBatch
+        case terminal(AgentRunEnd)
+    }
 
     /// How far a target may move between choosing it and acting on it, per edge, in points.
     static let frameToleranceInPoints: CGFloat = 8
@@ -216,7 +248,7 @@ public final class AgentLoop {
                     systemPrompt: String? = nil) async -> AgentRunEnd {
         startedAt = world.now()
         pausedSeconds = 0
-        var loopGuard = DriveLoopGuard()
+        loopGuard = DriveLoopGuard()
         let trimmedPrompt = systemPrompt?.trimmingCharacters(in: .whitespacesAndNewlines)
         let system = (trimmedPrompt?.isEmpty == false ? trimmedPrompt! : LocalPrompts.agentSystem + "\n\ntask: \(task)")
         while true {
@@ -228,9 +260,72 @@ public final class AgentLoop {
 
             let observation = await world.observe()
             noteOpened(in: observation)
+            let screenSignature = DriveLoopGuard.normalizeScreenSignature(observation.accessibilitySummary)
             let askedAt = world.now()
-            let reply = await world.askModel(system: system, history: Array(history.suffix(Self.historySteps)),
-                                             observation: observation)
+            let streamState = StreamTurnState()
+
+            let reply = await world.askModelStreaming(
+                system: system,
+                history: Array(history.suffix(Self.historySteps)),
+                observation: observation
+            ) { [self] action in
+                if streamState.terminalEnd != nil
+                    || streamState.stoppedBatch
+                    || streamState.dispatchedCount >= ActionAdapter.maxBatchActions {
+                    return false
+                }
+                let actionIndex = streamState.dispatchedCount
+                streamState.dispatchedCount += 1
+                let stepModelMillis = actionIndex == 0 ? Int((self.world.now() - askedAt) * 1000) : 0
+                let outcome = await self.executeParsedAction(
+                    action,
+                    batchIndex: actionIndex,
+                    isBatch: actionIndex > 0,
+                    extraActionsCount: 0,
+                    stepModelMillis: stepModelMillis,
+                    checkDirectivesBeforeStep: true,
+                    task: task,
+                    foreground: foreground,
+                    taskHost: taskHost,
+                    observation: observation,
+                    screenSignature: screenSignature
+                )
+                switch outcome {
+                case .continueBatch:
+                    return true
+                case .breakBatch:
+                    streamState.stoppedBatch = true
+                    return false
+                case .terminal(let end):
+                    streamState.terminalEnd = end
+                    return false
+                }
+            }
+
+            if let end = streamState.terminalEnd {
+                return await finish(end)
+            }
+            if streamState.dispatchedCount > 0 {
+                unreadableInARow = 0
+                if case .failure(let parseError) = ActionAdapter.parseReply(reply) {
+                    switch parseError {
+                    case .refusedChannel(let word):
+                        refusedChannelTurnsInARow += 1
+                        let reason = "'\(word)' is not allowed."
+                        await world.announce(Self.refusalPrefix + reason, kind: .refusal)
+                        log(step: "refused_channel", verdict: "refuse", outcome: "refused", modelMillis: 0)
+                        history.append(parseError.modelFeedback)
+                        if refusedChannelTurnsInARow >= 2 { return await finish(.refused) }
+                    default:
+                        refusedChannelTurnsInARow = 0
+                        history.append(parseError.modelFeedback)
+                    }
+                } else {
+                    refusedChannelTurnsInARow = 0
+                }
+                continue
+            }
+
             let modelMillis = Int((world.now() - askedAt) * 1000)
             let postModel = await drainDirectives()
             if let end = postModel.stopEnd { return await finish(end) }
@@ -239,201 +334,243 @@ public final class AgentLoop {
 
             let parsed: ParsedReply
             switch ActionAdapter.parseReply(reply) {
+            case .failure(.refusedChannel(let word)):
+                refusedChannelTurnsInARow += 1
+                let reason = "'\(word)' is not allowed."
+                await world.announce(Self.refusalPrefix + reason, kind: .refusal)
+                log(step: "refused_channel", verdict: "refuse", outcome: "refused", modelMillis: modelMillis)
+                history.append(ParseError.refusedChannel(word).modelFeedback)
+                if refusedChannelTurnsInARow >= 2 { return await finish(.refused) }
+                continue
             case .failure(let parseError):
+                refusedChannelTurnsInARow = 0
                 unreadableInARow += 1
                 log(step: "unreadable", outcome: "unreadable", modelMillis: modelMillis)
                 history.append(parseError.modelFeedback)
                 if unreadableInARow >= 2 { return await finish(.unreadable) }
                 continue
             case .success(let reply):
+                refusedChannelTurnsInARow = 0
                 unreadableInARow = 0
                 parsed = reply
             }
 
-            let screenSignature = DriveLoopGuard.normalizeScreenSignature(observation.accessibilitySummary)
             let isBatch = parsed.actions.count > 1
 
             batchLoop: for (batchIndex, action) in parsed.actions.enumerated() {
-                if batchIndex > 0 {
-                    let midBatch = await drainDirectives()
-                    if let end = midBatch.stopEnd { return await finish(end) }
-                    if let end = stopReason() { return await finish(end) }
-                    if midBatch.shouldBreakBatch { break batchLoop }
-                }
-
-                let summary = Self.summary(of: action)
-
-                let hasTarget: Bool
-                let requiresResolvedTarget: Bool
-                switch action {
-                case .click, .doubleClick, .rightClick, .type:
-                    hasTarget = true
-                    requiresResolvedTarget = false
-                case .clickRef, .typeRef:
-                    hasTarget = true
-                    requiresResolvedTarget = batchIndex > 0
-                case .scrollAt(_, _, let ref, _, _), .hover(_, _, let ref, _):
-                    hasTarget = ref != nil
-                    requiresResolvedTarget = false
-                default:
-                    hasTarget = false
-                    requiresResolvedTarget = false
-                }
-                let target = hasTarget ? await world.target(for: action) : nil
-                if requiresResolvedTarget && target == nil {
-                    history.append("\(summary) -> skipped (target ref unavailable in batch)")
+                let outcome = await executeParsedAction(
+                    action,
+                    batchIndex: batchIndex,
+                    isBatch: isBatch,
+                    extraActionsCount: parsed.extraActionsCount,
+                    stepModelMillis: batchIndex == 0 ? modelMillis : 0,
+                    checkDirectivesBeforeStep: batchIndex > 0,
+                    task: task,
+                    foreground: foreground,
+                    taskHost: taskHost,
+                    observation: observation,
+                    screenSignature: screenSignature
+                )
+                switch outcome {
+                case .continueBatch:
+                    continue
+                case .breakBatch:
                     break batchLoop
-                }
-
-                let context = StepContext(
-                    taskText: task, taskApp: taskApp, frontAppName: observation.frontAppName,
-                    frontBundleID: observation.frontBundleID, targetRole: target?.role, targetLabel: target?.label,
-                    targetIsSecureField: target?.isSecure ?? false, pageHost: observation.pageHost, taskHost: taskHost,
-                    isFirstActionInApp: !actedApps.contains(Self.appKey(observation)))
-
-                var consent: ConsentRecord?
-                let stepModelMillis = batchIndex == 0 ? modelMillis : 0
-                let verdict = RiskGate.judge(action, context)
-                switch verdict {
-                case .refuse(let reason):
-                    refusedInARow += 1
-                    await world.announce(Self.refusalPrefix + reason, kind: .refusal)
-                    log(step: action.caseName, action: action, verdict: "refuse", outcome: "refused", modelMillis: stepModelMillis)
-                    history.append("\(summary) -> refused. \(reason)")
-                    if refusedInARow >= 2 { return await finish(.refused) }
-                    break batchLoop
-                case .ask(let reason):
-                    refusedInARow = 0
-                    let canTrust = DriveTrustPolicy.mayTrust(verdict: .ask(reason), action: action, context: context)
-                    if canTrust && world.trustPolicy.isTrusted(bundleID: observation.frontBundleID, pageHost: observation.pageHost) {
-                        consent = ConsentRecord(shown: false, answer: "trusted", millis: 0)
-                    } else {
-                        let trustLabel = canTrust ? Self.trustLabel(for: observation) : nil
-                        let (answer, record) = await ask(
-                            .risk,
-                            "\(reason) \(summary). yes or no?",
-                            reason: reason,
-                            action: action,
-                            observation: observation,
-                            target: target,
-                            canTrustApp: canTrust,
-                            trustLabel: trustLabel
-                        )
-                        consent = record
-                        if answer == .alwaysForApp {
-                            if canTrust {
-                                world.didTrustApp(bundleID: observation.frontBundleID, pageHost: observation.pageHost)
-                            }
-                        } else if answer != .yes {
-                            log(step: action.caseName, action: action, verdict: "ask", consent: consent, outcome: "declined",
-                                modelMillis: stepModelMillis)
-                            return await finish(.declined)
-                        }
-                    }
-                case .allow:
-                    refusedInARow = 0
-                }
-
-                // done and ask_user end the run; they only reach here as allowed.
-                switch action {
-                case .done(let text):
-                    log(step: action.caseName, action: action, verdict: "allow", outcome: "done", modelMillis: stepModelMillis)
-                    return await finish(.done(text))
-                case .askUser(let question):
-                    log(step: action.caseName, action: action, verdict: "allow", outcome: "askedUser", modelMillis: stepModelMillis)
-                    return await finish(.askedUser(question))
-                default: break
-                }
-
-                var useForeground = foreground
-                if !foreground && world.needsForeground(action, target: target) {
-                    let canTrustFg = DriveTrustPolicy.mayTrustForeground(
-                        bundleID: observation.frontBundleID,
-                        pageHost: observation.pageHost
-                    )
-                    if canTrustFg && world.trustPolicy.isTrusted(
-                        bundleID: observation.frontBundleID,
-                        pageHost: observation.pageHost
-                    ) {
-                        useForeground = true
-                    } else {
-                        let trustLabel = canTrustFg ? Self.trustLabel(for: observation) : nil
-                        let (answer, record) = await ask(
-                            .foreground,
-                            "this step needs the real keys or mouse in \(observation.frontAppName): \(summary). bring it to the front? yes or no.",
-                            reason: "",
-                            action: action,
-                            observation: observation,
-                            target: target,
-                            canTrustApp: canTrustFg,
-                            trustLabel: trustLabel
-                        )
-                        consent = record
-                        if answer == .alwaysForApp {
-                            if canTrustFg {
-                                world.didTrustApp(bundleID: observation.frontBundleID, pageHost: observation.pageHost)
-                            }
-                        } else if answer != .yes {
-                            log(step: action.caseName, action: action, verdict: Self.name(verdict), consent: consent,
-                                outcome: "declined", modelMillis: stepModelMillis)
-                            return await finish(.declined)
-                        }
-                        useForeground = true
-                    }
-                }
-                // A card can wait for the whole consent window; the user may have taken over meanwhile.
-                if let end = stopReason() { return await finish(end) }
-
-                if let target, !(await targetUnchanged(target)) {
-                    await world.announce("the screen changed before i acted, so i skipped that step. nothing was done.",
-                                         kind: .notice)
-                    log(step: action.caseName, action: action, verdict: Self.name(verdict), consent: consent,
-                        foreground: useForeground, outcome: "targetChanged", modelMillis: stepModelMillis)
-                    history.append("\(summary) -> the target changed, nothing was done.")
-                    break batchLoop
-                }
-
-                await world.announce(summary, kind: .step(action))
-                let effect = await world.execute(action, target: target, foreground: useForeground)
-                switch action {
-                case .openApp, .openURL:
-                    justOpened = true
-                    preOpenFrontAppName = observation.frontAppName
-                    preOpenForeground = useForeground
-                case .click, .clickRef, .doubleClick, .rightClick, .type, .typeRef, .key, .scroll, .scrollAt, .menu, .drag:
-                    actedApps.insert(Self.appKey(observation))
-                default: break
-                }
-
-                let outcome: String
-                if isBatch {
-                    outcome = "executed.batch"
-                } else if parsed.extraActionsCount > 0 {
-                    outcome = "executed.firstOfMany"
-                } else {
-                    outcome = "executed"
-                }
-                log(step: action.caseName, action: action, verdict: Self.name(verdict), effect: effect, consent: consent,
-                    foreground: useForeground, outcome: outcome, modelMillis: stepModelMillis)
-
-                let intervention = loopGuard.record(action: action, screenSignature: screenSignature, effect: effect)
-                var historyLine = "\(summary) -> \(effect.rawValue)"
-                switch intervention {
-                case .none:
-                    break
-                case .hint(let msg), .stop(let msg):
-                    historyLine += " [hint: \(msg)]"
-                }
-                history.append(historyLine)
-
-                if effect != .confirmed {
-                    break batchLoop
+                case .terminal(let end):
+                    return await finish(end)
                 }
             }
         }
     }
 
     // MARK: - Steps
+
+    private func executeParsedAction(
+        _ action: AgentAction,
+        batchIndex: Int,
+        isBatch: Bool,
+        extraActionsCount: Int,
+        stepModelMillis: Int,
+        checkDirectivesBeforeStep: Bool,
+        task: String,
+        foreground: Bool,
+        taskHost: String?,
+        observation: Observation,
+        screenSignature: String
+    ) async -> StepExecutionOutcome {
+        if checkDirectivesBeforeStep {
+            let midBatch = await drainDirectives()
+            if let end = midBatch.stopEnd { return .terminal(end) }
+            if let end = stopReason() { return .terminal(end) }
+            if midBatch.shouldBreakBatch { return .breakBatch }
+        }
+
+        let summary = Self.summary(of: action)
+
+        let hasTarget: Bool
+        let requiresResolvedTarget: Bool
+        switch action {
+        case .click, .doubleClick, .rightClick, .type:
+            hasTarget = true
+            requiresResolvedTarget = false
+        case .clickRef, .typeRef:
+            hasTarget = true
+            requiresResolvedTarget = batchIndex > 0
+        case .scrollAt(_, _, let ref, _, _), .hover(_, _, let ref, _):
+            hasTarget = ref != nil
+            requiresResolvedTarget = false
+        default:
+            hasTarget = false
+            requiresResolvedTarget = false
+        }
+        let target = hasTarget ? await world.target(for: action) : nil
+        if requiresResolvedTarget && target == nil {
+            history.append("\(summary) -> skipped (target ref unavailable in batch)")
+            return .breakBatch
+        }
+
+        let context = StepContext(
+            taskText: task, taskApp: taskApp, frontAppName: observation.frontAppName,
+            frontBundleID: observation.frontBundleID, targetRole: target?.role, targetLabel: target?.label,
+            targetIsSecureField: target?.isSecure ?? false, pageHost: observation.pageHost, taskHost: taskHost,
+            isFirstActionInApp: !actedApps.contains(Self.appKey(observation)))
+
+        var consent: ConsentRecord?
+        let verdict = RiskGate.judge(action, context)
+        switch verdict {
+        case .refuse(let reason):
+            refusedInARow += 1
+            await world.announce(Self.refusalPrefix + reason, kind: .refusal)
+            log(step: action.caseName, action: action, verdict: "refuse", outcome: "refused", modelMillis: stepModelMillis)
+            history.append("\(summary) -> refused. \(reason)")
+            if refusedInARow >= 2 { return .terminal(.refused) }
+            return .breakBatch
+        case .ask(let reason):
+            refusedInARow = 0
+            let canTrust = DriveTrustPolicy.mayTrust(verdict: .ask(reason), action: action, context: context)
+            if canTrust && world.trustPolicy.isTrusted(bundleID: observation.frontBundleID, pageHost: observation.pageHost) {
+                consent = ConsentRecord(shown: false, answer: "trusted", millis: 0)
+            } else {
+                let trustLabel = canTrust ? Self.trustLabel(for: observation) : nil
+                let (answer, record) = await ask(
+                    .risk,
+                    "\(reason) \(summary). yes or no?",
+                    reason: reason,
+                    action: action,
+                    observation: observation,
+                    target: target,
+                    canTrustApp: canTrust,
+                    trustLabel: trustLabel
+                )
+                consent = record
+                if answer == .alwaysForApp {
+                    if canTrust {
+                        world.didTrustApp(bundleID: observation.frontBundleID, pageHost: observation.pageHost)
+                    }
+                } else if answer != .yes {
+                    log(step: action.caseName, action: action, verdict: "ask", consent: consent, outcome: "declined",
+                        modelMillis: stepModelMillis)
+                    return .terminal(.declined)
+                }
+            }
+        case .allow:
+            refusedInARow = 0
+        }
+
+        // done and ask_user end the run; they only reach here as allowed.
+        switch action {
+        case .done(let text):
+            log(step: action.caseName, action: action, verdict: "allow", outcome: "done", modelMillis: stepModelMillis)
+            return .terminal(.done(text))
+        case .askUser(let question):
+            log(step: action.caseName, action: action, verdict: "allow", outcome: "askedUser", modelMillis: stepModelMillis)
+            return .terminal(.askedUser(question))
+        default: break
+        }
+
+        var useForeground = foreground
+        if !foreground && world.needsForeground(action, target: target) {
+            let canTrustFg = DriveTrustPolicy.mayTrustForeground(
+                bundleID: observation.frontBundleID,
+                pageHost: observation.pageHost
+            )
+            if canTrustFg && world.trustPolicy.isTrusted(
+                bundleID: observation.frontBundleID,
+                pageHost: observation.pageHost
+            ) {
+                useForeground = true
+            } else {
+                let trustLabel = canTrustFg ? Self.trustLabel(for: observation) : nil
+                let (answer, record) = await ask(
+                    .foreground,
+                    "this step needs the real keys or mouse in \(observation.frontAppName): \(summary). bring it to the front? yes or no.",
+                    reason: "",
+                    action: action,
+                    observation: observation,
+                    target: target,
+                    canTrustApp: canTrustFg,
+                    trustLabel: trustLabel
+                )
+                consent = record
+                if answer == .alwaysForApp {
+                    if canTrustFg {
+                        world.didTrustApp(bundleID: observation.frontBundleID, pageHost: observation.pageHost)
+                    }
+                } else if answer != .yes {
+                    log(step: action.caseName, action: action, verdict: Self.name(verdict), consent: consent,
+                        outcome: "declined", modelMillis: stepModelMillis)
+                    return .terminal(.declined)
+                }
+                useForeground = true
+            }
+        }
+        // A card can wait for the whole consent window; the user may have taken over meanwhile.
+        if let end = stopReason() { return .terminal(end) }
+
+        if let target, !(await targetUnchanged(target)) {
+            await world.announce("the screen changed before i acted, so i skipped that step. nothing was done.",
+                                 kind: .notice)
+            log(step: action.caseName, action: action, verdict: Self.name(verdict), consent: consent,
+                foreground: useForeground, outcome: "targetChanged", modelMillis: stepModelMillis)
+            history.append("\(summary) -> the target changed, nothing was done.")
+            return .breakBatch
+        }
+
+        await world.announce(summary, kind: .step(action))
+        let effect = await world.execute(action, target: target, foreground: useForeground)
+        switch action {
+        case .openApp, .openURL:
+            justOpened = true
+            preOpenFrontAppName = observation.frontAppName
+            preOpenForeground = useForeground
+        case .click, .clickRef, .doubleClick, .rightClick, .type, .typeRef, .key, .scroll, .scrollAt, .menu, .drag:
+            actedApps.insert(Self.appKey(observation))
+        default: break
+        }
+
+        let outcome: String
+        if isBatch {
+            outcome = "executed.batch"
+        } else if extraActionsCount > 0 {
+            outcome = "executed.firstOfMany"
+        } else {
+            outcome = "executed"
+        }
+        log(step: action.caseName, action: action, verdict: Self.name(verdict), effect: effect, consent: consent,
+            foreground: useForeground, outcome: outcome, modelMillis: stepModelMillis)
+
+        let intervention = loopGuard.record(action: action, screenSignature: screenSignature, effect: effect)
+        var historyLine = "\(summary) -> \(effect.rawValue)"
+        switch intervention {
+        case .none:
+            break
+        case .hint(let msg), .stop(let msg):
+            historyLine += " [hint: \(msg)]"
+        }
+        history.append(historyLine)
+
+        return effect == .confirmed ? .continueBatch : .breakBatch
+    }
 
     private struct DirectiveDrainResult {
         var shouldBreakBatch = false
