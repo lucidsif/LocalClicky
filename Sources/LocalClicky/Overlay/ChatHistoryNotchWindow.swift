@@ -3,7 +3,7 @@
 //  LocalClicky
 //
 //  Hey Clicky-style slim top-center Chat History notch HUD.
-//  Rests flush against the top-center below the macOS menu bar (`visibleFrame.maxY`),
+//  Rests dead-flush against the top-center display edge (`screen.frame.maxY`),
 //  expands smoothly on hover or click into a scrollable dual text + voice conversation
 //  drawer with 1-click copy, Copy All, Pin, Clear, and inline composer controls, stays
 //  non-activating (`becomesKeyOnlyIfNeeded = true` so hover/scroll/buttons never steal
@@ -162,6 +162,7 @@ struct ChatHistoryNotchView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .ignoresSafeArea(.all)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: model.isExpanded)
         .onHover { hovering in
             model.onHoverChanged?(hovering)
@@ -219,17 +220,14 @@ struct ChatHistoryNotchView: View {
         .padding(.horizontal, 11)
         .frame(width: Self.collapsedWidth, height: Self.collapsedHeight)
         .background(
-            pillShape
-                .fill(ChatHistoryNotchPalette.glassFill.opacity(fillOpacity))
-                .overlay(
-                    pillShape
-                        .stroke(
-                            contrast == .increased
-                                ? DS.Colors.borderStrong
-                                : (isActiveTone ? toneColor.opacity(0.36) : Color.white.opacity(0.12)),
-                            lineWidth: contrast == .increased ? 1.4 : 0.85
-                        )
-                )
+            notchBackground(
+                bottomRadius: 11,
+                fillOpacity: fillOpacity,
+                strokeColor: contrast == .increased
+                    ? DS.Colors.borderStrong
+                    : (isActiveTone ? toneColor.opacity(0.36) : Color.white.opacity(0.12)),
+                strokeWidth: contrast == .increased ? 1.4 : 0.85
+            )
         )
         .contentShape(pillShape)
         .onTapGesture {
@@ -278,17 +276,14 @@ struct ChatHistoryNotchView: View {
         .frame(width: Self.expandedWidth)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(
-            drawerShape
-                .fill(ChatHistoryNotchPalette.glassFill.opacity(0.95))
-                .overlay(
-                    drawerShape
-                        .stroke(
-                            contrast == .increased
-                                ? DS.Colors.borderStrong
-                                : Color.white.opacity(0.13),
-                            lineWidth: contrast == .increased ? 1.5 : 0.9
-                        )
-                )
+            notchBackground(
+                bottomRadius: 14,
+                fillOpacity: 0.95,
+                strokeColor: contrast == .increased
+                    ? DS.Colors.borderStrong
+                    : Color.white.opacity(0.13),
+                strokeWidth: contrast == .increased ? 1.5 : 0.9
+            )
         )
         .clipShape(drawerShape)
         .contentShape(drawerShape)
@@ -308,6 +303,30 @@ struct ChatHistoryNotchView: View {
         .onDisappear {
             resetClearConfirmation()
         }
+    }
+
+    private func notchBackground(
+        bottomRadius: CGFloat,
+        fillOpacity: Double,
+        strokeColor: Color,
+        strokeWidth: CGFloat
+    ) -> some View {
+        let shape = UnevenRoundedRectangle(
+            topLeadingRadius: 0,
+            bottomLeadingRadius: bottomRadius,
+            bottomTrailingRadius: bottomRadius,
+            topTrailingRadius: 0,
+            style: .continuous
+        )
+        // Extend the stroked border above y = 0 and clip to `shape` so no horizontal seam appears along the top bezel.
+        return shape
+            .fill(ChatHistoryNotchPalette.glassFill.opacity(fillOpacity))
+            .overlay(
+                shape
+                    .strokeBorder(strokeColor, lineWidth: strokeWidth)
+                    .padding(.top, -(strokeWidth + 2))
+            )
+            .clipShape(shape)
     }
 
     private func resetClearConfirmation() {
@@ -1060,7 +1079,7 @@ final class ChatHistoryNotchPanel: NSPanel {
         )
         isFloatingPanel = true
         becomesKeyOnlyIfNeeded = true
-        level = .statusBar
+        level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) + 3)
         hidesOnDeactivate = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         sharingType = .none
@@ -1075,6 +1094,10 @@ final class ChatHistoryNotchPanel: NSPanel {
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
 
     override func cancelOperation(_ sender: Any?) {
         if let onEscape {
@@ -1119,7 +1142,7 @@ private final class NotchHoverContainerView: NSView {
 
 @MainActor
 final class ChatHistoryNotchWindowController {
-    private static let collapsedWindowHeight: CGFloat = 28
+    private static let collapsedWindowHeight: CGFloat = ChatHistoryNotchView.collapsedHeight
     private static let hoverOpenDelayNanoseconds: UInt64 = 70_000_000
     private static let hoverCloseGraceNanoseconds: UInt64 = 340_000_000
 
@@ -1185,6 +1208,7 @@ final class ChatHistoryNotchWindowController {
         }
 
         let hosting = NSHostingView(rootView: rootView)
+        hosting.safeAreaRegions = []
         hosting.frame = container.bounds
         hosting.autoresizingMask = [.width, .height]
         container.addSubview(hosting)
@@ -1564,11 +1588,11 @@ final class ChatHistoryNotchWindowController {
             let height = model.isExpanded ? ChatHistoryNotchView.minExpandedHeight : Self.collapsedWindowHeight
             return CGRect(x: 0, y: 0, width: width, height: height)
         }
-        let visible = screen.visibleFrame
+        let bounds = screen.frame
         let width = model.isExpanded ? ChatHistoryNotchView.expandedWidth : ChatHistoryNotchView.collapsedWidth
-        let height = computedHeight(for: model, maxAvailableHeight: visible.height)
-        let x = round(visible.midX - width / 2.0)
-        let y = round(visible.maxY - height)
+        let height = computedHeight(for: model, maxAvailableHeight: screen.visibleFrame.height)
+        let x = round(bounds.midX - width / 2.0)
+        let y = round(bounds.maxY - height)
         return CGRect(x: x, y: y, width: width, height: height)
     }
 

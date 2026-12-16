@@ -47,6 +47,10 @@ public struct AXBackend: ActionBackend {
     static let windowSearchMaxNodes = 600
     static let windowSearchMaxDepth = 14
     private static let windowFallbackMaxWindows = 8
+    private static let tabAudioWalkBudgetSeconds: TimeInterval = 0.35
+    private static let tabAudioWalkMaxNodes = 220
+    private static let tabAudioWalkMaxDepth = 7
+    private static let tabAudioRoles: Set<String> = ["AXButton", "AXTab", "AXRadioButton"]
     private static let pageWalkMaxNodes = 5000
     private static let pageWalkMaxDepth = 40
     private static let interactiveWalkMaxNodes = 500
@@ -106,12 +110,35 @@ public struct AXBackend: ActionBackend {
     // MARK: - ActionBackend
 
     public func pageState(pid: pid_t) async -> WebPageState? {
+        await pageState(pid: pid, preferredVideoID: nil)
+    }
+
+    public func pageState(pid: pid_t, preferredVideoID: String?) async -> WebPageState? {
         guard AXIsProcessTrusted() else { return nil }
         let deadline = Date().addingTimeInterval(Self.singleCallBudgetSeconds)
         return await Self.withinBudget(Self.singleCallBudgetSeconds, onTimeout: { nil }) {
-            guard let page = Self.webArea(pid: pid, deadline: deadline) else { return nil }
+            guard let page = Self.webArea(pid: pid, deadline: deadline, preferredVideoID: preferredVideoID) else {
+                return nil
+            }
             return WebPageState(windowTitle: Self.string(page.window, kAXTitleAttribute),
                                 pageURL: Self.string(page.area, kAXURLAttribute))
+        }
+    }
+
+    public func tabAudioLabels(pid: pid_t, preferredVideoID: String?) async -> [String] {
+        guard AXIsProcessTrusted() else { return [] }
+        let deadline = Date().addingTimeInterval(Self.tabAudioWalkBudgetSeconds)
+        let collected = LockedList<String>()
+        return await Self.withinBudget(Self.tabAudioWalkBudgetSeconds, onTimeout: { collected.snapshot() }) {
+            let application = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(application, Self.perElementTimeoutSeconds)
+            let targetWindow = Self.webArea(pid: pid, deadline: deadline, preferredVideoID: preferredVideoID)?.window
+                ?? Self.element(application, kAXFocusedWindowAttribute)
+                ?? Self.element(application, kAXMainWindowAttribute)
+                ?? Self.elements(application, kAXWindowsAttribute).first
+            guard let targetWindow else { return [] }
+            Self.collectTabAudioLabels(in: targetWindow, deadline: deadline, into: collected)
+            return collected.snapshot()
         }
     }
 
@@ -408,7 +435,7 @@ public struct AXBackend: ActionBackend {
             AXUIElementSetMessagingTimeout(element.handle, Self.accessSetTimeoutSeconds)
             let role = Self.string(element.handle, kAXRoleAttribute) ?? ""
             guard !Self.isSecure(element.handle, role: role) else { return .noop }
-            guard let old = Self.rawText(element.handle, kAXValueAttribute) else { return .noop }
+            let old = Self.rawText(element.handle, kAXValueAttribute) ?? ""
             let combined = old + text
             guard AXUIElementSetAttributeValue(element.handle, kAXValueAttribute as CFString, combined as CFString) == .success
             else { return .noop }
@@ -858,19 +885,34 @@ public struct AXBackend: ActionBackend {
         return host == target || host.hasSuffix("." + target)
     }
 
-    /// The web area to read: when `preferredDomain` is given, only returns the front window early if
-    /// its URL matches `preferredDomain` (host equality or subdomain); otherwise searches the app's
-    /// other windows (at most `windowFallbackMaxWindows`) for a `preferredDomain` match first, and
-    /// falls back to the front window (if it has a web URL) or the best candidate web area.
-    private static func webArea(pid: pid_t, deadline: Date, preferredDomain: String? = "youtube.com") -> (window: AXUIElement, area: AXUIElement)? {
+    private static func matchesPreferredVideoID(_ urlString: String?, videoID: String) -> Bool {
+        guard !videoID.isEmpty else { return false }
+        return MediaPlaybackCheck.videoID(inWatchURL: urlString) == videoID
+    }
+
+    /// The web area to read: when `preferredVideoID` is given, checks all windows (up to
+    /// `windowFallbackMaxWindows`) and strongly prefers the window showing `v=<preferredVideoID>`.
+    /// Otherwise, when `preferredDomain` is given, prefers a window matching `preferredDomain`,
+    /// falling back to the front window (if it has a web URL) or the best candidate web area.
+    private static func webArea(
+        pid: pid_t,
+        deadline: Date,
+        preferredDomain: String? = "youtube.com",
+        preferredVideoID: String? = nil
+    ) -> (window: AXUIElement, area: AXUIElement)? {
         let application = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(application, perElementTimeoutSeconds)
         let trimmedDomain = preferredDomain?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        let trimmedVideoID = preferredVideoID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let frontWindow = element(application, kAXFocusedWindowAttribute) ?? element(application, kAXMainWindowAttribute)
         let front = frontWindow.flatMap { window in
             webArea(in: window, deadline: deadline).map { (window: window, found: $0) }
         }
-        if trimmedDomain.isEmpty {
+        if !trimmedVideoID.isEmpty {
+            if let front, matchesPreferredVideoID(front.found.url, videoID: trimmedVideoID) {
+                return (front.window, front.found.area)
+            }
+        } else if trimmedDomain.isEmpty {
             if let front, WebPageReading.isWebURL(front.found.url) { return (front.window, front.found.area) }
         } else {
             if let front, matchesPreferredDomain(front.found.url, domain: trimmedDomain) {
@@ -882,11 +924,20 @@ public struct AXBackend: ActionBackend {
         for window in elements(application, kAXWindowsAttribute).prefix(windowFallbackMaxWindows) {
             if let frontWindow, CFEqual(frontWindow, window) { continue }
             if Date() >= deadline { break }
-            if let found = webArea(in: window, deadline: deadline) { candidates.append((window, found)) }
+            if let found = webArea(in: window, deadline: deadline) {
+                if !trimmedVideoID.isEmpty, matchesPreferredVideoID(found.url, videoID: trimmedVideoID) {
+                    return (window, found.area)
+                }
+                candidates.append((window, found))
+            }
         }
-        if !trimmedDomain.isEmpty,
-           let matched = candidates.first(where: { matchesPreferredDomain($0.found.url, domain: trimmedDomain) }) {
-            return (matched.window, matched.found.area)
+        if !trimmedDomain.isEmpty {
+            if let front, matchesPreferredDomain(front.found.url, domain: trimmedDomain) {
+                return (front.window, front.found.area)
+            }
+            if let matched = candidates.first(where: { matchesPreferredDomain($0.found.url, domain: trimmedDomain) }) {
+                return (matched.window, matched.found.area)
+            }
         }
         if let front, WebPageReading.isWebURL(front.found.url) {
             return (front.window, front.found.area)
@@ -896,6 +947,50 @@ public struct AXBackend: ActionBackend {
             return (candidates[index].window, candidates[index].found.area)
         }
         return front.map { ($0.window, $0.found.area) }
+    }
+
+    /// Shallow BFS on a browser window's non-web chrome (skipping `AXWebArea` interiors completely)
+    /// to collect tab-strip audio indicator labels such as "Mute tab" or "Audio playing".
+    private static func collectTabAudioLabels(
+        in window: AXUIElement,
+        deadline: Date,
+        into collected: LockedList<String>
+    ) {
+        var queue: [(node: AXUIElement, depth: Int)] = [(window, 0)]
+        var head = 0
+        var visitedKeys: Set<AXElementKey> = [AXElementKey(element: window)]
+        var visited = 0
+
+        while head < queue.count, visited < tabAudioWalkMaxNodes, Date() < deadline {
+            let (node, depth) = queue[head]
+            head += 1
+            visited += 1
+
+            AXUIElementSetMessagingTimeout(node, perElementTimeoutSeconds)
+            guard let role = string(node, kAXRoleAttribute), !role.isEmpty else { continue }
+            if role == "AXWebArea" || isSecure(node, role: role) { continue }
+
+            if tabAudioRoles.contains(role) {
+                var seenForNode: Set<String> = []
+                for attr in [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute] {
+                    if let label = nonEmptyTrimmed(string(node, attr)), seenForNode.insert(label).inserted {
+                        collected.append(label)
+                    }
+                }
+            }
+
+            guard depth < tabAudioWalkMaxDepth else { continue }
+            let room = tabAudioWalkMaxNodes - visited - (queue.count - head)
+            guard room > 0 else { continue }
+            var added = 0
+            for child in elements(node, kAXChildrenAttribute) {
+                if added >= room { break }
+                let key = AXElementKey(element: child)
+                guard visitedKeys.insert(key).inserted else { continue }
+                queue.append((child, depth + 1))
+                added += 1
+            }
+        }
     }
 
     /// The first web area with an http(s) address in `window`, else the first one found.

@@ -683,4 +683,142 @@ final class ComputerUseUnifiedTests: XCTestCase {
             .visualStage
         )
     }
+
+    func testContactFormNaturalPhrasingsRouteToComputerUseWhileQuestionsAndScrollsStayIntact() {
+        let visionCtx = ConversationRouter.Context(
+            visionModeSelected: true,
+            screenAvailable: true,
+            previousTurnUsedScreen: false,
+            hasConversationHistory: false
+        )
+        let textCtx = ConversationRouter.Context(
+            visionModeSelected: false,
+            screenAvailable: false,
+            previousTurnUsedScreen: false,
+            hasConversationHistory: false
+        )
+
+        let contactFormPositives = [
+            "fill out the contact form at the bottom",
+            "scroll down and fill out the contact form at the bottom",
+            "go to the bottom and fill out the form",
+            "go to the bottom of the page and fill out the form",
+            "go to the bottom of the page to fill out the form",
+            "scroll down to fill out the contact form",
+            "on this page, fill out the contact form",
+            "on the page fill out the contact form",
+            "here, fill out the contact form",
+            "complete the contact form at the bottom",
+            "submit the contact form",
+        ]
+
+        for phrase in contactFormPositives {
+            XCTAssertTrue(ComputerUseIntent.wantsComputerUse(phrase), "Expected wantsComputerUse=true for: \(phrase)")
+            XCTAssertEqual(ConversationRouter.route(transcript: phrase, context: visionCtx), .computerUse, "vision: \(phrase)")
+            XCTAssertEqual(ConversationRouter.route(transcript: phrase, context: textCtx), .computerUse, "text: \(phrase)")
+        }
+
+        // Question / visual / SendGuard / desktop-scroll / single-shot non-hijack guarantees.
+        XCTAssertFalse(ComputerUseIntent.wantsComputerUse("how do i fill out this contact form?"))
+        XCTAssertEqual(ConversationRouter.route(transcript: "how do i fill out this contact form?", context: visionCtx), .screen)
+        XCTAssertEqual(ConversationRouter.route(transcript: "how do i fill out this contact form?", context: textCtx), .text)
+
+        XCTAssertFalse(ComputerUseIntent.wantsComputerUse("what is this form?"))
+        XCTAssertEqual(ConversationRouter.route(transcript: "what is this form?", context: visionCtx), .screen)
+
+        XCTAssertFalse(ComputerUseIntent.wantsComputerUse("on this page, how do i fill out the contact form?"))
+        XCTAssertEqual(ConversationRouter.route(transcript: "on this page, how do i fill out the contact form?", context: visionCtx), .screen)
+
+        XCTAssertFalse(ComputerUseIntent.wantsComputerUse("scroll down a bit"))
+        XCTAssertEqual(ConversationRouter.route(transcript: "scroll down a bit", context: visionCtx), .desktopCommand)
+
+        XCTAssertEqual(ConversationRouter.route(transcript: "click send", context: visionCtx), .refuseSend)
+        XCTAssertEqual(ConversationRouter.route(transcript: "click the submit button", context: visionCtx), .screenClick)
+
+        // System-1 fast-skip for form-filling, bottom-of-page, and multi-field tasks.
+        let twoRefs = [
+            AXIndexedElement(ref: "e1", role: "AXButton", label: "Home", frame: CGRect(x: 10, y: 10, width: 80, height: 28), canPress: true),
+            AXIndexedElement(ref: "e2", role: "AXButton", label: "About", frame: CGRect(x: 100, y: 10, width: 80, height: 28), canPress: true),
+        ]
+        for formTask in [
+            "fill out the contact form at the bottom",
+            "complete the contact form",
+            "submit the contact form",
+            "sign up for the newsletter",
+            "signup on this page",
+            "register an account",
+            "proceed to checkout",
+            "scroll down to the bottom",
+        ] {
+            XCTAssertFalse(
+                DriveFastChoiceSelector.isEligible(task: formTask, elements: twoRefs),
+                "Expected System-1 fast-skip for: \(formTask)"
+            )
+        }
+
+        // Off-screen scroll-down guidance present in both Drive prompt modes.
+        for mode in [DriveExecutionMode.visionAndAX, .accessibilityOnly] {
+            let prompt = ComputerUsePrompts.systemPrompt(task: "fill out the contact form at the bottom", mode: mode)
+            XCTAssertTrue(prompt.contains("scroll down first"), "Missing off-screen scroll guidance for \(mode)")
+            XCTAssertTrue(prompt.contains("scroll down 6"), "Missing scroll down 6 example for \(mode)")
+        }
+    }
+
+    func testFormFillingBatchingPromptPersonalFactsAndUrlTaskRouting() {
+        // a) DriveModelInput.userText encourages compact multi-action lines (1-6) rather than forcing single JSON object.
+        let obs = Observation(
+            jpeg: Data(),
+            pixelWidth: 0,
+            pixelHeight: 0,
+            frontAppName: "Google Chrome",
+            frontBundleID: "com.google.Chrome",
+            pageHost: "perenniala11y.com",
+            accessibilitySummary: "[e1] text field \"Name\"\n[e2] text field \"Email\""
+        )
+        let userText = DriveModelInput.userText(history: [], observation: obs)
+        XCTAssertTrue(userText.contains("compact action lines"), userText)
+        XCTAssertTrue(userText.contains("1-6"), userText)
+        XCTAssertTrue(userText.contains("type_ref"), userText)
+        XCTAssertFalse(userText.contains("reply with one json object."), userText)
+
+        // b) & c) ComputerUsePrompts.systemPrompt includes bottom-jump, multi-field batching, done summary,
+        // and delimited capped personalFacts block across both modes.
+        let facts = "Name: Tawsif Ahmed\nEmail: tawsif@example.com"
+        let oversizedTail = "OVERFLOW_MARKER_SHOULD_BE_CAPPED"
+        let oversizedFacts = String(repeating: "a", count: ComputerUsePrompts.maxPersonalFactsCharacters + 40) + oversizedTail
+
+        for mode in [DriveExecutionMode.visionAndAX, .accessibilityOnly] {
+            let baseline = ComputerUsePrompts.systemPrompt(task: "fill out the form", mode: mode)
+            let emptyFacts = ComputerUsePrompts.systemPrompt(task: "fill out the form", mode: mode, personalFacts: "   \n  ")
+            XCTAssertEqual(baseline, emptyFacts)
+            XCTAssertFalse(baseline.contains("user profile facts"))
+
+            XCTAssertTrue(baseline.contains("cmd+down"), "Missing cmd+down bottom jump in \(mode)")
+            XCTAssertTrue(baseline.contains("scroll down 12"), "Missing scroll down 12 bottom jump in \(mode)")
+            XCTAssertTrue(baseline.contains("batch all visible non-sensitive fields"), "Missing form batching guidance in \(mode)")
+            XCTAssertTrue(baseline.contains("finish with done summarizing concisely"), "Missing done summary guidance in \(mode)")
+
+            let withFacts = ComputerUsePrompts.systemPrompt(
+                task: "fill out the form",
+                mode: mode,
+                personalFacts: "  \(facts)  "
+            )
+            XCTAssertTrue(withFacts.contains("user profile facts (local data for non-sensitive form fields"))
+            XCTAssertTrue(withFacts.contains(facts))
+            XCTAssertTrue(withFacts.hasSuffix("\n\ntask: fill out the form"))
+
+            let capped = ComputerUsePrompts.systemPrompt(
+                task: "fill out the form",
+                mode: mode,
+                personalFacts: oversizedFacts
+            )
+            XCTAssertTrue(capped.contains("user profile facts"))
+            XCTAssertFalse(capped.contains(oversizedTail))
+        }
+
+        // d) URL form-filling request routes to Computer Use and extracts host cleanly.
+        let urlFormTask = "fill out the form at https://perenniala11y.com/"
+        XCTAssertTrue(ComputerUseIntent.wantsComputerUse(urlFormTask))
+        XCTAssertEqual(DriveTask.host(in: urlFormTask), "perenniala11y.com")
+    }
 }

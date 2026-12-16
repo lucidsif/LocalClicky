@@ -188,4 +188,50 @@ final class SpokenTextSanitizerTests: XCTestCase {
             XCTAssertLessThanOrEqual(chunk.count, SpokenTextSanitizer.defaultMaxChunkCharacters + 1)
         }
     }
+
+    func testStripsLeakedControlTagsAndActionToolJSONObjects() {
+        let pureTagsAndJSON = [
+            "[POINT:500,300:Save]",
+            "[POINT:none]",
+            "[SHAPE:circle:500,400;560,400:save]",
+            "[HIGHLIGHT:100,400,600,430:error message]",
+            "[e1]",
+            "[e12]",
+            "[e999]",
+            #"{"action":"click_ref","ref":"e1"}"#,
+            #"{"actions":[{"action":"open_url","url":"https://mail.google.com"},{"action":"click_ref","ref":"e1"}]}"#,
+            #"{"name":"type_ref","arguments":{"ref":"e2","text":"hello {world} \"test\""}}"#
+        ]
+        for sample in pureTagsAndJSON {
+            XCTAssertEqual(SpokenTextSanitizer.sanitize(sample), "", "Expected empty for \(sample)")
+            XCTAssertTrue(SpokenTextSanitizer.chunkForSynthesis(sample).isEmpty, "Expected no chunks for \(sample)")
+        }
+
+        let mixedPoint = SpokenTextSanitizer.sanitize("Click the Save button [POINT:500,300:Save]")
+        XCTAssertEqual(mixedPoint, "Click the Save button")
+
+        let mixedShapeAndHighlight = SpokenTextSanitizer.sanitize(
+            "[SHAPE:circle:500,400;560,400:save] That is the save button. [HIGHLIGHT:100,400,600,430:form]"
+        )
+        XCTAssertEqual(mixedShapeAndHighlight, "That is the save button.")
+
+        let mixedElementRef = SpokenTextSanitizer.sanitize("Opening Compose [e12] now.")
+        XCTAssertEqual(mixedElementRef, "Opening Compose now.")
+
+        let mixedJSON = SpokenTextSanitizer.sanitize(
+            #"Clicking Compose now. {"action":"click_ref","ref":"e1"}"#
+        )
+        XCTAssertEqual(mixedJSON, "Clicking Compose now.")
+
+        let mixedNestedToolJSON = SpokenTextSanitizer.sanitize(
+            #"{"name":"open_url","arguments":{"url":"https://example.com"}} Opening Example dot com."#
+        )
+        XCTAssertEqual(mixedNestedToolJSON, "Opening Example dot com.")
+
+        // Bengali prose mixed with leaked control tag or JSON remains intact
+        let mixedBengali = SpokenTextSanitizer.sanitize(
+            #"আমি এখন সেভ করছি। [POINT:500,300:Save] {"action":"click_ref","ref":"e1"}"#
+        )
+        XCTAssertEqual(mixedBengali, "আমি এখন সেভ করছি।")
+    }
 }

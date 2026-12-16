@@ -281,7 +281,7 @@ final class SpeechSynthesisCoordinator: SpeechSynthesizing {
 
         // Explicit Apple Built-In preference: skip Speech Server and CPU neural voices.
         if effective == .appleBuiltIn {
-            try await speakWithAppleFallback(text: text, cleaned: cleaned, language: language, clipID: clipID)
+            try await speakWithAppleFallback(cleaned: cleaned, language: language, clipID: clipID)
             return
         }
 
@@ -296,7 +296,6 @@ final class SpeechSynthesisCoordinator: SpeechSynthesizing {
             }
             if serverReady {
                 let handled = try await trySpeakViaSpeechServer(
-                    originalText: text,
                     cleaned: cleaned,
                     language: language,
                     clipID: clipID
@@ -309,13 +308,12 @@ final class SpeechSynthesisCoordinator: SpeechSynthesizing {
 
         // On-device CPU neural (sherpa-onnx) -> Apple Voice fallback.
         // When effective == .onDeviceCPU (including `.auto` in Maple mode), 127.0.0.1:8301 is never contacted.
-        try await speakOnDevice(text: text, cleaned: cleaned, language: language, clipID: clipID)
+        try await speakOnDevice(cleaned: cleaned, language: language, clipID: clipID)
     }
 
     // MARK: - Studio Speech Server (loopback WAV)
 
     private func trySpeakViaSpeechServer(
-        originalText: String,
         cleaned: String,
         language: SpokenLanguage,
         clipID: Int?
@@ -365,7 +363,6 @@ final class SpeechSynthesisCoordinator: SpeechSynthesizing {
                 let remainderCleaned = SpokenTextSanitizer.sanitize(remainder)
                 if !remainderCleaned.isEmpty {
                     try await speakOnDevice(
-                        text: remainder,
                         cleaned: remainderCleaned,
                         language: language,
                         clipID: nil
@@ -385,7 +382,6 @@ final class SpeechSynthesisCoordinator: SpeechSynthesizing {
     // MARK: - On-device CPU neural & Apple fallback
 
     private func speakOnDevice(
-        text: String,
         cleaned: String,
         language: SpokenLanguage,
         clipID: Int?
@@ -396,14 +392,13 @@ final class SpeechSynthesisCoordinator: SpeechSynthesizing {
         }
         switch language {
         case .bengali:
-            try await speakBengaliText(text, cleaned: cleaned, clipID: clipID)
+            try await speakBengaliText(cleaned, clipID: clipID)
         case .english:
-            try await speakEnglishText(text, clipID: clipID)
+            try await speakEnglishText(cleaned, clipID: clipID)
         }
     }
 
     private func speakWithAppleFallback(
-        text: String,
         cleaned: String,
         language: SpokenLanguage,
         clipID: Int?
@@ -418,21 +413,21 @@ final class SpeechSynthesisCoordinator: SpeechSynthesizing {
         switch language {
         case .bengali:
             if AppleSpeechSynthesisClient.hasInstalledBengaliVoice {
-                try await fallback.speakText(text, clipID: clipID)
+                try await fallback.speakText(cleaned, clipID: clipID)
             } else {
                 onMissingVoiceForLanguage?(.bengali, cleaned)
             }
         case .english:
-            try await fallback.speakText(text, clipID: clipID)
+            try await fallback.speakText(cleaned, clipID: clipID)
         }
     }
 
-    private func speakBengaliText(_ text: String, cleaned: String, clipID: Int?) async throws {
+    private func speakBengaliText(_ cleaned: String, clipID: Int?) async throws {
         if let bengaliNeural, !hasDisabledBengaliNeuralVoice {
             await drainEnglishNeuralIfPlaying(maxSeconds: 8)
             try Task.checkCancellation()
             do {
-                try await speakWithNeuralTimeout(bengaliNeural, text: text, clipID: clipID)
+                try await speakWithNeuralTimeout(bengaliNeural, text: cleaned, clipID: clipID)
                 consecutiveBengaliNeuralFailures = 0
                 return
             } catch is CancellationError {
@@ -459,13 +454,13 @@ final class SpeechSynthesisCoordinator: SpeechSynthesizing {
                 await waitForNeuralPlaybackToDrain(bengaliNeural, maxSeconds: 8)
                 try Task.checkCancellation()
             }
-            try await fallback.speakText(text, clipID: clipID)
+            try await fallback.speakText(cleaned, clipID: clipID)
         } else {
             onMissingVoiceForLanguage?(.bengali, cleaned)
         }
     }
 
-    private func speakEnglishText(_ text: String, clipID: Int?) async throws {
+    private func speakEnglishText(_ cleaned: String, clipID: Int?) async throws {
         if let bengaliNeural, bengaliNeural.isPlaying {
             await waitForNeuralPlaybackToDrain(bengaliNeural, maxSeconds: 8)
             try Task.checkCancellation()
@@ -478,7 +473,7 @@ final class SpeechSynthesisCoordinator: SpeechSynthesizing {
                 try Task.checkCancellation()
             }
             do {
-                try await speakWithNeuralTimeout(kokoroEnglish, text: text, clipID: clipID)
+                try await speakWithNeuralTimeout(kokoroEnglish, text: cleaned, clipID: clipID)
                 consecutiveKokoroFailures = 0
                 return
             } catch is CancellationError {
@@ -500,7 +495,7 @@ final class SpeechSynthesisCoordinator: SpeechSynthesizing {
 
         if let neural, !hasDisabledNeuralVoice {
             do {
-                try await speakWithNeuralTimeout(neural, text: text, clipID: clipID)
+                try await speakWithNeuralTimeout(neural, text: cleaned, clipID: clipID)
                 consecutiveNeuralFailures = 0
                 return
             } catch is CancellationError {
@@ -528,7 +523,7 @@ final class SpeechSynthesisCoordinator: SpeechSynthesizing {
                 await waitForNeuralPlaybackToDrain(previousNeural, maxSeconds: 8)
             }
         }
-        try await fallback.speakText(text, clipID: clipID)
+        try await fallback.speakText(cleaned, clipID: clipID)
     }
 
     private func drainEnglishNeuralIfPlaying(maxSeconds: Double) async {

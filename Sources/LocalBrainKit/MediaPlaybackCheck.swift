@@ -34,6 +34,29 @@ public enum MediaPlaybackCheck {
         buttonLabels.contains { labelNames($0, verb: "pause") }
     }
 
+    /// True when Chrome's tab strip reports that the tab is actively playing audio.
+    /// Rejects muted/unmute states ("Unmute tab", "Muted") so muted tabs are not misclassified.
+    public static func audioPlayingIndicatorPresent(buttonLabels: [String]) -> Bool {
+        buttonLabels.contains { label in
+            let text = label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !text.isEmpty,
+                  !text.hasPrefix("unmute"),
+                  text != "muted",
+                  !text.hasPrefix("muted ") else { return false }
+            return text == "mute tab"
+                || text == "mute site"
+                || text == "tab is playing audio"
+                || text == "audio playing"
+                || text == "playing audio"
+                || text.hasPrefix("mute ")
+        }
+    }
+
+    public static func playbackConfirmed(buttonLabels: [String]) -> Bool {
+        pauseButtonPresent(buttonLabels: buttonLabels)
+            || audioPlayingIndicatorPresent(buttonLabels: buttonLabels)
+    }
+
     public static func playButtonIndex(buttonLabels: [String]) -> Int? {
         buttonLabels.firstIndex { labelNames($0, verb: "play") }
     }

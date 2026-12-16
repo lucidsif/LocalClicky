@@ -28,6 +28,27 @@ final class MediaPlaybackCheckTests: XCTestCase {
         XCTAssertFalse(MediaPlaybackCheck.pauseButtonPresent(buttonLabels: []))
     }
 
+    func testAudioPlayingIndicatorPresent() {
+        XCTAssertTrue(MediaPlaybackCheck.audioPlayingIndicatorPresent(buttonLabels: ["Close", "Mute tab"]))
+        XCTAssertTrue(MediaPlaybackCheck.audioPlayingIndicatorPresent(buttonLabels: ["  mute site  "]))
+        XCTAssertTrue(MediaPlaybackCheck.audioPlayingIndicatorPresent(buttonLabels: ["Tab is playing audio"]))
+        XCTAssertTrue(MediaPlaybackCheck.audioPlayingIndicatorPresent(buttonLabels: ["Audio playing"]))
+        XCTAssertTrue(MediaPlaybackCheck.audioPlayingIndicatorPresent(buttonLabels: ["Playing audio"]))
+        XCTAssertTrue(MediaPlaybackCheck.audioPlayingIndicatorPresent(buttonLabels: ["Mute tab (⌘M)"]))
+        XCTAssertFalse(MediaPlaybackCheck.audioPlayingIndicatorPresent(buttonLabels: ["Unmute tab"]))
+        XCTAssertFalse(MediaPlaybackCheck.audioPlayingIndicatorPresent(buttonLabels: ["Unmute"]))
+        XCTAssertFalse(MediaPlaybackCheck.audioPlayingIndicatorPresent(buttonLabels: ["Muted"]))
+        XCTAssertFalse(MediaPlaybackCheck.audioPlayingIndicatorPresent(buttonLabels: ["Muted tab"]))
+        XCTAssertFalse(MediaPlaybackCheck.audioPlayingIndicatorPresent(buttonLabels: ["Play all", "Play (k)", ""]))
+    }
+
+    func testPlaybackConfirmed() {
+        XCTAssertTrue(MediaPlaybackCheck.playbackConfirmed(buttonLabels: ["Pause (k)"]))
+        XCTAssertTrue(MediaPlaybackCheck.playbackConfirmed(buttonLabels: ["Mute tab"]))
+        XCTAssertTrue(MediaPlaybackCheck.playbackConfirmed(buttonLabels: ["Tab is playing audio"]))
+        XCTAssertFalse(MediaPlaybackCheck.playbackConfirmed(buttonLabels: ["Unmute tab", "Muted", "Play (k)"]))
+    }
+
     func testPlayButtonIndex() {
         XCTAssertEqual(MediaPlaybackCheck.playButtonIndex(buttonLabels: ["Share", "Play (k)"]), 1)
         XCTAssertEqual(MediaPlaybackCheck.playButtonIndex(buttonLabels: ["play"]), 0)

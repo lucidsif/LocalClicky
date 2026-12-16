@@ -168,6 +168,12 @@ public protocol ActionBackend: Sendable {
     func walkTelemetry(pid: pid_t, budget: TimeInterval) async -> WalkTelemetry?
     /// The focused window's title and the URL of its web area. Nil when the app has no window or no web area.
     func pageState(pid: pid_t) async -> WebPageState?
+    /// The window's title and the URL of its web area, strongly preferring a window whose web area
+    /// shows `preferredVideoID` when provided. Nil when the app has no window or no web area.
+    func pageState(pid: pid_t, preferredVideoID: String?) async -> WebPageState?
+    /// Shallow tab-strip control labels (buttons, tabs, radio buttons) from the matching browser
+    /// window without descending into `AXWebArea` content.
+    func tabAudioLabels(pid: pid_t, preferredVideoID: String?) async -> [String]
     /// Reads the active web page's title, URL, and full document-order text (including
     /// sections scrolled below the viewport) from Safari or a Chromium browser's `AXWebArea`,
     /// strictly skipping secure fields.
@@ -245,6 +251,10 @@ public protocol ActionBackend: Sendable {
 }
 
 extension ActionBackend {
+    public func pageState(pid: pid_t, preferredVideoID: String?) async -> WebPageState? {
+        await pageState(pid: pid)
+    }
+    public func tabAudioLabels(pid: pid_t, preferredVideoID: String?) async -> [String] { [] }
     public func interactiveElements(pid: pid_t, budget: TimeInterval) async -> [ScreenElement] { [] }
     public func readWebPage(pid: pid_t, bundleIdentifier: String?, budget: TimeInterval) async -> WebPageDocument? { nil }
     public func currentAXSignature(pid: pid_t) async -> String? { nil }

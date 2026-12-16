@@ -40,6 +40,10 @@ public enum SpokenTextSanitizer {
         pattern: #"(?is)<(?:think|thought)(?:\b[^>]*)?.*$"#,
         options: []
     )
+    private static let controlTagRegex = try! NSRegularExpression(
+        pattern: #"(?i)\[(?:POINT|SHAPE|HIGHLIGHT|MOTION):[^\[\]]*\]|\[e\d{1,3}\]"#,
+        options: []
+    )
 
     /// Strips `<think>` / `<thought>` reasoning blocks safely for both completed
     /// and incremental streaming text:
@@ -132,6 +136,21 @@ public enum SpokenTextSanitizer {
         // 2. Strip fenced code blocks (not meant to be read verbatim).
         text = replacingRegex(text, pattern: #"(?s)```.*?```"#, with: " ")
         text = text.replacingOccurrences(of: "```", with: " ")
+
+        // 2b. Strip standalone JSON action/tool objects (e.g. `{"action":...}`,
+        //     `{"actions":[...]}`, `{"name":...,"arguments":...}`) before URL/punctuation
+        //     passes so raw model replies never slip into Piper synthesis.
+        text = stripJSONActionObjects(text)
+
+        // 2c. Strip leaked inline control tags (`[POINT:...]`, `[SHAPE:...]`,
+        //     `[HIGHLIGHT:...]`, `[MOTION:...]`, `[e1]`..`[e999]`) before punctuation
+        //     filtering so Drive/vision tags can never be spoken.
+        text = controlTagRegex.stringByReplacingMatches(
+            in: text,
+            options: [],
+            range: NSRange(text.startIndex..., in: text),
+            withTemplate: " "
+        )
 
         // 3. Convert markdown links [label](url) to just their spoken label,
         //    then remove bare http(s):// and file:// URLs.
@@ -392,6 +411,101 @@ public enum SpokenTextSanitizer {
         }
         let range = NSRange(input.startIndex..., in: input)
         return regex.stringByReplacingMatches(in: input, options: [], range: range, withTemplate: template)
+    }
+
+    private static func stripJSONActionObjects(_ input: String) -> String {
+        guard input.contains("{") else { return input }
+
+        var output = ""
+        output.reserveCapacity(input.count)
+        var cursor = input.startIndex
+
+        while cursor < input.endIndex {
+            guard let openIndex = input[cursor...].firstIndex(of: "{") else {
+                output += input[cursor...]
+                break
+            }
+            output += input[cursor..<openIndex]
+
+            if let closeIndex = matchingJSONObjectEnd(in: input, from: openIndex) {
+                let candidate = String(input[openIndex...closeIndex])
+                if isActionOrToolJSONObject(candidate) {
+                    output.append(" ")
+                    cursor = input.index(after: closeIndex)
+                    continue
+                }
+            }
+
+            output.append("{")
+            cursor = input.index(after: openIndex)
+        }
+
+        return output
+    }
+
+    private static func matchingJSONObjectEnd(in text: String, from openIndex: String.Index) -> String.Index? {
+        var depth = 0
+        var inString = false
+        var escaped = false
+        var index = openIndex
+
+        while index < text.endIndex {
+            let ch = text[index]
+            if inString {
+                if escaped {
+                    escaped = false
+                } else if ch == "\\" {
+                    escaped = true
+                } else if ch == "\"" {
+                    inString = false
+                }
+            } else {
+                if ch == "\"" {
+                    inString = true
+                } else if ch == "{" {
+                    depth += 1
+                } else if ch == "}" {
+                    depth -= 1
+                    if depth == 0 {
+                        return index
+                    }
+                }
+            }
+            index = text.index(after: index)
+        }
+
+        return nil
+    }
+
+    private static func isActionOrToolJSONObject(_ candidate: String) -> Bool {
+        if let data = candidate.data(using: .utf8),
+           let object = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any] {
+            if object["action"] != nil || object["actions"] != nil {
+                return true
+            }
+            if object["name"] != nil && (object["arguments"] != nil || object["parameters"] != nil) {
+                return true
+            }
+            if object["tool"] != nil || object["tool_call"] != nil || object["function"] != nil {
+                return true
+            }
+            return false
+        }
+
+        let looksLikeObjectStart = candidate.range(
+            of: #"^\{\s*""#,
+            options: .regularExpression
+        ) != nil
+        guard looksLikeObjectStart else { return false }
+
+        if candidate.range(of: #""(?:action|actions)"\s*:"#, options: .regularExpression) != nil {
+            return true
+        }
+        if candidate.range(of: #""name"\s*:"#, options: .regularExpression) != nil,
+           candidate.range(of: #""(?:arguments|parameters)"\s*:"#, options: .regularExpression) != nil {
+            return true
+        }
+        return false
     }
 
     private static func splitSentences(_ text: String) -> [String] {

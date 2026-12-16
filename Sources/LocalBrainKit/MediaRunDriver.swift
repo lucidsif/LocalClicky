@@ -38,6 +38,10 @@ public protocol MediaRunWorld: AnyObject {
     func openSearchPage(_ url: String) async -> Bool
     /// The URL of the page in Chrome's front window, nil when it cannot be read.
     func pageURL() async -> String?
+    /// The URL of the page in Chrome, strongly preferring a window showing `preferredVideoID` when given.
+    func pageURL(preferredVideoID: String?) async -> String?
+    /// Shallow window-level tab-strip labels (e.g. "Mute tab", "Audio playing") outside `AXWebArea`.
+    func tabAudioLabels(preferredVideoID: String?) async -> [String]
     /// The open step timed out after `waitedSeconds` (called once, only on that outcome), so the world
     /// can log what it sees.
     func openFailed(waitedSeconds: Double)
@@ -56,6 +60,16 @@ public protocol MediaRunWorld: AnyObject {
     /// Seconds on a monotonic clock.
     func now() -> Double
     func record(_ record: StepRecord)
+}
+
+public extension MediaRunWorld {
+    func pageURL(preferredVideoID: String?) async -> String? {
+        await pageURL()
+    }
+
+    func tabAudioLabels(preferredVideoID: String?) async -> [String] {
+        []
+    }
 }
 
 @MainActor
@@ -211,9 +225,19 @@ public final class MediaRunDriver {
         if attempt > 0 { await pressPlayButton() }
         var sawWatchPage = false
         let direct = openedDirectly
-        // A cold browser needs the longer window for the page to load and become readable; the wall clock still bounds it.
-        let event = await poll(seconds: browserWasRunning ? caps.verifySeconds : caps.pageLoadColdSeconds) {
-            let url = await self.world.pageURL()
+        // A cold browser needs the longer window for the page to load and become readable;
+        // background direct opens also get at least 10 s for background-throttled Chrome to hydrate.
+        // The wall clock still bounds the run inside `poll`.
+        let verifyWindow: Double
+        if !browserWasRunning {
+            verifyWindow = caps.pageLoadColdSeconds
+        } else if direct != nil && !request.foreground {
+            verifyWindow = max(caps.verifySeconds, 10.0)
+        } else {
+            verifyWindow = caps.verifySeconds
+        }
+        let event = await poll(seconds: verifyWindow) {
+            let url = await self.world.pageURL(preferredVideoID: direct?.videoID)
             if let off = self.offDomainEvent(url: url) { return off }
             if let url, MediaPlaybackCheck.isOnDomain(url: url, domainLock: self.request.domainLock) {
                 self.domainSeen = true
@@ -222,8 +246,13 @@ public final class MediaRunDriver {
             // After a direct open only that video's page counts, not another watch tab.
             if let direct, MediaPlaybackCheck.videoID(inWatchURL: url) != direct.videoID { return nil }
             sawWatchPage = true
-            let pausing = MediaPlaybackCheck.pauseButtonPresent(buttonLabels: await self.world.buttonLabels())
-            return pausing ? .watchPageWithPause : nil
+            if MediaPlaybackCheck.audioPlayingIndicatorPresent(
+                buttonLabels: await self.world.tabAudioLabels(preferredVideoID: direct?.videoID)
+            ) {
+                return .watchPageWithPause
+            }
+            let confirmed = MediaPlaybackCheck.playbackConfirmed(buttonLabels: await self.world.buttonLabels())
+            return confirmed ? .watchPageWithPause : nil
             // A page that cannot be read after a direct open is not a failure to open: the open was asked for.
         } ?? (sawWatchPage ? .watchPageNoPause : (direct == nil ? .notWatchPage : .cannotConfirm))
         await apply(event)

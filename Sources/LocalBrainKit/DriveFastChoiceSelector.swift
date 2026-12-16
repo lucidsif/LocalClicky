@@ -59,6 +59,7 @@ public enum DriveFastChoiceSelector {
         "compose an",
         "draft a",
         "draft an",
+        "sign up",
     ]
 
     private static let disallowedWordTokens: Set<String> = [
@@ -67,6 +68,16 @@ public enum DriveFastChoiceSelector {
         "write",
         "enter",
         "fill",
+        "form",
+        "forms",
+        "contact",
+        "contacts",
+        "bottom",
+        "complete",
+        "submit",
+        "signup",
+        "register",
+        "checkout",
         "reply",
         "drag",
         "dragging",

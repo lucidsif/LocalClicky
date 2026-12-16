@@ -67,6 +67,8 @@ final class MediaAgentRun: MediaRunWorld {
     private var buttonElements: [WebElement] = []
     /// The Chrome process this run has made readable (`beginWebContentAccess`).
     private var accessBegunPid: pid_t?
+    private var isInVerifyRun = false
+    private var didResetWebAccessForVerify = false
 
     private var consentContinuation: CheckedContinuation<MediaRunEvent, Never>?
     /// An answer that came while the question was still being spoken.
@@ -89,6 +91,8 @@ final class MediaAgentRun: MediaRunWorld {
     func start(onFinish: @escaping @MainActor (MediaRunState) -> Void) {
         isDismissed = false
         interruptedByPanicEscape = false
+        isInVerifyRun = false
+        didResetWebAccessForVerify = false
         isActive = true
         startPanicEscapeMonitor()
         if request.foreground { startInterlocks() }
@@ -224,9 +228,30 @@ final class MediaAgentRun: MediaRunWorld {
     }
 
     func pageURL() async -> String? {
+        await pageURL(preferredVideoID: nil)
+    }
+
+    func pageURL(preferredVideoID: String?) async -> String? {
         await ensureWebContentAccess()
         guard let pid = chromeProcessIdentifier() else { return nil }
-        return await backend.pageState(pid: pid)?.pageURL
+        if let url = await backend.pageState(pid: pid, preferredVideoID: preferredVideoID)?.pageURL {
+            return url
+        }
+        if isInVerifyRun, !didResetWebAccessForVerify {
+            didResetWebAccessForVerify = true
+            endWebContentAccess()
+            await ensureWebContentAccess()
+            if let retryPid = chromeProcessIdentifier() {
+                return await backend.pageState(pid: retryPid, preferredVideoID: preferredVideoID)?.pageURL
+            }
+        }
+        return nil
+    }
+
+    func tabAudioLabels(preferredVideoID: String?) async -> [String] {
+        await ensureWebContentAccess()
+        guard let pid = chromeProcessIdentifier() else { return [] }
+        return await backend.tabAudioLabels(pid: pid, preferredVideoID: preferredVideoID)
     }
 
     /// Tells Chrome an assistive client is reading, once per Chrome process in this run.
@@ -284,6 +309,12 @@ final class MediaAgentRun: MediaRunWorld {
 
     func show(_ state: MediaRunState, line: String) async {
         guard !isDismissed else { return }
+        if case .verifying = state {
+            isInVerifyRun = true
+            didResetWebAccessForVerify = false
+        } else {
+            isInVerifyRun = false
+        }
         var line = line
         if interruptedByPanicEscape, case .stopped = state {
             line = "stopped (Esc twice)."

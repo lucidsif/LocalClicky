@@ -163,9 +163,9 @@ final class PiperSpeechSynthesisClient: SpeechSynthesizing {
         config.model.vits.tokens = UnsafePointer(cTokens)
         config.model.vits.data_dir = UnsafePointer(cData)
         // Tighter stochastic variance for English Piper VITS prevents second-half
-        // duration-predictor blabber while keeping voices natural-sounding.
-        config.model.vits.noise_scale = (language == .english) ? 0.45 : 0.55
-        config.model.vits.noise_scale_w = (language == .english) ? 0.45 : 0.60
+        // duration-predictor blabber and short-phrase mumbling while keeping voices natural-sounding.
+        config.model.vits.noise_scale = (language == .english) ? 0.38 : 0.55
+        config.model.vits.noise_scale_w = (language == .english) ? 0.38 : 0.60
         config.model.vits.length_scale = 1.0
         // Four threads keeps real-time factor near 0.05 on M-series performance
         // cores while leaving the rest of the machine responsive.
@@ -187,9 +187,11 @@ final class PiperSpeechSynthesisClient: SpeechSynthesizing {
 
     func speakText(_ text: String, clipID: Int?) async throws {
         try Task.checkCancellation()
+        let cleaned = SpokenTextSanitizer.sanitize(text)
+        guard !cleaned.isEmpty else { return }
         let preparedText = (language == .bengali)
-            ? SpokenTextSanitizer.prepareForBengaliVITS(text)
-            : text
+            ? SpokenTextSanitizer.prepareForBengaliVITS(cleaned)
+            : cleaned
         let rawChunks = SpokenTextSanitizer.chunkForSynthesis(preparedText)
         let chunks: [String] = (language == .bengali)
             ? rawChunks.compactMap { chunk in

@@ -21,6 +21,9 @@ public enum ComputerUseIntent {
         "can you ", "could you ", "would you ",
         "i want you to ", "i'd like you to ", "i would like you to ",
         "please ",
+        "on this page, ", "on this page ",
+        "on the page, ", "on the page ",
+        "here, ",
     ]
 
     /// Natural action phrases that work either bare ("do this for me") or followed
@@ -77,6 +80,14 @@ public enum ComputerUseIntent {
         "point ", "show me ", "draw ", "sketch ", "diagram ",
         "illustrate ", "simulate ", "animate ", "circle ",
         "highlight ", "underline ", "is ", "are ", "does ", "do ",
+    ]
+
+    private static let selfDirectedQuestionPrefixes = [
+        "should i ", "can i ", "could i ", "would i ", "am i ", "will i ",
+    ]
+
+    private static let scrollOrNavStarters = [
+        "scroll ", "go to ", "goto ", "navigate ", "head ", "jump ",
     ]
 
     private static let pointingCues = [
@@ -189,6 +200,13 @@ public enum ComputerUseIntent {
         // 2) Reject ordinary questions, explanations, and single-shot visual requests.
         if questionOrVisualPrefixes.contains(where: text.hasPrefix) { return false }
         if questionOrVisualPrefixes.contains(where: stripped.hasPrefix) { return false }
+        if selfDirectedQuestionPrefixes.contains(where: stripped.hasPrefix) { return false }
+
+        // 2b) Imperative form-filling clauses anywhere in a non-question command
+        //     (e.g. "complete the contact form at the bottom", "scroll down and fill
+        //     out the contact form at the bottom", "go to the bottom of the page
+        //     and fill out the form", "submit the contact form").
+        if containsFormFillingImperativeClause(stripped) { return true }
 
         // 3) Multi-step compound browser/app chains with an interactive follow-up verb.
         guard launchOrNavPrefixes.contains(where: stripped.hasPrefix) else { return false }
@@ -209,7 +227,7 @@ public enum ComputerUseIntent {
 
     private static func stripLeadIns(from text: String) -> String {
         var result = text
-        for _ in 0..<2 {
+        for _ in 0..<3 {
             var matched = false
             for leadIn in leadIns where result.hasPrefix(leadIn) {
                 result = String(result.dropFirst(leadIn.count))
@@ -220,6 +238,50 @@ public enum ComputerUseIntent {
             if !matched { break }
         }
         return result
+    }
+
+    private static func containsFormFillingImperativeClause(_ stripped: String) -> Bool {
+        var remaining = stripped
+        while !remaining.isEmpty {
+            let clause: String
+            if let (head, tail) = splitFirstCompound(remaining) {
+                clause = head
+                remaining = tail
+            } else {
+                clause = remaining
+                remaining = ""
+            }
+            if isFormFillingClause(clause) {
+                return true
+            }
+        }
+
+        if scrollOrNavStarters.contains(where: stripped.hasPrefix) {
+            var searchStart = stripped.startIndex
+            while let toRange = stripped.range(of: " to ", range: searchStart..<stripped.endIndex) {
+                let tail = String(stripped[toRange.upperBound...])
+                if isFormFillingClause(tail) {
+                    return true
+                }
+                searchStart = toRange.upperBound
+            }
+        }
+
+        return false
+    }
+
+    private static func isFormFillingClause(_ clause: String) -> Bool {
+        let trimmed = clause.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".,!?")))
+        guard !trimmed.isEmpty else { return false }
+        for prefix in ["fill out ", "fill in "] where trimmed.hasPrefix(prefix) {
+            let remainder = String(trimmed.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            return !remainder.isEmpty
+        }
+        let formVerbs = ["fill ", "complete ", "submit "]
+        if formVerbs.contains(where: trimmed.hasPrefix) {
+            return trimmed.range(of: #"\bforms?\b"#, options: .regularExpression) != nil
+        }
+        return false
     }
 
     private static func splitFirstCompound(_ text: String) -> (String, String)? {

@@ -108,6 +108,7 @@ final class DriveAgentRun: AgentWorld {
     private var lastCapturedJPEG: Data?
     private var lastCaptureScreen: NSScreen?
     private var lastFrontPid: pid_t = 0
+    private var preferredTargetBundleID: String?
     private var lastWindowFrame: CGRect?
     private var lastClickCGPoint: CGPoint?
     private var cachedElement: (originalTarget: AgentTarget, element: ScreenElement)?
@@ -210,6 +211,7 @@ final class DriveAgentRun: AgentWorld {
         currentStepNumber = 0
         currentBatchTotal = 0
         currentBatchIndex = 0
+        preferredTargetBundleID = nil
         isActive = true
 
         startPanicEscapeMonitor()
@@ -261,7 +263,8 @@ final class DriveAgentRun: AgentWorld {
             let systemPrompt = ComputerUsePrompts.systemPrompt(
                 task: task,
                 mode: self.executionMode,
-                appSkillHint: appSkillHint
+                appSkillHint: appSkillHint,
+                personalFacts: ModelPreferences.personalQuickFacts
             )
             let end = await AgentLoop(world: self, caps: self.caps, model: self.model).run(
                 task: task,
@@ -402,6 +405,7 @@ final class DriveAgentRun: AgentWorld {
         previousIndexedElements.removeAll()
         currentBatchTotal = 0
         currentBatchIndex = 0
+        preferredTargetBundleID = nil
         panel.setPhaseStatus(nil)
         panel.setBatchProgressLabel(nil)
         stopForegroundInterlocks()
@@ -505,45 +509,59 @@ final class DriveAgentRun: AgentWorld {
         let windowFrame = pid != 0 ? await backend.focusedWindowFrame(pid: pid) : nil
         lastWindowFrame = windowFrame
 
-        var pageHost: String?
-        if pid != 0, Self.isBrowser(bundleIdentifier: frontBundleID) {
-            if let pageURL = await backend.pageState(pid: pid)?.pageURL {
-                pageHost = RiskGate.host(of: pageURL)
-            }
+        let actionBackend = backend
+        let shouldQueryPageState = pid != 0 && Self.isBrowser(bundleIdentifier: frontBundleID)
+        let shouldCaptureScreen = executionMode != .accessibilityOnly
+        let captureEdgeCap = maxScreenshotEdge
+        let focusAppKitPoint = windowFrame.map {
+            CGPoint(x: $0.midX, y: primaryHeight - $0.midY)
         }
+
+        let axStart = ProcessInfo.processInfo.systemUptime
+        async let pageHostTask: String? = {
+            guard shouldQueryPageState,
+                  let pageURL = await actionBackend.pageState(pid: pid)?.pageURL else {
+                return nil
+            }
+            return RiskGate.host(of: pageURL)
+        }()
+        async let captureTask: CompanionScreenCapture? = {
+            guard shouldCaptureScreen else { return nil }
+            if let focusAppKitPoint {
+                return try? await CompanionScreenCaptureUtility.captureDisplayAsJPEG(
+                    containing: focusAppKitPoint,
+                    maxLongEdge: captureEdgeCap
+                )
+            }
+            return try? await CompanionScreenCaptureUtility.captureCursorScreenAsJPEG(
+                maxLongEdge: captureEdgeCap
+            )
+        }()
+        async let elementsTask: [ScreenElement] = {
+            guard pid != 0 else { return [] }
+            return await actionBackend.interactiveElements(pid: pid, budget: 0.35)
+        }()
+
+        let (pageHost, capture, liveElements) = await (pageHostTask, captureTask, elementsTask)
         panel.setActiveSkillName(resolvedSkillBadge(bundleID: frontBundleID, pageHost: pageHost))
 
-        let capture: CompanionScreenCapture?
         let jpeg: Data
         let pixelWidth: Int
         let pixelHeight: Int
 
         if executionMode == .accessibilityOnly {
-            capture = nil
             jpeg = Data()
             pixelWidth = 0
             pixelHeight = 0
             lastMapping = nil
             lastCapturedJPEG = nil
-            if let windowFrame {
-                let focusAppKitPoint = CGPoint(x: windowFrame.midX, y: primaryHeight - windowFrame.midY)
+            if let focusAppKitPoint {
                 lastCaptureScreen = NSScreen.screens.first { $0.frame.contains(focusAppKitPoint) }
                     ?? NSScreen.main ?? NSScreen.screens.first
             } else {
                 lastCaptureScreen = NSScreen.main ?? NSScreen.screens.first
             }
         } else {
-            if let windowFrame {
-                let focusAppKitPoint = CGPoint(x: windowFrame.midX, y: primaryHeight - windowFrame.midY)
-                capture = try? await CompanionScreenCaptureUtility.captureDisplayAsJPEG(
-                    containing: focusAppKitPoint,
-                    maxLongEdge: maxScreenshotEdge
-                )
-            } else {
-                capture = try? await CompanionScreenCaptureUtility.captureCursorScreenAsJPEG(
-                    maxLongEdge: maxScreenshotEdge
-                )
-            }
             if let capture {
                 jpeg = capture.imageData
                 lastCapturedJPEG = capture.imageData
@@ -571,8 +589,6 @@ final class DriveAgentRun: AgentWorld {
             ? DriveSettings.maxTextOnlySummaryCharacters
             : DriveSettings.maxSummaryCharacters
 
-        let axStart = ProcessInfo.processInfo.systemUptime
-        let liveElements = pid != 0 ? await backend.interactiveElements(pid: pid, budget: 0.35) : []
         let (indexed, refLookup) = Self.buildIndexedElements(from: liveElements)
         indexedElements = refLookup
         currentIndexedElements = indexed
@@ -1120,11 +1136,28 @@ final class DriveAgentRun: AgentWorld {
         }
 
         if postActionPid > 0 {
-            _ = await backend.waitUntilSettled(
-                pid: postActionPid,
-                baselineSignature: baselineSignature,
-                baselineWindowIDs: baselineWindowIDs
-            )
+            let isConfirmedType: Bool = switch action {
+            case .type, .typeRef:
+                effect == .confirmed
+            default:
+                false
+            }
+            if isConfirmedType {
+                _ = await backend.waitUntilSettled(
+                    pid: postActionPid,
+                    baselineSignature: baselineSignature,
+                    baselineWindowIDs: baselineWindowIDs,
+                    stabilityMs: 60,
+                    noChangeFastExitMs: 120,
+                    maxWaitMs: 350
+                )
+            } else {
+                _ = await backend.waitUntilSettled(
+                    pid: postActionPid,
+                    baselineSignature: baselineSignature,
+                    baselineWindowIDs: baselineWindowIDs
+                )
+            }
         } else {
             switch action {
             case .openApp:
@@ -1338,13 +1371,29 @@ final class DriveAgentRun: AgentWorld {
 
         case .openApp(let name):
             let launched = LocalAppLauncher.launchApp(named: name, activates: foreground)
+            if launched != nil,
+               let appURL = LocalAppLauncher.resolveAppURL(for: name),
+               let bundleID = Bundle(url: appURL)?.bundleIdentifier {
+                preferredTargetBundleID = bundleID
+            }
             return launched != nil ? .unverifiable : .noop
 
         case .openURL(let raw):
             guard let validURL = DriveTask.webAddress(raw) else { return .noop }
             let plan = BrowserPlan(actions: [BrowserAction(url: validURL, label: raw)], spokenSummary: "")
             let opened = BrowserActionExecutor.execute(plan, activates: foreground)
-            return opened > 0 ? .unverifiable : .noop
+            if opened > 0 {
+                if NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome") != nil
+                    || FileManager.default.fileExists(atPath: "/Applications/Google Chrome.app") {
+                    preferredTargetBundleID = "com.google.Chrome"
+                } else if let probeURL = URL(string: "https://example.com"),
+                          let browserURL = NSWorkspace.shared.urlForApplication(toOpen: probeURL),
+                          let bundleID = Bundle(url: browserURL)?.bundleIdentifier {
+                    preferredTargetBundleID = bundleID
+                }
+                return .unverifiable
+            }
+            return .noop
 
         case .wait(let seconds):
             await interruptibleSleep(seconds: max(0, min(seconds, 30)))
@@ -1815,6 +1864,11 @@ final class DriveAgentRun: AgentWorld {
     }
 
     private func resolveTargetApplication(ownPid: pid_t) -> NSRunningApplication? {
+        if let preferred = preferredTargetBundleID,
+           let preferredApp = NSRunningApplication.runningApplications(withBundleIdentifier: preferred)
+               .first(where: { !$0.isTerminated && $0.processIdentifier != ownPid }) {
+            return preferredApp
+        }
         if let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != ownPid {
             return front
         }

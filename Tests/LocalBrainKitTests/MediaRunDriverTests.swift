@@ -29,6 +29,9 @@ private final class FakeWorld: MediaRunWorld {
     var pageURLs: (FakeWorld) -> String? = { $0.linkPressed ? watchURL : resultsURL }
     var linkList: (FakeWorld) -> [LinkCandidate] = { _ in [link] }
     var buttons: (FakeWorld) -> [String] = { _ in ["Pause (k)"] }
+    var tabAudio: (FakeWorld) -> [String] = { _ in [] }
+    var requestedPageVideoIDs: [String?] = []
+    var requestedTabAudioVideoIDs: [String?] = []
     var interruptWhen: (FakeWorld) -> MediaRunEvent? = { _ in nil }
     var duringAsk: (FakeWorld) -> Void = { _ in }
     var queuedInterrupt: MediaRunEvent?
@@ -74,6 +77,14 @@ private final class FakeWorld: MediaRunWorld {
     func openFailed(waitedSeconds: Double) { openFailedWaits.append(waitedSeconds) }
     func openSearchPage(_ url: String) async -> Bool { openCount += 1; return chromeInstalled }
     func pageURL() async -> String? { pageURLCalls += 1; return pageURLs(self) }
+    func pageURL(preferredVideoID: String?) async -> String? {
+        requestedPageVideoIDs.append(preferredVideoID)
+        return await pageURL()
+    }
+    func tabAudioLabels(preferredVideoID: String?) async -> [String] {
+        requestedTabAudioVideoIDs.append(preferredVideoID)
+        return tabAudio(self)
+    }
     func links() async -> [LinkCandidate] { linksCalls += 1; return linkList(self) }
     func buttonLabels() async -> [String] { buttons(self) }
     func press(_ link: LinkCandidate) async -> ActionEffect? {
@@ -316,12 +327,45 @@ final class MediaRunDriverTests: XCTestCase {
     }
 
     func testColdBrowserVerifiesForTheColdWindowAfterADirectOpen() async {
-        let cold = directWorldReadableAfter(10, running: false)
+        // Background direct opens get 10 s; cold browser gets 15 s, so 12 s distinguishes them.
+        let cold = directWorldReadableAfter(12, running: false)
         let coldFinal = await run(cold)
         XCTAssertEqual(coldFinal, .playing)
-        let warm = directWorldReadableAfter(10, running: true)
+        let warm = directWorldReadableAfter(12, running: true)
         let warmFinal = await run(warm)
         XCTAssertEqual(warmFinal, .opened)
+    }
+
+    func testBackgroundDirectOpenUsesTenSecondVerifyWindowWhileForegroundUsesDefault() async {
+        let background = directWorldReadableAfter(8, running: true)
+        let backgroundFinal = await run(background)
+        XCTAssertEqual(backgroundFinal, .playing)
+
+        let foreground = directWorldReadableAfter(8, running: true)
+        let foregroundRequest = MediaRequest(query: request.query, searchURL: request.searchURL,
+                                             domainLock: request.domainLock, foreground: true)
+        let foregroundFinal = await MediaRunDriver(request: foregroundRequest, world: foreground).run()
+        XCTAssertEqual(foregroundFinal, .opened)
+    }
+
+    func testDirectBackgroundPlaybackConfirmedViaTabAudioLabelsWhenButtonLabelsEmpty() async {
+        let world = directWorld()
+        world.buttons = { _ in [] }
+        world.tabAudio = { _ in ["Close", "Mute tab"] }
+        let final = await run(world)
+        XCTAssertEqual(final, .playing)
+        XCTAssertEqual(world.playPressCount, 0)
+        XCTAssertTrue(world.requestedPageVideoIDs.contains(FakeWorld.directResult.videoID))
+        XCTAssertTrue(world.requestedTabAudioVideoIDs.contains(FakeWorld.directResult.videoID))
+    }
+
+    func testMutedTabAudioLabelsDoNotConfirmPlaybackWhenButtonLabelsEmpty() async {
+        let world = directWorld()
+        world.buttons = { _ in [] }
+        world.tabAudio = { _ in ["Unmute tab", "Muted"] }
+        let final = await run(world)
+        XCTAssertEqual(final, .handoff(.didNotStart))
+        XCTAssertEqual(world.playPressCount, 0)
     }
 
     func testColdBrowserVerifyIsStillBoundedByTheWallClock() async {

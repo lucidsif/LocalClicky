@@ -611,7 +611,7 @@
           <div class="brand-eyebrow">
             <span>LocalClicky Onboarding Course</span>
             <span class="pill">main @ 3a845c0 (TASK-81)</span>
-            <span class="pill">3 Local Backends &bull; 1,433 Tests</span>
+            <span class="pill">3 Local Backends &bull; 1,441 Tests</span>
             <span class="pill">100% Offline &bull; WCAG 2.2 AA</span>
           </div>
           <h1>LocalClicky Architecture &amp; Vertical-Slice Codebase Guide</h1>
@@ -650,7 +650,7 @@
         <li><a href="#mod-2">2. Routing, 3 Backends &amp; System-1</a></li>
         <li><a href="#mod-3">3. Vision, 2D/3D Stage &amp; UI</a></li>
         <li><a href="#mod-4">4. Streaming Drive &amp; Safety</a></li>
-        <li><a href="#mod-5">5. Harnesses, 1,433 Tests &amp; Release</a></li>
+        <li><a href="#mod-5">5. Harnesses, 1,441 Tests &amp; Release</a></li>
       </ul>
     </div>
   </nav>
@@ -1354,11 +1354,11 @@ public mutating func recordKeyDown(keyCode: Int64, userData: Int64, at now: Time
 
     <!-- ==================== MODULE 5 ==================== -->
     <section class="module" id="mod-5" aria-labelledby="mod-5-heading">
-      <p class="module-kicker">Module 5 &bull; Vertical Slice: Harnesses, 1,433 Tests, Suites 1–6 &amp; Release</p>
-      <h2 id="mod-5-heading">Verification Harnesses, 1,433 Tests, <code>--cua-bench</code> Suites 1–6 &amp; Release</h2>
+      <p class="module-kicker">Module 5 &bull; Vertical Slice: Harnesses, 1,441 Tests, Suites 1–6 &amp; Release</p>
+      <h2 id="mod-5-heading">Verification Harnesses, 1,441 Tests, <code>--cua-bench</code> Suites 1–6 &amp; Release</h2>
       <p>
         Because LocalClicky touches Accessibility, ScreenCaptureKit, audio, and three local inference backends, verification is layered:
-        <strong>1,433</strong> fast offline unit tests across <code>LocalBrainKitTests</code> (<strong>1,397</strong> tests in 99 files) and
+        <strong>1,441</strong> fast offline unit tests across <code>LocalBrainKitTests</code> (<strong>1,405</strong> tests in 99 files) and
         <code>LocalClickyActionsTests</code> (<strong>36</strong> tests in 2 files), a standalone CLI harness in <code>localbrain-harness</code>
         (including <code>--selftest</code>, <code>--drive-sim</code>, and <strong>6</strong> <code>--cua-bench</code> suites scoring <strong>32/32 PASS</strong>),
         and reproducible code-signed app packaging via <code>scripts/build-app.sh</code> and <code>scripts/install.sh</code>.
@@ -1485,7 +1485,7 @@ LOCAL_SIGNING_KEYCHAIN="$HOME/Library/Keychains/LocalClickySigning.keychain-db"<
         </fieldset>
 
         <fieldset class="quiz-card" data-quiz="q15" data-answer="c">
-          <legend>Q15. How do the 1,433 unit tests (<code>LocalBrainKitTests</code> + <code>LocalClickyActionsTests</code>) verify RPC framing, System-1 softmax, and Freefall safety offline?</legend>
+          <legend>Q15. How do the 1,441 unit tests (<code>LocalBrainKitTests</code> + <code>LocalClickyActionsTests</code>) verify RPC framing, System-1 softmax, and Freefall safety offline?</legend>
           <div class="quiz-options">
             <label class="quiz-opt"><input type="radio" name="q15" value="a"> By connecting to port <code>3773</code> on localhost.</label>
             <label class="quiz-opt"><input type="radio" name="q15" value="b"> By running a live Studio Broker HTTP server during <code>XCTestCase.setUp</code>.</label>
@@ -1559,7 +1559,7 @@ LOCAL_SIGNING_KEYCHAIN="$HOME/Library/Keychains/LocalClickySigning.keychain-db"<
         q12: "Correct! StreamingActionLineParser enforces the 6-action cap and sets haltedOnError on invalid lines, while AgentLoop tracks refusedChannelTurnsInARow across turns (Sources/LocalBrainKit/StreamingActionLineParser.swift & AgentLoop.swift).",
         q13: "Correct! localbrain-harness --cua-bench runs Suites 1–6 (32/32 deterministic offline checks) covering Holo grounding, batching, AX diffs, zero-LLM desktop commands, rich actions, and Suite 6 System-1 + streaming TTFA (Sources/localbrain-harness/CUABench.swift:148-215).",
         q14: "Correct! A dedicated keychain cert anchors the Designated Requirement across rebuilds without interactive codesign prompts (scripts/ensure-signing-identity.sh & scripts/build-app.sh:109-120).",
-        q15: "Correct! All 1,433 unit tests (1,397 in LocalBrainKitTests + 36 in LocalClickyActionsTests) run offline using in-memory mocks like MockPiRPCSession and deterministic safety/AX tests (Tests/LocalBrainKitTests & Tests/LocalClickyActionsTests)."
+        q15: "Correct! All 1,441 unit tests (1,405 in LocalBrainKitTests + 36 in LocalClickyActionsTests) run offline using in-memory mocks like MockPiRPCSession and deterministic safety/AX tests (Tests/LocalBrainKitTests & Tests/LocalClickyActionsTests)."
       };
 
       let savedQuizState = (function () {

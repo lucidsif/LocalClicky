@@ -669,7 +669,7 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full pipeline.
 ## Verify the brain without the GUI
 
 ```bash
-swift test                                                # 1,433/1,433 offline unit tests (LocalBrainKitTests + LocalClickyActionsTests)
+swift test                                                # 1,441/1,441 offline unit tests (LocalBrainKitTests + LocalClickyActionsTests)
 swift run localbrain-harness --selftest                  # unit checks: parser, router, prompts, safety
 swift run localbrain-harness --providers                 # probe Studio Broker, T3 Pi, and T3 Maple
 swift run localbrain-harness --ping studio-broker        # live streaming turn against Studio Broker

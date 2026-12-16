@@ -12,8 +12,8 @@
       "sh",
       "mjs"
     ],
-    "analyzedAt": "2026-12-16T01:58:27.506Z",
-    "gitCommitHash": "3a845c0"
+    "analyzedAt": "2026-12-16T02:39:51.378Z",
+    "gitCommitHash": "c7fc8e6"
   },
   "nodes": [
     {
@@ -500,7 +500,7 @@
       "name": "ComputerUseRefIndex.swift",
       "filePath": "Sources/LocalBrainKit/ComputerUseRefIndex.swift",
       "layer": "routing-inference",
-      "lines": 380,
+      "lines": 405,
       "exports": [
         "AXIndexedElement",
         "ComputerUseRefFormatter",
@@ -519,7 +519,7 @@
       "name": "ComputerUseRouting.swift",
       "filePath": "Sources/LocalBrainKit/ComputerUseRouting.swift",
       "layer": "routing-inference",
-      "lines": 310,
+      "lines": 372,
       "exports": [
         "ComputerUseIntent"
       ],
@@ -765,7 +765,7 @@
       "name": "DriveFastChoiceSelector.swift",
       "filePath": "Sources/LocalBrainKit/DriveFastChoiceSelector.swift",
       "layer": "agents-actions-safety",
-      "lines": 265,
+      "lines": 276,
       "exports": [
         "FastChoiceThreshold",
         "DriveFastChoiceSelector"
@@ -1237,7 +1237,7 @@
       "name": "MediaPlaybackCheck.swift",
       "filePath": "Sources/LocalBrainKit/MediaPlaybackCheck.swift",
       "layer": "agents-actions-safety",
-      "lines": 48,
+      "lines": 71,
       "exports": [
         "MediaPlaybackCheck"
       ],
@@ -1271,7 +1271,7 @@
       "name": "MediaRunDriver.swift",
       "filePath": "Sources/LocalBrainKit/MediaRunDriver.swift",
       "layer": "agents-actions-safety",
-      "lines": 336,
+      "lines": 365,
       "exports": [
         "MediaRunWorld",
         "MediaRunDriver"
@@ -1832,7 +1832,7 @@
       "name": "SpokenTextSanitizer.swift",
       "filePath": "Sources/LocalBrainKit/SpokenTextSanitizer.swift",
       "layer": "routing-inference",
-      "lines": 478,
+      "lines": 592,
       "exports": [
         "SpokenTextSanitizer"
       ],
@@ -2347,7 +2347,7 @@
       "name": "DriveAgentRun.swift",
       "filePath": "Sources/LocalClicky/Agent/DriveAgentRun.swift",
       "layer": "agents-actions-safety",
-      "lines": 1909,
+      "lines": 1963,
       "exports": [
         "DriveAgentRun"
       ],
@@ -2401,7 +2401,7 @@
       "name": "MediaAgentRun.swift",
       "filePath": "Sources/LocalClicky/Agent/MediaAgentRun.swift",
       "layer": "agents-actions-safety",
-      "lines": 373,
+      "lines": 404,
       "exports": [
         "MediaAgentRun"
       ],
@@ -2716,7 +2716,7 @@
       "name": "PiperSpeechSynthesisClient.swift",
       "filePath": "Sources/LocalClicky/Local/PiperSpeechSynthesisClient.swift",
       "layer": "app-shell-voice",
-      "lines": 386,
+      "lines": 388,
       "exports": [
         "PiperSpeechSynthesisClient",
         "PiperError"
@@ -2768,7 +2768,7 @@
       "name": "SpeechSynthesizing.swift",
       "filePath": "Sources/LocalClicky/Local/SpeechSynthesizing.swift",
       "layer": "app-shell-voice",
-      "lines": 619,
+      "lines": 614,
       "exports": [
         "StreamingSpeechProgress",
         "SpeechClipStart",
@@ -2849,7 +2849,7 @@
       "name": "ChatHistoryNotchWindow.swift",
       "filePath": "Sources/LocalClicky/Overlay/ChatHistoryNotchWindow.swift",
       "layer": "vision-overlays-ui",
-      "lines": 1597,
+      "lines": 1621,
       "exports": [
         "ChatHistoryNotchModel",
         "StatusTone",
@@ -2857,7 +2857,7 @@
         "ChatHistoryNotchPanel",
         "ChatHistoryNotchWindowController"
       ],
-      "summary": "ChatHistoryNotchWindow.swift  LocalClicky   Hey Clicky-style slim top-center Chat History notch HUD.  Rests flush against the top-center below the macOS menu bar (`visibleFrame.maxY`),  expands smoothly on hover or click into a scrollable d",
+      "summary": "ChatHistoryNotchWindow.swift  LocalClicky   Hey Clicky-style slim top-center Chat History notch HUD.  Rests dead-flush against the top-center display edge (`screen.frame.maxY`),  expands smoothly on hover or click into a scrollable dual tex",
       "tags": [
         "vision-overlays-ui",
         "swift"
@@ -3384,7 +3384,7 @@
       "name": "AccessibilityActions.swift",
       "filePath": "Sources/LocalClickyActions/AccessibilityActions.swift",
       "layer": "agents-actions-safety",
-      "lines": 1570,
+      "lines": 1665,
       "exports": [
         "AXBackend",
         "LockedList"
@@ -3420,7 +3420,7 @@
       "name": "ActionBackend.swift",
       "filePath": "Sources/LocalClickyActions/ActionBackend.swift",
       "layer": "agents-actions-safety",
-      "lines": 272,
+      "lines": 282,
       "exports": [
         "WebElement",
         "ScreenElement",
@@ -3830,7 +3830,7 @@
       "name": "ComputerUseUnifiedTests.swift",
       "filePath": "Tests/LocalBrainKitTests/ComputerUseUnifiedTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 687,
+      "lines": 825,
       "exports": [
         "ComputerUseUnifiedTests"
       ],
@@ -4415,7 +4415,7 @@
       "name": "MediaPlaybackCheckTests.swift",
       "filePath": "Tests/LocalBrainKitTests/MediaPlaybackCheckTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 46,
+      "lines": 67,
       "exports": [
         "MediaPlaybackCheckTests"
       ],
@@ -4449,7 +4449,7 @@
       "name": "MediaRunDriverTests.swift",
       "filePath": "Tests/LocalBrainKitTests/MediaRunDriverTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 630,
+      "lines": 674,
       "exports": [
         "MediaRunDriverTests"
       ],
@@ -4981,7 +4981,7 @@
       "name": "SpokenTextSanitizerTests.swift",
       "filePath": "Tests/LocalBrainKitTests/SpokenTextSanitizerTests.swift",
       "layer": "tests-harness-scripts",
-      "lines": 192,
+      "lines": 238,
       "exports": [
         "SpokenTextSanitizerTests"
       ],
@@ -10262,6 +10262,12 @@
       "target": "Sources/LocalBrainKit/SpelledAddress.swift",
       "type": "dependency",
       "description": "references SpelledAddress"
+    },
+    {
+      "source": "Tests/LocalBrainKitTests/SpokenTextSanitizerTests.swift",
+      "target": "Sources/LocalBrainKit/ComposeTarget.swift",
+      "type": "dependency",
+      "description": "references Opening"
     },
     {
       "source": "Tests/LocalBrainKitTests/SpokenTextSanitizerTests.swift",
