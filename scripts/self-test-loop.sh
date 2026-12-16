@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # self-test-loop.sh — Autonomous offline + live E2E self-test and baseline
-# comparison runner for LocalClicky (Studio Broker and/or T3 Maple).
+# comparison runner for LocalClicky (Studio Broker, T3 Pi, and T3 Maple).
 #
 # Never loads/unloads/evicts Studio Broker resident models.
 #
@@ -24,7 +24,7 @@ export XDG_CACHE_HOME="$ROOT/.build/xdg-cache"
 SWIFT_BUILD_FLAGS=(--disable-sandbox --scratch-path "$ROOT/.build" --cache-path "$ROOT/.build/spm-cache")
 
 OFFLINE_ONLY=false
-BACKEND="studio-broker"
+BACKEND="all"
 MODEL_ID=""
 BASELINE_ARG=""
 SAVE_BASELINE=false
@@ -34,10 +34,10 @@ usage() {
 Usage: scripts/self-test-loop.sh [options]
 
   --offline-only                     Run swift test, --selftest, --drive-sim, --cua-bench only
-  --backend <studio-broker|pi-maple|both>
-                                     Live E2E backend (default: studio-broker)
+  --backend <studio-broker|pi-t3|pi-maple|both|all>
+                                     Live E2E backend (default: all = studio-broker + pi-t3 + pi-maple)
   --model <id>                       Optional model ID override for --live-e2e
-  --baseline <path>                  Compare against baseline JSON (defaults to docs/benchmarks/live-e2e-baseline.json if present)
+  --baseline <path>                  Compare against baseline JSON (defaults to per-backend baseline if present)
   --save-baseline                    Save latest passing run JSON as baseline
   --help, -h                         Show this help message
 EOF
@@ -81,9 +81,9 @@ while [ "$#" -gt 0 ]; do
 done
 
 case "$BACKEND" in
-  studio-broker|pi-maple|both) ;;
+  studio-broker|pi-t3|pi-maple|both|all) ;;
   *)
-    echo "❌ Invalid --backend '$BACKEND'. Expected studio-broker, pi-maple, or both." >&2
+    echo "❌ Invalid --backend '$BACKEND'. Expected studio-broker, pi-t3, pi-maple, both, or all." >&2
     exit 1
     ;;
 esac
@@ -114,8 +114,13 @@ echo ""
 echo "==> [4/4] Running live E2E self-test (--live-e2e)…"
 
 BACKENDS=()
-if [ "$BACKEND" = "both" ]; then
+IS_MULTI=false
+if [ "$BACKEND" = "all" ]; then
+  BACKENDS=("studio-broker" "pi-t3" "pi-maple")
+  IS_MULTI=true
+elif [ "$BACKEND" = "both" ]; then
   BACKENDS=("studio-broker" "pi-maple")
+  IS_MULTI=true
 else
   BACKENDS=("$BACKEND")
 fi
@@ -129,13 +134,15 @@ for b in "${BACKENDS[@]}"; do
   fi
 
   COMPARE_FILE=""
-  if [ -n "$BASELINE_ARG" ]; then
+  if [ -n "$BASELINE_ARG" ] && [ "$IS_MULTI" = false ]; then
     if [ -f "$BASELINE_ARG" ]; then
       COMPARE_FILE="$BASELINE_ARG"
     fi
   elif [ -f "$ROOT/docs/benchmarks/live-e2e-baseline-${b}.json" ]; then
     COMPARE_FILE="$ROOT/docs/benchmarks/live-e2e-baseline-${b}.json"
-  elif [ "$BACKEND" != "both" ] && [ -f "$ROOT/docs/benchmarks/live-e2e-baseline.json" ]; then
+  elif [ "$b" = "studio-broker" ] && [ -f "$ROOT/docs/benchmarks/live-e2e-studio-baseline.json" ]; then
+    COMPARE_FILE="$ROOT/docs/benchmarks/live-e2e-studio-baseline.json"
+  elif [ "$IS_MULTI" = false ] && [ -f "$ROOT/docs/benchmarks/live-e2e-baseline.json" ]; then
     COMPARE_FILE="$ROOT/docs/benchmarks/live-e2e-baseline.json"
   fi
 
@@ -147,9 +154,9 @@ for b in "${BACKENDS[@]}"; do
   echo "--- Live E2E: $b ---"
   if "$HARNESS" "${ARGS[@]}"; then
     if [ "$SAVE_BASELINE" = true ]; then
-      if [ -n "$BASELINE_ARG" ] && [ "$BACKEND" != "both" ]; then
+      if [ -n "$BASELINE_ARG" ] && [ "$IS_MULTI" = false ]; then
         TARGET_BASELINE="$BASELINE_ARG"
-      elif [ "$BACKEND" = "both" ]; then
+      elif [ "$IS_MULTI" = true ]; then
         TARGET_BASELINE="$ROOT/docs/benchmarks/live-e2e-baseline-${b}.json"
       else
         TARGET_BASELINE="$ROOT/docs/benchmarks/live-e2e-baseline.json"

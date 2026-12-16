@@ -676,7 +676,7 @@ swift run localbrain-harness --ping studio-broker        # live streaming turn a
 swift run localbrain-harness --drive-sim                 # headless AgentLoop + DriveModelGuard simulation (Vision+AX & text-only Maple AX-only)
 swift run localbrain-harness --cua-bench                 # offline Hybrid CUA & System-1 benchmark (Suites 1-6, 33/33 PASS, 1.1 ms Top-32 shortlist, -66.7% streaming TTFA)
 swift run localbrain-harness --live-e2e --backend studio-broker  # 13-scenario live Skydive + Hey Clicky E2E self-test (form fill, 180-el System-1, Retina pointing, 3D cat stage, multi-app, injection defense, Bengali, Advocate, Answer Cue, rewrite, TTS; supports pi-maple & --compare)
-./scripts/self-test-loop.sh --backend both               # autonomous offline + live Studio & Maple self-test and regression diff loop
+./scripts/self-test-loop.sh --backend all                # autonomous offline + live Studio, T3 Pi, and T3 Maple self-test and regression diff loop
 swift run localbrain-harness --visual-probe studio-broker # live Phase 1 & Phase 2 (2D/3D) visual probes (or pi-maple / pi-t3)
 swift run localbrain-harness --probe-browser-page        # zero-model local AX browser page read diagnostic (optional filter: safari|chrome|…)
 swift run localbrain-harness --webreach "latest mars news"  # the opt-in web tool, end-to-end
