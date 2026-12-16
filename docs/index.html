@@ -150,10 +150,65 @@
       justify-content: space-between;
       gap: 12px;
       padding: 14px 18px;
-      margin-bottom: 24px;
+      margin-bottom: 14px;
       background-color: var(--banner-bg);
       border: 2px solid var(--banner-border);
       border-radius: var(--radius);
+    }
+
+    .cross-nav {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 16px;
+      margin-bottom: 24px;
+      background-color: var(--surface);
+      border: 1.5px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+    }
+
+    .cross-nav-label {
+      font-size: 0.82rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-muted);
+      margin-right: 4px;
+    }
+
+    .cross-nav-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .nav-pill {
+      display: inline-flex;
+      align-items: center;
+      min-height: 44px;
+      padding: 8px 14px;
+      border-radius: 8px;
+      background-color: var(--surface-alt);
+      border: 1.5px solid var(--border);
+      color: var(--link);
+      font-size: 0.92rem;
+      font-weight: 600;
+      text-decoration: none;
+    }
+
+    .nav-pill:hover {
+      background-color: var(--brand-blue);
+      border-color: var(--brand-blue);
+      color: #ffffff;
+    }
+
+    .nav-pill[aria-current="page"] {
+      background-color: var(--brand-blue);
+      border-color: var(--brand-blue);
+      color: #ffffff;
     }
 
     .offline-banner-text {
@@ -562,7 +617,7 @@
     }
 
     @media (forced-colors: active) {
-      .card, .commands-card, .plan-item, .offline-banner, .slice-box, .stat-card, .btn, .card-link, .copy-btn {
+      .card, .commands-card, .plan-item, .offline-banner, .cross-nav, .nav-pill, .slice-box, .stat-card, .btn, .card-link, .copy-btn {
         border: 2px solid CanvasText;
       }
       .pill-amber, .pill-neutral {
@@ -584,18 +639,29 @@
         <span class="pill-amber">100% Offline</span>
         <span><strong>No server required</strong> — open directly from disk (<code>open docs/index.html</code>) or double-click in Finder.</span>
       </div>
-      <nav aria-label="Quick links" class="header-actions">
-        <a class="card-link card-link-primary" href="course.html">Start Course</a>
-        <a class="card-link" href="UNDERSTAND-FOR-BOTH.md">Setup Guide</a>
-      </nav>
+      <div class="header-actions">
+        <a class="card-link card-link-primary" href="features.html">Feature Atlas</a>
+        <a class="card-link" href="course.html">Start Course</a>
+      </div>
     </div>
+
+    <nav class="cross-nav" aria-label="Offline HTML visualizations">
+      <span class="cross-nav-label">Visual Docs</span>
+      <div class="cross-nav-links">
+        <a class="nav-pill" href="index.html" aria-current="page">Docs Hub</a>
+        <a class="nav-pill" href="features.html">Feature &amp; Usage Atlas</a>
+        <a class="nav-pill" href="architecture.html">Architecture &amp; Benchmarks</a>
+        <a class="nav-pill" href="course.html">Interactive Course</a>
+      </div>
+    </nav>
 
     <header class="site-header">
       <div class="header-copy">
         <h1>LocalClicky Documentation Hub</h1>
         <p>
-          Explore LocalClicky’s architecture from both angles: an interactive self-contained course for humans
-          and a deterministic zero-token knowledge graph for coding agents — synced through <code>TASK-81</code> (<code>main @ 3a845c0</code>).
+          Explore LocalClicky’s capabilities, architecture, benchmarks, and codebase from both angles: 4 offline HTML
+          visualizations for humans and a deterministic zero-token knowledge graph for coding agents — synced through
+          <code>TASK-92</code> (<code>main @ 0030520</code>).
         </p>
       </div>
       <div class="header-actions">
@@ -609,35 +675,67 @@
       <section class="section" aria-label="Verified codebase snapshot">
         <div class="stats-strip">
           <div class="stat-card">
-            <span class="stat-value">3 Local Backends</span>
-            <span class="stat-label">Studio Broker (<code>:8895/v1</code>), T3 Pi (<code>pi-t3</code>), T3 Maple (<code>pi-maple</code>) — zero Ollama</span>
+            <span class="stat-value">1,450 Unit Tests</span>
+            <span class="stat-label"><code>1,414</code> <code>LocalBrainKitTests</code> + <code>36</code> <code>LocalClickyActionsTests</code> offline</span>
           </div>
           <div class="stat-card">
-            <span class="stat-value">1,441 Unit Tests</span>
-            <span class="stat-label"><code>1,397</code> <code>LocalBrainKitTests</code> + <code>36</code> <code>LocalClickyActionsTests</code> offline</span>
-          </div>
-          <div class="stat-card">
-            <span class="stat-value">296 Nodes · 857 Edges</span>
+            <span class="stat-value">300 Nodes · 872 Edges</span>
             <span class="stat-label"><code>6</code> architectural layers &amp; <code>5</code> tour steps in <code>knowledge-graph.json</code></span>
           </div>
           <div class="stat-card">
-            <span class="stat-value">6 CUA Suites (32/32)</span>
-            <span class="stat-label"><code>--cua-bench</code> PASS · <code>0.0 px</code> Holo error · <code>-66.7%</code> streaming TTFA</span>
+            <span class="stat-value">33 / 33 CUA Bench</span>
+            <span class="stat-label">Suites 1–6 PASS · <code>0.0 px</code> Holo error · <code>1.12 ms</code> Top-32 shortlist · <code>-66.7%</code> TTFA</span>
           </div>
           <div class="stat-card">
-            <span class="stat-value">0 Cloud Dependencies</span>
-            <span class="stat-label">On-device Apple Speech / Whisper STT, Piper/Kokoro/VITS TTS, opt-in web reach</span>
+            <span class="stat-value">13 / 13 Live E2E PASS</span>
+            <span class="stat-label">Studio Skydive + Hey Clicky (<code>91 ms</code> System-1 · <code>3.6 px</code> point · <code>24</code>-prim 3D cat · <code>100%</code> বাংলা) + 3-backend loop</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-value">3 Local Backends</span>
+            <span class="stat-label">Studio Broker (<code>:8895/v1</code>), T3 Pi (<code>pi-t3</code>), T3 Maple (<code>pi-maple</code>) — zero cloud/Ollama</span>
           </div>
         </div>
       </section>
 
-      <section class="section" aria-labelledby="core-docs-heading">
+      <section class="section" aria-labelledby="visual-launchers-heading">
         <div class="section-heading">
-          <h2 id="core-docs-heading">Core Documentation &amp; Learning</h2>
-          <p>Primary guides for understanding, navigating, and refreshing the codebase</p>
+          <h2 id="visual-launchers-heading">Interactive HTML Visualizations</h2>
+          <p>Self-contained offline explorers — zero CDNs, WCAG 2.2 AA dark &amp; light themes</p>
         </div>
 
         <div class="grid">
+          <article class="card card-featured">
+            <div>
+              <div class="card-meta">
+                <span class="pill-amber">Atlas</span>
+                <span class="pill-neutral">Search · Shortcuts · Route Sim</span>
+              </div>
+              <h3>Feature &amp; Usage Atlas</h3>
+              <p>
+                Forgot what LocalClicky can do? Search every feature, shortcut, voice phrase, and simulate routes.
+              </p>
+            </div>
+            <div class="card-actions">
+              <a class="card-link card-link-primary" href="features.html">Open features.html</a>
+            </div>
+          </article>
+
+          <article class="card card-featured">
+            <div>
+              <div class="card-meta">
+                <span class="pill-amber">Diagrams &amp; Charts</span>
+                <span class="pill-neutral">6 Layers · 5 Flows · 13/13 E2E</span>
+              </div>
+              <h3>Visual Architecture &amp; Benchmarks</h3>
+              <p>
+                Interactive 6-layer SVG architecture, 5 data-flow diagrams, and live 13/13 E2E benchmark charts.
+              </p>
+            </div>
+            <div class="card-actions">
+              <a class="card-link card-link-primary" href="architecture.html">Open architecture.html</a>
+            </div>
+          </article>
+
           <article class="card card-featured">
             <div>
               <div class="card-meta">
@@ -646,8 +744,7 @@
               </div>
               <h3>Interactive Codebase Course</h3>
               <p>
-                Walk through LocalClicky’s 5 vertical slices — Multilingual Voice &amp; Silent Advocate, Routing &amp; 3 Local Backends + System-1,
-                Vision/2D/3D Stage &amp; Privacy UI, Streaming Drive &amp; Freefall Guards, and Harnesses/1,441 Tests — with 15 recall checks.
+                5 vertical-slice modules, interactive quizzes, and deep code walkthrough synced through <code>TASK-92</code>.
               </p>
             </div>
             <div class="card-actions">
@@ -655,6 +752,33 @@
             </div>
           </article>
 
+          <article class="card card-featured">
+            <div>
+              <div class="card-meta">
+                <span class="pill-amber">Interactive Plan</span>
+                <span class="pill-neutral">System-1 + Streaming</span>
+              </div>
+              <h3>System-1 Fast Drive Plan</h3>
+              <p>
+                Interactive implementation plan &amp; exhibits: loopback <code>/v1/systemone</code>, 1-token <code>logprobs</code>,
+                Top-32 shortlister, and <code>StreamingActionLineParser</code>.
+              </p>
+            </div>
+            <div class="card-actions">
+              <a class="card-link card-link-primary" href="plans/system-one-fast-drive-plan.html">Open system-one-fast-drive-plan.html</a>
+              <a class="card-link" href="benchmarks/system-one-fast-drive-eval.md">Eval Report</a>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <section class="section" aria-labelledby="core-docs-heading">
+        <div class="section-heading">
+          <h2 id="core-docs-heading">Synced Markdown Guides &amp; Machine Artifacts</h2>
+          <p>Reference manuals, voice/advocate specs, live E2E baseline JSON, and the 0-token repo map</p>
+        </div>
+
+        <div class="grid">
           <article class="card">
             <div>
               <div class="card-meta">
@@ -724,12 +848,29 @@
           <article class="card">
             <div>
               <div class="card-meta">
+                <span class="pill-amber">13/13 PASS</span>
+                <span class="pill-neutral">Studio Baseline JSON</span>
+              </div>
+              <h3>Live E2E Studio Baseline</h3>
+              <p>
+                Verified <code>13/13</code> Skydive + Hey Clicky run (<code>28.1 s</code> total, <code>0</code> failed) on <code>Qwen4-35B-A3B-oQ8e-mtp</code> +
+                <code>gemma-4-e4b-it-OptiQ-4bit</code>: <code>91 ms</code> System-1, <code>3.6 px</code> live pointing, <code>24</code>-primitive 3D cat, <code>100%</code> Bengali.
+              </p>
+            </div>
+            <div class="card-actions">
+              <a class="card-link" href="benchmarks/live-e2e-studio-baseline.json">Open live-e2e-studio-baseline.json</a>
+            </div>
+          </article>
+
+          <article class="card">
+            <div>
+              <div class="card-meta">
                 <span class="pill-neutral">LLM Repo Map</span>
-                <span class="pill-neutral">296 Nodes · 857 Edges</span>
+                <span class="pill-neutral">300 Nodes · 872 Edges</span>
               </div>
               <h3>Deterministic Knowledge Graph</h3>
               <p>
-                Machine-readable JSON graph (<code>296</code> nodes, <code>857</code> edges, <code>6</code> layers, <code>5</code> tour steps) of
+                Machine-readable JSON graph (<code>300</code> nodes, <code>872</code> edges, <code>6</code> layers, <code>5</code> tour steps) of
                 LocalClicky’s Swift targets, files, routes, and dependencies built by <code>scripts/repo-map/build-graph.mjs</code>.
               </p>
             </div>
@@ -743,20 +884,20 @@
       <section class="section" aria-labelledby="plans-heading">
         <div class="section-heading">
           <h2 id="plans-heading">Architecture Plans &amp; Verified Benchmarks</h2>
-          <p>Self-contained HTML design specs in <code>docs/plans/</code> and offline evaluations in <code>docs/benchmarks/</code></p>
+          <p>Self-contained HTML design specs in <code>docs/plans/</code> and offline/live evaluations in <code>docs/benchmarks/</code></p>
         </div>
 
         <div class="grid" style="margin-bottom: 16px;">
           <article class="card card-featured">
             <div>
               <div class="card-meta">
-                <span class="pill-amber">Latest Plan · TASK-78..81</span>
-                <span class="pill-neutral">System-1 + Streaming</span>
+                <span class="pill-amber">Latest Plan · TASK-78..92</span>
+                <span class="pill-neutral">System-1 + Top-32 + Prefetch</span>
               </div>
               <h3>System-One Fast Drive &amp; Streaming Line-Action Plan</h3>
               <p>
-                Loopback <code>/v1/systemone</code> sidecar + zero-extra-VRAM pinned Studio <code>oMLX</code> <code>gemma-4-e4b</code> 1-token
-                <code>logprobs</code>, Balanced <code>0.72/0.20</code> abstention, and <code>StreamingActionLineParser</code> (<code>-66.7%</code> TTFA).
+                Loopback <code>/v1/systemone</code> sidecar (default <code>VLX</code> or opt-in <code>LiquidAI/d1-2B</code>) + zero-extra-VRAM pinned Studio <code>oMLX</code> <code>gemma-4-e4b</code> 1-token
+                <code>logprobs</code>, Top-32 pre-shortlister (<code>1.12 ms</code> on <code>500</code> AX elements), speculative PTT prefetch, Balanced <code>0.72/0.20</code> abstention, and <code>StreamingActionLineParser</code> (<code>-66.7%</code> TTFA).
               </p>
             </div>
             <div class="card-actions">
@@ -765,6 +906,9 @@
               </a>
               <a class="card-link" href="benchmarks/system-one-fast-drive-eval.md">
                 Read Eval Report
+              </a>
+              <a class="card-link" href="benchmarks/live-e2e-studio-baseline.json">
+                13/13 Live E2E JSON
               </a>
             </div>
           </article>
@@ -778,7 +922,7 @@
               <h3>T3 Pi, T3 Maple, Studio Broker &amp; Core Cleanup</h3>
               <p>
                 Converged plan for <code>pi-t3</code>, <code>pi-maple</code>, and Studio Broker inference
-                providers, Role Profile UI, security boundaries, and core architecture cleanup.
+                providers, Role Profile UI, GUI LaunchServices security boundaries, and core architecture cleanup.
               </p>
             </div>
             <div class="card-actions">
@@ -837,15 +981,7 @@
           <div class="cmd-list">
             <div class="cmd-row">
               <div class="cmd-info">
-                <span class="cmd-label">Open the Interactive 5-Module Course</span>
-                <code class="cmd-code" id="cmd-course">open docs/course.html</code>
-              </div>
-              <button class="copy-btn" type="button" data-copy-target="cmd-course">Copy</button>
-            </div>
-
-            <div class="cmd-row">
-              <div class="cmd-info">
-                <span class="cmd-label">Run All 1,441 Offline Unit Tests (LocalBrainKitTests + LocalClickyActionsTests)</span>
+                <span class="cmd-label">Run All 1,450 Offline Unit Tests (1,414 LocalBrainKitTests + 36 LocalClickyActionsTests)</span>
                 <code class="cmd-code" id="cmd-test">swift test</code>
               </div>
               <button class="copy-btn" type="button" data-copy-target="cmd-test">Copy</button>
@@ -853,7 +989,23 @@
 
             <div class="cmd-row">
               <div class="cmd-info">
-                <span class="cmd-label">Run Offline CUA &amp; System-1 Benchmark (Suites 1–6, 32/32 Checks)</span>
+                <span class="cmd-label">Run Autonomous Self-Test Loop Across All 3 Backends (Studio Broker + T3 Pi + T3 Maple)</span>
+                <code class="cmd-code" id="cmd-loop">./scripts/self-test-loop.sh</code>
+              </div>
+              <button class="copy-btn" type="button" data-copy-target="cmd-loop">Copy</button>
+            </div>
+
+            <div class="cmd-row">
+              <div class="cmd-info">
+                <span class="cmd-label">Run 13 Live Skydive + Hey Clicky E2E Scenarios on Studio Broker (13/13 PASS)</span>
+                <code class="cmd-code" id="cmd-live">swift run localbrain-harness --live-e2e --backend studio-broker</code>
+              </div>
+              <button class="copy-btn" type="button" data-copy-target="cmd-live">Copy</button>
+            </div>
+
+            <div class="cmd-row">
+              <div class="cmd-info">
+                <span class="cmd-label">Run Offline CUA &amp; System-1 Benchmark (Suites 1–6, 33/33 PASS, 1.12 ms Top-32 Shortlist)</span>
                 <code class="cmd-code" id="cmd-cua">swift run localbrain-harness --cua-bench</code>
               </div>
               <button class="copy-btn" type="button" data-copy-target="cmd-cua">Copy</button>
@@ -861,23 +1013,15 @@
 
             <div class="cmd-row">
               <div class="cmd-info">
-                <span class="cmd-label">Start Optional Loopback System-1 Sidecar (omlab/VLX-Decide-1.0-2B on 127.0.0.1:8311)</span>
-                <code class="cmd-code" id="cmd-sys1">scripts/run-systemone-sidecar.sh</code>
+                <span class="cmd-label">Start Optional Loopback System-1 Sidecar (LiquidAI/d1-2B opt-in, or omit flags for default VLX on :8311)</span>
+                <code class="cmd-code" id="cmd-sys1">./scripts/run-systemone-sidecar.sh --model d1-2b --trust-remote-code</code>
               </div>
               <button class="copy-btn" type="button" data-copy-target="cmd-sys1">Copy</button>
             </div>
 
             <div class="cmd-row">
               <div class="cmd-info">
-                <span class="cmd-label">Install On-Device Whisper STT, Bengali VITS &amp; CAM++ Speaker ID</span>
-                <code class="cmd-code" id="cmd-voice">scripts/fetch-bengali-voice.sh</code>
-              </div>
-              <button class="copy-btn" type="button" data-copy-target="cmd-voice">Copy</button>
-            </div>
-
-            <div class="cmd-row">
-              <div class="cmd-info">
-                <span class="cmd-label">Refresh the Deterministic LLM Repo Map (0 tokens, &lt;100ms)</span>
+                <span class="cmd-label">Refresh Deterministic LLM Repo Map (300 Nodes / 872 Edges, 0 tokens, &lt;100ms)</span>
                 <code class="cmd-code" id="cmd-graph">node scripts/repo-map/build-graph.mjs</code>
               </div>
               <button class="copy-btn" type="button" data-copy-target="cmd-graph">Copy</button>
@@ -885,18 +1029,26 @@
 
             <div class="cmd-row">
               <div class="cmd-info">
-                <span class="cmd-label">Build LocalClicky.app Bundle or Clean Install to /Applications</span>
-                <code class="cmd-code" id="cmd-build">scripts/build-app.sh</code>
+                <span class="cmd-label">Clean Signed App Install with Sticky TCC Permissions (/Applications/LocalClicky.app)</span>
+                <code class="cmd-code" id="cmd-install">./scripts/install.sh</code>
               </div>
-              <button class="copy-btn" type="button" data-copy-target="cmd-build">Copy</button>
+              <button class="copy-btn" type="button" data-copy-target="cmd-install">Copy</button>
             </div>
 
             <div class="cmd-row">
               <div class="cmd-info">
-                <span class="cmd-label">Clean Signed Install with Sticky TCC Permissions</span>
-                <code class="cmd-code" id="cmd-install">scripts/install.sh</code>
+                <span class="cmd-label">Install On-Device Whisper STT, Bengali VITS &amp; CAM++ Speaker ID</span>
+                <code class="cmd-code" id="cmd-voice">./scripts/fetch-bengali-voice.sh</code>
               </div>
-              <button class="copy-btn" type="button" data-copy-target="cmd-install">Copy</button>
+              <button class="copy-btn" type="button" data-copy-target="cmd-voice">Copy</button>
+            </div>
+
+            <div class="cmd-row">
+              <div class="cmd-info">
+                <span class="cmd-label">Open the Offline Feature Atlas or 5-Module Course Directly from Disk</span>
+                <code class="cmd-code" id="cmd-course">open docs/index.html docs/features.html docs/architecture.html docs/course.html</code>
+              </div>
+              <button class="copy-btn" type="button" data-copy-target="cmd-course">Copy</button>
             </div>
           </div>
           <div id="copy-status" class="sr-only" aria-live="polite"></div>
@@ -906,37 +1058,37 @@
       <section class="section" aria-labelledby="slices-heading">
         <div class="section-heading">
           <h2 id="slices-heading">5 Vertical Slices at a Glance</h2>
-          <p>Also covered in detail inside <a href="course.html">course.html</a></p>
+          <p>Walked through with code citations, diagrams, and quizzes inside <a href="course.html">course.html</a></p>
         </div>
 
         <div class="slices-grid">
           <div class="slice-box">
             <h3>1. Voice, Live Companion &amp; Advocate</h3>
-            <p>Hold/Tap PTT, Live Companion, EN+বাংলা Whisper/Apple STT, Kokoro/Piper/VITS TTS, Dual-World diarization, and Silent Advocate HUD.</p>
+            <p>Hold/Tap PTT, Live Companion, EN+বাংলা Whisper/Apple STT, Kokoro/Piper (<code>0.38</code> var)/VITS TTS, hardened <code>SpokenTextSanitizer</code>, Dual-World diarization, and Silent Advocate HUD.</p>
           </div>
           <div class="slice-box">
             <h3>2. Routing, 3 Backends &amp; System-1</h3>
-            <p><code>ConversationRouter</code> (27 routes), zero-LLM <code>DesktopCommandPlanner</code>, Studio Broker, <code>pi-t3</code>, <code>pi-maple</code>, and System-1 fast choice.</p>
+            <p><code>ConversationRouter</code> (27 routes), zero-LLM <code>DesktopCommandPlanner</code>, Studio Broker, GUI-safe <code>pi-t3</code> &amp; <code>pi-maple</code> (LaunchServices <code>PATH</code>/<code>cwd</code>), and System-1 fast choice.</p>
           </div>
           <div class="slice-box">
             <h3>3. Vision, 2D/3D Stage &amp; Privacy UI</h3>
-            <p><code>Holo-3.1</code> / <code>CropZoomGeometry</code>, AX+OCR fallback, <code>HandDrawnStroke</code>, offline WebGL1 <code>VisualStage3DEngine</code>, <code>sharingType = .none</code>, Chat Notch.</p>
+            <p><code>Holo-3.1</code> / <code>CropZoomGeometry</code>, AX+OCR fallback, <code>HandDrawnStroke</code>, offline WebGL1 <code>VisualStage3DEngine</code> (<code>3D rendering of…</code> routing fix), <code>sharingType = .none</code>, and dead-flush Chat Notch.</p>
           </div>
           <div class="slice-box">
             <h3>4. Streaming Drive &amp; Freefall Guards</h3>
-            <p>Accelerated <code>AXBackend</code>, <code>StreamingActionLineParser</code> (<code>-66.7%</code> TTFA), <code>DriveTrustPolicy</code>, <code>AgentDirective</code>, <code>RiskGate</code>, <code>SendGuard</code>, and <code>Esc ×2</code>.</p>
+            <p>Concurrent <code>observe()</code>, Speculative PTT prefetch (<code>0 ms</code> Step-1), Top-32 System-1 shortlister (<code>1.12 ms</code>), YouTube multi-window <code>videoID</code> + tab-audio verify, <code>60 ms</code> fast settle, and <code>Esc ×2</code>.</p>
           </div>
           <div class="slice-box">
-            <h3>5. Harnesses, 1,441 Tests &amp; Release</h3>
-            <p><code>1,441</code> unit tests, <code>--selftest</code>, <code>--drive-sim</code>, <code>--cua-bench</code> Suites 1–6 (<code>32/32</code> PASS), System-1 sidecar, and sticky-TCC signing.</p>
+            <h3>5. Harnesses, 1,450 Tests &amp; Release</h3>
+            <p><code>1,450</code> unit tests (<code>1,414</code> + <code>36</code>), <code>--cua-bench</code> Suites 1–6 (<code>33/33</code> PASS), <code>--live-e2e</code> (<code>13/13</code> PASS), 3-backend <code>self-test-loop.sh</code>, and sticky-TCC signing.</p>
           </div>
         </div>
       </section>
     </main>
 
     <footer>
-      <span>LocalClicky Offline Docs Hub · Zero external dependencies · Synced through <code>TASK-81</code></span>
-      <span>More references: <a href="README.md">docs/README.md</a> · <a href="benchmarks/system-one-fast-drive-eval.md">System-1 Eval</a> · <a href="benchmarks/cua-hybrid-baseline.md">CUA Baseline</a> · <a href="PR-115-REVIEW.md">PR-115 Review</a></span>
+      <span>LocalClicky Offline Docs Hub · Zero external dependencies · Synced through <code>TASK-92</code> (<code>main @ 0030520</code>)</span>
+      <span>Visuals &amp; refs: <a href="features.html">Feature Atlas</a> · <a href="architecture.html">Architecture</a> · <a href="course.html">Course</a> · <a href="benchmarks/live-e2e-studio-baseline.json">13/13 Live E2E JSON</a> · <a href="benchmarks/system-one-fast-drive-eval.md">System-1 Eval</a></span>
     </footer>
   </div>
 

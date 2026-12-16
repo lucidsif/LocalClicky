@@ -1,0 +1,2751 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LocalClicky — Feature &amp; Usage Atlas</title>
+  <script>
+    (function () {
+      try {
+        var saved = window.localStorage.getItem("localclicky-docs-theme");
+        if (saved === "dark" || saved === "light") {
+          document.documentElement.setAttribute("data-theme", saved);
+        }
+      } catch (e) {}
+    })();
+  </script>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: light-dark(oklch(0.98 0.004 245), oklch(0.16 0.02 250));
+      --surface: light-dark(oklch(1 0 none), oklch(0.205 0.024 250));
+      --surface-alt: light-dark(oklch(0.95 0.008 245), oklch(0.25 0.028 250));
+      --surface-elevated: light-dark(oklch(0.99 0.004 245), oklch(0.225 0.026 250));
+      --text: light-dark(oklch(0.18 0.02 250), oklch(0.97 0.005 245));
+      --text-muted: light-dark(oklch(0.36 0.022 250), oklch(0.83 0.014 245));
+      --border: light-dark(oklch(0.62 0.02 245), oklch(0.58 0.025 245));
+      --border-subtle: light-dark(oklch(0.86 0.01 245), oklch(0.34 0.026 250));
+
+      --brand-blue: light-dark(oklch(0.43 0.145 250), oklch(0.75 0.125 235));
+      --brand-blue-solid: oklch(0.43 0.145 250);
+      --brand-blue-hover: oklch(0.36 0.145 250);
+      --brand-amber: oklch(0.80 0.155 78);
+      --amber-text: light-dark(oklch(0.38 0.11 65), oklch(0.87 0.13 82));
+      --amber-bg: light-dark(oklch(0.95 0.06 85), oklch(0.28 0.07 75));
+
+      --emerald: light-dark(oklch(0.42 0.12 155), oklch(0.78 0.14 155));
+      --emerald-bg: light-dark(oklch(0.94 0.055 155), oklch(0.26 0.07 155));
+
+      --violet: light-dark(oklch(0.45 0.15 292), oklch(0.78 0.13 292));
+      --violet-bg: light-dark(oklch(0.94 0.05 292), oklch(0.27 0.08 292));
+
+      --coral: light-dark(oklch(0.46 0.16 25), oklch(0.76 0.14 25));
+      --coral-bg: light-dark(oklch(0.94 0.05 25), oklch(0.27 0.08 25));
+
+      --sky: light-dark(oklch(0.43 0.12 225), oklch(0.78 0.11 225));
+      --sky-bg: light-dark(oklch(0.94 0.045 225), oklch(0.26 0.06 225));
+
+      --code-bg: light-dark(oklch(0.18 0.02 250), oklch(0.12 0.02 250));
+      --code-text: oklch(0.97 0.004 245);
+      --keycap-bg: light-dark(oklch(0.99 0.002 245), oklch(0.27 0.025 250));
+      --keycap-edge: light-dark(oklch(0.78 0.015 245), oklch(0.13 0.02 250));
+
+      --focus-outer: oklch(0.80 0.155 78);
+      --focus-halo: oklch(0.43 0.145 250);
+      --shadow-sm: light-dark(0 1px 3px oklch(0.2 0.02 250 / 0.08), 0 2px 8px oklch(0 0 none / 0.35));
+      --shadow-md: light-dark(0 6px 20px oklch(0.2 0.02 250 / 0.08), 0 8px 24px oklch(0 0 none / 0.4));
+
+      --radius-sm: 8px;
+      --radius-md: 12px;
+      --radius-lg: 16px;
+      --space-section: clamp(2rem, 4vw, 3rem);
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      --font-mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+      --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    html[data-theme="light"] { color-scheme: light; }
+    html[data-theme="dark"] { color-scheme: dark; }
+
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+      min-width: 0;
+    }
+
+    html {
+      scrollbar-gutter: stable;
+      text-wrap: pretty;
+      overflow-wrap: break-word;
+      -webkit-text-size-adjust: 100%;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      html {
+        scroll-behavior: smooth;
+      }
+    }
+
+    body {
+      margin: 0;
+      background-color: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 1rem;
+      line-height: 1.6;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    h1, h2, h3, h4 {
+      text-wrap: balance;
+      margin-block-start: 0;
+    }
+
+    p {
+      margin-block-start: 0;
+    }
+
+    code, kbd {
+      font-family: var(--font-mono);
+    }
+
+    code {
+      font-size: 0.88em;
+      padding-inline: 0.32em;
+      padding-block: 0.08em;
+      border-radius: 5px;
+      background-color: color-mix(in oklch, var(--surface-alt) 85%, var(--border-subtle));
+    }
+
+    button, a, [role="button"] {
+      touch-action: manipulation;
+    }
+
+    button, [role="button"] {
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    input, select, button {
+      font-family: inherit;
+    }
+
+    input, select {
+      font-size: max(16px, 1rem);
+    }
+
+    a {
+      color: var(--brand-blue);
+      text-decoration-thickness: 1.5px;
+      text-underline-offset: 3px;
+    }
+
+    :focus-visible {
+      outline: 3px solid var(--focus-outer);
+      outline-offset: 2px;
+      box-shadow: 0 0 0 6px var(--focus-halo);
+      border-radius: 6px;
+    }
+
+    .skip-link {
+      position: fixed;
+      inset-inline-start: 16px;
+      inset-block-start: -120px;
+      z-index: 1000;
+      display: inline-flex;
+      align-items: center;
+      min-block-size: 44px;
+      padding-inline: 18px;
+      padding-block: 10px;
+      background-color: var(--brand-blue-solid);
+      color: oklch(0.99 0 none);
+      font-weight: 700;
+      text-decoration: none;
+      border-radius: var(--radius-sm);
+      border: 2px solid var(--brand-amber);
+    }
+
+    .skip-link:focus {
+      inset-block-start: 16px;
+    }
+
+    .wrap {
+      inline-size: min(1180px, 100% - 2rem);
+      margin-inline: auto;
+      padding-block: 1.25rem 4rem;
+    }
+
+    /* Top Nav & Offline Bar */
+    .top-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem 1rem;
+      padding-inline: 1rem;
+      padding-block: 0.75rem;
+      margin-block-end: 1.25rem;
+      background-color: var(--surface);
+      border: 1.5px solid var(--border);
+      border-radius: var(--radius-md);
+      box-shadow: var(--shadow-sm);
+      overflow: clip;
+    }
+
+    .nav-brand {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.6rem;
+    }
+
+    .brand-mark {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      font-weight: 800;
+      font-size: 1rem;
+      letter-spacing: -0.01em;
+      color: var(--text);
+      text-decoration: none;
+      padding-inline-end: 0.25rem;
+    }
+
+    .brand-dot {
+      inline-size: 11px;
+      block-size: 11px;
+      border-radius: 999px;
+      background-color: var(--brand-blue-solid);
+      box-shadow: 0 0 0 3px color-mix(in oklch, var(--brand-blue-solid) 24%, transparent);
+      flex: none;
+    }
+
+    .doc-nav {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.4rem;
+    }
+
+    .nav-link {
+      display: inline-flex;
+      align-items: center;
+      min-block-size: 44px;
+      padding-inline: 0.85rem;
+      padding-block: 0.45rem;
+      border-radius: var(--radius-sm);
+      border: 1.5px solid transparent;
+      color: var(--text);
+      text-decoration: none;
+      font-size: 0.92rem;
+      font-weight: 600;
+    }
+
+    .nav-link[aria-current="page"] {
+      background-color: var(--brand-blue-solid);
+      color: oklch(0.99 0 none);
+      border-color: var(--brand-blue-solid);
+    }
+
+    .nav-link:not([aria-current="page"]) {
+      background-color: var(--surface-alt);
+      border-color: var(--border-subtle);
+    }
+
+    .nav-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.45rem;
+      min-block-size: 44px;
+      min-inline-size: 44px;
+      padding-inline: 0.95rem;
+      padding-block: 0.5rem;
+      border-radius: var(--radius-sm);
+      font-size: 0.92rem;
+      font-weight: 650;
+      cursor: pointer;
+      text-decoration: none;
+      border: 1.5px solid var(--border);
+      background-color: var(--surface);
+      color: var(--text);
+    }
+
+    .btn-primary {
+      background-color: var(--brand-blue-solid);
+      border-color: var(--brand-blue-solid);
+      color: oklch(0.99 0 none);
+    }
+
+    .btn:active,
+    .nav-link:active,
+    .jump-pill:active,
+    .filter-pill:active,
+    .preset-chip:active,
+    .copy-phrase:active {
+      transform: scale(0.97);
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .btn,
+      .nav-link,
+      .jump-pill,
+      .filter-pill,
+      .preset-chip,
+      .copy-phrase,
+      .keycap-card,
+      .feature-card {
+        transition: transform 150ms var(--ease-out), background-color 150ms var(--ease-out), border-color 150ms var(--ease-out), box-shadow 150ms var(--ease-out);
+      }
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+      .nav-link:not([aria-current="page"]):hover {
+        background-color: color-mix(in oklch, var(--brand-blue-solid) 12%, var(--surface-alt));
+        border-color: var(--brand-blue);
+      }
+      .btn:hover {
+        background-color: var(--surface-alt);
+        border-color: var(--brand-blue);
+      }
+      .btn-primary:hover {
+        background-color: var(--brand-blue-hover);
+        border-color: var(--brand-blue-hover);
+      }
+      .jump-pill:hover {
+        background-color: var(--brand-blue-solid);
+        border-color: var(--brand-blue-solid);
+        color: oklch(0.99 0 none);
+      }
+      .filter-pill:not([aria-pressed="true"]):hover {
+        border-color: var(--brand-blue);
+        background-color: color-mix(in oklch, var(--brand-blue-solid) 10%, var(--surface));
+      }
+      .preset-chip:hover {
+        border-color: var(--brand-blue);
+        background-color: color-mix(in oklch, var(--brand-blue-solid) 10%, var(--surface-alt));
+      }
+      .copy-phrase:hover {
+        border-color: var(--brand-blue);
+        background-color: color-mix(in oklch, var(--brand-blue-solid) 11%, var(--surface-alt));
+      }
+      .keycap-card:hover,
+      .feature-card:hover {
+        border-color: var(--brand-blue);
+        box-shadow: var(--shadow-md);
+      }
+    }
+
+    /* Pills & Badges */
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      padding-inline: 0.65rem;
+      padding-block: 0.22rem;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+      border: 1px solid transparent;
+      white-space: nowrap;
+    }
+
+    .pill-amber {
+      background-color: var(--brand-amber);
+      color: oklch(0.18 0.02 250);
+    }
+
+    .pill-blue {
+      background-color: var(--sky-bg);
+      color: var(--sky);
+      border-color: color-mix(in oklch, var(--sky) 30%, transparent);
+    }
+
+    .pill-emerald {
+      background-color: var(--emerald-bg);
+      color: var(--emerald);
+      border-color: color-mix(in oklch, var(--emerald) 30%, transparent);
+    }
+
+    .pill-violet {
+      background-color: var(--violet-bg);
+      color: var(--violet);
+      border-color: color-mix(in oklch, var(--violet) 30%, transparent);
+    }
+
+    .pill-coral {
+      background-color: var(--coral-bg);
+      color: var(--coral);
+      border-color: color-mix(in oklch, var(--coral) 30%, transparent);
+    }
+
+    .pill-neutral {
+      background-color: var(--surface-alt);
+      color: var(--text-muted);
+      border-color: var(--border-subtle);
+    }
+
+    /* Hero */
+    .hero {
+      padding: clamp(1.35rem, 3vw, 2.15rem);
+      background: linear-gradient(
+        135deg,
+        var(--surface) 0%,
+        color-mix(in oklch, var(--brand-blue-solid) 6%, var(--surface)) 65%,
+        color-mix(in oklch, var(--brand-amber) 9%, var(--surface)) 100%
+      );
+      border: 1.5px solid var(--border);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-sm);
+      margin-block-end: var(--space-section);
+      overflow: clip;
+    }
+
+    .hero-eyebrow {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.5rem;
+      margin-block-end: 0.85rem;
+    }
+
+    .hero h1 {
+      font-size: clamp(1.75rem, 3.6vw, 2.75rem);
+      line-height: 1.15;
+      letter-spacing: -0.025em;
+      margin-block-end: 0.75rem;
+    }
+
+    .hero-lead {
+      font-size: clamp(1rem, 1.3vw, 1.12rem);
+      color: var(--text-muted);
+      max-inline-size: 72ch;
+      margin-block-end: 1.25rem;
+    }
+
+    .hero-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.85rem 1.25rem;
+      padding-block-start: 1rem;
+      border-block-start: 1px solid var(--border-subtle);
+    }
+
+    .jump-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.55rem;
+    }
+
+    .jump-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      min-block-size: 44px;
+      padding-inline: 0.95rem;
+      padding-block: 0.5rem;
+      border-radius: 999px;
+      background-color: var(--surface);
+      border: 1.5px solid var(--border);
+      color: var(--text);
+      font-size: 0.9rem;
+      font-weight: 650;
+      text-decoration: none;
+    }
+
+    .live-counter {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      min-block-size: 44px;
+      padding-inline: 0.95rem;
+      padding-block: 0.45rem;
+      border-radius: var(--radius-sm);
+      background-color: var(--surface-alt);
+      border: 1.5px solid var(--border-subtle);
+      font-size: 0.9rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .counter-dot {
+      inline-size: 8px;
+      block-size: 8px;
+      border-radius: 999px;
+      background-color: var(--emerald);
+      flex: none;
+    }
+
+    /* Sections */
+    .section {
+      margin-block-end: var(--space-section);
+      scroll-margin-block-start: 1.25rem;
+    }
+
+    .section-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 0.5rem 1rem;
+      margin-block-end: 1.1rem;
+    }
+
+    .section-head h2 {
+      font-size: clamp(1.3rem, 2.2vw, 1.68rem);
+      line-height: 1.25;
+      letter-spacing: -0.015em;
+      margin-block-end: 0.25rem;
+    }
+
+    .section-head p {
+      margin-block-end: 0;
+      color: var(--text-muted);
+      max-inline-size: 68ch;
+      font-size: 0.96rem;
+    }
+
+    /* Section 1: Keyboard Shortcut & Gesture Deck */
+    .shortcut-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(330px, 100%), 1fr));
+      gap: 1rem;
+    }
+
+    .keycap-card {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 0.9rem;
+      padding: 1.2rem;
+      background-color: var(--surface);
+      border: 1.5px solid var(--border);
+      border-radius: var(--radius-md);
+      box-shadow: var(--shadow-sm);
+      overflow: clip;
+    }
+
+    .keycap-card-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.65rem;
+    }
+
+    .key-combo {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.35rem;
+    }
+
+    .mac-key {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-inline-size: 2.1rem;
+      min-block-size: 2.1rem;
+      padding-inline: 0.55rem;
+      padding-block: 0.2rem;
+      border-radius: 7px;
+      background-color: var(--keycap-bg);
+      color: var(--text);
+      border: 1.5px solid var(--border);
+      box-shadow: 0 2.5px 0 var(--keycap-edge);
+      font-size: 0.88rem;
+      font-weight: 750;
+      line-height: 1;
+    }
+
+    .key-plus {
+      color: var(--text-muted);
+      font-weight: 700;
+      font-size: 0.85rem;
+    }
+
+    .keycap-card h3 {
+      font-size: 1.1rem;
+      line-height: 1.3;
+      margin-block-end: 0.35rem;
+    }
+
+    .keycap-card p {
+      font-size: 0.93rem;
+      color: var(--text-muted);
+      margin-block-end: 0.6rem;
+    }
+
+    .keycap-bullets {
+      margin: 0;
+      padding-inline-start: 1.15rem;
+      display: grid;
+      gap: 0.35rem;
+      font-size: 0.89rem;
+      color: var(--text);
+    }
+
+    .keycap-foot {
+      padding-block-start: 0.7rem;
+      border-block-start: 1px solid var(--border-subtle);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.45rem;
+      font-size: 0.82rem;
+      color: var(--text-muted);
+    }
+
+    /* Section 2: Route Simulator */
+    .simulator-shell {
+      padding: clamp(1.1rem, 2.5vw, 1.6rem);
+      background-color: var(--surface);
+      border: 1.5px solid var(--border);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-sm);
+    }
+
+    .sim-form {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.65rem;
+      align-items: stretch;
+      margin-block-end: 0.85rem;
+    }
+
+    .sim-input-wrap {
+      flex: 1 1 320px;
+      display: flex;
+      flex-direction: column;
+      gap: 0.3rem;
+    }
+
+    .sim-label {
+      font-size: 0.86rem;
+      font-weight: 700;
+      color: var(--text-muted);
+    }
+
+    .sim-input {
+      inline-size: 100%;
+      min-block-size: 46px;
+      padding-inline: 0.95rem;
+      padding-block: 0.6rem;
+      border-radius: var(--radius-sm);
+      border: 1.5px solid var(--border);
+      background-color: var(--surface-alt);
+      color: var(--text);
+    }
+
+    .sim-submit-wrap {
+      display: flex;
+      align-items: flex-end;
+    }
+
+    .sim-context-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.75rem 1.25rem;
+      margin-block-end: 0.95rem;
+      padding: 0.65rem 0.85rem;
+      background-color: var(--surface-alt);
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-subtle);
+    }
+
+    .sim-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      min-block-size: 36px;
+      font-size: 0.86rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .sim-toggle input {
+      inline-size: 18px;
+      block-size: 18px;
+      accent-color: var(--brand-blue-solid);
+      cursor: pointer;
+    }
+
+    .preset-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.45rem;
+      margin-block-end: 1.2rem;
+    }
+
+    .preset-chip {
+      display: inline-flex;
+      align-items: center;
+      min-block-size: 44px;
+      padding-inline: 0.8rem;
+      padding-block: 0.4rem;
+      border-radius: 999px;
+      border: 1.5px solid var(--border-subtle);
+      background-color: var(--surface-alt);
+      color: var(--text);
+      font-size: 0.84rem;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: start;
+    }
+
+    .preset-chip[aria-pressed="true"] {
+      border-color: var(--brand-blue);
+      background-color: color-mix(in oklch, var(--brand-blue-solid) 14%, var(--surface));
+      color: var(--text);
+    }
+
+    .pipeline-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+      gap: 0.85rem;
+      margin-block-end: 0.9rem;
+    }
+
+    .pipe-stage {
+      padding: 0.95rem 1rem;
+      background-color: var(--surface-alt);
+      border: 1.5px solid var(--border-subtle);
+      border-inline-start: 4px solid var(--brand-blue-solid);
+      border-radius: var(--radius-sm);
+    }
+
+    .pipe-stage.is-warn {
+      border-inline-start-color: var(--coral);
+    }
+
+    .pipe-stage.is-fast {
+      border-inline-start-color: var(--emerald);
+    }
+
+    .pipe-kicker {
+      display: block;
+      font-size: 0.74rem;
+      font-weight: 800;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      margin-block-end: 0.3rem;
+    }
+
+    .pipe-value {
+      display: block;
+      font-size: 1.02rem;
+      font-weight: 750;
+      color: var(--text);
+      margin-block-end: 0.25rem;
+    }
+
+    .pipe-detail {
+      font-size: 0.85rem;
+      color: var(--text-muted);
+      margin-block-end: 0;
+    }
+
+    .sim-trace {
+      padding: 0.9rem 1rem;
+      background-color: var(--code-bg);
+      color: var(--code-text);
+      border-radius: var(--radius-sm);
+      font-family: var(--font-mono);
+      font-size: 0.84rem;
+      line-height: 1.55;
+      overflow-x: auto;
+    }
+
+    /* Section 3: Searchable, Filterable Feature Explorer */
+    .explorer-toolbar {
+      display: grid;
+      gap: 0.85rem;
+      padding: 1.1rem;
+      background-color: var(--surface);
+      border: 1.5px solid var(--border);
+      border-radius: var(--radius-md);
+      margin-block-end: 1.15rem;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .search-engine-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+      align-items: flex-end;
+    }
+
+    .search-field {
+      flex: 1 1 300px;
+      display: flex;
+      flex-direction: column;
+      gap: 0.3rem;
+    }
+
+    .engine-filter-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.45rem;
+      align-items: center;
+    }
+
+    .category-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.45rem;
+    }
+
+    .filter-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      min-block-size: 44px;
+      padding-inline: 0.85rem;
+      padding-block: 0.42rem;
+      border-radius: 999px;
+      border: 1.5px solid var(--border-subtle);
+      background-color: var(--surface-alt);
+      color: var(--text);
+      font-size: 0.85rem;
+      font-weight: 650;
+      cursor: pointer;
+    }
+
+    .filter-pill[aria-pressed="true"] {
+      background-color: var(--brand-blue-solid);
+      border-color: var(--brand-blue-solid);
+      color: oklch(0.99 0 none);
+    }
+
+    .explorer-status-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      font-size: 0.9rem;
+      color: var(--text-muted);
+    }
+
+    .feature-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
+      gap: 1rem;
+    }
+
+    .feature-card {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 0.85rem;
+      padding: 1.2rem;
+      background-color: var(--surface);
+      border: 1.5px solid var(--border);
+      border-radius: var(--radius-md);
+      box-shadow: var(--shadow-sm);
+      overflow: clip;
+    }
+
+    .feature-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.45rem;
+    }
+
+    .feature-card h3 {
+      font-size: 1.07rem;
+      line-height: 1.3;
+      margin-block-end: 0.45rem;
+    }
+
+    .feature-copy-block {
+      display: grid;
+      gap: 0.45rem;
+      font-size: 0.9rem;
+      color: var(--text-muted);
+    }
+
+    .feature-copy-block strong {
+      color: var(--text);
+    }
+
+    .phrase-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.42rem;
+    }
+
+    .copy-phrase {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      min-block-size: 44px;
+      padding-inline: 0.75rem;
+      padding-block: 0.35rem;
+      border-radius: var(--radius-sm);
+      border: 1.5px solid var(--border-subtle);
+      background-color: var(--surface-alt);
+      color: var(--text);
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: start;
+    }
+
+    .copy-phrase .copy-tag {
+      font-size: 0.72rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      color: var(--brand-blue);
+      flex: none;
+    }
+
+    .copy-phrase[data-copied="true"] {
+      background-color: var(--emerald-bg);
+      border-color: var(--emerald);
+      color: var(--emerald);
+    }
+
+    .copy-phrase[data-copied="true"] .copy-tag {
+      color: var(--emerald);
+    }
+
+    .feature-meta-foot {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      padding-block-start: 0.75rem;
+      border-block-start: 1px solid var(--border-subtle);
+      font-size: 0.81rem;
+      color: var(--text-muted);
+    }
+
+    .engine-badges {
+      display: inline-flex;
+      flex-wrap: wrap;
+      gap: 0.3rem;
+    }
+
+    .eng-badge {
+      padding-inline: 0.48rem;
+      padding-block: 0.14rem;
+      border-radius: 6px;
+      font-size: 0.74rem;
+      font-weight: 750;
+      background-color: var(--surface-alt);
+      border: 1px solid var(--border-subtle);
+      color: var(--text);
+    }
+
+    .empty-state {
+      padding: 2rem;
+      text-align: center;
+      background-color: var(--surface);
+      border: 1.5px dashed var(--border);
+      border-radius: var(--radius-md);
+    }
+
+    /* Section 4: 3-Backend Parity Matrix */
+    .table-wrap {
+      overflow-x: auto;
+      background-color: var(--surface);
+      border: 1.5px solid var(--border);
+      border-radius: var(--radius-md);
+      box-shadow: var(--shadow-sm);
+    }
+
+    table.parity-table {
+      inline-size: 100%;
+      border-collapse: collapse;
+      font-size: 0.9rem;
+      text-align: start;
+    }
+
+    .parity-table caption {
+      padding: 0.9rem 1rem;
+      font-weight: 700;
+      text-align: start;
+      border-block-end: 1px solid var(--border-subtle);
+      background-color: var(--surface-alt);
+    }
+
+    .parity-table th,
+    .parity-table td {
+      padding-inline: 0.95rem;
+      padding-block: 0.8rem;
+      border-block-end: 1px solid var(--border-subtle);
+      vertical-align: top;
+    }
+
+    .parity-table thead th {
+      background-color: var(--surface-alt);
+      font-weight: 800;
+      color: var(--text);
+      white-space: nowrap;
+    }
+
+    .parity-table tbody th {
+      font-weight: 750;
+      color: var(--text);
+      min-inline-size: 190px;
+    }
+
+    .callout-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+      gap: 1rem;
+      margin-block-start: 1rem;
+    }
+
+    .info-callout {
+      padding: 1.1rem 1.2rem;
+      background-color: var(--surface);
+      border: 1.5px solid var(--border);
+      border-inline-start: 5px solid var(--brand-blue-solid);
+      border-radius: var(--radius-md);
+    }
+
+    .info-callout.is-amber {
+      border-inline-start-color: var(--brand-amber);
+    }
+
+    .info-callout h3 {
+      font-size: 1.02rem;
+      margin-block-end: 0.4rem;
+    }
+
+    .info-callout p {
+      font-size: 0.9rem;
+      color: var(--text-muted);
+      margin-block-end: 0;
+    }
+
+    footer.site-footer {
+      margin-block-start: 2.5rem;
+      padding-block-start: 1.25rem;
+      border-block-start: 1px solid var(--border-subtle);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 0.75rem;
+      font-size: 0.88rem;
+      color: var(--text-muted);
+    }
+
+    .sr-only {
+      position: absolute;
+      inline-size: 1px;
+      block-size: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    @media (forced-colors: active) {
+      .top-bar, .hero, .keycap-card, .simulator-shell, .feature-card, .explorer-toolbar, .table-wrap, .info-callout, .btn, .nav-link, .filter-pill, .preset-chip, .copy-phrase, .mac-key {
+        border: 2px solid CanvasText;
+      }
+      :focus-visible {
+        outline: 3px solid Highlight;
+        box-shadow: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+
+  <div class="wrap">
+    <header class="top-bar" aria-label="Primary documentation navigation">
+      <div class="nav-brand">
+        <a class="brand-mark" href="index.html">
+          <span class="brand-dot" aria-hidden="true"></span>
+          <span>LocalClicky</span>
+        </a>
+        <span class="pill pill-amber">100% Offline</span>
+      </div>
+
+      <nav class="doc-nav" aria-label="Documentation pages">
+        <a class="nav-link" href="index.html">Docs Hub</a>
+        <a class="nav-link" href="features.html" aria-current="page">Feature &amp; Usage Atlas</a>
+        <a class="nav-link" href="architecture.html">Architecture &amp; Benchmarks</a>
+        <a class="nav-link" href="course.html">Interactive Course</a>
+      </nav>
+
+      <div class="nav-actions">
+        <button id="theme-toggle" class="btn" type="button" aria-pressed="false">
+          Switch to Dark Theme
+        </button>
+      </div>
+    </header>
+
+    <main id="main" tabindex="-1">
+      <!-- HERO & QUICK START STRIP -->
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="hero-eyebrow">
+          <span class="pill pill-blue">Feature &amp; Usage Atlas</span>
+          <span class="pill pill-emerald">Studio Broker · T3 Pi · T3 Maple</span>
+          <span class="pill pill-violet">English + বাংলা</span>
+          <span class="pill pill-neutral">Zero Cloud · Zero Telemetry</span>
+        </div>
+        <h1 id="hero-title">Everything LocalClicky Can Do — And Exactly What to Say</h1>
+        <p class="hero-lead">
+          Every shortcut, voice command, text-chat notch workflow, 2D/3D stage, silent meeting coach, zero-LLM desktop action, and safety guard runs locally on your Mac across <strong>Studio Broker</strong>, <strong>T3 Pi</strong>, and <strong>T3 Maple</strong>. Click any example phrase below to copy it or test it in the live route simulator.
+        </p>
+
+        <div class="hero-controls">
+          <nav class="jump-links" aria-label="Quick section jumps">
+            <a class="jump-pill" href="#shortcuts-deck">Shortcuts &amp; Gestures</a>
+            <a class="jump-pill" href="#route-simulator">Route Simulator</a>
+            <a class="jump-pill" href="#feature-explorer">Feature Explorer</a>
+            <a class="jump-pill" href="#engine-parity">Engine Parity Matrix</a>
+          </nav>
+          <div class="live-counter" aria-live="polite">
+            <span class="counter-dot" aria-hidden="true"></span>
+            <span id="hero-feature-count">33 of 33 features shown</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 1: KEYBOARD SHORTCUT & GESTURE DECK -->
+      <section id="shortcuts-deck" class="section" aria-labelledby="shortcuts-heading">
+        <div class="section-head">
+          <div>
+            <h2 id="shortcuts-heading">1. Visual Keyboard Shortcut &amp; Gesture Deck</h2>
+            <p>
+              Global listen-only <code>CGEvent</code> shortcuts work from any app without stealing focus. All 3 primary shortcuts are strictly conflict-free by construction.
+            </p>
+          </div>
+        </div>
+
+        <div class="shortcut-grid">
+          <article class="keycap-card">
+            <div>
+              <div class="keycap-card-head">
+                <div class="key-combo" aria-label="Control plus Option">
+                  <kbd class="mac-key">⌃ Control</kbd>
+                  <span class="key-plus" aria-hidden="true">+</span>
+                  <kbd class="mac-key">⌥ Option</kbd>
+                </div>
+                <span class="pill pill-blue">Hold or Tap-Toggle</span>
+              </div>
+              <h3>Talk, Live Screen Ink &amp; Speculative Drive</h3>
+              <p>
+                Your primary trigger for voice Q&amp;A, webpage reading, pointing, 2D/3D sketches, and natural Computer Use / Drive requests.
+              </p>
+              <ul class="keycap-bullets">
+                <li><strong>Hold vs. Tap-Toggle:</strong> Hold to speak and release to send (default), or switch to <em>Press to start / stop</em> in <strong>Voice &amp; Language</strong>.</li>
+                <li><strong>Speculative Prefetch:</strong> Begins AX + screenshot capture at key-down for <code>0 ms</code> Drive Step-1 observe.</li>
+                <li><strong>Live Ink Drawing:</strong> Move your mouse while holding <code>⌃⌥</code> to circle or underline anything on screen — read by VLMs or on-device Apple Vision OCR on Maple.</li>
+              </ul>
+            </div>
+            <div class="keycap-foot">
+              <span>Where: <strong>Voice &amp; Language</strong> drawer</span>
+              <span>Modifier-only · never steals focus</span>
+            </div>
+          </article>
+
+          <article class="keycap-card">
+            <div>
+              <div class="keycap-card-head">
+                <div class="key-combo" aria-label="Shift plus Control plus Space">
+                  <kbd class="mac-key">⇧ Shift</kbd>
+                  <span class="key-plus" aria-hidden="true">+</span>
+                  <kbd class="mac-key">⌃ Control</kbd>
+                  <span class="key-plus" aria-hidden="true">+</span>
+                  <kbd class="mac-key">Space</kbd>
+                </div>
+                <span class="pill pill-emerald">Toggle · Hands-Free</span>
+              </div>
+              <h3>Continuous Live Companion</h3>
+              <p>
+                Two-way continuous voice conversation with on-demand screen or Safari watching — zero idle LLM calls while silent.
+              </p>
+              <ul class="keycap-bullets">
+                <li><strong>Echo Gate &amp; VAD:</strong> Blocks LocalClicky’s own TTS plus a <code>0.55 s</code> tail and filters fillers (<code>"um"</code>, <code>"hmm"</code>, <code>"হুঁ"</code>).</li>
+                <li><strong>On-Demand Watching:</strong> Screen or Safari context is captured only after you speak.</li>
+                <li><strong>Spoken Stop:</strong> Say <em>"stop live mode"</em> or <em>"লাইভ মোড বন্ধ করো"</em>, or press the shortcut again.</li>
+              </ul>
+            </div>
+            <div class="keycap-foot">
+              <span>Key: <code>localClicky.liveCompanionShortcut</code></span>
+              <span>Built-in Drive support</span>
+            </div>
+          </article>
+
+          <article class="keycap-card">
+            <div>
+              <div class="keycap-card-head">
+                <div class="key-combo" aria-label="Option plus Shift plus Space">
+                  <kbd class="mac-key">⌥ Option</kbd>
+                  <span class="key-plus" aria-hidden="true">+</span>
+                  <kbd class="mac-key">⇧ Shift</kbd>
+                  <span class="key-plus" aria-hidden="true">+</span>
+                  <kbd class="mac-key">Space</kbd>
+                </div>
+                <span class="pill pill-violet">Silent HUD · 0 Audio</span>
+              </div>
+              <h3>Silent Advocate &amp; Answer Cue</h3>
+              <p>
+                3 silent audio-only modes (<strong>Coach</strong> | <strong>Answer Cue</strong> | <strong>Both</strong>) in one floating HUD invisible to screen shares.
+              </p>
+              <ul class="keycap-bullets">
+                <li><strong>Strictly Silent:</strong> Never speaks (<code>tts_enabled = false</code>), takes <code>0</code> screenshots, and sets <code>sharingType = .none</code>.</li>
+                <li><strong>1-Click Live Switch:</strong> Flip between Coach, Answer Cue, and Both on the panel or floating pill.</li>
+                <li><strong>Dual-World Diarization:</strong> Separates Zoom/Meet audio via <code>ScreenCaptureKit</code> + CAM++ multi-ally room voiceprints (EN + বাংলা).</li>
+              </ul>
+            </div>
+            <div class="keycap-foot">
+              <span>Key: <code>localClicky.advocateShortcut</code></span>
+              <span>3-backend + override</span>
+            </div>
+          </article>
+
+          <article class="keycap-card">
+            <div>
+              <div class="keycap-card-head">
+                <div class="key-combo" aria-label="Escape or Double Escape">
+                  <kbd class="mac-key">Esc</kbd>
+                  <span class="key-plus" aria-hidden="true">/</span>
+                  <kbd class="mac-key">Esc × 2</kbd>
+                </div>
+                <span class="pill pill-coral">Cancel &amp; Panic Kill</span>
+              </div>
+              <h3>Universal Cancel &amp; Global Kill Switch</h3>
+              <p>
+                Built-in, non-remappable safety triggers that ignore LocalClicky’s own synthetic key events.
+              </p>
+              <ul class="keycap-bullets">
+                <li><strong>Single <code>Esc</code>:</strong> Cancels dictation/streaming, stops speech, clears ink/sketches, closes Visual Stage, restores focus from Notch, or answers <strong>No</strong> on consent cards.</li>
+                <li><strong><code>Esc × 2</code> (within <code>1.0 s</code>):</strong> <code>DoubleEscapeKillSwitch</code> aborts background &amp; foreground Drive, Draft, and Media runs immediately.</li>
+                <li><strong>Safe Drag Rollback:</strong> Calls <code>releaseAllHeldInputs()</code> to roll any in-flight drag back before releasing mouse-up.</li>
+              </ul>
+            </div>
+            <div class="keycap-foot">
+              <span>Built-in · Always armed in Drive</span>
+              <span>Never remappable</span>
+            </div>
+          </article>
+
+          <article class="keycap-card">
+            <div>
+              <div class="keycap-card-head">
+                <div class="key-combo" aria-label="Top-Center Notch Hover or Click">
+                  <kbd class="mac-key">Top-Center Notch</kbd>
+                  <span class="key-plus" aria-hidden="true">y = 0</span>
+                </div>
+                <span class="pill pill-emerald">Text + Voice · 50 Turns</span>
+              </div>
+              <h3>Chat History Notch &amp; Silent Composer</h3>
+              <p>
+                A slim <code>176 × 24 pt</code> dark-glass pill sits dead-flush below the macOS menu bar for zero-noise typing and history.
+              </p>
+              <ul class="keycap-bullets">
+                <li><strong>Hover (<code>70 ms</code>) or Click:</strong> Expands a <code>468 pt</code> 50-turn drawer with emerald <code>⚡ Local · 0 LLM</code> badges, <code>Pin</code>, <code>Copy</code>, <code>Copy All</code>, and 2-tap <code>Clear?</code>.</li>
+                <li><strong>Dual Composer:</strong> Multiline <code>1…4</code>-line input (<code>Return</code> sends, <code>Esc</code> restores previous app focus) + <code>Mic</code> + silent-by-default <strong>Speak Aloud</strong> toggle.</li>
+                <li><strong>Focus-Safe &amp; Private:</strong> <code>.nonactivatingPanel</code> + <code>sharingType = .none</code>.</li>
+              </ul>
+            </div>
+            <div class="keycap-foot">
+              <span>Where: <strong>Overlay &amp; Web</strong> drawer</span>
+              <span>Default: ON</span>
+            </div>
+          </article>
+
+          <article class="keycap-card">
+            <div>
+              <div class="keycap-card-head">
+                <div class="key-combo" aria-label="Menu-Bar Icon Popover">
+                  <kbd class="mac-key">Menu-Bar Icon</kbd>
+                  <span class="key-plus" aria-hidden="true">348 pt</span>
+                </div>
+                <span class="pill pill-neutral">Screen-Share Invisible</span>
+              </div>
+              <h3>Command Center &amp; Collapsible Drawers</h3>
+              <p>
+                Compact <code>348 pt</code> popover with <code>sharingType = .none</code> parity across both the panel and every floating overlay.
+              </p>
+              <ul class="keycap-bullets">
+                <li><strong>Per-Role Models:</strong> Mix Studio Broker, T3 Pi, and T3 Maple independently for Chat, Vision, Pointing (<code>· Grounder</code>), and Drive + <strong>New Profile…</strong>.</li>
+                <li><strong>4 Collapsible Drawers:</strong> <em>Voice &amp; Language</em>, <em>Silent Advocate &amp; Answer Cue</em>, <em>Computer Use (Drive)</em>, and <em>Overlay &amp; Web</em> with live status chips.</li>
+                <li><strong>App Skills Row:</strong> 1-line <strong>App Skills</strong> row with <strong>Open Folder</strong> for custom <code>SKILL.md</code> site/app hints.</li>
+              </ul>
+            </div>
+            <div class="keycap-foot">
+              <span><code>LSUIElement = true</code> (no Dock icon)</span>
+              <span>WCAG AA contrast</span>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- SECTION 2: INTERACTIVE ROUTE SIMULATOR -->
+      <section id="route-simulator" class="section" aria-labelledby="sim-heading">
+        <div class="section-head">
+          <div>
+            <h2 id="sim-heading">2. Interactive “What Happens When I Say…?” Route Simulator</h2>
+            <p>
+              Type any phrase or click a preset below. The simulator mirrors LocalClicky’s deterministic <code>ConversationRouter</code> priority order so you can see exactly which route wins, how fast it runs, and which safety rails guard it.
+            </p>
+          </div>
+        </div>
+
+        <div class="simulator-shell">
+          <form id="sim-form" class="sim-form" novalidate>
+            <div class="sim-input-wrap">
+              <label class="sim-label" for="sim-input">Speak or type a command / question:</label>
+              <input id="sim-input" class="sim-input" type="text" value="do a 3d rendering of a cat" autocomplete="off" spellcheck="false" placeholder="e.g., tab 3, fill out the contact form, click send...">
+            </div>
+            <div class="sim-submit-wrap">
+              <button class="btn btn-primary" type="submit">Simulate Route</button>
+            </div>
+          </form>
+
+          <div class="sim-context-row" role="group" aria-label="Simulated desktop context toggles">
+            <span class="sim-label">Optional context:</span>
+            <label class="sim-toggle">
+              <input id="ctx-selected-text" type="checkbox" checked>
+              <span>Text highlighted in frontmost app</span>
+            </label>
+            <label class="sim-toggle">
+              <input id="ctx-recent-scroll" type="checkbox">
+              <span>Recent local scroll (&le; 15 s ago)</span>
+            </label>
+            <label class="sim-toggle">
+              <input id="ctx-vision-screen" type="checkbox" checked>
+              <span>Vision mode &amp; screen access ON</span>
+            </label>
+          </div>
+
+          <div class="preset-row" role="group" aria-label="Example command presets">
+            <button class="preset-chip" type="button" data-prompt="do a 3d rendering of a cat" aria-pressed="true">do a 3d rendering of a cat</button>
+            <button class="preset-chip" type="button" data-prompt="fill out the contact form at the bottom">fill out the contact form at the bottom</button>
+            <button class="preset-chip" type="button" data-prompt="where do I click to export PDF?">where do I click to export PDF?</button>
+            <button class="preset-chip" type="button" data-prompt="play backstreet boys in youtube in background">play backstreet boys in youtube in background</button>
+            <button class="preset-chip" type="button" data-prompt="respond to me in Bangla">respond to me in Bangla</button>
+            <button class="preset-chip" type="button" data-prompt="make this shorter and friendlier">make this shorter and friendlier</button>
+            <button class="preset-chip" type="button" data-prompt="tab 3">tab 3</button>
+            <button class="preset-chip" type="button" data-prompt="copy screenshot">copy screenshot</button>
+            <button class="preset-chip" type="button" data-prompt="click send">click send</button>
+            <button class="preset-chip" type="button" data-prompt="draft an email to bob saying I'll send the deck tonight">draft an email to bob saying...</button>
+            <button class="preset-chip" type="button" data-prompt="write a note in bear: groceries milk eggs coffee">write a note in bear: ...</button>
+            <button class="preset-chip" type="button" data-prompt="set a timer for 4 minutes">set a timer for 4 minutes</button>
+            <button class="preset-chip" type="button" data-prompt="what shortcuts do you have?">what shortcuts do you have?</button>
+          </div>
+
+          <div id="sim-results" aria-live="polite">
+            <div class="pipeline-strip">
+              <div id="pipe-route-card" class="pipe-stage">
+                <span class="pipe-kicker">1. Matched Route</span>
+                <span id="pipe-route" class="pipe-value">.visualStage (3D)</span>
+                <p id="pipe-route-desc" class="pipe-detail">3D domain / rendering intent opens an offline WebGL1 stage.</p>
+              </div>
+              <div id="pipe-speed-card" class="pipe-stage">
+                <span class="pipe-kicker">2. Speed &amp; Inference Tier</span>
+                <span id="pipe-speed" class="pipe-value">Streaming · 0 Images</span>
+                <p id="pipe-speed-desc" class="pipe-detail">Chat role streams progressive primitives into window.LC3D.</p>
+              </div>
+              <div class="pipe-stage">
+                <span class="pipe-kicker">3. Engines Supported</span>
+                <span id="pipe-engines" class="pipe-value">Studio · T3 Pi · T3 Maple</span>
+                <p id="pipe-engines-desc" class="pipe-detail">Identical 0-screenshot HTML/WebGL generation across all 3 engines.</p>
+              </div>
+              <div id="pipe-safety-card" class="pipe-stage">
+                <span class="pipe-kicker">4. Safety &amp; Privacy Gates</span>
+                <span id="pipe-safety" class="pipe-value">WKWebView CSP 'none' · Zero-Cloud</span>
+                <p id="pipe-safety-desc" class="pipe-detail">Static HTML sanitization, network APIs neutralized, Esc dismisses.</p>
+              </div>
+            </div>
+            <div id="sim-trace" class="sim-trace"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 3: SEARCHABLE, FILTERABLE FEATURE CATALOG -->
+      <section id="feature-explorer" class="section" aria-labelledby="explorer-heading">
+        <div class="section-head">
+          <div>
+            <h2 id="explorer-heading">3. Complete Feature &amp; Command Explorer</h2>
+            <p>
+              Filter by capability category, engine guarantee, or search any keyword, hotkey, or phrase. Click any quoted phrase to copy it to your clipboard.
+            </p>
+          </div>
+        </div>
+
+        <div class="explorer-toolbar" role="region" aria-label="Feature filters and search">
+          <div class="search-engine-row">
+            <div class="search-field">
+              <label class="sim-label" for="feature-search">Search features, phrases, shortcuts, or settings:</label>
+              <input id="feature-search" class="sim-input" type="search" placeholder="Try: Bangla, Holo, System-1, notch, SendGuard, Bear, tab 3, CAM++..." autocomplete="off">
+            </div>
+            <div class="engine-filter-group" role="group" aria-label="Engine and local capability filter">
+              <button class="filter-pill" type="button" data-engine-filter="all" aria-pressed="true">All Engines</button>
+              <button class="filter-pill" type="button" data-engine-filter="maple" aria-pressed="false">Works on Maple</button>
+              <button class="filter-pill" type="button" data-engine-filter="zero-llm" aria-pressed="false">Zero-LLM Local</button>
+            </div>
+          </div>
+
+          <div class="category-pills" role="group" aria-label="Feature categories">
+            <button class="filter-pill" type="button" data-cat-filter="all" aria-pressed="true">All</button>
+            <button class="filter-pill" type="button" data-cat-filter="voice" aria-pressed="false">Voice &amp; Multilingual</button>
+            <button class="filter-pill" type="button" data-cat-filter="screen" aria-pressed="false">Screen, Ink &amp; 2D/3D</button>
+            <button class="filter-pill" type="button" data-cat-filter="drive" aria-pressed="false">Computer Use &amp; Drive</button>
+            <button class="filter-pill" type="button" data-cat-filter="instant" aria-pressed="false">Zero-LLM Instant Commands</button>
+            <button class="filter-pill" type="button" data-cat-filter="advocate" aria-pressed="false">Silent Advocate &amp; Answer Cue</button>
+            <button class="filter-pill" type="button" data-cat-filter="productivity" aria-pressed="false">Browser, Email &amp; Media</button>
+            <button class="filter-pill" type="button" data-cat-filter="safety" aria-pressed="false">Privacy, Safety &amp; Self-Test</button>
+          </div>
+
+          <div class="explorer-status-bar">
+            <span id="explorer-count" aria-live="polite">Showing 33 of 33 features</span>
+            <button id="clear-filters" class="btn" type="button" hidden>Reset Filters</button>
+          </div>
+        </div>
+
+        <div id="feature-grid" class="feature-grid"></div>
+        <div id="empty-state" class="empty-state" hidden>
+          <h3>No matching features found</h3>
+          <p>Try clearing your search query or switching back to <strong>All</strong> categories and engines.</p>
+          <button id="empty-reset-btn" class="btn btn-primary" type="button">Show All 33 Features</button>
+        </div>
+        <div id="copy-announce" class="sr-only" aria-live="polite"></div>
+      </section>
+
+      <!-- SECTION 4: 3-BACKEND PARITY QUICK REFERENCE -->
+      <section id="engine-parity" class="section" aria-labelledby="parity-heading">
+        <div class="section-head">
+          <div>
+            <h2 id="parity-heading">4. 3-Backend Parity Quick Reference</h2>
+            <p>
+              Assign Studio Broker, T3 Pi, and T3 Maple independently per role (<strong>Chat</strong>, <strong>Vision</strong>, <strong>Pointing</strong>, <strong>Drive</strong>, plus <strong>Advocate</strong> override) — or enable Maple-only mode for <code>0%</code> Mac Studio GPU load.
+            </p>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="parity-table">
+            <caption>Capability parity across Studio Broker, T3 Pi, and T3 Maple</caption>
+            <thead>
+              <tr>
+                <th scope="col">Capability</th>
+                <th scope="col">Studio Broker (<code>127.0.0.1:8895/v1</code>)</th>
+                <th scope="col">T3 Pi (<code>~/.local/bin/pi-t3</code>)</th>
+                <th scope="col">T3 Maple (<code>~/.local/bin/pi-maple</code>)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">Voice &amp; Text Chat + Notch</th>
+                <td>Full streaming SSE, thinking toggle, custom profiles, Chat History Notch</td>
+                <td>Full warm JSON-RPC worker + proactive pre-warm &amp; model/thinking RPC cache</td>
+                <td>Full warm JSON-RPC worker (<code>0%</code> Studio GPU) + pre-warm &amp; RPC cache</td>
+              </tr>
+              <tr>
+                <th scope="row">Screen &amp; Circled-Ink Reading</th>
+                <td>Native VLM vision (<code>supportsVision</code>) + <code>On-device OCR + Page AX</code> on text models</td>
+                <td>Native VLM vision + <code>On-device OCR + Page AX</code> fallback for text models</td>
+                <td><code>On-device OCR + Page AX</code> (<code>Screen→OCR</code> + <code>Ink→OCR</code>, <code>0</code> images)</td>
+              </tr>
+              <tr>
+                <th scope="row">Cursor Pointing &amp; Clicking</th>
+                <td>First-class <code>Holo-3.1</code> / <code>Qwen3.6</code> / <code>UI-TARS</code> / <code>OS-Atlas</code> (<code>[0,1000]</code>, <code>0.0</code> temp, 2-pass crop-zoom) or <code>AX + On-device OCR</code></td>
+                <td>Native grounding/vision model + 2-pass crop-zoom or <code>AX + On-device OCR</code></td>
+                <td><code>AX + On-device OCR</code> (<code>Point→AX+OCR</code> / <code>Click→AX+OCR</code> / <code>Draw→AX+OCR</code>, <code>0</code> images) + <code>PointSnapper</code></td>
+              </tr>
+              <tr>
+                <th scope="row">Computer Use / Drive</th>
+                <td><code>Vision + AX</code> (or <code>AX-only</code>), System-1 sidecar or pinned <code>oMLX</code> 1-token logprobs, streaming line-actions (<code>-66.7%</code> TTFA), <code>Esc × 2</code></td>
+                <td><code>Vision + AX</code> or <code>AX-only</code>, System-1 fast choice, streaming line-actions, Trust Policies, Pause/Steer/Undo</td>
+                <td><code>AX-only</code> (<code>[e1]..[eN]</code> up to <code>3,600</code> chars, System-1 <code>.auto</code> clamps to <code>.sidecarOnly</code> at <code>0%</code> Studio load, <code>0</code> images)</td>
+              </tr>
+              <tr>
+                <th scope="row">Zero-LLM Desktop &amp; Direct Dictation</th>
+                <td><code>&lt; 15 ms</code>, <code>0</code> LLM calls (tabs, nav, zoom, scroll repeat, undo/redo, double/right click, copy screenshot, direct dictate)</td>
+                <td><code>&lt; 15 ms</code>, <code>0</code> LLM calls (identical deterministic execution)</td>
+                <td><code>&lt; 15 ms</code>, <code>0</code> LLM calls (identical deterministic execution)</td>
+              </tr>
+              <tr>
+                <th scope="row">In-Place Selection Rewrite</th>
+                <td><code>0</code> images, EN + বাংলা via <code>AXSelectedText</code> / clipboard-preserving <code>Cmd+V</code></td>
+                <td><code>0</code> images, EN + বাংলা (full parity)</td>
+                <td><code>0</code> images, EN + বাংলা (full parity)</td>
+              </tr>
+              <tr>
+                <th scope="row">2D Sketch &amp; 3D WebGL Stage</th>
+                <td><code>0</code> images, streaming Rough-style 2D + offline WebGL1 <code>window.LC3D</code></td>
+                <td><code>0</code> images, full 2D &amp; 3D Stage parity</td>
+                <td><code>0</code> images, full 2D &amp; 3D Stage parity</td>
+              </tr>
+              <tr>
+                <th scope="row">Bengali (বাংলা) Voice &amp; Defaults</th>
+                <td><code>Auto</code> checks Studio Speech Server (<code>:8301</code>) &rarr; on-device Whisper + Bengali VITS</td>
+                <td><code>Auto</code> checks Studio Speech Server (<code>:8301</code>) &rarr; on-device Whisper + Bengali VITS</td>
+                <td><code>Auto</code> resolves strictly to <strong>On-Device CPU</strong> (<code>0%</code> Studio load; Speech Server &amp; Apple remain pickable)</td>
+              </tr>
+              <tr>
+                <th scope="row">Silent Advocate &amp; Answer Cue</th>
+                <td><code>Coach</code> | <code>Answer Cue</code> | <code>Both</code>, Dual-World diarization, Claims Ledger, Personal Facts</td>
+                <td>Full 3-mode parity + Dual-World diarization + Personal Facts</td>
+                <td>Full 3-mode parity + Dual-World diarization (ideal for <code>0%</code> Studio GPU live coaching)</td>
+              </tr>
+              <tr>
+                <th scope="row">Full Webpage Q&amp;A &amp; Opt-In Web</th>
+                <td>Full <code>AXWebArea</code> below-the-fold across 8 browsers + opt-in <code>WebReachTool</code></td>
+                <td>Full <code>AXWebArea</code> + opt-in <code>WebReachTool</code></td>
+                <td>Full <code>AXWebArea</code> + opt-in <code>WebReachTool</code> (EN/বাংলা parity)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="callout-grid">
+          <div class="info-callout">
+            <h3>How Text-Only T3 Maple Sees &amp; Points With 0 Images</h3>
+            <p>
+              When a backend advertises <code>input: ["text"]</code> (like <code>pi-maple</code>), LocalClicky never disables Vision or Pointing. Instead, Vision displays <strong>On-device OCR + Page AX</strong> (<code>VNRecognizeTextRequest</code> + full <code>AXWebArea</code> text) and Pointing displays <strong>AX + On-device OCR</strong> (<code>AXBackend.interactiveElements</code> mapped to screenshot coordinates + deduplicated OCR text boxes via <code>TextGroundingContext</code> and <code>PointSnapper</code>). No "Needs vision" dead-end!
+            </p>
+          </div>
+          <div class="info-callout is-amber">
+            <h3>Automatic Failover to Maple (<code>localClicky.autoFailoverToMaple</code>)</h3>
+            <p>
+              Enabled by default: if Studio Broker or T3 Pi is offline, busy, or stalls before its first token, LocalClicky transparently routes that single turn to <strong>T3 Maple</strong> without overwriting your saved model preferences — and keeps Maple failover notices inside the hidden HUD during Silent Advocate runs.
+            </p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <span>LocalClicky Feature &amp; Usage Atlas · 100% offline, zero external assets · <code>docs/features.html</code></span>
+      <span>Jump to: <a href="index.html">Docs Hub</a> · <a href="architecture.html">Architecture &amp; Benchmarks</a> · <a href="course.html">Interactive Course</a></span>
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /* ---------------------------------------------------------------
+         Theme Persistence (shared key: localclicky-docs-theme)
+         --------------------------------------------------------------- */
+      var root = document.documentElement;
+      var themeToggle = document.getElementById("theme-toggle");
+      var THEME_KEY = "localclicky-docs-theme";
+
+      function systemPrefersDark() {
+        return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+      }
+
+      function currentTheme() {
+        var attr = root.getAttribute("data-theme");
+        if (attr === "dark" || attr === "light") return attr;
+        return systemPrefersDark() ? "dark" : "light";
+      }
+
+      function applyTheme(theme, persist) {
+        root.setAttribute("data-theme", theme);
+        var isDark = theme === "dark";
+        themeToggle.setAttribute("aria-pressed", String(isDark));
+        themeToggle.textContent = isDark ? "Switch to Light Theme" : "Switch to Dark Theme";
+        if (persist) {
+          try {
+            window.localStorage.setItem(THEME_KEY, theme);
+          } catch (e) {}
+        }
+      }
+
+      applyTheme(currentTheme(), false);
+
+      themeToggle.addEventListener("click", function () {
+        applyTheme(currentTheme() === "dark" ? "light" : "dark", true);
+      });
+
+      /* ---------------------------------------------------------------
+         Clipboard Copy Helper
+         --------------------------------------------------------------- */
+      var announceEl = document.getElementById("copy-announce");
+
+      function copyText(text, onSuccess) {
+        function fallback() {
+          var ta = document.createElement("textarea");
+          ta.value = text;
+          ta.setAttribute("readonly", "");
+          ta.style.position = "fixed";
+          ta.style.insetInlineStart = "-9999px";
+          document.body.appendChild(ta);
+          ta.select();
+          var ok = false;
+          try {
+            ok = document.execCommand("copy");
+          } catch (e) {
+            ok = false;
+          }
+          document.body.removeChild(ta);
+          if (ok) onSuccess();
+        }
+
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(onSuccess, fallback);
+        } else {
+          fallback();
+        }
+      }
+
+      /* ---------------------------------------------------------------
+         Feature Catalog (32 verified features across 7 categories)
+         --------------------------------------------------------------- */
+      var CATEGORY_META = {
+        voice: { label: "Voice & Multilingual", pill: "pill-blue" },
+        screen: { label: "Screen, Ink & 2D/3D", pill: "pill-violet" },
+        drive: { label: "Computer Use & Drive", pill: "pill-amber" },
+        instant: { label: "Zero-LLM Instant Commands", pill: "pill-emerald" },
+        advocate: { label: "Silent Advocate & Answer Cue", pill: "pill-violet" },
+        productivity: { label: "Browser, Email & Media", pill: "pill-blue" },
+        safety: { label: "Privacy, Safety & Self-Test", pill: "pill-coral" }
+      };
+
+      var FEATURES = [
+        /* --- Voice & Multilingual (5) --- */
+        {
+          id: "hold-vs-tap-ptt",
+          category: "voice",
+          title: "Hold vs. Tap-to-Toggle Dictation (⌃⌥)",
+          speed: "Global CGEvent · 0 ms Prefetch",
+          speedTone: "pill-blue",
+          zeroLlm: false,
+          maple: true,
+          engines: ["Studio", "Pi", "Maple"],
+          what: "Choose between classic Hold-to-Talk or Press-to-Start/Stop tap-toggle on Control + Option, with speculative AX + screenshot capture starting right at key-down.",
+          how: "Hold ⌃⌥ while speaking and release to send, or switch to Press to start / stop for longer English or Bengali prompts.",
+          phrases: ["Hold ⌃⌥ → speak → release", "Tap ⌃⌥ once to start, tap again to send"],
+          settings: "Panel → Voice & Language → Dictation trigger mode"
+        },
+        {
+          id: "bilingual-en-bn",
+          category: "voice",
+          title: "Bilingual English & Bengali (বাংলা) + Banglish",
+          speed: "Streaming · Unicode + Dari (।)",
+          speedTone: "pill-violet",
+          zeroLlm: false,
+          maple: true,
+          engines: ["Studio", "Pi", "Maple"],
+          what: "Detects Bengali script, Romanized Banglish, 3-turn sticky Bengali context, and natural voice switch directives—locking Whisper to bn and replying strictly in Bengali Unicode script across chat, screen/OCR, web, and stage narration.",
+          how: "Speak directly in Bengali, ask in Banglish, or say a switch phrase to persist বাংলা mode until you switch back to English.",
+          phrases: ["respond to me in Bangla", "বাংলায় কথা বলো", "switch back to English"],
+          settings: "Panel → Voice & Language → Spoken language (Auto / EN / বাংলা)"
+        },
+        {
+          id: "on-device-cpu-voice",
+          category: "voice",
+          title: "On-Device CPU Whisper, Kokoro, Piper & Bengali VITS",
+          speed: "100% CPU · sherpa-onnx v1.13.3",
+          speedTone: "pill-emerald",
+          zeroLlm: false,
+          maple: true,
+          engines: ["Studio", "Pi", "Maple"],
+          what: "In-process sherpa-onnx speech stack: Whisper CPU with WhisperTokenUTF8Bridge (PUA shadow escape for Bengali BPE), trailing-silence padding, and Kokoro-82M / Piper Ryan / vits-coqui-bn-custom_female TTS with email expansion & anti-blabber guards.",
+          how: "Run ./scripts/fetch-bengali-voice.sh once (add --kokoro for Kokoro-82M English TTS); works offline with zero Studio load.",
+          phrases: ["./scripts/fetch-bengali-voice.sh", "./scripts/fetch-bengali-voice.sh --kokoro"],
+          settings: "Panel → Voice & Language → STT / TTS → On-Device CPU"
+        },
+        {
+          id: "speech-server-maple-default",
+          category: "voice",
+          title: "Studio Speech Server (:8301) & Maple 0% Studio Default",
+          speed: "0% Studio GPU in Maple Mode",
+          speedTone: "pill-emerald",
+          zeroLlm: false,
+          maple: true,
+          engines: ["Studio", "Pi", "Maple"],
+          what: "Independent STT and TTS pickers route between Auto, Studio Speech Server (127.0.0.1:8301 whisper-large-v3-turbo + svara-tts), On-Device CPU, and Apple Built-In. In T3 Maple mode, Auto resolves strictly to On-Device CPU.",
+          how: "Select Use T3 Maple for 0% Mac Studio load automatically, or explicitly pin STT/TTS per engine anytime.",
+          phrases: ["Use T3 Maple (Auto → On-Device CPU)", "which voice stack am I using right now?"],
+          settings: "Panel → Voice & Language → Speech-to-Text / Text-to-Speech"
+        },
+        {
+          id: "continuous-live-companion",
+          category: "voice",
+          title: "Continuous Live Companion (⇧⌃Space)",
+          speed: "Hands-Free VAD · 0 Idle LLM Calls",
+          speedTone: "pill-blue",
+          zeroLlm: false,
+          maple: true,
+          engines: ["Studio", "Pi", "Maple"],
+          what: "Hands-free two-way conversation with automatic 0.55 s post-speech echo gating, EN/BN filler filtering, on-demand screen/Safari watching only after you speak, and automatic Drive triggering.",
+          how: "Press ⇧⌃Space to start, speak naturally, and press again or say an English or Bengali stop command to end.",
+          phrases: ["stop live mode", "লাইভ মোড বন্ধ করো", "pause listening"],
+          settings: "Panel → Live Companion shortcut (localClicky.liveCompanionShortcut)"
+        },
+
+        /* --- Screen, Ink & 2D/3D (5) --- */
+        {
+          id: "live-ink-ocr",
+          category: "screen",
+          title: "Live Ink Circling & Underlining (VLM or Maple OCR)",
+          speed: "Tight Crop · 0 Images on Maple",
+          speedTone: "pill-violet",
+          zeroLlm: false,
+          maple: true,
+          engines: ["Studio", "Pi", "Maple"],
+          what: "Move your mouse while holding ⌃⌥ to draw yellow ink circles or underlines directly over screen content. Vision models see the marked crop; text-only models (including T3 Maple) read exact words inside the ink via on-device Apple Vision OCR.",
+          how: "Hold ⌃⌥, circle an error, diff, or UI term with your mouse, and ask what it is or tell LocalClicky to explain it.",
+          phrases: ["what is this?", "what does this say?", "how many lines changed here?"],
+          settings: "Panel → Models → Vision (VLM or On-device OCR + Page AX)"
+        },
+        {
+          id: "blue-cursor-pointing",
+          category: "screen",
+          title: "Blue Cursor Pointing, Clicking & Point-Then-Draw",
+          speed: "3.6 px Retina · 2-Pass Crop-Zoom",
+          speedTone: "pill-blue",
+          zeroLlm: false,
+          maple: true,
+          engines: ["Studio", "Pi", "Maple"],
+          what: "Flies the blue cursor to buttons, inputs, or window title bars using Holo-3.1 / Qwen3.6 / UI-TARS / OS-Atlas ([0,1000] norm, 0.0 temp + conditional 2-pass crop-zoom) or zero-image AX + On-device OCR on Maple, snapped to real AX controls.",
+          how: "Ask where a button is, command a click, ask to circle a control, or say a bare follow-up like \"again\" right after a point turn.",
+          phrases: ["where do I click to export PDF?", "circle the Save button", "point out to me again"],
+          settings: "Panel → Models → Pointing (· Grounder or AX + On-device OCR)"
+        },
+        {
+          id: "hand-drawn-2d-sketch",
+          category: "screen",
+          title: "2D Hand-Drawn Animated Sketches (Keep, Add, Undo)",
+          speed: "Streaming · 120 FPS · 0 Images",
+          speedTone: "pill-violet",
+          zeroLlm: false,
+          maple: true,
+          engines: ["Studio", "Pi", "Maple"],
+          what: "Draws deterministic template shapes (0 LLM) or step-by-step animated Rough-style diagrams on your Chat model with 5 semantic colors, motion effects (flow/pulse/move/orbit), and a Pause/Replay/Keep/Clear pill.",
+          how: "Enable Let Clicky draw, ask for a diagram or template figure, then keep and grow it across follow-up turns.",
+          phrases: ["sketch out how DNS works", "keep it", "add a cache layer", "describe the sketch"],
+          settings: "Panel → Overlay & Web → Let Clicky draw (beta)"
+        },
+        {
+          id: "interactive-3d-stage",
+          category: "screen",
+          title: "Interactive 3D WebGL Stage (window.LC3D)",
+          speed: "Streaming PBR · 0 Cloud · 0 Images",
+          speedTone: "pill-violet",
+          zeroLlm: false,
+          maple: true,
+          engines: ["Studio", "Pi", "Maple"],
+          what: "Opens an 820 × 520 floating dark-glass WKWebView locked down with CSP default-src 'none', streaming 3D primitives from blueprint wireframe to solid PBR materials in real time with drag-to-orbit, scroll-to-zoom, 0.5×/1×/2× playback, and Replay.",
+          how: "Say \"in 3D\" / \"3D model of...\" or ask about mechanical, anatomical, or math subjects (or say \"in 2D\" to force a flat sketch).",
+          phrases: ["do a 3d rendering of a cat", "simulate gradient descent in 3D", "show how a V8 engine works"],
+          settings: "Panel → Overlay & Web → Let Clicky draw (uses Chat role)"
+        },
+        {
+          id: "chat-history-notch",
+          category: "screen",
+          title: "Top-Center Chat History Notch (Text + Voice)",
+          speed: "y = 0 Flush · 50 Turns · Silent Default",
+          speedTone: "pill-emerald",
+          zeroLlm: false,
+          maple: true,
+          engines: ["Studio", "Pi", "Maple"],
+          what: "A 176 × 24 pt dark-glass pull-down pill flush below the menu bar. Hover (70 ms) for a 468 pt 50-turn transcript with ⚡ Local · 0 LLM badges, Copy, Copy All, Pin, and 2-tap Clear?, or click to type via the unified pipeline without speaking.",
+          how: "Click the top-center pill, type in the 1…4-line composer (Return sends, Esc restores focus), and toggle Speak Aloud only when wanted.",
+          phrases: ["can I type to you?", "how do I see my chat history?"],
+          settings: "Panel → Overlay & Web → Top-center chat history notch (ON)"
+        },
+
+        /* --- Computer Use & Drive (6) --- */
+        {
+          id: "natural-form-fill-drive",
+          category: "drive",
+          title: "Natural Form Filling, Batching & Personal Facts",
+          speed: "Multi-Field Batch · Vision+AX / AX-only",
+          speedTone: "pill-amber",
+          zeroLlm: false,
+          maple: true,
+          engines: ["Studio", "Pi", "Maple"],
+          what: "Runs unified Computer Use / Drive directly from Talk (⌃⌥) or Live Companion (⇧⌃Space) with no separate hotkey—batching multi-field typing, native AXMenuBar menu calls, drag, hover, and local Personal Facts.",
+          how: "Speak naturally with action phrasing like \"fill out\", \"do this for me\", \"type ... into ...\", or multi-step app chains.",
+          phrases: ["fill out the contact form at the bottom", "open Safari and search for flights", "do that for me"],
+          settings: "Panel → Models → Drive + Computer Use (Drive) drawer"
+        },
+        {
+          id: "system1-fast-choice",
+          category: "drive",
+          title: "System-1 Fast Choice (91 ms Logprobs / :8311 Sidecar)",
+          speed: "91 ms System-1 · 0 Extra VRAM",
+          speedTone: "pill-emerald",
+          zeroLlm: false,
+          maple: true,
+          engines: ["Studio", "Pi", "Maple"],
+          what: "Bounded 2..52-ref click turns (shortlisted from up to 500 AX elements) skip the heavy Drive LLM under Balanced 0.72/0.20 abstention via pinned gemma-4-e4b 1-token logprobs or optional 127.0.0.1:8311 sidecar (Maple .auto clamps to sidecar-only).",
+          how: "Works automatically during Drive turns and displays a subtle \"System-1 · XX ms\" phase badge inside DriveRunPanel.",
+          phrases: ["scripts/run-systemone-sidecar.sh", "swift run localbrain-harness --cua-bench"],
+          settings: "ModelPreferences.systemOneBackendMode (.auto default)"
+        },
+        {
+          id: "streaming-line-actions",
+          category: "drive",
+          title: "Streaming Line-Action Execution (-66.7% TTFA)",
+          speed: "-66.7% TTFA · Up to 6 Actions/Turn",
+          speedTone: "pill-amber",
+          zeroLlm: false,
+          maple: true,
+          engines: ["Studio", "Pi", "Maple"],
+          what: "StreamingActionLineParser executes compact one-line actions (click_ref, type_ref, key, menu) as the model decodes line by line—cutting 3-action batch TTFA from 0.30 s to 0.10 s while stripping <think> tags and halting on invalid lines.",
+          how: "Active automatically on every Drive turn across Studio Broker, T3 Pi, and T3 Maple with full per-action RiskGate checks.",
+          phrases: ["fill out name, email, and company in the form", "open File menu and click Export"],
+          settings: "Built into AgentWorld.askModelStreaming (automatic)"
+        },
+        {
+          id: "speculative-prefetch-poller",
+          category: "drive",
+          title: "Speculative PTT 0 ms Prefetch & Adaptive AXSettlePoller",
+          speed: "0 ms Observe · Batched Single-IPC AX",
+          speedTone: "pill-blue",
+          zeroLlm: false,
+          maple: true,
+          engines: ["Studio", "Pi", "Maple"],
+          what: "Starts AX + screenshot harvesting the moment you press ⌃⌥ so Step-1 observe finishes in 0 ms after speech ends, then uses single-IPC AXSnapshotReadCache and adaptive AXSettlePoller instead of fixed UI sleeps.",
+          how: "Press ⌃⌥ directly over the app you want to automate; DriveLoopGuard also detects oscillations and empty scrolls automatically.",
+          phrases: ["go ahead and sign in to my dashboard", "click the Export PDF menu item"],
+          settings: "Built into BuddyDictationManager & AgentLoop"
+        },
+        {
+          id: "drive-steer-dryrun",
+          category: "drive",
+          title: "Mid-Flight Pause / Steer / Undo & Dry-Run Mode",
+          speed: "Live Telemetry · GhostPointerWindow",
+          speedTone: "pill-amber",
+          zeroLlm: false,
+          maple: true,
+          engines: ["Studio", "Pi", "Maple"],
+          what: "While Drive runs, DriveRunPanel shows Step N/M, Batch i/k, and System-1 latency alongside live Pause / Resume, Steer, and Undo controls. Global Dry-Run previews actions via amber DRY-RUN · NO CLICKS badges and a dashed amber GhostPointerWindow.",
+          how: "Toggle Drive dry-run (plan only) to rehearse any multi-step workflow safely with zero real clicks or typing.",
+          phrases: ["Pause / Steer / Undo inside DriveRunPanel", "Enable Drive dry-run (plan only)"],
+          settings: "Panel → Computer Use (Drive) → Drive dry-run (plan only)"
+        },
+        {
+          id: "drive-trust-and-skills",
+          category: "drive",
+          title: "Per-App Trust Policies & 10 Built-In SKILL.md Hints",
+          speed: "Host-Scoped · Custom Override Folder",
+          speedTone: "pill-blue",
+          zeroLlm: false,
+          maple: true,
+          engines: ["Studio", "Pi", "Maple"],
+          what: "Soft consent cards offer Always in <App> (host-scoped for websites, revocable as chips in the Drive drawer; SendGuard, passwords, payments, delete, and newline/tab-submit remain non-trustable). Ships 10 built-in App/Site SKILL.md spatial hints.",
+          how: "Click Always in <App> on routine consent cards, or customize hints in ~/Library/Application Support/LocalClicky/app-skills/*/SKILL.md.",
+          phrases: ["Always in <App> on consent card", "Open Folder in App Skills row"],
+          settings: "Panel → Computer Use (Drive) → Trust chips & App Skills → Open Folder"
+        },
+
+        /* --- Zero-LLM Instant Commands (4) --- */
+        {
+          id: "instant-tabs-nav-zoom",
+          category: "instant",
+          title: "Instant Tabs, Navigation & Zoom (< 15 ms, 0 LLM)",
+          speed: "0 LLM · < 15 ms",
+          speedTone: "pill-emerald",
+          zeroLlm: true,
+          maple: true,
+          engines: ["Studio", "Pi", "Maple"],
+          what: "DesktopCommandPlanner executes tab switching, browser/app back & forward, and zoom commands deterministically without waking any model—tagged with an emerald ⚡ Local · 0 LLM badge in the Chat History Notch.",
+          how: "Speak or type any short navigation command from any app; works identically even if all LLM engines are offline.",
+          phrases: ["next tab", "previous tab", "tab 3", "go back", "zoom in", "reset zoom"],
+          settings: "Built-in · DesktopCommandPlanner (.desktopCommand)"
+        },
+        {
+          id: "instant-scroll-undo",
+          category: "instant",
+          title: "Stateful Scrolling (15 s Repeat) & Undo / Redo",
+          speed: "0 LLM · < 15 ms",
+          speedTone: "pill-emerald",
+          zeroLlm: true,
+          maple: true,
+          engines: ["Studio", "Pi", "Maple"],
+          what: "Scrolls immediately and keeps \"a little more\" armed for 15 seconds strictly after a confirmed local scroll (never hijacking a general question). Also dispatches cmd+z / cmd+shift+z for undo/redo.",
+          how: "Say \"scroll down a bit\", then say \"a little more\" within 15 s—or say \"undo that\" / \"redo that\".",
+          phrases: ["scroll down a bit", "a little more", "scroll up", "undo that", "redo that"],
+          settings: "Built-in · DesktopScrollRepeatState (15 s TTL)"
+        },
+        {
+          id: "instant-pointer-screenshot",
+          category: "instant",
+          title: "Bare Pointer Clicks & Instant Copy Screenshot",
+          speed: "0 LLM · < 15 ms",
+          speedTone: "pill-emerald",
+          zeroLlm: true,
+          maple: true,
+          engines: ["Studio", "Pi", "Maple"],
+          what: "Executes bare double-click or right-click at your current cursor without moving away or invoking a model, and copies a clean screenshot straight to your clipboard.",
+          how: "Hover your mouse where you want to act and speak \"double click\" or \"right click\", or say \"copy screenshot\" anytime.",
+          phrases: ["double click", "right click", "copy screenshot"],
+          settings: "Built-in · DesktopCommandPlanner (SendGuard-checked)"
+        },
+        {
+          id: "direct-dictate-rewrite",
+          category: "instant",
+          title: "Direct Dictation (0 LLM) & In-Place Rewrite (EN + বাংলা)",
+          speed: "0 LLM Dictate · 0 Images Rewrite",
+          speedTone: "pill-emerald",
+          zeroLlm: true,
+          maple: true,
+          engines: ["Studio", "Pi", "Maple"],
+          what: "VoiceWritingIntent inserts spoken text straight into the focused field with 0 LLM calls (\"dictate ...\" / \"type ...\"), or transforms highlighted text in place via AXSelectedText (with clipboard-preserving Cmd+V fallback) in English and Bengali.",
+          how: "Say \"dictate ...\" into any input, or select text first and ask to shorten, fix grammar, change tone, or translate.",
+          phrases: ["dictate see you at 5", "type npm test", "make this shorter and friendlier", "translate this to Bengali"],
+          settings: "Built-in · Protected by AXSecureFieldGate on password fields"
+        },
+
+        /* --- Silent Advocate & Answer Cue (4) --- */
+        {
+          id: "silent-coach-mode",
+          category: "advocate",
+          title: "Silent Coach Mode (FOR YOU + SAY TO THEM)",
+          speed: "Silent HUD · Stream-First · 24 Claims",
+          speedTone: "pill-violet",
+          zeroLlm: false,
+          maple: true,
+          engines: ["Studio", "Pi", "Maple"],
+          what: "Listens passively on ⌥⇧Space with presets (Medical / Practitioner, Negotiation / Sales, Technical / Review, Custom), a 24-item Claims Ledger, 1.2 s coalescing, 1-token NOOP silence bias (~75%), and live streaming cards separating boxed FOR YOU · WHY IT'S A FLAG from SAY TO THEM.",
+          how: "Enter brief details in Silent Advocate & Answer Cue, press ⌥⇧Space, and keep your eyes on the non-activating screen-share-invisible HUD.",
+          phrases: ["Medical / Practitioner preset", "Negotiation / Sales preset", "Technical / Review preset"],
+          settings: "Panel → Silent Advocate & Answer Cue drawer"
+        },
+        {
+          id: "answer-cue-tactical-moves",
+          category: "advocate",
+          title: "Live Answer Cue & 6 Tactical Conversational Moves",
+          speed: "0.25 s Fast Floor · Live Bullets",
+          speedTone: "pill-violet",
+          zeroLlm: false,
+          maple: true,
+          engines: ["Studio", "Pi", "Maple"],
+          what: "Detects incoming EN/BN questions (skipping the 1.2 s Coach wait) and streams 2–4 crisp bullets while choosing and color-coding the smartest move: ANSWER CUE (violet), STAY SILENT (coral, omits Say:), PAUSE · TAKE A BEAT / SLOW DOWN (amber), or ASK BACK / REFRAME (sky).",
+          how: "Pick Answer Cue (or Both) in the panel or click Answer directly on the floating HUD pill mid-call.",
+          phrases: ["ANSWER CUE (violet)", "STAY SILENT (coral)", "ASK BACK / REFRAME (sky)"],
+          settings: "HUD Pill → Answer / Both · Panel → Silent Advocate & Answer Cue"
+        },
+        {
+          id: "hybrid-both-personal-facts",
+          category: "advocate",
+          title: "Hybrid Both Mode & Local Personal Quick Facts",
+          speed: "Strict Grounding · \"Not in your notes\"",
+          speedTone: "pill-amber",
+          zeroLlm: false,
+          maple: true,
+          engines: ["Studio", "Pi", "Maple"],
+          what: "Both mode fast-tracks questions through streaming Answer Cue while checking statements via Coach. Personal Quick Facts stores your work history, dates, meds, or bio strictly in local UserDefaults—reporting \"Not in your notes\" instead of guessing missing personal facts.",
+          how: "Add key dates or notes in Personal Quick Facts once; general/technical questions use model knowledge while personal questions stay strictly grounded.",
+          phrases: ["Add bio / dates / meds in Personal Quick Facts", "Both (Coach + Answer Cue)"],
+          settings: "Panel → Silent Advocate & Answer Cue → Personal Quick Facts"
+        },
+        {
+          id: "dual-world-diarization",
+          category: "advocate",
+          title: "Dual-World Automatic Diarization & Multi-Ally Voiceprints",
+          speed: "< 15 ms CAM++ · Up to 6 Allies",
+          speedTone: "pill-blue",
+          zeroLlm: false,
+          maple: true,
+          engines: ["Studio", "Pi", "Maple"],
+          what: "Replaces manual speaker locks across both worlds: ScreenCaptureKit separates remote Zoom/Meet call audio ([Counterparty]) with 3.0 s EN/BN echo deduplication, while neural CAM++ + DSP profiles recognize up to 6 \"Our Side\" voices (Me, Wife, allies) at 0 LLM calls under the Our-Side Loyalty Rule.",
+          how: "Enable Capture call audio (Zoom / Meet) and train 3 phrases per ally under Our Side Voices; HUD pill shows live status like Mic + Call · 2 Voices.",
+          phrases: ["Train My Voice (3 phrases)", "+ Train Wife", "+ Add Ally Voice"],
+          settings: "Panel → Silent Advocate & Answer Cue → Our Side Voices"
+        },
+
+        /* --- Browser, Email & Media (4) --- */
+        {
+          id: "full-page-browser-qa",
+          category: "productivity",
+          title: "Full-Page Browser Q&A (8 Browsers, Below the Fold)",
+          speed: "Local AXWebArea · 0 Cloud · No Scroll",
+          speedTone: "pill-blue",
+          zeroLlm: false,
+          maple: true,
+          engines: ["Studio", "Pi", "Maple"],
+          what: "Reads the complete open webpage in document order—including sections scrolled below the viewport—across Safari, Chrome, Brave, Edge, Arc, Orion, Firefox, and Dia with zero scrolling, zero focus steal, and zero screenshots.",
+          how: "Keep any supported browser open (or visible behind the panel) and ask about the page, pricing, or bottom-of-page details.",
+          phrases: ["summarize this page", "what does the bottom of this page say about pricing?", "in Safari, what are the key takeaways?"],
+          settings: "Diagnostic CLI: swift run localbrain-harness --probe-browser-page"
+        },
+        {
+          id: "email-drafts-never-send",
+          category: "productivity",
+          title: "Gmail & Fastmail Unsent Drafts + Reply Composer",
+          speed: "Never Sends · SendGuard Locked",
+          speedTone: "pill-blue",
+          zeroLlm: false,
+          maple: true,
+          engines: ["Studio", "Pi", "Maple"],
+          what: "Generates the email body locally and opens a fresh Gmail compose window, fills an already-open Chrome Gmail draft, replies to a specific sender thread in Gmail, or opens Fastmail mailto:—always ending unsent.",
+          how: "Name the recipient and message (or say \"reply to bob in my gmail\"); review and click Send yourself.",
+          phrases: ["draft an email to bob saying I'll send the deck tonight", "draft a reply to bob in my gmail", "use the current draft"],
+          settings: "Built-in · EmailDraftPlanner + SendGuard"
+        },
+        {
+          id: "youtube-background-play",
+          category: "productivity",
+          title: "YouTube Background Playback (Chrome AX + Audio Verify)",
+          speed: "0 LLM · Confirmation Card",
+          speedTone: "pill-emerald",
+          zeroLlm: true,
+          maple: true,
+          engines: ["Studio", "Pi", "Maple"],
+          what: "Makes one cookie-free search lookup on YouTube, asks confirmation naming the picked video title, opens Chrome in the background (or foreground if requested), presses Play via AXPress without moving your cursor, and verifies Chrome tab audio.",
+          how: "Ask to play a video on YouTube; press Return or say \"yes\" on the confirmation card to start playback behind your active app.",
+          phrases: ["play backstreet boys in youtube in background", "go to youtube and play lo-fi beats", "play it in the foreground"],
+          settings: "Built-in · YouTubeDirectSearch + MediaRunMachine"
+        },
+        {
+          id: "bear-spotify-timers-sites",
+          category: "productivity",
+          title: "Bear Notes, Spotify, Timers, Custom Sites & Clipboard/Side-Text",
+          speed: "0 LLM Actions · Deterministic",
+          speedTone: "pill-emerald",
+          zeroLlm: true,
+          maple: true,
+          engines: ["Studio", "Pi", "Maple"],
+          what: "Creates/appends tagged Bear notes, controls Spotify desktop playback, runs spoken countdown timers, opens user-defined Custom Spoken Sites, copies the last answer, or shows tight copyable text beside the blue cursor (\"give me X in text\").",
+          how: "Speak any productivity command directly; configure custom URLs via localClicky.customSites defaults.",
+          phrases: ["write a note in bear: groceries milk eggs coffee", "set a timer for 4 minutes", "play Despacito on Spotify", "give me that in text", "copy your answer"],
+          settings: "Custom sites: defaults write com.localclicky.LocalClicky localClicky.customSites"
+        },
+
+        /* --- Privacy, Safety & Self-Test (4) --- */
+        {
+          id: "self-introspection",
+          category: "safety",
+          title: "Built-In Self-Introspection (LocalClickySelfGuide)",
+          speed: "0 Images · Live Runtime Snapshot",
+          speedTone: "pill-blue",
+          zeroLlm: false,
+          maple: true,
+          engines: ["Studio", "Pi", "Maple"],
+          what: "Whenever you ask LocalClicky about itself, LocalClickySelfGuide injects your live configured shortcuts, active Talk trigger mode, per-role engines, voice stack, notch usage, and Maple OCR/AX mode into the turn.",
+          how: "Never memorize docs—just ask LocalClicky directly by voice or via the top-center Chat History Notch.",
+          phrases: ["what shortcuts do you have?", "which engine and voice stack am I using?", "how does T3 Maple see my screen without images?"],
+          settings: "Automatic via SelfIntrospectionIntent"
+        },
+        {
+          id: "opt-in-web-reach",
+          category: "safety",
+          title: "Opt-In Web Reach (\"checking the web…\" + Page-Gap Toggle)",
+          speed: "Amber WEB Badge · Opt-In Only",
+          speedTone: "pill-amber",
+          zeroLlm: false,
+          maple: true,
+          engines: ["Studio", "Pi", "Maple"],
+          what: "The single opt-in internet exception: only runs when you explicitly ask to search online (or enable Auto web search on page questions, off by default), clearly displaying \"checking the web…\" and an amber WEB badge before local summarization.",
+          how: "Include \"online\" or \"search the web\" when live news is needed, or combine an open webpage with \"also check the web\".",
+          phrases: ["what's the latest on the mars mission online?", "based on this page, also check the web for the latest price"],
+          settings: "Panel → Overlay & Web → Auto web search on page questions (Off)"
+        },
+        {
+          id: "hard-safety-rails",
+          category: "safety",
+          title: "Hard Safety Rails: SendGuard, RiskGate, Secure Fields & Esc × 2",
+          speed: "Non-Overridable · Local-Only",
+          speedTone: "pill-coral",
+          zeroLlm: true,
+          maple: true,
+          engines: ["Studio", "Pi", "Maple"],
+          what: "Refuses \"click send\" outright (SendGuard), requires explicit non-trustable consent on payments/delete/newline-or-tab-submit payloads (RiskGate), blocks password/secure text fields (AXSecureFieldGate), and arms Esc × 2 panic abort + safe drag rollback.",
+          how: "Even with Always in <App> trust granted, destructive actions and Send buttons stay strictly gated; press Esc × 2 anytime to abort.",
+          phrases: ["click send (always refused)", "Esc × 2 within 1.0 s (panic kill switch)"],
+          settings: "Panel → Computer Use (Drive) → InterlockSensitivity (5 / 12 / 16 pt)"
+        },
+        {
+          id: "screen-share-invisibility",
+          category: "safety",
+          title: "Screen-Share Invisibility (sharingType = .none) & Role Profiles",
+          speed: "100% Hidden on Zoom/Meet · Per-Role",
+          speedTone: "pill-coral",
+          zeroLlm: false,
+          maple: true,
+          engines: ["Studio", "Pi", "Maple"],
+          what: "Both the 348 pt menu-bar popover, Chat History Notch, and floating overlays (including Silent Advocate) set window.sharingType = .none so Zoom/Meet screen shares never see them. ModelCreatorSheet lets you build custom per-role profiles including Drive.",
+          how: "Share your screen freely while keeping LocalClicky’s panel, notch, and Silent Advocate HUD visible only to you.",
+          phrases: ["Open panel → New Profile…", "Toggle Advocate (⌥⇧Space) during screen share"],
+          settings: "Enforced across MenuBarPanelManager & all overlay windows"
+        },
+        {
+          id: "autonomous-self-test",
+          category: "safety",
+          title: "Autonomous Self-Test Loop, 13/13 Live E2E & :8311 Sidecar",
+          speed: "1,450 Unit · 33/33 CUA · 13/13 E2E",
+          speedTone: "pill-emerald",
+          zeroLlm: false,
+          maple: true,
+          engines: ["Studio", "Pi", "Maple"],
+          what: "Full verification suite: 1,450 offline unit tests, 6 CUA benchmark suites (33/33 PASS), 13-scenario live Skydive + Hey Clicky E2E test, autonomous multi-backend regression loop (./scripts/self-test-loop.sh --backend all), and optional :8311 System-1 sidecar (VLX / LiquidAI/d1-2B).",
+          how: "Run any command from the repo root to benchmark or verify Studio Broker, T3 Pi, and T3 Maple side-by-side.",
+          phrases: ["./scripts/self-test-loop.sh --backend all", "swift run localbrain-harness --live-e2e --backend studio-broker", "swift run localbrain-harness --cua-bench"],
+          settings: "CLI harnesses in Sources/localbrain-harness & scripts/"
+        }
+      ];
+
+      /* ---------------------------------------------------------------
+         Simulator Logic (mirrors ConversationRouter priority order)
+         --------------------------------------------------------------- */
+      var simInput = document.getElementById("sim-input");
+      var simForm = document.getElementById("sim-form");
+      var ctxSelected = document.getElementById("ctx-selected-text");
+      var ctxScroll = document.getElementById("ctx-recent-scroll");
+      var ctxVision = document.getElementById("ctx-vision-screen");
+      var presetChips = document.querySelectorAll(".preset-chip");
+
+      var pipeRouteCard = document.getElementById("pipe-route-card");
+      var pipeSpeedCard = document.getElementById("pipe-speed-card");
+      var pipeSafetyCard = document.getElementById("pipe-safety-card");
+      var pipeRoute = document.getElementById("pipe-route");
+      var pipeRouteDesc = document.getElementById("pipe-route-desc");
+      var pipeSpeed = document.getElementById("pipe-speed");
+      var pipeSpeedDesc = document.getElementById("pipe-speed-desc");
+      var pipeEngines = document.getElementById("pipe-engines");
+      var pipeEnginesDesc = document.getElementById("pipe-engines-desc");
+      var pipeSafety = document.getElementById("pipe-safety");
+      var pipeSafetyDesc = document.getElementById("pipe-safety-desc");
+      var simTrace = document.getElementById("sim-trace");
+
+      function simulateRoute(raw) {
+        var text = (raw || "").trim();
+        var lower = text.toLowerCase();
+        var hasSel = ctxSelected.checked;
+        var hasScroll = ctxScroll.checked;
+        var hasVision = ctxVision.checked;
+
+        function result(opts) {
+          return opts;
+        }
+
+        if (!lower) {
+          return result({
+            route: "Waiting for input…",
+            routeDesc: "Enter a spoken or typed prompt above to trace ConversationRouter.",
+            speed: "—",
+            speedDesc: "No turn dispatched.",
+            engines: "Studio · T3 Pi · T3 Maple",
+            enginesDesc: "All 3 local backends share the same router.",
+            safety: "100% Local",
+            safetyDesc: "Nothing leaves your Mac.",
+            tone: "default",
+            trace: "Prompt is empty. Type a command or click any preset chip."
+          });
+        }
+
+        // 0) Draft Email & Bear Note
+        if (/^(hey,?\s*)?(draft|write|compose|send)\s+(an?\s+)?(email|reply)\b|\bemail\s+\S+@\S+|\bdraft\s+a\s+reply\b/i.test(lower) && !/\bwhere\b/.test(lower)) {
+          return result({
+            route: ".draftEmail",
+            routeDesc: "EmailDraftPlanner matched before keyword routes so words inside your message cannot hijack it.",
+            speed: "Local Draft + Compose Window",
+            speedDesc: "Chat model writes body locally (or uses your exact words if offline) and opens Gmail / Fastmail compose.",
+            engines: "Studio · T3 Pi · T3 Maple",
+            enginesDesc: "0 screenshots for new drafts; Gmail reply checks AX page readability first.",
+            safety: "SendGuard Locked · Never Sends",
+            safetyDesc: "Ends unsent: \"it is not sent. press send yourself.\"",
+            tone: "default",
+            trace: "0) EmailDraftPlanner.request(transcript) != nil → .draftEmail\n   → Extracts recipient/service (Gmail or Fastmail) → populates unsent compose draft."
+          });
+        }
+
+        if (/\b(write|add|create)\b.*\bin\s+bear\b|^bear\s*:/i.test(lower)) {
+          return result({
+            route: ".bearNote",
+            routeDesc: "BearNotePlanner matched before keyword routes so note text never triggers search or media.",
+            speed: "0 LLM · < 15 ms (URL Scheme)",
+            speedDesc: "Appends or creates the note deterministically via Bear's URL scheme in the background.",
+            engines: "Studio · T3 Pi · T3 Maple",
+            enginesDesc: "No LLM call required; works regardless of active model.",
+            safety: "Background-Safe · Tagged clicky",
+            safetyDesc: "Zero cloud traffic, zero focus steal.",
+            tone: "fast",
+            trace: "0) BearNotePlanner.request(transcript) != nil → .bearNote\n   → Dispatches Bear x-callback-url in background → speaks \"added the note to bear.\""
+          });
+        }
+
+        // SendGuard click refusal & Click/Point detection
+        var isClick = /\b(click|press|tap|hit|double click|double-click|select the|choose the)\b/i.test(lower) && !/\b(where|show me|how do i|how can i)\b/i.test(lower);
+        var targetsSend = /\b(send|submit|send button|send it|press send|click send)\b/i.test(lower);
+
+        if (isClick && targetsSend) {
+          return result({
+            route: ".refuseSend",
+            routeDesc: "wantsClick() + SendGuard.clickTargetsSend() intercepted the command immediately.",
+            speed: "0 LLM · Instant Refusal",
+            speedDesc: "Refused out loud and logged cleanly; no pointer or AX action is ever fired.",
+            engines: "All Engines (Hard-Blocked)",
+            enginesDesc: "Architecturally non-overridable even under Always in <App> trust.",
+            safety: "SendGuard · Non-Overridable Block",
+            safetyDesc: "LocalClicky never clicks Send or submits messages for you.",
+            tone: "warn",
+            trace: "0b) wantsClick == true && SendGuard.clickTargetsSend == true → .refuseSend\n   → Hard architectural refusal. Zero mouse/AX events emitted."
+          });
+        }
+
+        var isPointing = isClick || /\b(point at|point to|point me|point out|point the|show me where|where do i|where should i|where can i|where to click|where is the|where's the|which button|highlight the)\b/i.test(lower);
+
+        // Explicit language switch directive (e.g., "respond to me in Bangla")
+        if (/^(please\s+)?(respond|reply|answer|speak|talk)(\s+to\s+me)?\s+in\s+(bangla|bengali|english)\b|switch(\s+back)?\s+to\s+(english|bangla|bengali)|বাংলায়\s+(কথা|উত্তর)/i.test(lower)) {
+          var toBn = /bangla|bengali|বাংলায়/i.test(lower);
+          return result({
+            route: toBn ? "Language Switch → .bengali" : "Language Switch → .auto (English)",
+            routeDesc: "SpokenLanguageDetector.requestedResponseLanguage updates spokenLanguageMode immediately.",
+            speed: "0 LLM · Instant Mode Confirmation",
+            speedDesc: toBn
+              ? "Locks Whisper to \"bn\" and confirms immediately: \"হ্যাঁ, এখন থেকে আমি বাংলায় উত্তর দেব।\""
+              : "Restores Auto (EN + বাংলা) and confirms: \"sure, i'll respond in english now.\"",
+            engines: "Studio · T3 Pi · T3 Maple",
+            enginesDesc: "Enforces strict Unicode script replies at both system & user-turn boundaries.",
+            safety: "Local Voice Stack · 0% Studio on Maple",
+            safetyDesc: "Maple Auto STT/TTS uses on-device Whisper + Bengali VITS (never contacts :8301).",
+            tone: "fast",
+            trace: "SpokenLanguageDetector.requestedResponseLanguage() matched explicit switch\n→ Persists ModelPreferences.spokenLanguageMode → confirms in target language."
+          });
+        }
+
+        // 1a) Copy last answer / Show text
+        if (/\bcopy\s+(your\s+)?(last\s+)?answer\b|\bput\s+that\s+on\s+my\s+clipboard\b/i.test(lower)) {
+          return result({
+            route: ".copyLastAnswer",
+            routeDesc: "Copies the most recent spoken answer directly to NSPasteboard.",
+            speed: "0 LLM · < 15 ms",
+            speedDesc: "Deterministic clipboard write with spoken confirmation.",
+            engines: "Studio · T3 Pi · T3 Maple",
+            enginesDesc: "Zero model inference needed.",
+            safety: "Zero-Cloud · Local NSPasteboard",
+            safetyDesc: "Tagged ⚡ Local · 0 LLM in Chat History Notch.",
+            tone: "fast",
+            trace: "1a) wantsCopyLastAnswer == true → .copyLastAnswer (0 LLM)"
+          });
+        }
+
+        if (/\bin\s+text\b|\bgive\s+text\b|\bshow\s+me\s+the\s+text\b/i.test(lower)) {
+          return result({
+            route: ".showText",
+            routeDesc: "Renders a concise, copyable answer in the blue side-text beside your cursor.",
+            speed: "Streaming · Text Role",
+            speedDesc: "Respects active EN / বাংলা responseLanguage with 0 screenshots.",
+            engines: "Studio · T3 Pi · T3 Maple",
+            enginesDesc: "Uses Chat role across all 3 local backends.",
+            safety: "Zero-Cloud · sharingType = .none",
+            safetyDesc: "Invisible on screen shares.",
+            tone: "default",
+            trace: "1a2) wantsShowText == true → .showText → side-text bubble beside cursor."
+          });
+        }
+
+        // Computer Use check
+        var isComputerUse = /\b(do this for me|do that for me|go ahead and|fill\s+out|fill\s+in|type\s+.+\s+into|sign\s+in\s+to|download\s+.+\s+from|upload\s+.+\s+to|drive\s+)\b/i.test(lower) || /\bopen\s+\w+\s+and\s+(search|type|fill|click)\b/i.test(lower);
+
+        // DesktopCommand check
+        var isDesktopCmd = /^(next tab|previous tab|prev tab|tab\s+[1-9]|go to tab\s+[1-9]|go back|back|go forward|forward|zoom in|zoom out|reset zoom|actual size|scroll (up|down|left|right).*|undo that|redo that|double click( here)?|right click( here)?|copy screenshot)$/i.test(lower) || (hasScroll && /^(a little more|more|keep going)$/i.test(lower));
+
+        if (!isPointing || isComputerUse) {
+          if (!isPointing && /\b(google|search\s+for|search\s+youtube\s+for)\b/i.test(lower) && !/\bonline\b|\bsearch\s+the\s+web\b/i.test(lower) && !isComputerUse) {
+            return result({
+              route: ".browserCommand",
+              routeDesc: "Opens a scoped browser search URL via NSWorkspace.open without waking a model.",
+              speed: "0 LLM · < 15 ms",
+              speedDesc: "Deterministic URL construction and default-browser launch.",
+              engines: "Studio · T3 Pi · T3 Maple",
+              enginesDesc: "Tagged ⚡ Local · 0 LLM in Chat History Notch.",
+              safety: "Never Clicks/Submits · Zero-Cloud",
+              safetyDesc: "Equivalent to typing a URL in your address bar.",
+              tone: "fast",
+              trace: "1a3) ComputerActionPlanner.computerSearchQuery != nil → .browserCommand (0 LLM)"
+            });
+          }
+
+          if (!isPointing && /\b(look\s+(it\s+)?up\s+online|search\s+the\s+web|online\b|latest\s+news|what'?s\s+the\s+weather)\b/i.test(lower)) {
+            return result({
+              route: ".webReach",
+              routeDesc: "Opt-in WebReachTool fetches live web results and summarizes them with your local model.",
+              speed: "Live Web Fetch + Local Summary",
+              speedDesc: "Displays \"checking the web…\" and amber WEB badge while fetching.",
+              engines: "Studio · T3 Pi · T3 Maple",
+              enginesDesc: "Propagates EN / বাংলা responseLanguage identically across all 3 engines.",
+              safety: "Explicit Opt-In · Clearly Flagged",
+              safetyDesc: "Only runs on explicit web phrasing (or optional page-gap toggle).",
+              tone: "default",
+              trace: "1a4) wantsWebReach == true → .webReach → WebReachTool + local synthesis."
+            });
+          }
+
+          if (!isPointing && /\bset\s+(a\s+)?timer\b|\btimer\s+for\b/i.test(lower)) {
+            return result({
+              route: ".setTimer",
+              routeDesc: "ComputerActionPlanner.timerRequest parses duration deterministically with 0 LLM calls.",
+              speed: "0 LLM · < 15 ms",
+              speedDesc: "Starts an in-app countdown timer that speaks/notifies when done.",
+              engines: "Studio · T3 Pi · T3 Maple",
+              enginesDesc: "Fully deterministic on-device timer.",
+              safety: "Zero-Cloud · Local Notification",
+              safetyDesc: "Tagged ⚡ Local · 0 LLM in Chat History Notch.",
+              tone: "fast",
+              trace: "1a5) ComputerActionPlanner.timerRequest != nil → .setTimer (0 LLM)"
+            });
+          }
+
+          if (!isPointing && /\bspotify\b/i.test(lower) && /\b(play|pause|next|previous|skip|stop|resume)\b/i.test(lower)) {
+            return result({
+              route: ".spotify",
+              routeDesc: "Controls the local Spotify desktop app directly via AppleScript / scripting bridge.",
+              speed: "0 LLM · Deterministic Bridge",
+              speedDesc: "Matches playback verb + Spotify before openApp so it plays instead of just focusing.",
+              engines: "Studio · T3 Pi · T3 Maple",
+              enginesDesc: "No model inference needed.",
+              safety: "Local Scripting Bridge",
+              safetyDesc: "Tagged ⚡ Local · 0 LLM in Chat History Notch.",
+              tone: "fast",
+              trace: "1a6) ComputerActionPlanner.spotifyAction != nil → .spotify (0 LLM)"
+            });
+          }
+
+          if (!isPointing && /\byoutube\b/i.test(lower) && /\b(play|listen|watch|put on)\b/i.test(lower)) {
+            return result({
+              route: ".playMedia",
+              routeDesc: "AgentTaskPlanner.mediaIntent triggers deterministic background YouTube playback.",
+              speed: "0 LLM · Confirmation Card",
+              speedDesc: "1 cookie-free search GET → asks confirmation naming video title → Chrome AXPress + tab-audio verify.",
+              engines: "Studio · T3 Pi · T3 Maple",
+              enginesDesc: "Fixed rule plan — no LLM reads the page or chooses the link.",
+              safety: "Always Asks Confirmation · Esc × 2 Armed",
+              safetyDesc: "No cookies, no password field reads, stops if leaving youtube.com.",
+              tone: "default",
+              trace: "1a7) AgentTaskPlanner.mediaIntent != nil → .playMedia\n   → YouTubeDirectSearch → Consent Card → Chrome background AXPress."
+            });
+          }
+
+          if (isComputerUse) {
+            return result({
+              route: ".computerUse (Drive)",
+              routeDesc: "ComputerUseIntent routes into the shared AgentLoop (no separate shortcut required).",
+              speed: "Streaming Line-Actions (-66.7% TTFA) · 91 ms System-1",
+              speedDesc: "Speculative PTT 0 ms Step-1 observe, up to 6 batched actions/turn, adaptive AXSettlePoller.",
+              engines: "Studio (Vision+AX) · Pi · Maple (AX-only, 0 images)",
+              enginesDesc: "Maple drives via [e1]..[eN] AX refs, native AXMenuBar, keys, and URLs with 0 screenshots.",
+              safety: "RiskGate · SendGuard · TrustPolicy · Esc × 2",
+              safetyDesc: "Password/payment/delete/newline-submit always gated; Pause/Steer/Undo & Dry-Run available.",
+              tone: "default",
+              trace: "1a8) ComputerUseIntent.wantsComputerUse == true → .computerUse\n   → AXSnapshotReadCache + System-1 (optional) → StreamingActionLineParser → DriveRunPanel."
+          });
+          }
+
+          if (/^(launch|open)\s+(the\s+)?[a-z0-9\s]+(\s+app)?$/i.test(lower) && !/\b(new tab|gmail|youtube|github|http)\b/i.test(lower)) {
+            return result({
+              route: ".openApp",
+              routeDesc: "LocalAppLauncher resolves installed macOS apps deterministically.",
+              speed: "0 LLM · < 15 ms",
+              speedDesc: "Opens the app via NSWorkspace without involving an LLM.",
+              engines: "Studio · T3 Pi · T3 Maple",
+              enginesDesc: "Tagged ⚡ Local · 0 LLM.",
+              safety: "Deterministic App Launch",
+              safetyDesc: "As safe as double-clicking the app in Finder.",
+              tone: "fast",
+              trace: "1b) AppCommandPlanner.isAppLaunch == true → .openApp (0 LLM)"
+            });
+          }
+
+          if (isDesktopCmd) {
+            return result({
+              route: ".desktopCommand",
+              routeDesc: "DesktopCommandPlanner executes instant OS/browser shortcuts before browser URL matching.",
+              speed: "0 LLM · < 15 ms",
+              speedDesc: "Fires synthetic shortcut, scroll, or screenshot-to-clipboard immediately.",
+              engines: "Studio · T3 Pi · T3 Maple",
+              enginesDesc: "Tagged ⚡ Local · 0 LLM in Chat History Notch.",
+              safety: "Non-Hijack Guard · SendGuard Safe",
+              safetyDesc: "\"a little more\" requires a confirmed scroll within 15 s.",
+              tone: "fast",
+              trace: "1b2) DesktopCommandPlanner.plan != nil → .desktopCommand (< 15 ms, 0 LLM)"
+            });
+          }
+
+          if (/\b(open a new tab|go to\s+\S+|open\s+gmail)\b/i.test(lower)) {
+            return result({
+              route: ".browserCommand",
+              routeDesc: "Opens URLs or custom spoken sites in your default browser.",
+              speed: "0 LLM · < 15 ms",
+              speedDesc: "Deterministic NSWorkspace.open with longest-first customSites matching.",
+              engines: "Studio · T3 Pi · T3 Maple",
+              enginesDesc: "Tagged ⚡ Local · 0 LLM.",
+              safety: "Zero-Cloud · Never Submits Forms",
+              safetyDesc: "Only http/https URLs allowed.",
+              tone: "fast",
+              trace: "1c) isBrowserCommand == true → .browserCommand (0 LLM)"
+            });
+          }
+        }
+
+        if (isDesktopCmd) {
+          return result({
+            route: ".desktopCommand",
+            routeDesc: "Safe bare cursor action (\"double click\" / \"right click\") matched after SendGuard check.",
+            speed: "0 LLM · < 15 ms",
+            speedDesc: "Clicks at current cursor position without waking an LLM.",
+            engines: "Studio · T3 Pi · T3 Maple",
+            enginesDesc: "Tagged ⚡ Local · 0 LLM.",
+            safety: "SendGuard Checked · Zero-Cloud",
+            safetyDesc: "Named targets fall through to .screenClick instead.",
+            tone: "fast",
+            trace: "1d) Bare cursor command → .desktopCommand (< 15 ms, 0 LLM)"
+          });
+        }
+
+        // 2) Direct screen click / point
+        if (hasVision && isPointing) {
+          var routeName = isClick ? ".screenClick" : ".screenPoint";
+          return result({
+            route: routeName,
+            routeDesc: "Detected pointing/click intent BEFORE app/browser launchers so \"export PDF\" or \"settings\" never launches the wrong app.",
+            speed: isClick ? "Grounding + Real Click" : "Grounding · Blue Cursor Fly",
+            speedDesc: "Native VLM (Holo-3.1 / Qwen3.6 at 0.0 temp + 2-pass crop-zoom, 3.6 px Retina) or 0-image AX + On-device OCR.",
+            engines: "Studio · T3 Pi · T3 Maple (AX+OCR)",
+            enginesDesc: "PointSnapper snaps coordinates to real AX controls; 10 built-in SKILL.md hints assist.",
+            safety: "SendGuard · Never Reads Passwords",
+            safetyDesc: "No text-field contents exposed; window-titlebar vs control rules enforced.",
+            tone: "default",
+            trace: "2) isPointingQuestion == true → " + routeName + "\n   → Native VLM [POINT] or Maple AX+OCR → PointSnapper → blue cursor lands on target."
+          });
+        }
+
+        // 2b) VoiceWritingIntent
+        if (/^(dictate|type)\s+/i.test(lower)) {
+          return result({
+            route: ".directDictate",
+            routeDesc: "VoiceWritingIntent inserts your spoken text directly into the focused input field.",
+            speed: "0 LLM · < 15 ms",
+            speedDesc: "Writes via AXSelectedText with clipboard-preserving Cmd+V fallback.",
+            engines: "Studio · T3 Pi · T3 Maple",
+            enginesDesc: "Tagged ⚡ Local · 0 LLM in Chat History Notch.",
+            safety: "AXSecureFieldGate Protected",
+            safetyDesc: "Strictly blocked on password and secure text fields.",
+            tone: "fast",
+            trace: "2b) VoiceWritingIntent.detect == .directDictate → .directDictate (0 LLM)"
+          });
+        }
+
+        if (hasSel && /\b(shorter|longer|formal|friendlier|friendly|grammar|fix|rewrite|rephrase|polish|translate|summarize this)\b/i.test(lower)) {
+          return result({
+            route: ".rewriteSelection",
+            routeDesc: "VoiceWritingIntent detected highlighted text + an edit imperative for in-place transformation.",
+            speed: "Streaming · 0 Images (EN + বাংলা)",
+            speedDesc: "Transforms selection via Chat model (~530 ms in live E2E) and replaces in place.",
+            engines: "Studio · T3 Pi · T3 Maple",
+            enginesDesc: "Identical 0-image behavior across all 3 engines.",
+            safety: "AXSecureFieldGate · Clipboard Preserved",
+            safetyDesc: "Never reads/writes password fields; restores original clipboard after Cmd+V fallback.",
+            tone: "default",
+            trace: "2b) hasSelectedText == true && VoiceWritingIntent == .rewriteSelection\n   → Chat LLM (0 images) → SelectedTextReader.insertOrReplaceFocusedText."
+          });
+        }
+
+        // Visual Stage (3D / 2D) & Sketching
+        if (/\b(3d|three[- ]dimensional|simulate|simulation|cutaway|orbit|gradient descent|pendulum|bubble sort|v8 engine|jet turbine|heart)\b/i.test(lower) && !/\bin 2d\b|\bflat diagram\b/i.test(lower)) {
+          return result({
+            route: ".visualStage (3D)",
+            routeDesc: "VisualStageIntent / 3D domain detection opens an interactive offline WebGL1 3D stage.",
+            speed: "Streaming Primitives · 0 Images",
+            speedDesc: "Chat role streams progressive primitives (wireframe → PBR solid) into window.LC3D while narrating aloud.",
+            engines: "Studio · T3 Pi · T3 Maple",
+            enginesDesc: "3600-token 3D budget; works identically across all 3 local engines with 0 screenshots.",
+            safety: "WKWebView CSP default-src 'none'",
+            safetyDesc: "Network APIs neutralized, static HTML sanitized, Esc closes stage.",
+            tone: "default",
+            trace: "VisualStageIntent.wantsSimulation == true (3D) → .visualStage\n   → 820×520 non-activating dark-glass stage → window.LC3D WebGL1 PBR."
+          });
+        }
+
+        if (/\b(sketch|draw|doodle|diagram|illustrate|map out)\b/i.test(lower)) {
+          return result({
+            route: ".screenSketch (2D)",
+            routeDesc: "Draws animated Rough-style 2D strokes directly over your screen (or instant template for tic tac toe / star / smiley).",
+            speed: "Streaming 120 FPS · 0 Images",
+            speedDesc: "Chat role narrates each step while blue cursor traces the active ink pen tip.",
+            engines: "Studio · T3 Pi · T3 Maple",
+            enginesDesc: "Full 3-backend parity (0 screenshots).",
+            safety: "sharingType = .none · Esc Clears",
+            safetyDesc: "Kept sketches stay out of screen shares and model screenshots.",
+            tone: "default",
+            trace: "DrawingRouting → .screenSketch (2D)\n   → Streaming steps with Pause/Replay/Keep/Clear floating pill."
+          });
+        }
+
+        // Self-introspection
+        if (/\b(shortcut|shortcuts|hotkey|hotkeys|what can you do|which engine|voice stack|type to you|chat history|maple see|live companion|advocate mode)\b/i.test(lower)) {
+          return result({
+            route: ".text + LocalClickySelfGuide",
+            routeDesc: "SelfIntrospectionIntent injects your live configured shortcuts, engines, voice stack, and Maple OCR/AX status.",
+            speed: "Streaming · 0 Images",
+            speedDesc: "Reflects real runtime preferences rather than static documentation.",
+            engines: "Studio · T3 Pi · T3 Maple",
+            enginesDesc: "Identical self-knowledge across all 3 engines.",
+            safety: "100% Local · Zero-Cloud",
+            safetyDesc: "Only inspects local runtime preferences.",
+            tone: "default",
+            trace: "3) SelfIntrospectionIntent matched → .text + LocalClickySelfGuide snapshot injected."
+          });
+        }
+
+        // Screen describe vs plain text
+        if (hasVision && /\b(this|on screen|this screen|this button|this error|looking at|circled)\b/i.test(lower)) {
+          return result({
+            route: ".screen",
+            routeDesc: "Screen reference detected — attaches screenshot (Vision model) or On-device Apple Vision OCR (text-only/Maple).",
+            speed: "Streaming · VLM or Screen→OCR",
+            speedDesc: "Also attaches full AXWebArea webpage text when a browser page is relevant.",
+            engines: "Studio · T3 Pi · T3 Maple (OCR+AX)",
+            enginesDesc: "Works seamlessly even on text-only models with 0 images sent.",
+            safety: "Capture Only On Turn · Zero-Cloud",
+            safetyDesc: "Skips password fields during AX webpage/UI extraction.",
+            tone: "default",
+            trace: "4) referencesScreen == true → .screen\n   → Vision VLM or On-device Apple Vision OCR + AXWebArea."
+          });
+        }
+
+        return result({
+          route: ".text",
+          routeDesc: "No screenshot needed — routes straight to your Chat model for fast conversational reasoning.",
+          speed: "Streaming · 0 Images",
+          speedDesc: "Speaks sentence-by-sentence on ., !, ?, and Bengali dari (।) while still generating.",
+          engines: "Studio · T3 Pi · T3 Maple",
+          enginesDesc: "Honors Auto / EN / বাংলা mode and active custom ModelProfile.",
+          safety: "100% Local · Zero-Cloud",
+          safetyDesc: "Silent when typed in Chat History Notch unless Speak Aloud is toggled on.",
+          tone: "default",
+          trace: "4) Plain conversational turn → .text (0 images)\n   → Chat role streams → SpokenTextSegmenter → local TTS / Notch."
+        });
+      }
+
+      function renderSimulation(promptText) {
+        var res = simulateRoute(promptText);
+        pipeRoute.textContent = res.route;
+        pipeRouteDesc.textContent = res.routeDesc;
+        pipeSpeed.textContent = res.speed;
+        pipeSpeedDesc.textContent = res.speedDesc;
+        pipeEngines.textContent = res.engines;
+        pipeEnginesDesc.textContent = res.enginesDesc;
+        pipeSafety.textContent = res.safety;
+        pipeSafetyDesc.textContent = res.safetyDesc;
+        simTrace.textContent = res.trace;
+
+        pipeRouteCard.classList.toggle("is-warn", res.tone === "warn");
+        pipeSafetyCard.classList.toggle("is-warn", res.tone === "warn");
+        pipeSpeedCard.classList.toggle("is-fast", res.tone === "fast");
+
+        presetChips.forEach(function (chip) {
+          var match = chip.getAttribute("data-prompt").toLowerCase() === (promptText || "").trim().toLowerCase();
+          chip.setAttribute("aria-pressed", String(match));
+        });
+      }
+
+      simForm.addEventListener("submit", function (ev) {
+        ev.preventDefault();
+        renderSimulation(simInput.value);
+      });
+
+      simInput.addEventListener("input", function () {
+        renderSimulation(simInput.value);
+      });
+
+      [ctxSelected, ctxScroll, ctxVision].forEach(function (cb) {
+        cb.addEventListener("change", function () {
+          renderSimulation(simInput.value);
+        });
+      });
+
+      presetChips.forEach(function (chip) {
+        chip.addEventListener("click", function () {
+          var p = chip.getAttribute("data-prompt") || "";
+          simInput.value = p;
+          renderSimulation(p);
+        });
+      });
+
+      renderSimulation(simInput.value);
+
+      /* ---------------------------------------------------------------
+         Feature Explorer Rendering & Filtering
+         --------------------------------------------------------------- */
+      var featureGrid = document.getElementById("feature-grid");
+      var featureSearch = document.getElementById("feature-search");
+      var catButtons = document.querySelectorAll("[data-cat-filter]");
+      var engButtons = document.querySelectorAll("[data-engine-filter]");
+      var heroCountEl = document.getElementById("hero-feature-count");
+      var explorerCountEl = document.getElementById("explorer-count");
+      var clearFiltersBtn = document.getElementById("clear-filters");
+      var emptyResetBtn = document.getElementById("empty-reset-btn");
+      var emptyStateEl = document.getElementById("empty-state");
+
+      var activeCat = "all";
+      var activeEng = "all";
+      var searchQuery = "";
+
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      function buildCard(item) {
+        var cat = CATEGORY_META[item.category];
+        var phrasesHtml = item.phrases.map(function (ph) {
+          return '<button class="copy-phrase" type="button" data-copy-text="' + escapeHtml(ph) + '">' +
+            '<span>“' + escapeHtml(ph) + '”</span>' +
+            '<span class="copy-tag">Copy</span>' +
+            '</button>';
+        }).join("");
+
+        var enginesHtml = item.engines.map(function (eng) {
+          return '<span class="eng-badge">' + escapeHtml(eng) + '</span>';
+        }).join("");
+
+        return '<article class="feature-card">' +
+          '<div>' +
+            '<div class="feature-top">' +
+              '<span class="pill ' + cat.pill + '">' + escapeHtml(cat.label) + '</span>' +
+              '<span class="pill ' + item.speedTone + '">' + escapeHtml(item.speed) + '</span>' +
+            '</div>' +
+            '<h3>' + escapeHtml(item.title) + '</h3>' +
+            '<div class="feature-copy-block">' +
+              '<p><strong>What it does:</strong> ' + escapeHtml(item.what) + '</p>' +
+              '<p><strong>How to use it:</strong> ' + escapeHtml(item.how) + '</p>' +
+            '</div>' +
+          '</div>' +
+          '<div>' +
+            '<div class="phrase-list" aria-label="Example phrases (click to copy)">' + phrasesHtml + '</div>' +
+            '<div class="feature-meta-foot">' +
+              '<span><strong>Where:</strong> ' + escapeHtml(item.settings) + '</span>' +
+              '<span class="engine-badges" aria-label="Supported engines">' + enginesHtml + '</span>' +
+            '</div>' +
+          '</div>' +
+        '</article>';
+      }
+
+      function matchesFilters(item) {
+        if (activeCat !== "all" && item.category !== activeCat) return false;
+        if (activeEng === "maple" && !item.maple) return false;
+        if (activeEng === "zero-llm" && !item.zeroLlm) return false;
+        if (searchQuery) {
+          var haystack = [
+            item.title,
+            item.what,
+            item.how,
+            item.speed,
+            item.settings,
+            CATEGORY_META[item.category].label,
+            item.phrases.join(" "),
+            item.engines.join(" ")
+          ].join(" ").toLowerCase();
+          if (haystack.indexOf(searchQuery) === -1) return false;
+        }
+        return true;
+      }
+
+      function renderFeatures() {
+        var filtered = FEATURES.filter(matchesFilters);
+        var total = FEATURES.length;
+        var shown = filtered.length;
+
+        heroCountEl.textContent = shown + " of " + total + " features shown";
+        explorerCountEl.textContent = "Showing " + shown + " of " + total + " features";
+
+        var hasActiveFilter = activeCat !== "all" || activeEng !== "all" || searchQuery.length > 0;
+        clearFiltersBtn.hidden = !hasActiveFilter;
+
+        if (shown === 0) {
+          featureGrid.innerHTML = "";
+          emptyStateEl.hidden = false;
+        } else {
+          emptyStateEl.hidden = true;
+          featureGrid.innerHTML = filtered.map(buildCard).join("");
+        }
+      }
+
+      featureGrid.addEventListener("click", function (ev) {
+        var btn = ev.target.closest(".copy-phrase");
+        if (!btn) return;
+        var text = btn.getAttribute("data-copy-text") || "";
+        if (!text) return;
+        copyText(text, function () {
+          var tag = btn.querySelector(".copy-tag");
+          btn.setAttribute("data-copied", "true");
+          if (tag) tag.textContent = "Copied";
+          if (announceEl) announceEl.textContent = "Copied example phrase: " + text;
+          window.setTimeout(function () {
+            btn.removeAttribute("data-copied");
+            if (tag) tag.textContent = "Copy";
+          }, 1600);
+        });
+      });
+
+      catButtons.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          activeCat = btn.getAttribute("data-cat-filter") || "all";
+          catButtons.forEach(function (b) {
+            b.setAttribute("aria-pressed", String(b === btn));
+          });
+          renderFeatures();
+        });
+      });
+
+      engButtons.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          activeEng = btn.getAttribute("data-engine-filter") || "all";
+          engButtons.forEach(function (b) {
+            b.setAttribute("aria-pressed", String(b === btn));
+          });
+          renderFeatures();
+        });
+      });
+
+      featureSearch.addEventListener("input", function () {
+        searchQuery = featureSearch.value.trim().toLowerCase();
+        renderFeatures();
+      });
+
+      function resetAllFilters() {
+        activeCat = "all";
+        activeEng = "all";
+        searchQuery = "";
+        featureSearch.value = "";
+        catButtons.forEach(function (b) {
+          b.setAttribute("aria-pressed", String(b.getAttribute("data-cat-filter") === "all"));
+        });
+        engButtons.forEach(function (b) {
+          b.setAttribute("aria-pressed", String(b.getAttribute("data-engine-filter") === "all"));
+        });
+        renderFeatures();
+      }
+
+      clearFiltersBtn.addEventListener("click", resetAllFilters);
+      emptyResetBtn.addEventListener("click", resetAllFilters);
+
+      renderFeatures();
+    })();
+  </script>
+</body>
+</html>

@@ -1,19 +1,21 @@
 # LocalClicky architecture
 
 LocalClicky keeps the original Clicky's menu‑bar UX and blue‑cursor overlay, and
-replaces every cloud call with an on‑device equivalent. The only network traffic
-is HTTP to a local Ollama server on `127.0.0.1:11434`.
+replaces every cloud call with an on‑device equivalent. Inference runs locally via
+**Studio Broker** (`127.0.0.1:8895/v1`), **T3 Pi** (`pi-t3`), or **T3 Maple** (`pi-maple`).
+
+> **Interactive Offline Visualizations (No Server Required):** [`architecture.html`](architecture.html) (6-Layer SVG, 5 Data Flows & `13/13` E2E Charts) · [`features.html`](features.html) (Feature & Usage Atlas) · [`course.html`](course.html) (5-Module Course) · [`index.html`](index.html) (Visual Docs Hub)
 
 ## Packages / targets
 
 | Target | Kind | Role |
 |---|---|---|
-| `LocalBrainKit` | library | The no‑UI "brain": Ollama, Studio Broker (`OpenAICompatClient`), and T3 Pi/Maple (`PiHarnessClient`) clients, System-1 fast choice (`SystemOneDecisionClient`, `DriveFastChoiceSelector`), streaming line-action parser (`StreamingActionLineParser`, `ActionAdapter.parseActionLine`), format‑robust `[POINT]` parser, prompts, model config + roles, conversation router, spoken‑text segmenter, browser‑ and app‑command planners, `HardwareAdvisor` + `AutotuneBridge`, `DoubleEscapeKillSwitch` / `RiskGate` / `SendGuard`, and `WebReachTool` (the opt‑in web lookup). Pure logic, unit‑testable, no AppKit. |
-| `LocalClickyActions` | library | Pure-Swift Accessibility action layer for computer use: zero-scroll web page reading, background `AXPress`/value setting, native `AXMenuBar` execution (`AXMenuBarActions`: `menuBarItems`, background-safe `pressMenuItem` honoring `SendGuard`), and fast reading-ordered interactive element harvesting (`AXBackend.interactiveElements(pid:budget:)` backed by 17-attr single-IPC `AXSnapshotReadCache` with pre-read `AXSecureFieldGate`, `AXWrapperPolicy`, bounded `AXLabelSynthesizer`, 1-IPC `AXStaleLabelGuard`, PID+startTime `AXElectronEnabler`, and `AXSettlePoller`). `ActionBackend` is the protocol, `AXBackend` the core backend. Depends on `LocalBrainKit`; links `ApplicationServices`. See [Computer use](#computer-use-play-a-video) and [Unified cross-backend Computer Use & Drive mode](#unified-cross-backend-computer-use--drive-mode). |
-| `CSherpaOnnx` | C target | Thin module exposing the sherpa‑onnx C API (neural TTS) to Swift. Implementations come from the vendored dylib the app links. |
+| `LocalBrainKit` | library | The no‑UI "brain": Ollama, Studio Broker (`OpenAICompatClient`), and T3 Pi/Maple (`PiHarnessClient`) clients, speculative PTT prefetch (`SpeculativePrefetchPolicy`), System-1 fast choice (`SystemOneDecisionClient`, `DriveFastChoiceSelector` with Top-32 shortlist), streaming line-action parser (`StreamingActionLineParser`, `ActionAdapter.parseActionLine`), format‑robust `[POINT]` parser, prompts, model config + roles, conversation router, spoken‑text segmenter & sanitizer, browser‑ and app‑command planners, `HardwareAdvisor` + `AutotuneBridge`, `DoubleEscapeKillSwitch` / `RiskGate` / `SendGuard`, and `WebReachTool` (the opt‑in web lookup). Pure logic, unit‑testable, no AppKit. |
+| `LocalClickyActions` | library | Pure-Swift Accessibility action layer for computer use: zero-scroll web page reading, background `AXPress`/value setting (including `nil` `kAXValueAttribute` web inputs), native `AXMenuBar` execution (`AXMenuBarActions`: `menuBarItems`, background-safe `pressMenuItem` honoring `SendGuard`), and fast reading-ordered interactive element harvesting (`AXBackend.interactiveElements(pid:budget:)` backed by 17-attr single-IPC `AXSnapshotReadCache` with pre-read `AXSecureFieldGate`, `AXWrapperPolicy`, bounded `AXLabelSynthesizer`, 1-IPC `AXStaleLabelGuard`, PID+startTime `AXElectronEnabler`, and `AXSettlePoller`). `ActionBackend` is the protocol, `AXBackend` the core backend. Depends on `LocalBrainKit`; links `ApplicationServices`. See [Computer use](#computer-use-play-a-video) and [Unified cross-backend Computer Use & Drive mode](#unified-cross-backend-computer-use--drive-mode). |
+| `CSherpaOnnx` | C target | Thin module exposing the sherpa‑onnx C API (neural TTS, Whisper STT, CAM++ speaker ID) to Swift. Implementations come from the vendored dylib the app links. |
 | `LocalClicky` | executable (app) | The menu‑bar SwiftUI/AppKit app: overlay, panel, capture, push‑to‑talk, neural voice, browser executor, `CompanionManager`. |
-| `localbrain-harness` | executable (CLI) | Runs the full local pipeline against the real models, headless, for verification (`--selftest`, `--drive-sim`, `--cua-bench` Suites 1–6, `--visual-probe`, `--probe-browser-page`). |
-| `LocalBrainKitTests` | tests | `LocalBrainKit` offline unit tests covering pointing/grounding, System-1 fast choice, streaming line-action parsing, Drive/batching/trust/steering/loop guards, desktop commands, voice writing, app skills, voice, Advocate, routing, and Freefall/`RiskGate` safety (`1,433 / 1,433` combined with `LocalClickyActionsTests`). |
+| `localbrain-harness` | executable (CLI) | Runs the full local pipeline against the real models, headless, for verification (`--selftest`, `--drive-sim`, `--cua-bench` Suites 1–6 `33/33` PASS, `--live-e2e` `13/13` PASS, `--visual-probe`, `--probe-browser-page`). |
+| `LocalBrainKitTests` | tests | `LocalBrainKit` offline unit tests (`1,414` tests; **`1,450 / 1,450`** combined with `LocalClickyActionsTests`) covering pointing/grounding, System-1 fast choice + Top-32 shortlist, speculative prefetch, streaming line-action parsing, Drive/batching/trust/steering/loop guards, desktop commands, voice writing, app skills, voice/sanitization, Advocate, routing, and Freefall/`RiskGate` safety. |
 | `LocalClickyActionsTests` | tests | `LocalClickyActions` deterministic offline unit tests (`36` tests covering `AXMenuBarActions`, `AXSnapshotReadCache`, `AXSecureFieldGate`, `AXWrapperPolicy`, `AXLabelSynthesizer`, `AXStaleLabelGuard`, `AXElectronEnabler`, and `AXSettlePoller`). |
 
 ## The answer pipeline
@@ -281,11 +283,12 @@ working identically on Studio Broker, T3 Pi, and text-only `pi-maple`):
 - **Intent, explicit 3D/2D overrides, prompt & streaming parsers** (`Sources/LocalBrainKit/VisualStage.swift`):
   `VisualStageIntent.wantsSimulation` triggers on direct simulation/animation verbs (`simulate`,
   `simulation of`, `animate`), explicit 3D visual/show/build/sketch phrasing for *any* object
-  (`explicit3DPatterns` + `direct3DVisualNounPattern`, e.g. `"3D"`, `"three-dimensional"`,
+  (`explicit3DPatterns` + `direct3DVisualNounPattern`, including `"do a 3d rendering of a cat"`,
+  `"give me a 3d rendering of ..."`, `"3d rendering of ..."`, `"3D"`, `"three-dimensional"`,
   `"in 3D"`, `"3D model of …"`), or explicit visual verbs paired with simulation domains (physics,
   springs, pendulums, orbits, waves, sorting, graphs, easing/Bezier curves, neural/attention,
   particles, fractals, etc.) while rejecting screen-marking cues, static template figures, and
-  plain informational questions. Explicit 2D overrides (`explicit2DPatterns`: `"2D"`,
+  plain informational 3D questions (which stay on `.text`). Explicit 2D overrides (`explicit2DPatterns`: `"2D"`,
   `"two-dimensional"`, `"in 2D"`, `"flat diagram"`) route sketch/draw/diagram requests back to
   native 2D `.screenSketch` (and keep `wants3D` false) unless paired with a simulation verb or
   explicit 3D. `VisualStageIntent.wants3D(_:)` detects both explicit 3D requests (regardless of
@@ -489,8 +492,11 @@ interlock is off.
   spoken, and nothing is opened in Chrome. With a result it goes `askingDirect` (the card and
   the spoken question name the exact video), and only after the yes `openingVideo` opens
   `https://www.youtube.com/watch?v=<id>` through `BrowserActionExecutor` (background unless the request
-  is foreground), then `verifying` as below. If the page can be read, a Pause button on that
-  video's page (the `v` must match) gives `playing`; if it cannot be read within `verifySeconds` the run
+  is foreground), then `verifying` as below (using a `10 s` background direct-open verify window and
+  re-nudging web content access once if `pageURL` is `nil`). Background verification matches the target
+  `videoID` across all Chrome windows and inspects shallow tab-strip audio indicators (`Mute tab` /
+  `Audio playing`, rejecting `Unmute` / `Muted`) alongside `/watch` Pause controls; a matched playing
+  tab gives `playing`; if it cannot be read within `verifySeconds` the run
   ends `opened`, spoken as "i opened the video for X in chrome, but i can't tell whether it started"
   (step effect `unverifiable`). Without a result (fetch failed, timed out, consent page, nothing
   parsed) it falls back to the page path in the next sentence. Decline, silence, a stop or an interrupt
@@ -645,23 +651,41 @@ and text-only **T3 Maple** (`AgentAction`, `ActionAdapter`, `StreamingActionLine
 `SelectionContext`, `DriveMode`, `DriveCards`, `ComputerUseRefIndex`, `ComputerUseRouting`,
 `AXBackend.interactiveElements`, `AXMenuBarActions`, `DriveAgentRun`, `DriveRunPanel`,
 `DoubleEscapeKillSwitch`, `CompanionManager`, `CompanionPanelView`). See
-[`docs/plans/computer-use-unified-plan.md`](plans/computer-use-unified-plan.md) and
-[`docs/plans/system-one-fast-drive-plan.html`](plans/system-one-fast-drive-plan.html) for the
-design records, [`docs/benchmarks/cua-hybrid-baseline.md`](benchmarks/cua-hybrid-baseline.md) for
-Suites 1–5, and [`docs/benchmarks/system-one-fast-drive-eval.md`](benchmarks/system-one-fast-drive-eval.md)
-for the verified System-1 & streaming line-action evaluation (`1,433/1,433` `swift test`,
-`--cua-bench` Suites 1–6 `32/32` PASS, `-66.7%` streaming TTFA).
+  [`docs/plans/computer-use-unified-plan.md`](plans/computer-use-unified-plan.md) and
+  [`docs/plans/system-one-fast-drive-plan.html`](plans/system-one-fast-drive-plan.html) for the
+  design records, [`docs/architecture.html`](architecture.html) for interactive 6-layer & flow
+  diagrams, [`docs/benchmarks/cua-hybrid-baseline.md`](benchmarks/cua-hybrid-baseline.md) for
+  Suites 1–5, [`docs/benchmarks/system-one-fast-drive-eval.md`](benchmarks/system-one-fast-drive-eval.md)
+  for System-1 & streaming line-action design evaluation, and
+  [`docs/benchmarks/live-e2e-studio-baseline.json`](benchmarks/live-e2e-studio-baseline.json) for
+  the verified baseline (**`1,450 / 1,450`** `swift test` [`1,414` + `36`], **`--cua-bench` Suites
+  1–6 `33 / 33` PASS** [`0.0 px` Holo Retina error, `1.12 ms` Top-32 shortlist, `-66.7%` streaming
+  TTFA], and **`--live-e2e` `13 / 13` PASS** on Studio Broker).
 
 - **Built directly into Talk & Live Companion (no separate shortcut):** natural voice
   requests spoken via Talk (`Control + Option`, Hold or Tap toggle) or Continuous Live
   Companion (`Shift + Control + Space`) — classified as `ConversationRoute.computerUse` by
   `ComputerUseIntent` (including *"do this for me"*, *"do that for me"*, *"go ahead and …"*,
+  *"scroll down and fill out the contact form at the bottom"*, *"fill out the form at <url>"*,
   *"fill out …"*, *"type … into …"*, *"sign in to …"*, *"download … from …"*, *"upload … to …"*,
   *"drive …"*, and multi-step chains like *"open Safari and search …"*) — route directly into
   `CompanionManager.handleDriveTranscript` → `DriveAgentRun` → `AgentLoop` → `RiskGate` +
   `SendGuard`. `ComputerUseIntent` is deliberately conservative so it never steals single-shot
   deterministic routes (`desktopCommand`, `openApp`, `browserCommand`, `draftEmail`, `bearNote`,
   `playMedia`, pointing, sketches, or Visual Stage).
+- **Speculative PTT Prefetch, Concurrent Observe & Fast Form-Filling (`TASK-85`, `TASK-86`, `TASK-90` —
+  `SpeculativePrefetchPolicy.swift`, `DriveAgentRun.swift`, `AXBackend.type`):**
+  - On Push-to-Talk press, `SpeculativePrefetchPolicy` (`<= 3.0 s` TTL, blocked-app exclusion)
+    speculatively prefetches AX elements, browser `pageHost`, and screenshot into
+    `DriveInitialPrefetch`, yielding **`0 ms` Step-1 observe** on Drive runs.
+  - Subsequent steps overlap capture and AX harvesting via concurrent `async let` inside
+    `DriveAgentRun.observe()`.
+  - `AXBackend.type` fixes typing into empty web inputs whose `kAXValueAttribute` is `nil`,
+    `DriveModelInput.userText` + `ComputerUsePrompts` enforce compact multi-field streaming
+    batching (*"no prose"*, *"NEVER click Send/Submit -> done"* — hitting `352 ms` TTFA on live
+    batched contact form filling with `0` Send clicks), optional local `personalQuickFacts` injects
+    for non-sensitive fields, `AXSettlePoller` uses a fast `60 ms / 120 ms` settle on confirmed
+    typing, and `preferredTargetBundleID` pins browser targeting after background `open_url`.
 - **First-class `Holo-3.1-35B-A3B` & modern grounding support:**
   - `LocalModels` recognizes `holo` and `qwen3.6` as vision models with `[0, 1000]` normalized
     pointing coordinates and exposes `isDedicatedGroundingModel` covering **Holo**, **UI-TARS**,
@@ -687,15 +711,19 @@ for the verified System-1 & streaming line-action evaluation (`1,433/1,433` `swi
     via `[e1]..[eN]` refs plus `open_app`, `open_url`, `key`, `scroll`, `wait`, `ask_user`, and
     `done`.
   `CompanionPanelView` lets the user select either `Vision + AX` or `AX-only` models for Drive.
-- **System-1 Fast Choice (`TASK-78`, `TASK-80` — `SystemOneDecisionClient.swift`,
-  `DriveFastChoiceSelector.swift`, `OpenAICompatClient.swift`, `ModelPreferences.swift`):**
+- **System-1 Fast Choice & Top-32 Pre-Shortlister (`TASK-78`, `TASK-80`, `TASK-89`, `TASK-91` —
+  `SystemOneDecisionClient.swift`, `DriveFastChoiceSelector.swift`, `OpenAICompatClient.swift`,
+  `ModelPreferences.swift`, `scripts/run-systemone-sidecar.sh`):**
   - Before invoking the heavy Drive planner on a turn, `DriveAgentRun.trySystemOneFastChoice`
-    checks `DriveFastChoiceSelector.isEligible(task:elements:history:)` (bounded `2..52` indexed
-    `[e1]..[eN]` AX elements, non-typing/non-scrolling/non-hotkey click intent), converts
-    `lastMapping?.displayFrame` from AppKit Y-up to Core Graphics Y-down via
-    `Self.cgRect(forAppKitRect:primaryHeight:)` for multi-monitor `norm1000` candidate bboxes, and
-    evaluates under the **Balanced** threshold (`FastChoiceThreshold.balanced`:
-    `confidence >= 0.72`, `margin >= 0.20`, explicit `"__escalate__"` abstention).
+    checks `DriveFastChoiceSelector.isEligible(task:elements:history:)` (non-typing/non-scrolling/
+    non-form click intent; forms and scroll requests fast-skip System-1), runs
+    `DriveFastChoiceSelector.shortlistCandidates` (pure-Swift Top-32 pre-shortlister reducing up
+    to `500` AX elements → top `32` in `~1.1 ms` [`1.12 ms` offline / `3.03 ms` live 180-ref],
+    preserving original `[eN]` refs + `"__escalate__"`), converts `lastMapping?.displayFrame` from
+    AppKit Y-up to Core Graphics Y-down via `Self.cgRect(forAppKitRect:primaryHeight:)` for
+    multi-monitor `norm1000` candidate bboxes, and evaluates under the **Balanced** threshold
+    (`FastChoiceThreshold.balanced`: `confidence >= 0.72`, `margin >= 0.20`, explicit
+    `"__escalate__"` abstention).
   - Controlled by `ModelPreferences.systemOneBackendMode` (`.auto` default, `.sidecarOnly`,
     `.omlxLogprobs`, `.off`) across two zero-cloud local lanes:
     - **Lane A (optional loopback sidecar):** `POST <systemOneSidecarURL>/v1/systemone`
@@ -703,8 +731,10 @@ for the verified System-1 & streaming line-action evaluation (`1,433/1,433` `swi
       `PiSecurityPolicy.isLoopbackURL` to reject non-loopback hosts and ports `3773`/`3774`),
       with a `15 s` negative health cache (`NegativeSidecarHealthCache`) so an offline sidecar adds
       zero per-turn network lag. Launched via `scripts/run-systemone-sidecar.sh` targeting
-      `omlab/VLX-Decide-1.0-2B` by default (also compatible with `LiquidAI/d1-2B`,
-      `Cloudflare/clef-2`, and `openjev/OpenJev-2`).
+      `omlab/VLX-Decide-1.0-2B` by default, with opt-in aliases for `LiquidAI/d1-2B`
+      (`--model d1-2b --trust-remote-code`) and `Valen-Decision-1.5` (`--model valen`) enforced by
+      strict loopback & explicit opt-in guards (also compatible with `Cloudflare/clef-2` and
+      `openjev/OpenJev-2`).
     - **Lane B (zero-extra-VRAM pinned `oMLX` 1-token `logprobs`):**
       `OpenAICompatClient.buildLogprobsChoiceURLRequest` + `parseTopLogprobs` query the
       already-pinned Studio `oMLX` model `gemma-4-e4b-it-OptiQ-4bit` (`6.39 GB`, `max_tokens = 1`,
@@ -803,10 +833,14 @@ for the verified System-1 & streaming line-action evaluation (`1,433/1,433` `swi
   - Mouse takeover sensitivity is tunable via `InputInterlock.InterlockSensitivity` (**`Sensitive`**
     `5 pt` / **`Standard`** `12 pt` / **`Drift-tolerant`** `16 pt`, `64 pt` cap), while
     `NSWorkspace.willSleepNotification` tears down active audio cleanly before macOS sleeps.
-    `swift test` passes all **`1,433 / 1,433`** offline unit tests (`LocalBrainKitTests` +
-    `LocalClickyActionsTests`), `swift run localbrain-harness --selftest` and `--drive-sim` pass,
-    and `swift run localbrain-harness --cua-bench` passes all **Suites 1–6 (`32 / 32` PASS)**
-    ([`docs/benchmarks/cua-hybrid-baseline.md`](benchmarks/cua-hybrid-baseline.md) and
+    `swift test` passes all **`1,450 / 1,450`** offline unit tests (`1,414` `LocalBrainKitTests` +
+    `36` `LocalClickyActionsTests`), `swift run localbrain-harness --selftest` and `--drive-sim`
+    pass, `swift run localbrain-harness --cua-bench` passes all **Suites 1–6 (`33 / 33` PASS)**, and
+    `swift run localbrain-harness --live-e2e --backend studio-broker` (and
+    `scripts/self-test-loop.sh`, defaulting to `--backend all` across Studio Broker + T3 Pi + T3
+    Maple) passes **`13 / 13`** live E2E scenarios
+    ([`docs/benchmarks/live-e2e-studio-baseline.json`](benchmarks/live-e2e-studio-baseline.json),
+    [`docs/benchmarks/cua-hybrid-baseline.md`](benchmarks/cua-hybrid-baseline.md), and
     [`docs/benchmarks/system-one-fast-drive-eval.md`](benchmarks/system-one-fast-drive-eval.md)).
 
 ## Choosing your models
@@ -919,11 +953,16 @@ responses through a unified, configurable, 100% local voice stack with zero clou
     **`>= 25%` Bengali letters** (or zero Latin letters) so a single stray Bengali glyph cannot
     route an English sentence to Bengali VITS.
   - `SpokenTextSanitizer` preserves Bengali Unicode scalars, conjunct joiners (`U+200C`/`U+200D`),
-    and dari (`।`), expands email addresses (`bob.smith@gmail.com` → `"bob dot smith at gmail dot com"`)
+    and dari (`।`), strips inline control tags (`[POINT:...]`, `[SHAPE:...]`, `[HIGHLIGHT:...]`,
+    `[MOTION:...]`, `[e1..e999]`) and leaked JSON action/tool payloads (`0`-leak TTS audit),
+    expands email addresses (`bob.smith@gmail.com` → `"bob dot smith at gmail dot com"`)
     and standalone domains cleanly before synthesis, normalizes Bengali/ASCII digits and
     unsupported punctuation for Bengali VITS (`prepareForBengaliVITS`), and caps synthesis chunks
-    at **`150` characters** (`defaultMaxChunkCharacters = 150`). `SpokenTextSegmenter` splits
-    streaming replies on `।` alongside `.`/`!`/`?` so Bengali answers stream sentence-by-sentence.
+    at **`150` characters** (`defaultMaxChunkCharacters = 150`). `SpeechSynthesisCoordinator` routes
+    `SpokenTextSanitizer.sanitize` `cleaned` text everywhere (fixing the Piper TTS sanitizer
+    bypass), and `PiperSpeechSynthesisClient` applies defense-in-depth sanitization.
+    `SpokenTextSegmenter` splits streaming replies on `।` alongside `.`/`!`/`?` so Bengali
+    answers stream sentence-by-sentence.
 - **Configurable STT & TTS routing (`VoiceSTTPreference`, `VoiceTTSPreference`,
   `ModelPreferences`):**
   - Independent STT and TTS pickers expose four modes: `Auto`, `Studio Speech Server`
@@ -952,11 +991,12 @@ responses through a unified, configurable, 100% local voice stack with zero clou
       `3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx` (~29 MB CPU, `< 15 ms`, language-agnostic
       EN + বাংলা) for on-device multi-member "Our Side" voiceprint matching in Silent Advocate mode.
     - **Neural TTS:** **Kokoro-82M** (`voice-kokoro`, English), **Piper** (`en_US-ryan-medium`,
-      English, with tightened VITS variance `noise_scale = 0.45`, `noise_scale_w = 0.45` plus
-      runaway `maxPlausibleAudioDurationSeconds` and collapsed-clip `< 0.08 s` for `>= 18` chars
-      fallback guards in `PiperSpeechSynthesisClient`), and **`vits-coqui-bn-custom_female`**
-      (`voice-bn`, Bengali), falling back cleanly to Apple Speech / `AVSpeechSynthesizer` (and
-      side-text display when no spoken Bengali voice is installed).
+      English, with tightened VITS variance `noise_scale = 0.38`, `noise_scale_w = 0.38` plus
+      defense-in-depth `SpokenTextSanitizer.sanitize`, runaway `maxPlausibleAudioDurationSeconds`,
+      and collapsed-clip `< 0.08 s` for `>= 18` chars fallback guards in
+      `PiperSpeechSynthesisClient`), and **`vits-coqui-bn-custom_female`** (`voice-bn`, Bengali),
+      falling back cleanly to Apple Speech / `AVSpeechSynthesizer` (and side-text display when no
+      spoken Bengali voice is installed).
   - Run `./scripts/fetch-bengali-voice.sh` to install default `whisper-large-v3-turbo` +
     `vits-coqui-bn-custom_female` + CAM++ neural speaker ID (pass `--speaker-id-only` to install
     speaker ID alone, or `--kokoro` for optional Kokoro English TTS) into both `vendor/sherpa/`
@@ -1153,6 +1193,11 @@ across turns:
 - **Web-reach language parity:** `handleWebReachCommand` and `synthesizeAndSpeakWebAnswer`
   propagate `responseLanguage` (English / Bengali) cleanly across Studio Broker, T3 Pi, and T3
   Maple, matching normal turns and Show Text.
+- **GUI `.app` LaunchServices hardening (`TASK-88` — `PiSecurityPolicy`, `PiHarnessRuntime`):**
+  `PiSecurityPolicy.sanitizedProcessEnvironment` augments the stripped LaunchServices `PATH` when
+  running from `/Applications/LocalClicky.app`, `probeVersion` forwards `workingDirectory`,
+  cold-start timeouts are `10 s` / `15 s`, and `PiHarnessRuntime.resolvedMapleDirectory` validates
+  `isAllowedMapleWorkingDirectory` cleanly.
 
 ## Top-Center Chat History Notch HUD (Dual Text + Voice Chat)
 
@@ -1183,15 +1228,16 @@ split cleanly between pure `LocalBrainKit` state and an AppKit/SwiftUI overlay:
     composer bar focuses the text field immediately (`Escape` blurs and restores focus to the
     frontmost app cleanly; clicking outside resigns key). Interactive buttons use
     `.pointerCursor()`.
-  - Rests as a slim **`176 × 24` pt** dark-glass pill with a flat top edge flush with
-    `screen.visibleFrame.maxY` directly below the macOS menu bar / MacBook hardware notch, and
-    expands smoothly on hover (**`70 ms`** open intent, **`340 ms`** grace close) or click into a
-    **`468 pt`-wide** scrollable dark-glass dropdown with live-streaming reply bubbles, source-tagged
-    `You` / `You · Typed` / `You · Live` and `LocalClicky` cards, engine/route/latency/timestamp
-    badges, emerald **`⚡ Local · 0 LLM`** badges on zero-LLM desktop/browser/app/clipboard routes,
-    per-message **`Copy`**, **`Copy All`**, **`Pin`**, and 2-tap **`Clear?`** confirm.
-    Auto-collapse is suppressed while pinned, focused, holding unsent draft text, or streaming a
-    response, and multi-monitor positioning locks onto `anchoredScreen` while expanded or pinned.
+  - Rests as a slim **`176 × 24` pt** dark-glass pill dead-flush with the top-center display edge
+    (`screen.frame.maxY`, `constrainFrameRect` passthrough, `.mainMenuWindow + 3` window level,
+    `safeAreaRegions = []`, seamless `y = 0` bezel), and expands smoothly on hover (**`70 ms`**
+    open intent, **`340 ms`** grace close) or click into a **`468 pt`-wide** scrollable dark-glass
+    dropdown with live-streaming reply bubbles, source-tagged `You` / `You · Typed` / `You · Live`
+    and `LocalClicky` cards, engine/route/latency/timestamp badges, emerald **`⚡ Local · 0 LLM`**
+    badges on zero-LLM desktop/browser/app/clipboard routes, per-message **`Copy`**, **`Copy
+    All`**, **`Pin`**, and 2-tap **`Clear?`** confirm. Auto-collapse is suppressed while pinned,
+    focused, holding unsent draft text, or streaming a response, and multi-monitor positioning
+    locks onto `anchoredScreen` while expanded or pinned.
   - **Bottom composer bar & unified pipeline (`CompanionManager.swift`):** includes a compact
     **Mic** button (start/stop voice right from the notch), a multiline **`1...4`-line composer**
     (`Return` sends, `Escape` blurs and restores frontmost-app focus), **Speak Aloud** toggle

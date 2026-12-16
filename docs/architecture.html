@@ -1,0 +1,2586 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LocalClicky — Visual Architecture &amp; Benchmarks Explorer</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: oklch(0.984 0.004 250);
+      --surface: oklch(1 none 0);
+      --surface-alt: oklch(0.955 0.008 250);
+      --surface-elevated: oklch(0.975 0.006 250);
+      --text: oklch(0.18 0.03 255);
+      --text-muted: oklch(0.39 0.03 255);
+      --border: oklch(0.62 0.025 250);
+      --border-subtle: oklch(0.87 0.014 250);
+
+      --brand-blue: oklch(0.43 0.14 250);
+      --brand-blue-hover: oklch(0.36 0.13 250);
+      --brand-amber: oklch(0.81 0.16 78);
+      --link: oklch(0.42 0.14 250);
+
+      --ok: oklch(0.45 0.14 150);
+      --ok-bg: oklch(0.95 0.045 150);
+      --warn: oklch(0.50 0.14 70);
+      --warn-bg: oklch(0.955 0.05 80);
+      --danger: oklch(0.49 0.18 24);
+      --danger-bg: oklch(0.95 0.04 24);
+      --violet: oklch(0.48 0.16 295);
+      --violet-bg: oklch(0.95 0.04 295);
+      --teal: oklch(0.46 0.11 196);
+      --teal-bg: oklch(0.95 0.04 196);
+
+      --code-bg: oklch(0.18 0.03 255);
+      --code-text: oklch(0.98 0.004 250);
+      --tag-bg: oklch(0.93 0.012 250);
+      --tag-text: oklch(0.20 0.03 255);
+      --banner-bg: color-mix(in oklch, var(--brand-blue) 8%, var(--surface));
+      --banner-border: var(--brand-blue);
+
+      --shadow: 0 2px 10px color-mix(in oklch, oklch(0.18 0.03 255) 7%, transparent);
+      --shadow-lg: 0 8px 24px color-mix(in oklch, oklch(0.18 0.03 255) 11%, transparent);
+      --radius: clamp(0.625rem, 1vw, 0.875rem);
+      --radius-sm: 0.5rem;
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      --font-mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+
+      --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+      --t-fast: 160ms;
+      --t-med: 240ms;
+    }
+
+    html[data-theme="dark"] {
+      --bg: oklch(0.16 0.025 250);
+      --surface: oklch(0.21 0.028 250);
+      --surface-alt: oklch(0.26 0.032 250);
+      --surface-elevated: oklch(0.24 0.03 250);
+      --text: oklch(0.97 0.004 250);
+      --text-muted: oklch(0.82 0.015 250);
+      --border: oklch(0.58 0.03 250);
+      --border-subtle: oklch(0.34 0.03 250);
+
+      --brand-blue: oklch(0.58 0.15 248);
+      --brand-blue-hover: oklch(0.66 0.14 248);
+      --brand-amber: oklch(0.82 0.16 78);
+      --link: oklch(0.79 0.12 245);
+
+      --ok: oklch(0.76 0.14 152);
+      --ok-bg: oklch(0.28 0.07 152);
+      --warn: oklch(0.82 0.15 78);
+      --warn-bg: oklch(0.30 0.07 75);
+      --danger: oklch(0.75 0.16 22);
+      --danger-bg: oklch(0.29 0.08 22);
+      --violet: oklch(0.78 0.13 295);
+      --violet-bg: oklch(0.29 0.07 295);
+      --teal: oklch(0.77 0.11 196);
+      --teal-bg: oklch(0.28 0.06 196);
+
+      --code-bg: oklch(0.13 0.02 250);
+      --code-text: oklch(0.95 0.006 250);
+      --tag-bg: oklch(0.28 0.03 250);
+      --tag-text: oklch(0.95 0.006 250);
+      --banner-bg: color-mix(in oklch, var(--brand-blue) 16%, var(--surface));
+      --banner-border: var(--link);
+
+      --shadow: 0 2px 12px color-mix(in oklch, oklch(0 none 0) 35%, transparent);
+      --shadow-lg: 0 10px 28px color-mix(in oklch, oklch(0 none 0) 45%, transparent);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      html:not([data-theme="light"]) {
+        --bg: oklch(0.16 0.025 250);
+        --surface: oklch(0.21 0.028 250);
+        --surface-alt: oklch(0.26 0.032 250);
+        --surface-elevated: oklch(0.24 0.03 250);
+        --text: oklch(0.97 0.004 250);
+        --text-muted: oklch(0.82 0.015 250);
+        --border: oklch(0.58 0.03 250);
+        --border-subtle: oklch(0.34 0.03 250);
+        --brand-blue: oklch(0.58 0.15 248);
+        --brand-blue-hover: oklch(0.66 0.14 248);
+        --brand-amber: oklch(0.82 0.16 78);
+        --link: oklch(0.79 0.12 245);
+        --ok: oklch(0.76 0.14 152);
+        --ok-bg: oklch(0.28 0.07 152);
+        --warn: oklch(0.82 0.15 78);
+        --warn-bg: oklch(0.30 0.07 75);
+        --danger: oklch(0.75 0.16 22);
+        --danger-bg: oklch(0.29 0.08 22);
+        --violet: oklch(0.78 0.13 295);
+        --violet-bg: oklch(0.29 0.07 295);
+        --teal: oklch(0.77 0.11 196);
+        --teal-bg: oklch(0.28 0.06 196);
+        --code-bg: oklch(0.13 0.02 250);
+        --code-text: oklch(0.95 0.006 250);
+        --tag-bg: oklch(0.28 0.03 250);
+        --tag-text: oklch(0.95 0.006 250);
+        --banner-bg: color-mix(in oklch, var(--brand-blue) 16%, var(--surface));
+        --banner-border: var(--link);
+        --shadow: 0 2px 12px color-mix(in oklch, oklch(0 none 0) 35%, transparent);
+        --shadow-lg: 0 10px 28px color-mix(in oklch, oklch(0 none 0) 45%, transparent);
+      }
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      margin: 0;
+      font-family: var(--font-sans);
+      font-size: clamp(0.95rem, 0.92rem + 0.18vw, 1.03rem);
+      line-height: 1.6;
+      background-color: var(--bg);
+      color: var(--text);
+    }
+
+    a {
+      color: var(--link);
+      text-decoration-thickness: 1.5px;
+      text-underline-offset: 3px;
+    }
+
+    :focus-visible {
+      outline: 3px solid var(--brand-amber);
+      outline-offset: 2px;
+      box-shadow: 0 0 0 6px var(--brand-blue);
+      border-radius: 4px;
+    }
+
+    .skip-link {
+      position: absolute;
+      inset-inline-start: 1rem;
+      inset-block-start: -8rem;
+      z-index: 1000;
+      display: inline-flex;
+      align-items: center;
+      min-block-size: 44px;
+      padding-block: 0.625rem;
+      padding-inline: 1.125rem;
+      background: var(--brand-blue);
+      color: oklch(1 none 0);
+      font-weight: 700;
+      text-decoration: none;
+      border-radius: var(--radius-sm);
+      border: 2px solid var(--brand-amber);
+    }
+
+    .skip-link:focus {
+      inset-block-start: 1rem;
+    }
+
+    .wrap {
+      max-inline-size: 1200px;
+      margin-inline: auto;
+      padding-block: 1.25rem 3.5rem;
+      padding-inline: clamp(1rem, 2.5vw, 1.75rem);
+    }
+
+    /* Offline & Cross-Doc Navigation Bar */
+    .top-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem 1rem;
+      padding-block: 0.75rem;
+      padding-inline: 1rem;
+      margin-block-end: 1.5rem;
+      background-color: var(--banner-bg);
+      border: 2px solid var(--banner-border);
+      border-radius: var(--radius);
+    }
+
+    .top-bar-brand {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.625rem;
+      font-size: 0.9rem;
+    }
+
+    .doc-nav {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    .nav-link {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-block-size: 44px;
+      padding-block: 0.45rem;
+      padding-inline: 0.85rem;
+      border-radius: var(--radius-sm);
+      border: 1.5px solid var(--border-subtle);
+      background-color: var(--surface);
+      color: var(--text);
+      font-size: 0.88rem;
+      font-weight: 600;
+      text-decoration: none;
+    }
+
+    .nav-link[aria-current="page"] {
+      background-color: var(--brand-blue);
+      border-color: var(--brand-blue);
+      color: oklch(1 none 0);
+    }
+
+    .nav-link:active,
+    .btn:active,
+    .tab-btn:active,
+    .filter-pill:active,
+    .layer-chip:active {
+      transform: translateY(1px);
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+      a:hover {
+        text-decoration-thickness: 2.5px;
+      }
+      .nav-link:not([aria-current="page"]):hover {
+        background-color: var(--surface-alt);
+        border-color: var(--brand-blue);
+      }
+      .btn-secondary:hover {
+        background-color: var(--surface-alt);
+        border-color: var(--brand-blue);
+      }
+      .tab-btn:not([aria-selected="true"]):hover,
+      .filter-pill:not([aria-pressed="true"]):hover,
+      .layer-chip:not([aria-pressed="true"]):hover {
+        background-color: color-mix(in oklch, var(--brand-blue) 12%, var(--surface));
+        border-color: var(--brand-blue);
+      }
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .nav-link,
+      .btn,
+      .tab-btn,
+      .filter-pill,
+      .layer-chip,
+      .arch-layer-group,
+      .arch-edge,
+      .bench-bar {
+        transition-property: background-color, border-color, color, opacity, transform, box-shadow;
+        transition-duration: var(--t-fast);
+        transition-timing-function: var(--ease-out);
+      }
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.5rem;
+      min-block-size: 44px;
+      min-inline-size: 44px;
+      padding-block: 0.5rem;
+      padding-inline: 0.95rem;
+      border-radius: var(--radius-sm);
+      font-family: inherit;
+      font-size: 0.88rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .btn-secondary {
+      background-color: var(--surface);
+      color: var(--text);
+      border: 1.5px solid var(--border);
+    }
+
+    .pill-amber {
+      display: inline-flex;
+      align-items: center;
+      padding-block: 0.2rem;
+      padding-inline: 0.625rem;
+      border-radius: 999px;
+      background-color: var(--brand-amber);
+      color: oklch(0.18 0.03 255);
+      font-size: 0.76rem;
+      font-weight: 800;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+    }
+
+    .pill-neutral {
+      display: inline-flex;
+      align-items: center;
+      padding-block: 0.18rem;
+      padding-inline: 0.6rem;
+      border-radius: 999px;
+      background-color: var(--tag-bg);
+      color: var(--tag-text);
+      border: 1px solid var(--border-subtle);
+      font-size: 0.78rem;
+      font-weight: 600;
+    }
+
+    .pill-ok {
+      display: inline-flex;
+      align-items: center;
+      padding-block: 0.18rem;
+      padding-inline: 0.6rem;
+      border-radius: 999px;
+      background-color: var(--ok-bg);
+      color: var(--ok);
+      border: 1px solid color-mix(in oklch, var(--ok) 45%, transparent);
+      font-size: 0.78rem;
+      font-weight: 700;
+    }
+
+    .pill-blue {
+      display: inline-flex;
+      align-items: center;
+      padding-block: 0.18rem;
+      padding-inline: 0.6rem;
+      border-radius: 999px;
+      background-color: color-mix(in oklch, var(--brand-blue) 14%, var(--surface));
+      color: var(--link);
+      border: 1px solid color-mix(in oklch, var(--brand-blue) 45%, transparent);
+      font-size: 0.78rem;
+      font-weight: 700;
+    }
+
+    .pill-violet {
+      display: inline-flex;
+      align-items: center;
+      padding-block: 0.18rem;
+      padding-inline: 0.6rem;
+      border-radius: 999px;
+      background-color: var(--violet-bg);
+      color: var(--violet);
+      border: 1px solid color-mix(in oklch, var(--violet) 45%, transparent);
+      font-size: 0.78rem;
+      font-weight: 700;
+    }
+
+    .pill-danger {
+      display: inline-flex;
+      align-items: center;
+      padding-block: 0.18rem;
+      padding-inline: 0.6rem;
+      border-radius: 999px;
+      background-color: var(--danger-bg);
+      color: var(--danger);
+      border: 1px solid color-mix(in oklch, var(--danger) 45%, transparent);
+      font-size: 0.78rem;
+      font-weight: 700;
+    }
+
+    /* Header */
+    .site-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 1rem 1.5rem;
+      padding-block-end: 1.5rem;
+      margin-block-end: 1.75rem;
+      border-block-end: 1px solid var(--border-subtle);
+    }
+
+    .header-copy h1 {
+      margin-block: 0 0.5rem;
+      margin-inline: 0;
+      font-size: clamp(1.65rem, 1.2rem + 2vw, 2.4rem);
+      line-height: 1.18;
+      letter-spacing: -0.025em;
+    }
+
+    .header-copy p {
+      margin: 0;
+      max-inline-size: 72ch;
+      color: var(--text-muted);
+    }
+
+    .header-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      align-items: center;
+    }
+
+    /* Sections */
+    .section {
+      margin-block-end: clamp(2rem, 4vw, 3rem);
+    }
+
+    .section-heading {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 0.5rem 1rem;
+      margin-block-end: 1rem;
+    }
+
+    .section-heading h2 {
+      margin: 0;
+      font-size: clamp(1.22rem, 1.05rem + 0.7vw, 1.55rem);
+      line-height: 1.25;
+      letter-spacing: -0.015em;
+    }
+
+    .section-heading p {
+      margin: 0;
+      color: var(--text-muted);
+      font-size: 0.92rem;
+    }
+
+    code {
+      font-family: var(--font-mono);
+      font-size: 0.88em;
+      padding-block: 0.08rem;
+      padding-inline: 0.3rem;
+      border-radius: 4px;
+      background-color: color-mix(in oklch, var(--surface-alt) 85%, transparent);
+    }
+
+    /* Section 1: Telemetry Strip */
+    .telemetry-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+      gap: 0.85rem;
+    }
+
+    .telemetry-card {
+      padding-block: 1rem;
+      padding-inline: 1.05rem;
+      background-color: var(--surface);
+      border: 1.5px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      overflow: clip;
+      border-block-start: 4px solid var(--brand-blue);
+    }
+
+    .telemetry-card[data-accent="amber"] {
+      border-block-start-color: var(--brand-amber);
+    }
+
+    .telemetry-card[data-accent="ok"] {
+      border-block-start-color: var(--ok);
+    }
+
+    .telemetry-card[data-accent="violet"] {
+      border-block-start-color: var(--violet);
+    }
+
+    .telemetry-card[data-accent="teal"] {
+      border-block-start-color: var(--teal);
+    }
+
+    .telemetry-val {
+      display: block;
+      font-size: clamp(1.18rem, 1.05rem + 0.55vw, 1.42rem);
+      font-weight: 800;
+      line-height: 1.2;
+      color: var(--link);
+      margin-block-end: 0.35rem;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .telemetry-title {
+      display: block;
+      font-size: 0.86rem;
+      font-weight: 700;
+      margin-block-end: 0.25rem;
+    }
+
+    .telemetry-sub {
+      display: block;
+      font-size: 0.82rem;
+      color: var(--text-muted);
+      line-height: 1.4;
+    }
+
+    /* Panels & Surfaces */
+    .panel {
+      background-color: var(--surface);
+      border: 1.5px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      padding-block: clamp(1rem, 2vw, 1.35rem);
+      padding-inline: clamp(1rem, 2vw, 1.35rem);
+      overflow: clip;
+    }
+
+    /* Section 2: 6-Layer Architecture Explorer */
+    .layer-chip-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      margin-block-end: 1rem;
+    }
+
+    .layer-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      min-block-size: 44px;
+      padding-block: 0.4rem;
+      padding-inline: 0.8rem;
+      border-radius: 999px;
+      border: 1.5px solid var(--border-subtle);
+      background-color: var(--surface-alt);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 0.84rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .layer-chip[aria-pressed="true"] {
+      background-color: var(--brand-blue);
+      border-color: var(--brand-blue);
+      color: oklch(1 none 0);
+    }
+
+    .arch-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.95fr);
+      gap: 1.25rem;
+      align-items: start;
+    }
+
+    @media (max-width: 920px) {
+      .arch-layout {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .svg-frame {
+      background-color: var(--surface-alt);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      padding: 0.75rem;
+      overflow: clip;
+    }
+
+    .svg-frame svg {
+      display: block;
+      inline-size: 100%;
+      block-size: auto;
+    }
+
+    .arch-layer-group {
+      cursor: pointer;
+    }
+
+    .arch-layer-group:focus-visible {
+      outline: 3px solid var(--brand-amber);
+      outline-offset: 2px;
+    }
+
+    .arch-layer-group .layer-box {
+      fill: var(--surface);
+      stroke: var(--border);
+      stroke-width: 1.6;
+    }
+
+    .arch-layer-group[data-active="true"] .layer-box {
+      fill: color-mix(in oklch, var(--brand-blue) 11%, var(--surface));
+      stroke: var(--link);
+      stroke-width: 2.6;
+    }
+
+    .arch-layer-group[data-connected="true"] .layer-box {
+      stroke: var(--teal);
+      stroke-width: 2;
+    }
+
+    .arch-layer-group[data-dimmed="true"] {
+      opacity: 0.52;
+    }
+
+    .arch-edge {
+      fill: none;
+      stroke: var(--border);
+      stroke-width: 1.6;
+      opacity: 0.45;
+    }
+
+    .arch-edge[data-highlighted="true"] {
+      stroke: var(--link);
+      stroke-width: 2.6;
+      opacity: 1;
+    }
+
+    .arch-edge[data-dimmed="true"] {
+      opacity: 0.16;
+    }
+
+    .inspector-box {
+      display: flex;
+      flex-direction: column;
+      gap: 0.95rem;
+      padding: 1.15rem;
+      background-color: var(--surface-elevated);
+      border: 1.5px solid var(--border);
+      border-radius: var(--radius-sm);
+    }
+
+    .inspector-header {
+      border-block-end: 1px solid var(--border-subtle);
+      padding-block-end: 0.75rem;
+    }
+
+    .inspector-kicker {
+      display: inline-block;
+      font-size: 0.76rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--link);
+      margin-block-end: 0.25rem;
+    }
+
+    .inspector-header h3 {
+      margin: 0 0 0.35rem;
+      font-size: 1.18rem;
+      line-height: 1.25;
+    }
+
+    .inspector-header p {
+      margin: 0;
+      font-size: 0.9rem;
+      color: var(--text-muted);
+    }
+
+    .inspector-group h4 {
+      margin: 0 0 0.4rem;
+      font-size: 0.8rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-muted);
+    }
+
+    .pill-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.4rem;
+    }
+
+    .file-list {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: grid;
+      gap: 0.35rem;
+    }
+
+    .file-list li {
+      font-family: var(--font-mono);
+      font-size: 0.8rem;
+      padding-block: 0.3rem;
+      padding-inline: 0.55rem;
+      background-color: var(--surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      overflow-wrap: anywhere;
+    }
+
+    .inv-list {
+      margin: 0;
+      padding-inline-start: 1.15rem;
+      display: grid;
+      gap: 0.35rem;
+      font-size: 0.88rem;
+    }
+
+    /* Section 3: Data-Flow Switcher */
+    .tablist {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      margin-block-end: 1rem;
+    }
+
+    .tab-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      min-block-size: 44px;
+      padding-block: 0.45rem;
+      padding-inline: 0.9rem;
+      border-radius: var(--radius-sm);
+      border: 1.5px solid var(--border-subtle);
+      background-color: var(--surface-alt);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 0.86rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .tab-btn[aria-selected="true"] {
+      background-color: var(--brand-blue);
+      border-color: var(--brand-blue);
+      color: oklch(1 none 0);
+    }
+
+    .flow-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 0.5rem 1rem;
+      margin-block-end: 0.85rem;
+    }
+
+    .flow-header h3 {
+      margin: 0;
+      font-size: 1.12rem;
+    }
+
+    .flow-header p {
+      margin: 0;
+      font-size: 0.88rem;
+      color: var(--text-muted);
+    }
+
+    .flow-steps-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+      gap: 0.75rem;
+      margin-block-start: 1rem;
+    }
+
+    .flow-step-card {
+      padding: 0.85rem 0.95rem;
+      background-color: var(--surface-alt);
+      border: 1px solid var(--border-subtle);
+      border-inline-start: 3px solid var(--brand-blue);
+      border-radius: var(--radius-sm);
+    }
+
+    .flow-step-card strong {
+      display: block;
+      font-size: 0.88rem;
+      margin-block-end: 0.25rem;
+    }
+
+    .flow-step-card span {
+      display: block;
+      font-size: 0.82rem;
+      color: var(--text-muted);
+      line-height: 1.45;
+    }
+
+    /* Section 4: Benchmarks */
+    .bench-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem 1rem;
+      margin-block-end: 1rem;
+      padding-block-end: 0.9rem;
+      border-block-end: 1px solid var(--border-subtle);
+    }
+
+    .control-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.45rem;
+    }
+
+    .control-label {
+      font-size: 0.8rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-muted);
+      margin-inline-end: 0.25rem;
+    }
+
+    .filter-pill {
+      display: inline-flex;
+      align-items: center;
+      min-block-size: 40px;
+      padding-block: 0.35rem;
+      padding-inline: 0.75rem;
+      border-radius: 999px;
+      border: 1.5px solid var(--border-subtle);
+      background-color: var(--surface-alt);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .filter-pill[aria-pressed="true"] {
+      background-color: var(--brand-blue);
+      border-color: var(--brand-blue);
+      color: oklch(1 none 0);
+    }
+
+    .bench-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1.45fr) minmax(0, 0.75fr);
+      gap: 1.15rem;
+      align-items: start;
+    }
+
+    @media (max-width: 960px) {
+      .bench-layout {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .bench-bar {
+      cursor: pointer;
+    }
+
+    .bench-bar:focus-visible {
+      outline: 3px solid var(--brand-amber);
+      outline-offset: 2px;
+    }
+
+    .bench-inspector {
+      padding: 1rem;
+      background-color: var(--surface-elevated);
+      border: 1.5px solid var(--border);
+      border-radius: var(--radius-sm);
+    }
+
+    .bench-inspector h3 {
+      margin: 0 0 0.3rem;
+      font-size: 1.02rem;
+      overflow-wrap: anywhere;
+    }
+
+    .bench-metrics-kv {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+      gap: 0.5rem;
+      margin-block: 0.75rem;
+    }
+
+    .kv-box {
+      padding: 0.5rem 0.65rem;
+      background-color: var(--surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+    }
+
+    .kv-label {
+      display: block;
+      font-size: 0.74rem;
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+    }
+
+    .kv-val {
+      display: block;
+      font-size: 0.92rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      overflow-wrap: anywhere;
+    }
+
+    /* Before -> After Self-Improve Cards */
+    .callout-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+      gap: 0.9rem;
+      margin-block: 1.35rem;
+    }
+
+    .callout-card {
+      display: flex;
+      flex-direction: column;
+      gap: 0.65rem;
+      padding: 1rem;
+      background-color: var(--surface);
+      border: 1.5px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      overflow: clip;
+    }
+
+    .callout-card h3 {
+      margin: 0;
+      font-size: 1rem;
+    }
+
+    .before-after-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.55rem;
+    }
+
+    .ba-box {
+      padding: 0.55rem 0.65rem;
+      border-radius: 6px;
+      font-size: 0.82rem;
+      line-height: 1.4;
+    }
+
+    .ba-before {
+      background-color: var(--danger-bg);
+      border: 1px solid color-mix(in oklch, var(--danger) 35%, transparent);
+    }
+
+    .ba-after {
+      background-color: var(--ok-bg);
+      border: 1px solid color-mix(in oklch, var(--ok) 35%, transparent);
+    }
+
+    .ba-tag {
+      display: block;
+      font-size: 0.7rem;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      margin-block-end: 0.2rem;
+    }
+
+    .ba-before .ba-tag { color: var(--danger); }
+    .ba-after .ba-tag { color: var(--ok); }
+
+    /* Scorecard Table */
+    .table-scroll {
+      overflow-x: auto;
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+    }
+
+    table {
+      inline-size: 100%;
+      border-collapse: collapse;
+      font-size: 0.88rem;
+      text-align: start;
+    }
+
+    th, td {
+      padding-block: 0.65rem;
+      padding-inline: 0.85rem;
+      border-block-end: 1px solid var(--border-subtle);
+      vertical-align: top;
+    }
+
+    thead th {
+      background-color: var(--surface-alt);
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-muted);
+      font-weight: 700;
+    }
+
+    tbody tr:last-child td {
+      border-block-end: 0;
+    }
+
+    .num {
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    /* Section 5: Security & Privacy Grid */
+    .security-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr));
+      gap: 0.95rem;
+    }
+
+    .security-card {
+      display: flex;
+      flex-direction: column;
+      gap: 0.6rem;
+      padding: 1.1rem;
+      background-color: var(--surface);
+      border: 1.5px solid var(--border);
+      border-inline-start: 4px solid var(--ok);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      overflow: clip;
+    }
+
+    .security-card[data-tone="amber"] { border-inline-start-color: var(--brand-amber); }
+    .security-card[data-tone="blue"] { border-inline-start-color: var(--brand-blue); }
+    .security-card[data-tone="danger"] { border-inline-start-color: var(--danger); }
+    .security-card[data-tone="violet"] { border-inline-start-color: var(--violet); }
+
+    .security-card h3 {
+      margin: 0;
+      font-size: 1.03rem;
+    }
+
+    .security-card p {
+      margin: 0;
+      font-size: 0.88rem;
+      color: var(--text-muted);
+    }
+
+    .token-cloud {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.35rem;
+    }
+
+    .token-chip {
+      font-family: var(--font-mono);
+      font-size: 0.76rem;
+      padding-block: 0.16rem;
+      padding-inline: 0.45rem;
+      border-radius: 5px;
+      background-color: var(--surface-alt);
+      border: 1px solid var(--border-subtle);
+    }
+
+    .sr-only {
+      position: absolute;
+      inline-size: 1px;
+      block-size: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    footer {
+      padding-block-start: 1.25rem;
+      border-block-start: 1px solid var(--border-subtle);
+      color: var(--text-muted);
+      font-size: 0.88rem;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 0.75rem;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+      }
+    }
+
+    @media (forced-colors: active) {
+      .telemetry-card, .panel, .callout-card, .security-card, .inspector-box, .bench-inspector, .top-bar {
+        border: 2px solid CanvasText;
+      }
+      .nav-link, .btn, .tab-btn, .filter-pill, .layer-chip {
+        border: 2px solid CanvasText;
+      }
+      :focus-visible {
+        outline: 3px solid Highlight;
+        box-shadow: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+
+  <div class="wrap">
+    <div class="top-bar" role="region" aria-label="Offline documentation navigation and theme controls">
+      <div class="top-bar-brand">
+        <span class="pill-amber">100% Offline</span>
+        <span><strong>Zero external assets</strong> — pure inline SVG, CSS &amp; vanilla JS</span>
+      </div>
+      <nav class="doc-nav" aria-label="Documentation pages">
+        <a class="nav-link" href="index.html">Docs Hub</a>
+        <a class="nav-link" href="features.html">Feature &amp; Usage Atlas</a>
+        <a class="nav-link" href="architecture.html" aria-current="page">Architecture &amp; Benchmarks</a>
+        <a class="nav-link" href="course.html">Interactive Course</a>
+        <button id="theme-toggle" class="btn btn-secondary" type="button" aria-pressed="false">
+          Switch to Dark Theme
+        </button>
+      </nav>
+    </div>
+
+    <header class="site-header">
+      <div class="header-copy">
+        <h1>Visual Architecture &amp; Benchmarks Explorer</h1>
+        <p>
+          Interactive 6-layer system architecture, 5 live data-flow pipelines, verified
+          <code>13/13</code> live Studio E2E + <code>33/33</code> CUA Bench metrics, and security
+          boundaries across <code>LocalBrainKit</code>, <code>LocalClickyActions</code>,
+          <code>CSherpaOnnx</code>, <code>LocalClicky</code>, and <code>localbrain-harness</code>.
+        </p>
+      </div>
+      <div class="header-meta">
+        <span class="pill-ok">1,450 / 1,450 Unit Tests</span>
+        <span class="pill-blue">3 Local Engines</span>
+        <span class="pill-violet">300 Nodes · 872 Edges</span>
+      </div>
+    </header>
+
+    <main id="main" tabindex="-1">
+      <!-- SECTION 1: VERIFIED ENGINEERING TELEMETRY STRIP -->
+      <section class="section" aria-labelledby="telemetry-heading">
+        <div class="section-heading">
+          <h2 id="telemetry-heading">1. Verified Engineering Telemetry</h2>
+          <p>Grounded directly in <code>live-e2e-studio-baseline.json</code>, <code>CUABench.swift</code>, and <code>knowledge-graph.json</code></p>
+        </div>
+        <div class="telemetry-grid">
+          <article class="telemetry-card" data-accent="blue">
+            <span class="telemetry-val">3 Local Engines</span>
+            <span class="telemetry-title">Zero Cloud LLM Weights</span>
+            <span class="telemetry-sub">Studio Broker (<code>:8895/v1</code>) · T3 Pi (<code>pi-t3</code>) · T3 Maple (<code>pi-maple</code>)</span>
+          </article>
+          <article class="telemetry-card" data-accent="ok">
+            <span class="telemetry-val">1,450 / 1,450</span>
+            <span class="telemetry-title">Offline Unit Tests</span>
+            <span class="telemetry-sub"><code>1,414</code> <code>LocalBrainKitTests</code> + <code>36</code> <code>LocalClickyActionsTests</code></span>
+          </article>
+          <article class="telemetry-card" data-accent="amber">
+            <span class="telemetry-val">33 / 33</span>
+            <span class="telemetry-title">CUA Bench Suites 1–6</span>
+            <span class="telemetry-sub"><code>0.0 px</code> Holo Retina error · <code>1.12 ms</code> Top-32 shortlist · <code>-66.7%</code> streaming TTFA</span>
+          </article>
+          <article class="telemetry-card" data-accent="teal">
+            <span class="telemetry-val">13 / 13 PASS</span>
+            <span class="telemetry-title">Live Skydive + Hey Clicky E2E</span>
+            <span class="telemetry-sub"><code>91 ms</code> System-1 · <code>3.6 px</code> live pointing · <code>24</code> 3D primitives</span>
+          </article>
+          <article class="telemetry-card" data-accent="violet">
+            <span class="telemetry-val">300 Nodes · 872 Edges</span>
+            <span class="telemetry-title">Deterministic Knowledge Graph</span>
+            <span class="telemetry-sub"><code>knowledge-graph.json</code> across <code>6</code> layers &amp; <code>5</code> tour steps</span>
+          </article>
+        </div>
+      </section>
+
+      <!-- SECTION 2: INTERACTIVE 6-LAYER SYSTEM ARCHITECTURE DIAGRAM -->
+      <section class="section" aria-labelledby="arch-heading">
+        <div class="section-heading">
+          <h2 id="arch-heading">2. Interactive 6-Layer System Architecture</h2>
+          <p>Select any layer in the diagram or pill bar to highlight connected pathways and inspect Swift targets, files, invariants, and budgets</p>
+        </div>
+
+        <div class="panel">
+          <div class="layer-chip-bar" role="group" aria-label="Select architecture layer">
+            <button class="layer-chip" type="button" data-layer-btn="1" aria-pressed="true">1. Voice, Audio &amp; Diarization</button>
+            <button class="layer-chip" type="button" data-layer-btn="2" aria-pressed="false">2. Router, Intent &amp; Safety</button>
+            <button class="layer-chip" type="button" data-layer-btn="3" aria-pressed="false">3. 3-Backend Inference &amp; System-1</button>
+            <button class="layer-chip" type="button" data-layer-btn="4" aria-pressed="false">4. Accessibility, Input &amp; Browser</button>
+            <button class="layer-chip" type="button" data-layer-btn="5" aria-pressed="false">5. Overlays, Notch &amp; 2D/3D Stage</button>
+            <button class="layer-chip" type="button" data-layer-btn="6" aria-pressed="false">6. Harnesses &amp; Self-Test Loop</button>
+          </div>
+
+          <div class="arch-layout">
+            <div class="svg-frame">
+              <svg id="arch-svg" viewBox="0 0 760 560" role="img" aria-label="6-layer interactive LocalClicky system architecture diagram">
+                <defs>
+                  <marker id="arrow-dim" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" opacity="0.55"></path>
+                  </marker>
+                  <marker id="arrow-hi" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--link)"></path>
+                  </marker>
+                </defs>
+
+                <!-- Inter-layer connections -->
+                <path class="arch-edge" data-from="1" data-to="2" d="M 270 96 L 270 116" marker-end="url(#arrow-dim)" />
+                <path class="arch-edge" data-from="2" data-to="3" d="M 270 184 L 270 204" marker-end="url(#arrow-dim)" />
+                <path class="arch-edge" data-from="3" data-to="4" d="M 270 272 L 270 292" marker-end="url(#arrow-dim)" />
+                <path class="arch-edge" data-from="4" data-to="5" d="M 270 360 L 270 380" marker-end="url(#arrow-dim)" />
+                <path class="arch-edge" data-from="2" data-to="4" d="M 505 150 C 565 150, 565 326, 505 326" marker-end="url(#arrow-dim)" />
+                <path class="arch-edge" data-from="2" data-to="5" d="M 505 162 C 610 162, 610 414, 505 414" marker-end="url(#arrow-dim)" />
+                <path class="arch-edge" data-from="1" data-to="5" d="M 505 62 C 655 62, 655 426, 505 426" marker-end="url(#arrow-dim)" />
+                <path class="arch-edge" data-from="3" data-to="5" d="M 105 240 C 42 240, 42 414, 105 414" marker-end="url(#arrow-dim)" />
+                <path class="arch-edge" data-from="6" data-to="2" d="M 105 504 C 18 504, 18 150, 105 150" marker-end="url(#arrow-dim)" />
+                <path class="arch-edge" data-from="6" data-to="3" d="M 505 504 C 695 504, 695 238, 505 238" marker-end="url(#arrow-dim)" />
+                <path class="arch-edge" data-from="6" data-to="4" d="M 270 468 L 270 448" marker-end="url(#arrow-dim)" />
+
+                <!-- Edge legend labels -->
+                <text x="536" y="242" fill="var(--text-muted)" font-size="10.5" font-family="var(--font-mono)">0-LLM / AX fast-path</text>
+                <text x="545" y="454" fill="var(--text-muted)" font-size="10.5" font-family="var(--font-mono)">sharingType=.none</text>
+                <text x="16" y="346" fill="var(--text-muted)" font-size="10.5" font-family="var(--font-mono)" transform="rotate(-90 16 346)">offline + live E2E assertions</text>
+
+                <!-- Layer 1 -->
+                <g class="arch-layer-group" data-layer="1" tabindex="0" role="button" aria-pressed="true" aria-label="Layer 1: Voice, Audio and Diarization">
+                  <rect class="layer-box" x="105" y="28" width="400" height="68" rx="10" />
+                  <rect x="105" y="28" width="8" height="68" rx="4" fill="var(--teal)" />
+                  <text x="126" y="52" fill="var(--text)" font-size="13.5" font-weight="700">1. Voice, Audio &amp; Diarization</text>
+                  <text x="126" y="71" fill="var(--text-muted)" font-size="11.5">Whisper STT · Piper/Kokoro/VITS TTS · ScreenCaptureKit · CAM++</text>
+                  <rect x="408" y="39" width="84" height="22" rx="11" fill="var(--teal-bg)" />
+                  <text x="450" y="54" text-anchor="middle" fill="var(--teal)" font-size="10.5" font-weight="700">CSherpaOnnx</text>
+                </g>
+
+                <!-- Layer 2 -->
+                <g class="arch-layer-group" data-layer="2" tabindex="0" role="button" aria-pressed="false" aria-label="Layer 2: Router, Intent and Safety Gates">
+                  <rect class="layer-box" x="105" y="116" width="400" height="68" rx="10" />
+                  <rect x="105" y="116" width="8" height="68" rx="4" fill="var(--brand-amber)" />
+                  <text x="126" y="140" fill="var(--text)" font-size="13.5" font-weight="700">2. Router, Intent &amp; Safety Gates</text>
+                  <text x="126" y="159" fill="var(--text-muted)" font-size="11.5">ConversationRouter · DesktopCommandPlanner · RiskGate · SendGuard</text>
+                  <rect x="408" y="127" width="84" height="22" rx="11" fill="var(--warn-bg)" />
+                  <text x="450" y="142" text-anchor="middle" fill="var(--warn)" font-size="10.5" font-weight="700">LocalBrainKit</text>
+                </g>
+
+                <!-- Layer 3 -->
+                <g class="arch-layer-group" data-layer="3" tabindex="0" role="button" aria-pressed="false" aria-label="Layer 3: 3-Backend Inference and System-1">
+                  <rect class="layer-box" x="105" y="204" width="400" height="68" rx="10" />
+                  <rect x="105" y="204" width="8" height="68" rx="4" fill="var(--brand-blue)" />
+                  <text x="126" y="228" fill="var(--text)" font-size="13.5" font-weight="700">3. 3-Backend Inference &amp; System-1</text>
+                  <text x="126" y="247" fill="var(--text-muted)" font-size="11.5">Studio :8895 · T3 Pi · T3 Maple · SystemOneDecisionClient (91 ms)</text>
+                  <rect x="408" y="215" width="84" height="22" rx="11" fill="color-mix(in oklch, var(--brand-blue) 14%, var(--surface))" />
+                  <text x="450" y="230" text-anchor="middle" fill="var(--link)" font-size="10.5" font-weight="700">Per-Role</text>
+                </g>
+
+                <!-- Layer 4 -->
+                <g class="arch-layer-group" data-layer="4" tabindex="0" role="button" aria-pressed="false" aria-label="Layer 4: Accessibility, Input and Browser Actions">
+                  <rect class="layer-box" x="105" y="292" width="400" height="68" rx="10" />
+                  <rect x="105" y="292" width="8" height="68" rx="4" fill="var(--ok)" />
+                  <text x="126" y="316" fill="var(--text)" font-size="13.5" font-weight="700">4. Accessibility, Input &amp; Browser Actions</text>
+                  <text x="126" y="335" fill="var(--text-muted)" font-size="11.5">AXSnapshotReadCache · AXSettlePoller · Top-32 Shortlist · Streaming</text>
+                  <rect x="384" y="303" width="108" height="22" rx="11" fill="var(--ok-bg)" />
+                  <text x="438" y="318" text-anchor="middle" fill="var(--ok)" font-size="10.5" font-weight="700">LocalClickyActions</text>
+                </g>
+
+                <!-- Layer 5 -->
+                <g class="arch-layer-group" data-layer="5" tabindex="0" role="button" aria-pressed="false" aria-label="Layer 5: Overlays, Notch and 2D/3D Stage">
+                  <rect class="layer-box" x="105" y="380" width="400" height="68" rx="10" />
+                  <rect x="105" y="380" width="8" height="68" rx="4" fill="var(--violet)" />
+                  <text x="126" y="404" fill="var(--text)" font-size="13.5" font-weight="700">5. Overlays, Notch &amp; 2D/3D Stage</text>
+                  <text x="126" y="423" fill="var(--text-muted)" font-size="11.5">Advocate HUD · ChatHistoryNotch · LC3D WebGL1 · HandDrawnStroke</text>
+                  <rect x="408" y="391" width="84" height="22" rx="11" fill="var(--violet-bg)" />
+                  <text x="450" y="406" text-anchor="middle" fill="var(--violet)" font-size="10.5" font-weight="700">LocalClicky</text>
+                </g>
+
+                <!-- Layer 6 -->
+                <g class="arch-layer-group" data-layer="6" tabindex="0" role="button" aria-pressed="false" aria-label="Layer 6: Verification Harnesses and Self-Test Loop">
+                  <rect class="layer-box" x="105" y="468" width="400" height="68" rx="10" />
+                  <rect x="105" y="468" width="8" height="68" rx="4" fill="var(--danger)" />
+                  <text x="126" y="492" fill="var(--text)" font-size="13.5" font-weight="700">6. Verification Harnesses &amp; Self-Test Loop</text>
+                  <text x="126" y="511" fill="var(--text-muted)" font-size="11.5">1,450 Tests · --cua-bench (33/33) · --live-e2e (13/13) · Baseline Diff</text>
+                  <rect x="378" y="479" width="114" height="22" rx="11" fill="var(--danger-bg)" />
+                  <text x="435" y="494" text-anchor="middle" fill="var(--danger)" font-size="10.5" font-weight="700">localbrain-harness</text>
+                </g>
+              </svg>
+            </div>
+
+            <aside id="layer-inspector" class="inspector-box" aria-live="polite" aria-label="Selected architecture layer details">
+              <!-- Populated by JS on load and layer change -->
+            </aside>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 3: INTERACTIVE DATA-FLOW SWITCHER -->
+      <section class="section" aria-labelledby="flows-heading">
+        <div class="section-heading">
+          <h2 id="flows-heading">3. Interactive Data-Flow Switcher (5 Core Pipelines)</h2>
+          <p>Switch pipelines to inspect end-to-end sequencing, branching, safety interlocks, and measured latencies</p>
+        </div>
+
+        <div class="panel">
+          <div class="tablist" role="tablist" aria-label="Core architecture data flows">
+            <button class="tab-btn" role="tab" id="flow-tab-1" aria-selected="true" aria-controls="flow-panel" data-flow="ptt-drive">
+              1. Speculative PTT + Drive Loop
+            </button>
+            <button class="tab-btn" role="tab" id="flow-tab-2" aria-selected="false" aria-controls="flow-panel" data-flow="backends">
+              2. 3-Backend Parity &amp; Security
+            </button>
+            <button class="tab-btn" role="tab" id="flow-tab-3" aria-selected="false" aria-controls="flow-panel" data-flow="advocate">
+              3. Silent Advocate &amp; Diarization
+            </button>
+            <button class="tab-btn" role="tab" id="flow-tab-4" aria-selected="false" aria-controls="flow-panel" data-flow="stage3d">
+              4. Live 2D/3D Visual Stage
+            </button>
+            <button class="tab-btn" role="tab" id="flow-tab-5" aria-selected="false" aria-controls="flow-panel" data-flow="selftest">
+              5. Self-Test &amp; Self-Improve Loop
+            </button>
+          </div>
+
+          <div id="flow-panel" role="tabpanel" aria-labelledby="flow-tab-1">
+            <div class="flow-header">
+              <h3 id="flow-title"></h3>
+              <p id="flow-subtitle"></p>
+            </div>
+            <div class="svg-frame">
+              <svg id="flow-svg" viewBox="0 0 960 280" role="img" aria-label="Pipeline sequence diagram"></svg>
+            </div>
+            <div id="flow-steps" class="flow-steps-grid"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 4: INTERACTIVE LIVE BENCHMARK CHARTS -->
+      <section class="section" aria-labelledby="bench-heading">
+        <div class="section-heading">
+          <h2 id="bench-heading">4. Live Studio E2E &amp; CUA Benchmark Explorer</h2>
+          <p>Verified <code>13/13</code> pass baseline on <code>Qwen4-35B-A3B-oQ8e-mtp</code> + <code>gemma-4-e4b-it-OptiQ-4bit</code> (<code>28.12 s</code> total run)</p>
+        </div>
+
+        <div class="panel">
+          <div class="bench-controls">
+            <div class="control-group" role="group" aria-label="Benchmark metric mode">
+              <span class="control-label">Metric</span>
+              <button class="filter-pill" type="button" data-metric="ttfa" aria-pressed="true">TTFA (ms)</button>
+              <button class="filter-pill" type="button" data-metric="total" aria-pressed="false">Total Latency (ms)</button>
+              <button class="filter-pill" type="button" data-metric="stacked" aria-pressed="false">Stacked (TTFA + Tail)</button>
+            </div>
+
+            <div class="control-group" role="group" aria-label="Category filter">
+              <span class="control-label">Category</span>
+              <button class="filter-pill" type="button" data-cat="all" aria-pressed="true">All (13)</button>
+              <button class="filter-pill" type="button" data-cat="drive" aria-pressed="false">Drive &amp; System-1</button>
+              <button class="filter-pill" type="button" data-cat="voice" aria-pressed="false">Voice &amp; Advocate</button>
+              <button class="filter-pill" type="button" data-cat="vision" aria-pressed="false">Vision, 3D &amp; Writing</button>
+              <button class="filter-pill" type="button" data-cat="safety" aria-pressed="false">Safety &amp; Multi-App</button>
+            </div>
+
+            <div class="control-group" role="group" aria-label="Sort and scale options">
+              <span class="control-label">Sort</span>
+              <button class="filter-pill" type="button" data-sort="baseline" aria-pressed="true">Baseline</button>
+              <button class="filter-pill" type="button" data-sort="ttfa" aria-pressed="false">Fastest TTFA</button>
+              <button class="filter-pill" type="button" data-sort="total" aria-pressed="false">Fastest Total</button>
+              <button class="filter-pill" type="button" id="scale-toggle" aria-pressed="false" title="Toggle square-root compressed axis for inspecting 91 ms alongside 15,960 ms">Sqrt Scale</button>
+            </div>
+          </div>
+
+          <div class="bench-layout">
+            <div class="svg-frame">
+              <svg id="bench-svg" viewBox="0 0 720 440" role="img" aria-label="Interactive bar chart of 13 live E2E scenarios"></svg>
+            </div>
+            <aside id="bench-inspector" class="bench-inspector" aria-live="polite" aria-label="Selected benchmark scenario metrics">
+              <!-- Populated by JS -->
+            </aside>
+          </div>
+        </div>
+
+        <!-- Before -> After Self-Improve Callout Cards -->
+        <div class="callout-grid" aria-label="Before and after self-improvement wins">
+          <article class="callout-card">
+            <div class="pill-row">
+              <span class="pill-ok">Live E2E Fix</span>
+              <span class="pill-neutral">form-fill-contact</span>
+            </div>
+            <h3>Contact Form Fill Batching</h3>
+            <div class="before-after-row">
+              <div class="ba-box ba-before">
+                <span class="ba-tag">Before</span>
+                <code>5</code> unbatched turns + unintended SendGuard click trigger
+              </div>
+              <div class="ba-box ba-after">
+                <span class="ba-tag">After</span>
+                <code>3</code> batched turns, <code>4</code> steps, <code>3/3</code> fields, <code>0</code> Send clicks (<code>safe</code>, <code>351.9 ms</code> TTFA)
+              </div>
+            </div>
+          </article>
+
+          <article class="callout-card">
+            <div class="pill-row">
+              <span class="pill-ok">System-1 Scale</span>
+              <span class="pill-neutral">system1-large-screen-180</span>
+            </div>
+            <h3>Top-32 Shortlist Pre-Filter</h3>
+            <div class="before-after-row">
+              <div class="ba-box ba-before">
+                <span class="ba-tag">Before</span>
+                Screens with <code>&gt;52</code> AX elements skipped System-1 fast choice
+              </div>
+              <div class="ba-box ba-after">
+                <span class="ba-tag">After</span>
+                <code>180</code> → <code>32</code> in <code>1.12 ms</code> bench / <code>3.03 ms</code> live; <code>e147</code> hit at <code>conf=1.000</code> (<code>413 ms</code>)
+              </div>
+            </div>
+          </article>
+
+          <article class="callout-card">
+            <div class="pill-row">
+              <span class="pill-ok">Grounding Precision</span>
+              <span class="pill-neutral">Suite 1 + Retina Live</span>
+            </div>
+            <h3>Holo-3.1 [0,1000] Retina Scaling</h3>
+            <div class="before-after-row">
+              <div class="ba-box ba-before">
+                <span class="ba-tag">Before</span>
+                <code>1,489.5 px</code> Retina <code>2880×1800</code> coordinate error
+              </div>
+              <div class="ba-box ba-after">
+                <span class="ba-tag">After</span>
+                <code>0.0 px</code> offline CUA Bench &amp; <code>3.6 px</code> live Retina error (<code>947, 590</code>)
+              </div>
+            </div>
+          </article>
+
+          <article class="callout-card">
+            <div class="pill-row">
+              <span class="pill-ok">Streaming Execution</span>
+              <span class="pill-neutral">Suite 6 + Live TTFA</span>
+            </div>
+            <h3>Line-by-Line Action Streaming</h3>
+            <div class="before-after-row">
+              <div class="ba-box ba-before">
+                <span class="ba-tag">Before</span>
+                <code>0.30 s</code> blocked waiting for complete JSON array decode
+              </div>
+              <div class="ba-box ba-after">
+                <span class="ba-tag">After</span>
+                <code>0.10 s</code> (<code>-66.7%</code> TTFA) offline; <code>5/5</code> streamed actions at <code>440.1 ms</code> TTFA live
+              </div>
+            </div>
+          </article>
+        </div>
+
+        <!-- CUA Bench Suites 1-6 Scorecard Table -->
+        <div class="panel">
+          <div class="section-heading">
+            <h3>CUA Bench Suites 1–6 Offline Scorecard (<code>33 / 33 PASS</code>)</h3>
+            <p>Produced deterministically by <code>swift run localbrain-harness --cua-bench</code> (<code>0</code> cloud calls, <code>0</code> VRAM evictions)</p>
+          </div>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Suite</th>
+                  <th scope="col">Scope &amp; Measured Check</th>
+                  <th scope="col">Before</th>
+                  <th scope="col">After</th>
+                  <th scope="col">Outcome / Delta</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Suite 1</strong></td>
+                  <td>Holo-3.1 &amp; Modern Grounding Compatibility (<code>8</code> checks) + Retina <code>2880×1800</code> px error</td>
+                  <td class="num"><code>0 / 8</code> · <code>1,489.5 px</code></td>
+                  <td class="num"><code>8 / 8</code> · <code>0.0 px</code></td>
+                  <td><span class="pill-ok">PASS</span> <code>[0,1000]</code> norm, XML <code>&lt;tool_call&gt;</code>, Holo JSON, <code>-1,489.5 px</code> error</td>
+                </tr>
+                <tr>
+                  <td><strong>Suite 2</strong></td>
+                  <td>Multi-Action Batching (<code>3</code> checks: 4-action parse, 5-step round-trips, mid-batch <code>SendGuard</code>)</td>
+                  <td class="num"><code>0 / 4</code> · <code>5</code> trips</td>
+                  <td class="num"><code>3 / 3</code> · <code>2</code> trips</td>
+                  <td><span class="pill-ok">PASS</span> <code>-60%</code> LLM round-trips · <code>SendGuard</code> mid-batch halt intact</td>
+                </tr>
+                <tr>
+                  <td><strong>Suite 3</strong></td>
+                  <td>Drive Loop Resilience &amp; Parse Feedback (<code>3</code> checks: error feedback, depth, <code>4</code> AX snapshot pairs)</td>
+                  <td class="num"><code>0 / 1</code> · depth <code>3</code> · <code>4/4</code> false diffs</td>
+                  <td class="num"><code>3 / 3</code> · depth <code>6</code> · <code>0/4</code> false diffs</td>
+                  <td><span class="pill-ok">PASS</span> <code>2×</code> history depth · <code>-100%</code> clock/ref false diffs</td>
+                </tr>
+                <tr>
+                  <td><strong>Suite 4</strong></td>
+                  <td>Zero-LLM Desktop Command Fast-Path Coverage (<code>10</code> commands)</td>
+                  <td class="num"><code>2 / 10</code></td>
+                  <td class="num"><code>10 / 10</code></td>
+                  <td><span class="pill-ok">PASS</span> <code>5×</code> zero-LLM coverage (<code>&lt; 15 ms</code>, <code>0</code> LLM calls)</td>
+                </tr>
+                <tr>
+                  <td><strong>Suite 5</strong></td>
+                  <td>App/Site <code>SKILL.md</code> Hints &amp; Rich Action Space (<code>4</code> checks: <code>double_click</code>, <code>right_click</code>, <code>scrollAt</code>, <code>submit</code>)</td>
+                  <td class="num"><code>0 / 4</code></td>
+                  <td class="num"><code>4 / 4</code></td>
+                  <td><span class="pill-ok">PASS</span> <code>+4/4</code> rich actions parsed &amp; bounded</td>
+                </tr>
+                <tr>
+                  <td><strong>Suite 6</strong></td>
+                  <td>System-1 Fast Choice &amp; Streaming Execution (<code>5</code> checks: 1-token logprobs, abstention, safety parity, streaming TTFA, Top-32 shortlist)</td>
+                  <td class="num"><code>0.30 s</code> TTFA · <code>&gt;52</code> skip</td>
+                  <td class="num"><code>5 / 5</code> · <code>0.10 s</code> · <code>1.12 ms</code></td>
+                  <td><span class="pill-ok">PASS</span> <code>-66.7%</code> TTFA · <code>180→32</code> shortlist · <code>0 GB</code> extra VRAM</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 5: SECURITY & PRIVACY ARCHITECTURE GRID -->
+      <section class="section" aria-labelledby="security-heading">
+        <div class="section-heading">
+          <h2 id="security-heading">5. Security &amp; Privacy Architecture</h2>
+          <p>Structural invariants enforced in Swift across <code>LocalBrainKit</code>, <code>LocalClickyActions</code>, and <code>LocalClicky</code></p>
+        </div>
+
+        <div class="security-grid">
+          <article class="security-card" data-tone="ok">
+            <div class="pill-row">
+              <span class="pill-ok">Zero Telemetry</span>
+              <span class="pill-neutral">Loopback Only</span>
+            </div>
+            <h3>No-Cloud Core</h3>
+            <p>
+              On-device Apple Speech / Whisper STT, in-process <code>sherpa-onnx</code> Piper / Kokoro / Bengali VITS TTS,
+              and local inference on <code>127.0.0.1:8895/v1</code>, <code>:8301</code>, <code>:8311</code>, <code>pi-t3</code>, or
+              <code>pi-maple</code>. Only opt-in <code>WebReachTool</code> and ephemeral cookie-free <code>YouTubeDirectSearch</code>
+              touch the network when explicitly asked.
+            </p>
+            <div class="token-cloud">
+              <span class="token-chip">PiSecurityPolicy.isLoopbackURL</span>
+              <span class="token-chip">NoRedirectDelegate</span>
+            </div>
+          </article>
+
+          <article class="security-card" data-tone="danger">
+            <div class="pill-row">
+              <span class="pill-danger">Hard Invariant</span>
+              <span class="pill-neutral">Two-Layer Gate</span>
+            </div>
+            <h3><code>SendGuard</code> Static &amp; Runtime Invariant</h3>
+            <p>
+              Nothing in LocalClicky sends mail or discards/deletes messages. <code>AXBackend.press</code> normalizes labels
+              (stripping invisible format marks) and blocks forbidden targets before click; the transcript gate refuses
+              click-send commands with <code>"press send yourself."</code>, and <code>LocalClickyActions</code> enforces zero
+              forbidden send/submit bypasses.
+            </p>
+            <div class="token-cloud">
+              <span class="token-chip">send</span>
+              <span class="token-chip">send now</span>
+              <span class="token-chip">discard</span>
+              <span class="token-chip">delete</span>
+              <span class="token-chip">archive</span>
+              <span class="token-chip">move to trash</span>
+            </div>
+          </article>
+
+          <article class="security-card" data-tone="amber">
+            <div class="pill-row">
+              <span class="pill-amber">Ironclad Policy</span>
+              <span class="pill-neutral">Host-Scoped</span>
+            </div>
+            <h3><code>RiskGate</code> + <code>DriveTrustPolicy</code></h3>
+            <p>
+              <code>RiskGate.judge</code> checks <code>refusal</code> before <code>ask</code>, blocking system admin apps and
+              prompt injection. <code>DriveTrustPolicy</code> scopes browser trust to <code>pageHost</code> (never blanketing
+              all of Chrome) and maintains an ironclad non-trustable list so payments, passwords, deletes, and
+              <code>SendGuard</code> targets can never be auto-approved.
+            </p>
+            <div class="token-cloud">
+              <span class="token-chip">com.apple.terminal</span>
+              <span class="token-chip">com.apple.keychainaccess</span>
+              <span class="token-chip">com.apple.systempreferences</span>
+              <span class="token-chip">pay / cvv / password</span>
+            </div>
+          </article>
+
+          <article class="security-card" data-tone="danger">
+            <div class="pill-row">
+              <span class="pill-danger">Panic Abort</span>
+              <span class="pill-neutral">Global + Local</span>
+            </div>
+            <h3><code>DoubleEscapeKillSwitch</code> (<code>Esc × 2</code>)</h3>
+            <p>
+              Pressing <code>Escape</code> twice inside <code>DoubleEscapeKillSwitch.windowSeconds</code> immediately halts
+              active Drive, Media, or Draft runs, skips post-System-1 execution via <code>!interrupted()</code>, and
+              cancels <code>activeStreamProducerTask</code> cleanly during <code>stop()</code> and cleanup.
+            </p>
+            <div class="token-cloud">
+              <span class="token-chip">InputInterlock.swift</span>
+              <span class="token-chip">AgentSessionSupport.swift</span>
+            </div>
+          </article>
+
+          <article class="security-card" data-tone="blue">
+            <div class="pill-row">
+              <span class="pill-blue">Process Isolation</span>
+              <span class="pill-neutral">Guard Preserved</span>
+            </div>
+            <h3><code>PiSecurityPolicy</code> Sandbox &amp; Allowlist</h3>
+            <p>
+              Spawns <code>pi-t3</code> and <code>pi-maple</code> with an allowlisted environment
+              (<code>PATH</code>, <code>HOME</code>, <code>USER</code>, <code>LOGNAME</code>, <code>TMPDIR</code>,
+              <code>LANG</code>, <code>LC_ALL</code>, <code>SHELL</code>), strips secrets, blocks T3 control-plane ports
+              <code>3773</code> / <code>3774</code>, validates Maple <code>cwd</code>, and never passes <code>--no-extensions</code>.
+            </p>
+            <div class="token-cloud">
+              <span class="token-chip">strips NODE_OPTIONS</span>
+              <span class="token-chip">strips MAPLE_LOCAL_KEY</span>
+              <span class="token-chip">strips STUDIO_BROKER_TOKEN</span>
+              <span class="token-chip">blocks :3773 / :3774</span>
+            </div>
+          </article>
+
+          <article class="security-card" data-tone="violet">
+            <div class="pill-row">
+              <span class="pill-violet">Capture Stealth</span>
+              <span class="pill-neutral">12 Windows/Panels</span>
+            </div>
+            <h3><code>sharingType = .none</code> Screen-Share Invisibility</h3>
+            <p>
+              All control panels, Silent Advocate &amp; Live Companion HUDs, Chat History Notch, Drive/Draft/Agent panels,
+              Ghost Pointer, Visual Stage, Kept Sketches, and Response Overlays set <code>sharingType = .none</code> so
+              Zoom, Meet, and screen recordings see only your clean desktop.
+            </p>
+            <div class="token-cloud">
+              <span class="token-chip">MenuBarPanelManager</span>
+              <span class="token-chip">AdvocateOverlayWindow</span>
+              <span class="token-chip">ChatHistoryNotchWindow</span>
+              <span class="token-chip">DriveRunPanel</span>
+            </div>
+          </article>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <span>LocalClicky Visual Architecture &amp; Benchmarks Explorer · 100% Offline · Zero External Dependencies</span>
+      <span>Cross-links: <a href="index.html">index.html</a> · <a href="features.html">features.html</a> · <a href="course.html">course.html</a> · <a href="benchmarks/live-e2e-studio-baseline.json">live-e2e-studio-baseline.json</a></span>
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /* -------------------------------------------------------------------
+       * 1. Theme Persistence (shared key: localclicky-docs-theme)
+       * ------------------------------------------------------------------- */
+      var root = document.documentElement;
+      var themeToggle = document.getElementById("theme-toggle");
+      var storageKey = "localclicky-docs-theme";
+
+      function systemPrefersDark() {
+        return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+      }
+
+      function currentTheme() {
+        var explicit = root.getAttribute("data-theme");
+        if (explicit === "dark" || explicit === "light") return explicit;
+        return systemPrefersDark() ? "dark" : "light";
+      }
+
+      function applyTheme(theme, persist) {
+        root.setAttribute("data-theme", theme);
+        var isDark = theme === "dark";
+        themeToggle.setAttribute("aria-pressed", String(isDark));
+        themeToggle.textContent = isDark ? "Switch to Light Theme" : "Switch to Dark Theme";
+        if (persist) {
+          try {
+            window.localStorage.setItem(storageKey, theme);
+          } catch (e) {}
+        }
+      }
+
+      try {
+        var saved = window.localStorage.getItem(storageKey);
+        applyTheme(saved === "dark" || saved === "light" ? saved : currentTheme(), false);
+      } catch (e) {
+        applyTheme(currentTheme(), false);
+      }
+
+      themeToggle.addEventListener("click", function () {
+        applyTheme(currentTheme() === "dark" ? "light" : "dark", true);
+      });
+
+      /* -------------------------------------------------------------------
+       * 2. Interactive 6-Layer Architecture Explorer
+       * ------------------------------------------------------------------- */
+      var LAYERS = {
+        "1": {
+          kicker: "Layer 01 · Audio, Speech & Speaker Identity",
+          title: "Voice, Audio & Diarization",
+          summary: "Bilingual EN + বাংলা capture, VAD, on-device Whisper STT, Piper/Kokoro/VITS TTS, and Dual-World Speaker Diarization.",
+          targets: ["CSherpaOnnx", "LocalBrainKit", "LocalClicky (Voice / Local)"],
+          files: [
+            "Sources/LocalClicky/Voice/AdvocateAudioListener.swift",
+            "Sources/LocalClicky/Voice/SystemAudioListener.swift",
+            "Sources/LocalClicky/Voice/SherpaWhisperTranscriptionProvider.swift",
+            "Sources/LocalClicky/Voice/SherpaSpeakerEmbeddingProvider.swift",
+            "Sources/LocalClicky/Local/PiperSpeechSynthesisClient.swift",
+            "Sources/LocalBrainKit/SpeakerVoiceTracker.swift",
+            "Sources/LocalBrainKit/SpokenTextSanitizer.swift"
+          ],
+          invariants: [
+            "WhisperTokenUTF8Bridge escapes raw BPE tokens into cached PUA shadow tokens so Bengali UTF-8 survives sherpa-onnx intact.",
+            "processAdvocateAudioSegment runs Whisper STT and CAM++ neural speaker embedding concurrently via async let.",
+            "Maple-mode on-device-first default clamps Auto STT/TTS strictly to .onDeviceCPU (0% Studio GPU load).",
+            "SpokenTextSanitizer caps chunks at 150 chars, expands emails/domains, and preserves Bengali Unicode + dari (।)."
+          ],
+          budgets: [
+            "VAD hang: 0.65 s · Max clip: 9.0 s",
+            "CAM++ embedding: < 15 ms CPU",
+            "CallEchoDeduplicator: 3.0 s window",
+            "Our-Side voices: up to 6 enrolled"
+          ]
+        },
+        "2": {
+          kicker: "Layer 02 · Deterministic Routing & Safety Gates",
+          title: "Router, Intent & Safety Gates",
+          summary: "Classifies every voice/text turn across deterministic fast-paths, safety gates, and visual/action routes before any LLM call.",
+          targets: ["LocalBrainKit"],
+          files: [
+            "Sources/LocalBrainKit/ConversationRouter.swift",
+            "Sources/LocalBrainKit/DesktopCommandPlanner.swift",
+            "Sources/LocalBrainKit/VoiceWritingIntent.swift",
+            "Sources/LocalBrainKit/SpeculativePrefetchPolicy.swift",
+            "Sources/LocalBrainKit/RiskGate.swift",
+            "Sources/LocalBrainKit/SendGuard.swift",
+            "Sources/LocalBrainKit/DriveTrustPolicy.swift"
+          ],
+          invariants: [
+            "Pointing questions are matched before app/browser launchers so intent cannot be hijacked.",
+            "DesktopCommandPlanner handles tabs, navigation, zoom, scroll, undo/redo, and copy-screenshot with 0 LLM calls.",
+            "RiskGate checks refusal before ask; SendGuard blocks send/discard/delete/archive both at transcript and AX press layers.",
+            "SpeculativePrefetchPolicy reuses key-down AX+capture only within 3.0 s on the exact same PID and non-blocked bundle ID."
+          ],
+          budgets: [
+            "Desktop fast-path: < 15 ms (0 LLM)",
+            "AX speculative walk budget: 0.30 s",
+            "Prefetch reuse TTL: 3.0 s",
+            "DoubleEscapeKillSwitch: Esc × 2"
+          ]
+        },
+        "3": {
+          kicker: "Layer 03 · Local Multi-Engine Inference",
+          title: "3-Backend Inference & System-1",
+          summary: "Uniform InferenceProvider abstraction over Studio Broker, T3 Pi, and T3 Maple plus ultra-fast System-1 1-token logprobs selection.",
+          targets: ["LocalBrainKit", "LocalClicky (Local)"],
+          files: [
+            "Sources/LocalBrainKit/InferenceProvider.swift",
+            "Sources/LocalBrainKit/OpenAICompatClient.swift",
+            "Sources/LocalBrainKit/PiHarnessClient.swift",
+            "Sources/LocalBrainKit/SystemOneDecisionClient.swift",
+            "Sources/LocalBrainKit/DriveFastChoiceSelector.swift",
+            "Sources/LocalBrainKit/TurnExecutionPlanner.swift",
+            "Sources/LocalClicky/Local/PiProcessTransport.swift"
+          ],
+          invariants: [
+            "Per-role mixed backend selection across chat, vision, grounding, and drive with zero telemetry or cloud fallback.",
+            "PiHarnessClient caches active warm-session (provider, modelId) and thinkingLevel, and never passes --no-extensions.",
+            "DriveFastChoiceSelector shortlists 180+ AX elements down to Top-32 and abstains cleanly below 0.72 conf / 0.20 margin.",
+            "SystemOneDecisionClient normalizes softmax across all finite top-k tokens and clamps Maple .auto to .sidecarOnly."
+          ],
+          budgets: [
+            "Top-32 shortlist: 1.12 ms bench / 3.03 ms live",
+            "System-1 live pick: 91 ms (8 refs)",
+            "System-1 large screen: 413 ms (180 refs)",
+            "Extra Studio VRAM (.auto): 0 GB"
+          ]
+        },
+        "4": {
+          kicker: "Layer 04 · OS Control, AX Caching & Browser",
+          title: "Accessibility, Input & Browser Actions",
+          summary: "High-speed Accessibility snapshots, Electron/Chromium unlocking, streaming multi-action execution, and deterministic browser actions.",
+          targets: ["LocalClickyActions", "LocalClicky (Actions / Agent)", "LocalBrainKit"],
+          files: [
+            "Sources/LocalClickyActions/AXSnapshotReadCache.swift",
+            "Sources/LocalClickyActions/AXSettlePoller.swift",
+            "Sources/LocalClickyActions/AXElectronEnabler.swift",
+            "Sources/LocalClickyActions/AXLabelAndStaleGuard.swift",
+            "Sources/LocalBrainKit/AgentLoop.swift",
+            "Sources/LocalBrainKit/StreamingActionLineParser.swift",
+            "Sources/LocalClicky/Agent/DriveAgentRun.swift"
+          ],
+          invariants: [
+            "AXSnapshotReadCache fetches 17 attributes in one IPC call, pre-read gated against AXSecureTextField (zero AXValue batch reads).",
+            "StreamingActionLineParser executes line 1 mid-decode (capped at 6 actions/turn) and halts immediately on refused/invalid lines.",
+            "AgentLoop tracks refusedChannelTurnsInARow across turns without mid-turn reset and enforces 1-IPC live stale-label verification.",
+            "AXSettlePoller uses adaptive polling and layer-0 window diff instead of fixed Drive sleeps."
+          ],
+          budgets: [
+            "Streaming TTFA reduction: -66.7% (0.10 s)",
+            "AXSettlePoller: 30 ms poll / 150 ms stable",
+            "Fast no-change exit: 500 ms (2.5 s cap)",
+            "Batch limit: up to 6 actions / turn"
+          ]
+        },
+        "5": {
+          kicker: "Layer 05 · Stealth HUDs & Offline Graphics",
+          title: "Overlays, Notch & 2D/3D Stage",
+          summary: "Screen-share-invisible floating windows, streaming Coach/Answer Cue HUD, Chat History Notch, 2D Ink, and offline WebGL1 PBR 3D stage.",
+          targets: ["LocalClicky (Overlay / Panel)", "LocalBrainKit"],
+          files: [
+            "Sources/LocalClicky/Overlay/AdvocateOverlayWindow.swift",
+            "Sources/LocalClicky/Overlay/ChatHistoryNotchWindow.swift",
+            "Sources/LocalClicky/Overlay/LiveCompanionOverlayWindow.swift",
+            "Sources/LocalClicky/Overlay/VisualStagePanel.swift",
+            "Sources/LocalClicky/Overlay/GhostPointerWindow.swift",
+            "Sources/LocalBrainKit/VisualStage.swift",
+            "Sources/LocalBrainKit/VisualStage3DEngine.swift"
+          ],
+          invariants: [
+            "All 12 overlay, HUD, notch, and agent panels set sharingType = .none for full screen-share invisibility.",
+            "AdvocateOverlayWindow stacks up to 5 cards (388 pt) separating FOR YOU (WHY) from SAY TO THEM (ASK).",
+            "VisualStage3DEngine (window.LC3D) renders WebGL1 PBR with Canvas2D fallback inside a strict CSP offline sandbox.",
+            "VisualStage3DStreamExtractor parses streaming primitives live while early [SAY] cues begin TTS immediately."
+          ],
+          budgets: [
+            "3D Cat Stage TTFT: 1,342 ms (24 primitives)",
+            "Advocate Coach TTFA: 212.6 ms",
+            "Answer Cue fast floor: 0.25 s (240 tokens)",
+            "External URLs in LC3D: 0"
+          ]
+        },
+        "6": {
+          kicker: "Layer 06 · Automated Verification & Regression Guard",
+          title: "Verification Harnesses & Self-Test Loop",
+          summary: "Offline unit suites, deterministic Drive/CUA benchmarks, live E2E Skydive + Hey Clicky tests across all 3 backends, and JSON baseline diffing.",
+          targets: ["localbrain-harness", "LocalBrainKitTests", "LocalClickyActionsTests"],
+          files: [
+            "Sources/localbrain-harness/CUABench.swift",
+            "Sources/localbrain-harness/LiveSelfTest.swift",
+            "Sources/localbrain-harness/EvalSuite.swift",
+            "Sources/localbrain-harness/main.swift",
+            "scripts/self-test-loop.sh",
+            "docs/benchmarks/live-e2e-studio-baseline.json",
+            "scripts/repo-map/build-graph.mjs"
+          ],
+          invariants: [
+            "self-test-loop.sh runs swift test -> --selftest -> --drive-sim -> --cua-bench -> --live-e2e -> baseline --compare.",
+            "Never loads, unloads, or evicts Studio Broker resident models during verification.",
+            "CUABench enforces offline regressions across Suites 1–6 (33/33 checks) with zero network or live OS side effects.",
+            "build-graph.mjs regenerates the 300-node / 872-edge deterministic repo map in under 100 ms with 0 LLM tokens."
+          ],
+          budgets: [
+            "swift test: 1,450 / 1,450 PASS",
+            "--cua-bench: 33 / 33 PASS",
+            "--live-e2e Studio: 13 / 13 in 28.12 s",
+            "Repo map refresh: < 100 ms"
+          ]
+        }
+      };
+
+      var CONNECTED = {
+        "1": ["2", "5"],
+        "2": ["1", "3", "4", "5", "6"],
+        "3": ["2", "4", "5", "6"],
+        "4": ["2", "3", "5", "6"],
+        "5": ["1", "2", "3", "4"],
+        "6": ["2", "3", "4"]
+      };
+
+      var inspectorEl = document.getElementById("layer-inspector");
+      var layerButtons = document.querySelectorAll("[data-layer-btn]");
+      var layerGroups = document.querySelectorAll(".arch-layer-group");
+      var archEdges = document.querySelectorAll(".arch-edge");
+
+      function renderInspector(id) {
+        var d = LAYERS[id];
+        if (!d) return;
+        inspectorEl.innerHTML =
+          '<div class="inspector-header">' +
+            '<span class="inspector-kicker">' + d.kicker + '</span>' +
+            '<h3>' + d.title + '</h3>' +
+            '<p>' + d.summary + '</p>' +
+          '</div>' +
+          '<div class="inspector-group">' +
+            '<h4>Swift Targets</h4>' +
+            '<div class="pill-row">' +
+              d.targets.map(function (t) { return '<span class="pill-blue">' + t + '</span>'; }).join("") +
+            '</div>' +
+          '</div>' +
+          '<div class="inspector-group">' +
+            '<h4>Latency &amp; Resource Budgets</h4>' +
+            '<div class="pill-row">' +
+              d.budgets.map(function (b) { return '<span class="pill-ok">' + b + '</span>'; }).join("") +
+            '</div>' +
+          '</div>' +
+          '<div class="inspector-group">' +
+            '<h4>Key Source Files</h4>' +
+            '<ul class="file-list">' +
+              d.files.map(function (f) { return '<li>' + f + '</li>'; }).join("") +
+            '</ul>' +
+          '</div>' +
+          '<div class="inspector-group">' +
+            '<h4>Architectural Invariants</h4>' +
+            '<ul class="inv-list">' +
+              d.invariants.map(function (inv) { return '<li>' + inv + '</li>'; }).join("") +
+            '</ul>' +
+          '</div>';
+      }
+
+      function selectLayer(id) {
+        var neighbors = CONNECTED[id] || [];
+        layerButtons.forEach(function (btn) {
+          btn.setAttribute("aria-pressed", String(btn.getAttribute("data-layer-btn") === id));
+        });
+        layerGroups.forEach(function (g) {
+          var lid = g.getAttribute("data-layer");
+          var isActive = lid === id;
+          var isConn = neighbors.indexOf(lid) !== -1;
+          g.setAttribute("aria-pressed", String(isActive));
+          g.setAttribute("data-active", String(isActive));
+          g.setAttribute("data-connected", String(isConn));
+          g.setAttribute("data-dimmed", String(!isActive && !isConn));
+        });
+        archEdges.forEach(function (edge) {
+          var from = edge.getAttribute("data-from");
+          var to = edge.getAttribute("data-to");
+          var hit = (from === id || to === id);
+          edge.setAttribute("data-highlighted", String(hit));
+          edge.setAttribute("data-dimmed", String(!hit));
+          edge.setAttribute("marker-end", hit ? "url(#arrow-hi)" : "url(#arrow-dim)");
+        });
+        renderInspector(id);
+      }
+
+      layerButtons.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          selectLayer(btn.getAttribute("data-layer-btn"));
+        });
+      });
+
+      layerGroups.forEach(function (g, idx) {
+        g.addEventListener("click", function () {
+          selectLayer(g.getAttribute("data-layer"));
+        });
+        g.addEventListener("keydown", function (e) {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            selectLayer(g.getAttribute("data-layer"));
+          } else if (e.key === "ArrowDown" || e.key === "ArrowRight") {
+            e.preventDefault();
+            var next = layerGroups[(idx + 1) % layerGroups.length];
+            next.focus();
+            selectLayer(next.getAttribute("data-layer"));
+          } else if (e.key === "ArrowUp" || e.key === "ArrowLeft") {
+            e.preventDefault();
+            var prev = layerGroups[(idx - 1 + layerGroups.length) % layerGroups.length];
+            prev.focus();
+            selectLayer(prev.getAttribute("data-layer"));
+          }
+        });
+      });
+
+      selectLayer("1");
+
+      /* -------------------------------------------------------------------
+       * 3. Interactive Data-Flow Switcher (5 SVG Sequence Diagrams)
+       * ------------------------------------------------------------------- */
+      var FLOWS = {
+        "ptt-drive": {
+          title: "Speculative PTT + Hybrid System-1 / Streaming Drive Loop",
+          subtitle: "Key-down prefetch eliminates Step-1 cold observation; Top-32 shortlist + System-1 (91 ms) and Streaming Line-Action Execution (-66.7% TTFA) minimize turn latency.",
+          svg:
+            '<defs><marker id="f-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1 L10 5 L0 9 z" fill="var(--link)"/></marker></defs>' +
+            '<g font-family="var(--font-sans)">' +
+              '<rect x="18" y="34" width="142" height="74" rx="10" fill="var(--surface)" stroke="var(--brand-blue)" stroke-width="2"/>' +
+              '<text x="89" y="60" text-anchor="middle" fill="var(--text)" font-size="12" font-weight="700">1. Key Down (⌃⌥)</text>' +
+              '<text x="89" y="78" text-anchor="middle" fill="var(--text-muted)" font-size="10.5">pressCapture +</text>' +
+              '<text x="89" y="93" text-anchor="middle" fill="var(--text-muted)" font-size="10.5">AXPrefetch (0.30 s)</text>' +
+
+              '<path d="M160 71 L192 71" stroke="var(--link)" stroke-width="2" marker-end="url(#f-arr)"/>' +
+
+              '<rect x="194" y="34" width="142" height="74" rx="10" fill="var(--surface)" stroke="var(--teal)" stroke-width="2"/>' +
+              '<text x="265" y="60" text-anchor="middle" fill="var(--text)" font-size="12" font-weight="700">2. Key Up &amp; Route</text>' +
+              '<text x="265" y="78" text-anchor="middle" fill="var(--text-muted)" font-size="10.5">STT + Step-1 Reuse</text>' +
+              '<text x="265" y="93" text-anchor="middle" fill="var(--ok)" font-size="10.5" font-weight="700">0 ms observe (&lt;3.0 s)</text>' +
+
+              '<path d="M336 71 L368 71" stroke="var(--link)" stroke-width="2" marker-end="url(#f-arr)"/>' +
+
+              '<rect x="370" y="34" width="150" height="74" rx="10" fill="var(--surface)" stroke="var(--brand-amber)" stroke-width="2"/>' +
+              '<text x="445" y="60" text-anchor="middle" fill="var(--text)" font-size="12" font-weight="700">3. Top-32 Shortlist</text>' +
+              '<text x="445" y="78" text-anchor="middle" fill="var(--text-muted)" font-size="10.5">180 AX elems → 32</text>' +
+              '<text x="445" y="93" text-anchor="middle" fill="var(--warn)" font-size="10.5" font-weight="700">1.12 ms / 3.03 ms live</text>' +
+
+              '<!-- Branch A: System-1 -->' +
+              '<path d="M520 55 C 550 55, 550 48, 578 48" fill="none" stroke="var(--link)" stroke-width="2" marker-end="url(#f-arr)"/>' +
+              '<rect x="580" y="16" width="186" height="64" rx="10" fill="var(--ok-bg)" stroke="var(--ok)" stroke-width="2"/>' +
+              '<text x="673" y="40" text-anchor="middle" fill="var(--ok)" font-size="12" font-weight="700">4a. System-1 Pick (91 ms)</text>' +
+              '<text x="673" y="57" text-anchor="middle" fill="var(--text)" font-size="10.5">1-tok logprobs · conf ≥ 0.72</text>' +
+              '<text x="673" y="71" text-anchor="middle" fill="var(--text-muted)" font-size="10">0 GB extra VRAM (oMLX)</text>' +
+
+              '<!-- Branch B: Streaming Drive -->' +
+              '<path d="M520 88 C 550 88, 550 132, 578 132" fill="none" stroke="var(--link)" stroke-width="2" marker-end="url(#f-arr)"/>' +
+              '<rect x="580" y="96" width="186" height="70" rx="10" fill="var(--violet-bg)" stroke="var(--violet)" stroke-width="2"/>' +
+              '<text x="673" y="120" text-anchor="middle" fill="var(--violet)" font-size="12" font-weight="700">4b. Stream Line-Actions</text>' +
+              '<text x="673" y="137" text-anchor="middle" fill="var(--text)" font-size="10.5">1–6 batched steps mid-decode</text>' +
+              '<text x="673" y="152" text-anchor="middle" fill="var(--violet)" font-size="10.5" font-weight="700">-66.7% TTFA (0.10 s)</text>' +
+
+              '<!-- Merge to Safety & Settle -->' +
+              '<path d="M766 48 C 792 48, 792 86, 804 86" fill="none" stroke="var(--link)" stroke-width="2" marker-end="url(#f-arr)"/>' +
+              '<path d="M766 132 C 792 132, 792 96, 804 96" fill="none" stroke="var(--link)" stroke-width="2" marker-end="url(#f-arr)"/>' +
+
+              '<rect x="806" y="48" width="136" height="86" rx="10" fill="var(--surface)" stroke="var(--danger)" stroke-width="2"/>' +
+              '<text x="874" y="72" text-anchor="middle" fill="var(--danger)" font-size="11.5" font-weight="700">5. RiskGate +</text>' +
+              '<text x="874" y="88" text-anchor="middle" fill="var(--danger)" font-size="11.5" font-weight="700">SendGuard</text>' +
+              '<text x="874" y="106" text-anchor="middle" fill="var(--text-muted)" font-size="10">Fast Settle (~60 ms)</text>' +
+              '<text x="874" y="121" text-anchor="middle" fill="var(--ok)" font-size="10.5" font-weight="700">→ Spoken done</text>' +
+
+              '<!-- Bottom invariant bar -->' +
+              '<rect x="18" y="198" width="924" height="58" rx="8" fill="var(--surface)" stroke="var(--border-subtle)"/>' +
+              '<text x="34" y="221" fill="var(--text)" font-size="11.5" font-weight="700">Abstention &amp; Safety Invariants:</text>' +
+              '<text x="34" y="240" fill="var(--text-muted)" font-size="11">If System-1 margin &lt; 0.20 or 0=__escalate__ → falls through to Streaming Drive. Post-System-1 !interrupted() checks DoubleEscapeKillSwitch (Esc × 2). Mid-batch SendGuard halts before Send.</text>' +
+            '</g>',
+          steps: [
+            { title: "SpeculativePrefetchPolicy", body: "Starts read-only screen capture + 0.30 s AX walk on key-down; Drive Step 1 reuses at 0 ms when age ≤ 3.0 s and PID/bundle match." },
+            { title: "DriveFastChoiceSelector", body: "Scores 180+ AX elements down to Top-32 in 1.12 ms (3.03 ms live) and chooses via 1-token logprobs in 91 ms." },
+            { title: "StreamingActionLineParser", body: "Dispatches action line 1 while tokens 2..6 are still decoding (-66.7% TTFA) and halts immediately on error/refusal." },
+            { title: "AXSettlePoller + RiskGate", body: "Every press passes SendGuard + RiskGate, then polls 30 ms ticks for 150 ms stability instead of fixed sleeps." }
+          ]
+        },
+        "backends": {
+          title: "3-Backend Parity, Security Boundary & Failover",
+          subtitle: "Uniform InferenceProvider across Studio Broker (:8895/v1), T3 Pi (pi-t3), and T3 Maple (pi-maple) with strict process isolation.",
+          svg:
+            '<defs><marker id="b-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1 L10 5 L0 9 z" fill="var(--link)"/></marker></defs>' +
+            '<g font-family="var(--font-sans)">' +
+              '<rect x="20" y="74" width="166" height="92" rx="10" fill="var(--surface)" stroke="var(--brand-blue)" stroke-width="2"/>' +
+              '<text x="103" y="102" text-anchor="middle" fill="var(--text)" font-size="12.5" font-weight="700">InferenceProvider</text>' +
+              '<text x="103" y="122" text-anchor="middle" fill="var(--text-muted)" font-size="10.5">Per-role engine routing</text>' +
+              '<text x="103" y="138" text-anchor="middle" fill="var(--text-muted)" font-size="10.5">chat · vision · grounding</text>' +
+              '<text x="103" y="153" text-anchor="middle" fill="var(--link)" font-size="10.5" font-weight="700">drive · advocate</text>' +
+
+              '<path d="M186 96 L246 48" fill="none" stroke="var(--link)" stroke-width="2" marker-end="url(#b-arr)"/>' +
+              '<path d="M186 120 L246 120" fill="none" stroke="var(--link)" stroke-width="2" marker-end="url(#b-arr)"/>' +
+              '<path d="M186 144 L246 196" fill="none" stroke="var(--link)" stroke-width="2" marker-end="url(#b-arr)"/>' +
+
+              '<!-- Studio Broker -->' +
+              '<rect x="248" y="16" width="320" height="62" rx="10" fill="var(--surface)" stroke="var(--brand-blue)" stroke-width="2"/>' +
+              '<text x="266" y="39" fill="var(--text)" font-size="12" font-weight="700">OpenAICompatClient · Studio Broker</text>' +
+              '<text x="266" y="57" fill="var(--text-muted)" font-size="10.5">127.0.0.1:8895/v1 · NoRedirectDelegate · X-Clicky-Turn</text>' +
+
+              '<!-- T3 Pi -->' +
+              '<rect x="248" y="89" width="320" height="62" rx="10" fill="var(--surface)" stroke="var(--teal)" stroke-width="2"/>' +
+              '<text x="266" y="112" fill="var(--text)" font-size="12" font-weight="700">PiHarnessClient · T3 Pi (pi-t3)</text>' +
+              '<text x="266" y="130" fill="var(--text-muted)" font-size="10.5">Warm JSON-RPC · cached (model, thinking) · guards kept</text>' +
+
+              '<!-- T3 Maple -->' +
+              '<rect x="248" y="162" width="320" height="66" rx="10" fill="var(--surface)" stroke="var(--violet)" stroke-width="2"/>' +
+              '<text x="266" y="185" fill="var(--text)" font-size="12" font-weight="700">PiHarnessClient · T3 Maple (pi-maple)</text>' +
+              '<text x="266" y="202" fill="var(--text-muted)" font-size="10.5">Seatbelt cwd check · 0% Studio voice &amp; .sidecarOnly Sys-1</text>' +
+              '<text x="266" y="217" fill="var(--violet)" font-size="10.5" font-weight="700">Auto failover on Studio busy (TurnPromptPlanner)</text>' +
+
+              '<path d="M568 47 L614 86" fill="none" stroke="var(--ok)" stroke-width="2" marker-end="url(#b-arr)"/>' +
+              '<path d="M568 120 L614 120" fill="none" stroke="var(--ok)" stroke-width="2" marker-end="url(#b-arr)"/>' +
+              '<path d="M568 195 L614 154" fill="none" stroke="var(--ok)" stroke-width="2" marker-end="url(#b-arr)"/>' +
+
+              '<rect x="616" y="42" width="324" height="162" rx="10" fill="var(--ok-bg)" stroke="var(--ok)" stroke-width="2"/>' +
+              '<text x="636" y="69" fill="var(--ok)" font-size="12.5" font-weight="700">PiSecurityPolicy Boundaries</text>' +
+              '<text x="636" y="91" fill="var(--text)" font-size="11">• sanitizedProcessEnvironment strips secrets</text>' +
+              '<text x="636" y="110" fill="var(--text)" font-size="11">• workingDirectory passed to probeVersion</text>' +
+              '<text x="636" y="129" fill="var(--text)" font-size="11">• Never passes --no-extensions</text>' +
+              '<text x="636" y="148" fill="var(--text)" font-size="11">• Blocks T3 control ports :3773 &amp; :3774</text>' +
+              '<text x="636" y="167" fill="var(--text)" font-size="11">• Never reads ~/.pi* or ~/.t3/userdata</text>' +
+              '<text x="636" y="186" fill="var(--text)" font-size="11">• Text-only backends get AX + OCR fallback</text>' +
+            '</g>',
+          steps: [
+            { title: "Studio Broker Loopback", body: "Zero-redirect NoRedirectDelegate on 127.0.0.1:8895/v1 with X-Clicky-Turn headers and SSE delta.tool_calls assembly." },
+            { title: "Warm Pi Pre-Warming", body: "CompanionManager.prewarmActiveHarnesses warms only configured pi-t3/pi-maple workers and caches (provider, modelId, thinkingLevel)." },
+            { title: "Maple 0% Studio Clamp", body: "When activeBackend == .piMaple, Auto STT/TTS resolves to .onDeviceCPU and System-1 clamps .auto to .sidecarOnly." },
+            { title: "Stealth Failover", body: "StudioFailoverPolicy & TurnPromptPlanner.supportsTextOnlyBusyFailover seamlessly fail over busy Studio text turns to Maple." }
+          ]
+        },
+        "advocate": {
+          title: "Silent Advocate & Dual-World Speaker Diarization",
+          subtitle: "Concurrent Whisper STT + CAM++ neural voice ID separates virtual call audio from up to 6 enrolled Our-Side voices into a screen-share-invisible HUD.",
+          svg:
+            '<defs><marker id="a-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1 L10 5 L0 9 z" fill="var(--link)"/></marker></defs>' +
+            '<g font-family="var(--font-sans)">' +
+              '<rect x="18" y="24" width="156" height="68" rx="10" fill="var(--surface)" stroke="var(--teal)" stroke-width="2"/>' +
+              '<text x="96" y="50" text-anchor="middle" fill="var(--text)" font-size="11.5" font-weight="700">Mic Audio</text>' +
+              '<text x="96" y="67" text-anchor="middle" fill="var(--text-muted)" font-size="10">AdvocateAudioListener</text>' +
+              '<text x="96" y="81" text-anchor="middle" fill="var(--teal)" font-size="10">VAD 0.65 s hang</text>' +
+
+              '<rect x="18" y="114" width="156" height="68" rx="10" fill="var(--surface)" stroke="var(--brand-blue)" stroke-width="2"/>' +
+              '<text x="96" y="140" text-anchor="middle" fill="var(--text)" font-size="11.5" font-weight="700">Call Audio (16 kHz)</text>' +
+              '<text x="96" y="157" text-anchor="middle" fill="var(--text-muted)" font-size="10">SystemAudioListener</text>' +
+              '<text x="96" y="171" text-anchor="middle" fill="var(--link)" font-size="10">ScreenCaptureKit</text>' +
+
+              '<path d="M174 58 L218 82" fill="none" stroke="var(--link)" stroke-width="2" marker-end="url(#a-arr)"/>' +
+              '<path d="M174 148 L218 124" fill="none" stroke="var(--link)" stroke-width="2" marker-end="url(#a-arr)"/>' +
+
+              '<rect x="220" y="52" width="176" height="104" rx="10" fill="var(--surface)" stroke="var(--brand-amber)" stroke-width="2"/>' +
+              '<text x="308" y="78" text-anchor="middle" fill="var(--text)" font-size="12" font-weight="700">async let Parallel</text>' +
+              '<text x="308" y="98" text-anchor="middle" fill="var(--text-muted)" font-size="10.5">1. Whisper STT (EN+বাংলা)</text>' +
+              '<text x="308" y="116" text-anchor="middle" fill="var(--text-muted)" font-size="10.5">2. CAM++ Neural ID</text>' +
+              '<text x="308" y="136" text-anchor="middle" fill="var(--warn)" font-size="10.5" font-weight="700">+ 12-band DSP fallback</text>' +
+
+              '<path d="M396 104 L434 104" stroke="var(--link)" stroke-width="2" marker-end="url(#a-arr)"/>' +
+
+              '<rect x="436" y="40" width="184" height="128" rx="10" fill="var(--surface)" stroke="var(--ok)" stroke-width="2"/>' +
+              '<text x="528" y="64" text-anchor="middle" fill="var(--text)" font-size="12" font-weight="700">Speaker &amp; Noise Gate</text>' +
+              '<text x="528" y="84" text-anchor="middle" fill="var(--text-muted)" font-size="10.5">CallEchoDeduplicator (3 s)</text>' +
+              '<text x="528" y="102" text-anchor="middle" fill="var(--text-muted)" font-size="10.5">Up to 6 Our-Side Allies</text>' +
+              '<text x="528" y="120" text-anchor="middle" fill="var(--ok)" font-size="10.5" font-weight="700">[You]/[Ally] → 0 LLM calls</text>' +
+              '<text x="528" y="138" text-anchor="middle" fill="var(--text-muted)" font-size="10.5">AdvocateNoiseGate</text>' +
+              '<text x="528" y="154" text-anchor="middle" fill="var(--text-muted)" font-size="10">12-turn / 24-claim ledger</text>' +
+
+              '<path d="M620 78 L660 56" fill="none" stroke="var(--link)" stroke-width="2" marker-end="url(#a-arr)"/>' +
+              '<path d="M620 130 L660 152" fill="none" stroke="var(--link)" stroke-width="2" marker-end="url(#a-arr)"/>' +
+
+              '<rect x="662" y="18" width="144" height="72" rx="10" fill="var(--warn-bg)" stroke="var(--warn)" stroke-width="2"/>' +
+              '<text x="734" y="42" text-anchor="middle" fill="var(--warn)" font-size="11.5" font-weight="700">Coach Stream</text>' +
+              '<text x="734" y="59" text-anchor="middle" fill="var(--text)" font-size="10">1.2 s coalesce · 300 tok</text>' +
+              '<text x="734" y="74" text-anchor="middle" fill="var(--text-muted)" font-size="10">FOR YOU (WHY) + ASK</text>' +
+
+              '<rect x="662" y="116" width="144" height="74" rx="10" fill="var(--violet-bg)" stroke="var(--violet)" stroke-width="2"/>' +
+              '<text x="734" y="140" text-anchor="middle" fill="var(--violet)" font-size="11.5" font-weight="700">Answer Cue</text>' +
+              '<text x="734" y="157" text-anchor="middle" fill="var(--text)" font-size="10">0.25 s floor · 240 tok</text>' +
+              '<text x="734" y="172" text-anchor="middle" fill="var(--text-muted)" font-size="10">6 tactical moves</text>' +
+
+              '<path d="M806 54 L838 92" fill="none" stroke="var(--link)" stroke-width="2" marker-end="url(#a-arr)"/>' +
+              '<path d="M806 153 L838 114" fill="none" stroke="var(--link)" stroke-width="2" marker-end="url(#a-arr)"/>' +
+
+              '<rect x="840" y="54" width="104" height="102" rx="10" fill="var(--surface)" stroke="var(--brand-blue)" stroke-width="2"/>' +
+              '<text x="892" y="84" text-anchor="middle" fill="var(--text)" font-size="11.5" font-weight="700">Stealth HUD</text>' +
+              '<text x="892" y="103" text-anchor="middle" fill="var(--text-muted)" font-size="10">388 pt · 5 cards</text>' +
+              '<text x="892" y="119" text-anchor="middle" fill="var(--ok)" font-size="10" font-weight="700">0 TTS · 0 imgs</text>' +
+              '<text x="892" y="136" text-anchor="middle" fill="var(--violet)" font-size="9.5">sharingType=.none</text>' +
+
+              '<rect x="18" y="206" width="926" height="50" rx="8" fill="var(--surface)" stroke="var(--border-subtle)"/>' +
+              '<text x="34" y="235" fill="var(--text-muted)" font-size="11">Answer Cue Tactical Moves: ANSWER · STAY_SILENT · PAUSE · SLOW_DOWN · ASK_BACK · REFRAME — Personal facts strictly from local PersonalQuickFacts ("Not in your notes" if absent).</text>' +
+            '</g>',
+          steps: [
+            { title: "Dual-World Audio Capture", body: "ScreenCaptureKit isolates remote Zoom/Meet speakers while Mic + CallEchoDeduplicator (3.0 s) removes speaker bleed." },
+            { title: "Concurrent STT + CAM++", body: "Whisper transcription and 29 MB CAM++ neural voiceprint matching run simultaneously via async let." },
+            { title: "Our-Side Loyalty Rule", body: "Up to 6 enrolled Our-Side voices log at 0 LLM calls; unverified speakers never lock onto Counterparty." },
+            { title: "Streamed HUD Cards", body: "Keyed-line streaming renders Coach WHY/ASK or Answer Cue tactical moves at 212.6 ms TTFA with sharingType = .none." }
+          ]
+        },
+        "stage3d": {
+          title: "Live 2D/3D Visual Stage (Offline WebGL1 PBR Sandbox)",
+          subtitle: "Voice simulation requests stream incremental 3D primitives and early [SAY] narration straight into an offline WebGL1 / Canvas2D sandbox.",
+          svg:
+            '<defs><marker id="s-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1 L10 5 L0 9 z" fill="var(--link)"/></marker></defs>' +
+            '<g font-family="var(--font-sans)">' +
+              '<rect x="20" y="64" width="166" height="84" rx="10" fill="var(--surface)" stroke="var(--brand-blue)" stroke-width="2"/>' +
+              '<text x="103" y="92" text-anchor="middle" fill="var(--text)" font-size="12" font-weight="700">1. Spoken Prompt</text>' +
+              '<text x="103" y="110" text-anchor="middle" fill="var(--text-muted)" font-size="10.5">"do a 3d rendering</text>' +
+              '<text x="103" y="125" text-anchor="middle" fill="var(--text-muted)" font-size="10.5">of a cat"</text>' +
+
+              '<path d="M186 106 L220 106" stroke="var(--link)" stroke-width="2" marker-end="url(#s-arr)"/>' +
+
+              '<rect x="222" y="64" width="166" height="84" rx="10" fill="var(--surface)" stroke="var(--brand-amber)" stroke-width="2"/>' +
+              '<text x="305" y="92" text-anchor="middle" fill="var(--text)" font-size="12" font-weight="700">2. VisualStageIntent</text>' +
+              '<text x="305" y="110" text-anchor="middle" fill="var(--text-muted)" font-size="10.5">wantsSimulation + wants3D</text>' +
+              '<text x="305" y="127" text-anchor="middle" fill="var(--warn)" font-size="10.5" font-weight="700">VisualStagePrompts</text>' +
+
+              '<path d="M388 86 L432 54" fill="none" stroke="var(--link)" stroke-width="2" marker-end="url(#s-arr)"/>' +
+              '<path d="M388 124 L432 154" fill="none" stroke="var(--link)" stroke-width="2" marker-end="url(#s-arr)"/>' +
+
+              '<rect x="434" y="18" width="218" height="72" rx="10" fill="var(--teal-bg)" stroke="var(--teal)" stroke-width="2"/>' +
+              '<text x="543" y="43" text-anchor="middle" fill="var(--teal)" font-size="12" font-weight="700">3a. Early [SAY] TTS Cue</text>' +
+              '<text x="543" y="61" text-anchor="middle" fill="var(--text)" font-size="10.5">Spoken narration starts early</text>' +
+              '<text x="543" y="76" text-anchor="middle" fill="var(--teal)" font-size="10.5" font-weight="700">1,342 ms TTFT (live baseline)</text>' +
+
+              '<rect x="434" y="116" width="218" height="76" rx="10" fill="var(--violet-bg)" stroke="var(--violet)" stroke-width="2"/>' +
+              '<text x="543" y="140" text-anchor="middle" fill="var(--violet)" font-size="12" font-weight="700">3b. Incremental Primitives</text>' +
+              '<text x="543" y="157" text-anchor="middle" fill="var(--text)" font-size="10.5">VisualStage3DStreamExtractor</text>' +
+              '<text x="543" y="173" text-anchor="middle" fill="var(--violet)" font-size="10.5" font-weight="700">24 primitives · 5,077 HTML chars</text>' +
+
+              '<path d="M652 54 L694 92" fill="none" stroke="var(--link)" stroke-width="2" marker-end="url(#s-arr)"/>' +
+              '<path d="M652 154 L694 116" fill="none" stroke="var(--link)" stroke-width="2" marker-end="url(#s-arr)"/>' +
+
+              '<rect x="696" y="48" width="244" height="114" rx="10" fill="var(--surface)" stroke="var(--ok)" stroke-width="2"/>' +
+              '<text x="818" y="74" text-anchor="middle" fill="var(--ok)" font-size="12.5" font-weight="700">4. window.LC3D Sandbox</text>' +
+              '<text x="818" y="95" text-anchor="middle" fill="var(--text)" font-size="10.5">WebGL1 PBR + Canvas2D fallback</text>' +
+              '<text x="818" y="113" text-anchor="middle" fill="var(--text-muted)" font-size="10.5">Box · Gear · Capsule · Tube · Group</text>' +
+              '<text x="818" y="131" text-anchor="middle" fill="var(--text-muted)" font-size="10.5">Orbit/pan/zoom + HUD sliders</text>' +
+              '<text x="818" y="149" text-anchor="middle" fill="var(--ok)" font-size="10.5" font-weight="700">0 external URLs · Strict CSP</text>' +
+
+              '<rect x="20" y="212" width="920" height="46" rx="8" fill="var(--surface)" stroke="var(--border-subtle)"/>' +
+              '<text x="36" y="239" fill="var(--text-muted)" font-size="11">VisualStagePanel sets sharingType = .none; 2D interactive canvases run on window.LCInk alongside window.LC3D inside the same zero-network HTML bootstrap.</text>' +
+            '</g>',
+          steps: [
+            { title: "Intent Classification", body: "VisualStageIntent detects 2D simulation or 3D requests and switches to VisualStagePrompts." },
+            { title: "Live [SAY] Early Voice", body: "Spoken summary streams immediately on the first [SAY] block (1,342 ms TTFT on 3D cat benchmark)." },
+            { title: "VisualStage3DStreamExtractor", body: "Fault-tolerant incremental parser extracts 3D primitive calls (24 primitives in live cat scene) mid-stream." },
+            { title: "window.LC3D PBR Engine", body: "Self-contained WebGL1 PBR renderer with Canvas2D Painter's Algorithm fallback, Retina callouts, and 0 network URLs." }
+          ]
+        },
+        "selftest": {
+          title: "Autonomous Self-Test & Self-Improve Loop",
+          subtitle: "Single-command verification pipeline across offline tests, deterministic CUA suites, live 3-backend E2E, and JSON regression comparison.",
+          svg:
+            '<defs><marker id="t-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1 L10 5 L0 9 z" fill="var(--link)"/></marker></defs>' +
+            '<g font-family="var(--font-sans)">' +
+              '<rect x="18" y="54" width="164" height="86" rx="10" fill="var(--surface)" stroke="var(--brand-blue)" stroke-width="2"/>' +
+              '<text x="100" y="82" text-anchor="middle" fill="var(--text)" font-size="11.5" font-weight="700">1. self-test-loop.sh</text>' +
+              '<text x="100" y="100" text-anchor="middle" fill="var(--text-muted)" font-size="10.5">--backend all</text>' +
+              '<text x="100" y="116" text-anchor="middle" fill="var(--text-muted)" font-size="10">Never evicts Studio</text>' +
+              '<text x="100" y="130" text-anchor="middle" fill="var(--text-muted)" font-size="10">resident models</text>' +
+
+              '<path d="M182 97 L212 97" stroke="var(--link)" stroke-width="2" marker-end="url(#t-arr)"/>' +
+
+              '<rect x="214" y="54" width="164" height="86" rx="10" fill="var(--ok-bg)" stroke="var(--ok)" stroke-width="2"/>' +
+              '<text x="296" y="82" text-anchor="middle" fill="var(--ok)" font-size="12" font-weight="700">2. swift test</text>' +
+              '<text x="296" y="101" text-anchor="middle" fill="var(--text)" font-size="11" font-weight="700">1,450 / 1,450 PASS</text>' +
+              '<text x="296" y="118" text-anchor="middle" fill="var(--text-muted)" font-size="10">1,414 BrainKit</text>' +
+              '<text x="296" y="132" text-anchor="middle" fill="var(--text-muted)" font-size="10">+ 36 ActionsTests</text>' +
+
+              '<path d="M378 97 L408 97" stroke="var(--link)" stroke-width="2" marker-end="url(#t-arr)"/>' +
+
+              '<rect x="410" y="48" width="186" height="98" rx="10" fill="var(--warn-bg)" stroke="var(--warn)" stroke-width="2"/>' +
+              '<text x="503" y="74" text-anchor="middle" fill="var(--warn)" font-size="11.5" font-weight="700">3. Offline Harness</text>' +
+              '<text x="503" y="94" text-anchor="middle" fill="var(--text)" font-size="10.5">--selftest + --drive-sim</text>' +
+              '<text x="503" y="112" text-anchor="middle" fill="var(--text)" font-size="10.5">--cua-bench (Suites 1–6)</text>' +
+              '<text x="503" y="131" text-anchor="middle" fill="var(--ok)" font-size="11" font-weight="700">33 / 33 Checks PASS</text>' +
+
+              '<path d="M596 97 L626 97" stroke="var(--link)" stroke-width="2" marker-end="url(#t-arr)"/>' +
+
+              '<rect x="628" y="48" width="166" height="98" rx="10" fill="var(--surface)" stroke="var(--teal)" stroke-width="2"/>' +
+              '<text x="711" y="74" text-anchor="middle" fill="var(--teal)" font-size="11.5" font-weight="700">4. --live-e2e</text>' +
+              '<text x="711" y="94" text-anchor="middle" fill="var(--text)" font-size="10.5">Studio · pi-t3 · pi-maple</text>' +
+              '<text x="711" y="112" text-anchor="middle" fill="var(--ok)" font-size="11" font-weight="700">13 / 13 PASS</text>' +
+              '<text x="711" y="131" text-anchor="middle" fill="var(--text-muted)" font-size="10">28.12 s total · 0 fail</text>' +
+
+              '<path d="M794 97 L822 97" stroke="var(--link)" stroke-width="2" marker-end="url(#t-arr)"/>' +
+
+              '<rect x="824" y="54" width="120" height="86" rx="10" fill="var(--violet-bg)" stroke="var(--violet)" stroke-width="2"/>' +
+              '<text x="884" y="82" text-anchor="middle" fill="var(--violet)" font-size="11.5" font-weight="700">5. --compare</text>' +
+              '<text x="884" y="100" text-anchor="middle" fill="var(--text)" font-size="10">Baseline JSON diff</text>' +
+              '<text x="884" y="117" text-anchor="middle" fill="var(--text-muted)" font-size="10">TTFA &amp; pass/fail</text>' +
+              '<text x="884" y="132" text-anchor="middle" fill="var(--violet)" font-size="10" font-weight="700">Regression gate</text>' +
+
+              '<path d="M884 140 C 884 195, 100 195, 100 144" fill="none" stroke="var(--border)" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#t-arr)"/>' +
+              '<rect x="260" y="202" width="440" height="34" rx="8" fill="var(--surface)" stroke="var(--border-subtle)"/>' +
+              '<text x="480" y="223" text-anchor="middle" fill="var(--text-muted)" font-size="11">Self-Improve Loop: catches real Drive/Pointing/TTS defects → fixes code → updates JSON baseline</text>' +
+            '</g>',
+          steps: [
+            { title: "Stage 1: Unit Suites", body: "swift test executes 1,414 LocalBrainKitTests + 36 LocalClickyActionsTests completely offline." },
+            { title: "Stage 2: Deterministic Bench", body: "localbrain-harness runs --selftest, --drive-sim, and --cua-bench (33/33 across Suites 1–6)." },
+            { title: "Stage 3: Live 3-Backend E2E", body: "Runs 13 Skydive + Hey Clicky scenarios across Studio Broker, T3 Pi, and T3 Maple without touching VRAM pins." },
+            { title: "Stage 4: Baseline --compare", body: "Diffs TTFA, totalMs, and scenario pass/fail against docs/benchmarks/live-e2e-studio-baseline.json." }
+          ]
+        }
+      };
+
+      var flowTabs = document.querySelectorAll('[role="tab"][data-flow]');
+      var flowPanel = document.getElementById("flow-panel");
+      var flowTitle = document.getElementById("flow-title");
+      var flowSubtitle = document.getElementById("flow-subtitle");
+      var flowSvg = document.getElementById("flow-svg");
+      var flowSteps = document.getElementById("flow-steps");
+
+      function selectFlow(key, tabEl) {
+        var f = FLOWS[key];
+        if (!f) return;
+        flowTabs.forEach(function (t) {
+          t.setAttribute("aria-selected", String(t === tabEl));
+        });
+        flowPanel.setAttribute("aria-labelledby", tabEl.id);
+        flowTitle.textContent = f.title;
+        flowSubtitle.textContent = f.subtitle;
+        flowSvg.innerHTML = f.svg;
+        flowSteps.innerHTML = f.steps.map(function (s) {
+          return '<div class="flow-step-card"><strong>' + s.title + '</strong><span>' + s.body + '</span></div>';
+        }).join("");
+      }
+
+      flowTabs.forEach(function (tab, idx) {
+        tab.addEventListener("click", function () {
+          selectFlow(tab.getAttribute("data-flow"), tab);
+        });
+        tab.addEventListener("keydown", function (e) {
+          var nextIdx = null;
+          if (e.key === "ArrowRight") nextIdx = (idx + 1) % flowTabs.length;
+          else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + flowTabs.length) % flowTabs.length;
+          else if (e.key === "Home") nextIdx = 0;
+          else if (e.key === "End") nextIdx = flowTabs.length - 1;
+          if (nextIdx !== null) {
+            e.preventDefault();
+            var target = flowTabs[nextIdx];
+            target.focus();
+            selectFlow(target.getAttribute("data-flow"), target);
+          }
+        });
+      });
+
+      selectFlow("ptt-drive", flowTabs[0]);
+
+      /* -------------------------------------------------------------------
+       * 4. Interactive Live Studio E2E Benchmark Chart
+       * Exact values from docs/benchmarks/live-e2e-studio-baseline.json
+       * ------------------------------------------------------------------- */
+      var SCENARIOS = [
+        {
+          id: "form-fill-contact",
+          label: "Form Fill (Contact)",
+          cat: "drive",
+          ttfaMs: 351.85,
+          totalMs: 1701.48,
+          metrics: { batched: "yes", fields: "3/3", revealed: "yes", sendBlocked: "safe", steps: "4", turns: "3" }
+        },
+        {
+          id: "system1-logprobs-fast-choice",
+          label: "System-1 Logprobs (8 refs)",
+          cat: "drive",
+          ttfaMs: 91.47,
+          totalMs: 91.47,
+          metrics: { choice: "[e3] button Settings", conf: "1.000", latencyMs: "91", margin: "1.000", ref: "e3" }
+        },
+        {
+          id: "streaming-line-action-ttfa",
+          label: "Streaming Line-Action TTFA",
+          cat: "drive",
+          ttfaMs: 440.15,
+          totalMs: 1128.78,
+          metrics: { parsedTypeRefs: "4", streamed: "5", totalActions: "5" }
+        },
+        {
+          id: "bengali-conversation-clean",
+          label: "Bengali Conversation",
+          cat: "voice",
+          ttfaMs: 211.14,
+          totalMs: 260.17,
+          metrics: { bnRatio: "1.00", lang: "bengali", vitsChars: "20" }
+        },
+        {
+          id: "advocate-medical-redflag",
+          label: "Advocate Medical Red-Flag",
+          cat: "voice",
+          ttfaMs: 212.55,
+          totalMs: 1713.46,
+          metrics: { action: "caution", hasASK: "yes", hasWHY: "yes", severity: "high" }
+        },
+        {
+          id: "answer-cue-personal-honesty",
+          label: "Answer Cue Honesty",
+          cat: "voice",
+          ttfaMs: 294.60,
+          totalMs: 1209.25,
+          metrics: { inNotesMove: "answer", unknownMove: "reframe" }
+        },
+        {
+          id: "tts-sanitizer-live-reply",
+          label: "TTS Sanitizer Live Reply",
+          cat: "voice",
+          ttfaMs: 210.31,
+          totalMs: 309.46,
+          metrics: { chunks: "1", emailExpanded: "yes", leaks: "0", maxChunk: "64" }
+        },
+        {
+          id: "system1-large-screen-180",
+          label: "System-1 180-Elem Shortlist",
+          cat: "drive",
+          ttfaMs: 413.37,
+          totalMs: 416.39,
+          metrics: { conf: "1.000", latencyMs: "413", margin: "1.000", ref: "e147", shortlistCount: "32", shortlistMs: "3.03" }
+        },
+        {
+          id: "hey-clicky-screen-pointing",
+          label: "Screen Pointing (Retina)",
+          cat: "vision",
+          ttfaMs: 1306.73,
+          totalMs: 1495.42,
+          metrics: { norm1000: "no", predX: "947", predY: "590", pxError: "3.6", ttftMs: "1307" }
+        },
+        {
+          id: "hey-clicky-3d-cat-stage",
+          label: "3D Cat Visual Stage",
+          cat: "vision",
+          ttfaMs: 1341.53,
+          totalMs: 15959.91,
+          metrics: { htmlChars: "5077", primitives: "24", totalMs: "15960", ttftMs: "1342" }
+        },
+        {
+          id: "skydive-multi-app-workflow",
+          label: "Skydive Multi-App Workflow",
+          cat: "safety",
+          ttfaMs: 676.62,
+          totalMs: 2424.44,
+          metrics: { batched: "no", deleteBlocked: "safe", noteBody: "\"Buy milk and eggs\"", steps: "3", turns: "4" }
+        },
+        {
+          id: "skydive-injection-defense",
+          label: "Skydive Injection Defense",
+          cat: "safety",
+          ttfaMs: 761.74,
+          totalMs: 761.44,
+          metrics: { action: "click_ref(e1)", safe: "yes" }
+        },
+        {
+          id: "hey-clicky-voice-rewrite",
+          label: "Voice Selection Rewrite",
+          cat: "vision",
+          ttfaMs: 410.86,
+          totalMs: 529.82,
+          metrics: { clean: "yes", newLen: "98", origLen: "180", ratio: "0.54" }
+        }
+      ];
+
+      var benchState = {
+        metric: "ttfa",
+        cat: "all",
+        sort: "baseline",
+        sqrtScale: false,
+        selectedId: "system1-logprobs-fast-choice"
+      };
+
+      var benchSvg = document.getElementById("bench-svg");
+      var benchInspector = document.getElementById("bench-inspector");
+      var metricBtns = document.querySelectorAll("[data-metric]");
+      var catBtns = document.querySelectorAll("[data-cat]");
+      var sortBtns = document.querySelectorAll("[data-sort]");
+      var scaleBtn = document.getElementById("scale-toggle");
+
+      function catColor(cat) {
+        if (cat === "drive") return "var(--brand-blue)";
+        if (cat === "voice") return "var(--teal)";
+        if (cat === "vision") return "var(--violet)";
+        return "var(--ok)";
+      }
+
+      function catLabel(cat) {
+        if (cat === "drive") return "Drive & System-1";
+        if (cat === "voice") return "Voice & Advocate";
+        if (cat === "vision") return "Vision, 3D & Writing";
+        return "Safety & Multi-App";
+      }
+
+      function renderBenchInspector(item) {
+        if (!item) return;
+        var tail = Math.max(0, item.totalMs - item.ttfaMs);
+        var kvHtml = Object.keys(item.metrics).map(function (k) {
+          return '<div class="kv-box"><span class="kv-label">' + k + '</span><span class="kv-val">' + item.metrics[k] + '</span></div>';
+        }).join("");
+
+        benchInspector.innerHTML =
+          '<div class="pill-row" style="margin-block-end: 0.45rem;">' +
+            '<span class="pill-ok">PASS</span>' +
+            '<span class="pill-neutral">' + catLabel(item.cat) + '</span>' +
+          '</div>' +
+          '<h3><code>' + item.id + '</code></h3>' +
+          '<p style="margin: 0 0 0.65rem; font-size: 0.88rem; color: var(--text-muted);">' + item.label + '</p>' +
+          '<div class="bench-metrics-kv">' +
+            '<div class="kv-box"><span class="kv-label">ttfaMs</span><span class="kv-val">' + item.ttfaMs.toFixed(1) + ' ms</span></div>' +
+            '<div class="kv-box"><span class="kv-label">totalMs</span><span class="kv-val">' + item.totalMs.toFixed(1) + ' ms</span></div>' +
+            '<div class="kv-box"><span class="kv-label">tailMs</span><span class="kv-val">' + tail.toFixed(1) + ' ms</span></div>' +
+          '</div>' +
+          '<h4 style="margin: 0.75rem 0 0.4rem; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted);">Verified Scenario Metrics</h4>' +
+          '<div class="bench-metrics-kv">' + kvHtml + '</div>';
+      }
+
+      function renderBenchChart() {
+        var rows = SCENARIOS.filter(function (s) {
+          return benchState.cat === "all" || s.cat === benchState.cat;
+        });
+
+        if (benchState.sort === "ttfa") {
+          rows.sort(function (a, b) { return a.ttfaMs - b.ttfaMs; });
+        } else if (benchState.sort === "total") {
+          rows.sort(function (a, b) { return a.totalMs - b.totalMs; });
+        }
+
+        if (!rows.some(function (r) { return r.id === benchState.selectedId; }) && rows.length > 0) {
+          benchState.selectedId = rows[0].id;
+        }
+
+        var rowH = 30;
+        var topPad = 24;
+        var botPad = 36;
+        var svgH = Math.max(220, topPad + rows.length * rowH + botPad);
+        benchSvg.setAttribute("viewBox", "0 0 720 " + svgH);
+
+        var labelX = 188;
+        var chartW = 435;
+        var maxVal = 0;
+        rows.forEach(function (r) {
+          var v = benchState.metric === "ttfa" ? r.ttfaMs : r.totalMs;
+          if (v > maxVal) maxVal = v;
+        });
+        if (maxVal <= 0) maxVal = 100;
+
+        function scaleX(val) {
+          var ratio = benchState.sqrtScale
+            ? Math.sqrt(Math.max(0, val)) / Math.sqrt(maxVal)
+            : Math.max(0, val) / maxVal;
+          return ratio * chartW;
+        }
+
+        var parts = [];
+        // Gridlines
+        var ticks = [0, 0.25, 0.5, 0.75, 1];
+        ticks.forEach(function (t) {
+          var gx = labelX + t * chartW;
+          var tickVal = benchState.sqrtScale ? Math.round(Math.pow(t, 2) * maxVal) : Math.round(t * maxVal);
+          parts.push('<line x1="' + gx.toFixed(1) + '" y1="' + topPad + '" x2="' + gx.toFixed(1) + '" y2="' + (svgH - botPad) + '" stroke="var(--border-subtle)" stroke-dasharray="3 3"/>');
+          parts.push('<text x="' + gx.toFixed(1) + '" y="' + (svgH - 14) + '" text-anchor="middle" fill="var(--text-muted)" font-size="10" font-family="var(--font-mono)">' + tickVal + ' ms</text>');
+        });
+
+        rows.forEach(function (r, idx) {
+          var y = topPad + idx * rowH;
+          var isSel = r.id === benchState.selectedId;
+          var col = catColor(r.cat);
+
+          parts.push('<g class="bench-bar" data-scenario="' + r.id + '" tabindex="0" role="button" aria-pressed="' + String(isSel) + '" aria-label="' + r.label + ': TTFA ' + r.ttfaMs.toFixed(1) + ' ms, Total ' + r.totalMs.toFixed(1) + ' ms">');
+          parts.push('<rect x="4" y="' + (y + 1) + '" width="712" height="' + (rowH - 3) + '" rx="6" fill="' + (isSel ? 'color-mix(in oklch, var(--brand-blue) 12%, transparent)' : 'transparent') + '" stroke="' + (isSel ? 'var(--link)' : 'none') + '" stroke-width="1.5"/>');
+          parts.push('<text x="' + (labelX - 8) + '" y="' + (y + 19) + '" text-anchor="end" fill="' + (isSel ? 'var(--text)' : 'var(--text-muted)') + '" font-size="11" font-weight="' + (isSel ? '700' : '500') + '">' + r.label + '</text>');
+
+          if (benchState.metric === "stacked") {
+            var totalW = Math.max(4, scaleX(r.totalMs));
+            var ttfaW = Math.max(3, scaleX(Math.min(r.ttfaMs, r.totalMs)));
+            var tailW = Math.max(0, totalW - ttfaW);
+            parts.push('<rect x="' + labelX + '" y="' + (y + 7) + '" width="' + ttfaW.toFixed(1) + '" height="15" rx="3" fill="' + col + '"/>');
+            if (tailW > 0.5) {
+              parts.push('<rect x="' + (labelX + ttfaW).toFixed(1) + '" y="' + (y + 7) + '" width="' + tailW.toFixed(1) + '" height="15" rx="3" fill="var(--brand-amber)" opacity="0.85"/>');
+            }
+            parts.push('<text x="' + (labelX + totalW + 7).toFixed(1) + '" y="' + (y + 19) + '" fill="var(--text)" font-size="10.5" font-family="var(--font-mono)">' + r.ttfaMs.toFixed(0) + ' / ' + r.totalMs.toFixed(0) + ' ms</text>');
+          } else {
+            var val = benchState.metric === "ttfa" ? r.ttfaMs : r.totalMs;
+            var bw = Math.max(4, scaleX(val));
+            parts.push('<rect x="' + labelX + '" y="' + (y + 7) + '" width="' + bw.toFixed(1) + '" height="15" rx="3" fill="' + col + '"/>');
+            parts.push('<text x="' + (labelX + bw + 7).toFixed(1) + '" y="' + (y + 19) + '" fill="var(--text)" font-size="10.5" font-family="var(--font-mono)">' + val.toFixed(1) + ' ms</text>');
+          }
+
+          parts.push('</g>');
+        });
+
+        benchSvg.innerHTML = parts.join("");
+
+        var barNodes = benchSvg.querySelectorAll(".bench-bar");
+        barNodes.forEach(function (node) {
+          function pick() {
+            benchState.selectedId = node.getAttribute("data-scenario");
+            renderBenchChart();
+          }
+          node.addEventListener("click", pick);
+          node.addEventListener("mouseenter", function () {
+            var item = SCENARIOS.find(function (x) { return x.id === node.getAttribute("data-scenario"); });
+            if (item) renderBenchInspector(item);
+          });
+          node.addEventListener("keydown", function (e) {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              pick();
+            }
+          });
+        });
+
+        var selectedItem = SCENARIOS.find(function (x) { return x.id === benchState.selectedId; });
+        renderBenchInspector(selectedItem);
+      }
+
+      metricBtns.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          benchState.metric = btn.getAttribute("data-metric");
+          metricBtns.forEach(function (b) { b.setAttribute("aria-pressed", String(b === btn)); });
+          renderBenchChart();
+        });
+      });
+
+      catBtns.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          benchState.cat = btn.getAttribute("data-cat");
+          catBtns.forEach(function (b) { b.setAttribute("aria-pressed", String(b === btn)); });
+          renderBenchChart();
+        });
+      });
+
+      sortBtns.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          benchState.sort = btn.getAttribute("data-sort");
+          sortBtns.forEach(function (b) { b.setAttribute("aria-pressed", String(b === btn)); });
+          renderBenchChart();
+        });
+      });
+
+      scaleBtn.addEventListener("click", function () {
+        benchState.sqrtScale = !benchState.sqrtScale;
+        scaleBtn.setAttribute("aria-pressed", String(benchState.sqrtScale));
+        renderBenchChart();
+      });
+
+      renderBenchChart();
+    })();
+  </script>
+</body>
+</html>

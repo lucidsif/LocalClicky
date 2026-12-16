@@ -2,6 +2,8 @@
 
 LocalClicky keeps all speech recognition (STT), speech synthesis (TTS), and live conversational coaching **100% local on your Mac**—with zero cloud voice APIs, full bilingual **English + Bengali (বাংলা)** support, explicit per-engine voice controls, a **0% Studio GPU** default in Maple mode, and a completely silent visual **Conversational Advocate** HUD.
 
+> **Interactive Offline Docs (No Server Required):** [`index.html`](index.html) (Visual Hub) · [`features.html`](features.html) (Feature & Usage Atlas) · [`architecture.html`](architecture.html) (Architecture & Benchmarks) · [`course.html`](course.html) (5-Module Course)
+
 ---
 
 ## 1. Multilingual Voice (English + Bengali বাংলা)
@@ -37,11 +39,12 @@ When `effectiveResponseLanguage(...)` resolves to `.bengali` (including via Roma
 Neural TTS models (Piper / VITS / Kokoro) have strict phoneme/character vocabularies and can glitch on markdown, code fences, unsupported digits/punctuation, or raw `<think>` tags. Pure helpers in `LocalBrainKit` plus `PiperSpeechSynthesisClient` keep both English and Bengali speech clean and low-latency:
 
 - **`SpokenTextSanitizer`** (`Sources/LocalBrainKit/SpokenTextSanitizer.swift`) & **`SpokenLanguageDetector.detectSpeechLanguage`**:
-  - Strips complete, stray, and unclosed `<think>` / `<thought>` blocks, fenced code blocks, URLs, and markdown markers.
+  - Strips complete, stray, and unclosed `<think>` / `<thought>` blocks, fenced code blocks, URLs, markdown markers, inline control tags (`[POINT:...]`, `[SHAPE:...]`, `[HIGHLIGHT:...]`, `[MOTION:...]`, `[e1..e999]`), and leaked JSON action/tool payloads (`0`-leak TTS audit).
+  - Routed everywhere in `SpeechSynthesisCoordinator` (`cleaned` text passed to Speech Server, Piper/Kokoro, and Apple TTS with no sanitizer bypass) plus defense-in-depth `SpokenTextSanitizer.sanitize` inside `PiperSpeechSynthesisClient`.
   - Expands email addresses (`bob.smith@gmail.com` → `"bob dot smith at gmail dot com"`) and standalone domains cleanly into speakable words before synthesis so `espeak-ng` / Piper never trip on `@` or `.com`.
   - Preserves ASCII text alongside the full **Bengali Unicode block (`U+0980..U+09FF`)**, **Bengali dari (`।`, `U+0964`)** (normalizing double dari `॥` → `।`), and **conjunct joiners (`ZWNJ U+200C` / `ZWJ U+200D`)** when Bengali script is present.
   - **Bengali VITS normalization (`prepareForBengaliVITS` + `PiperSpeechSynthesisClient`):** Normalizes Bengali digits `৭`/`৯` (absent from `vits-coqui-bn-custom_female`'s `tokens.txt`), ASCII digits `0–9`, and unsupported ASCII punctuation (`:`, `;`, `(`, `)`, `/`, `%`, `'`) so numbers and punctuation are spoken cleanly instead of silently skipped.
-  - **Anti-blabber hardening:** Caps synthesis chunks at `150` characters (`defaultMaxChunkCharacters = 150`), runs English Piper VITS with tighter stochastic variance (`noise_scale = 0.45`, `noise_scale_w = 0.45`) plus both runaway (`maxPlausibleAudioDurationSeconds`) and collapsed-clip (`< 0.08 s` for `>= 18` chars) fallback guards in `PiperSpeechSynthesisClient`, and requires **`>= 25%` Bengali letters** (or zero Latin letters) in `SpokenLanguageDetector.detectSpeechLanguage` so a single stray Bengali glyph can never route an English sentence to Bengali VITS.
+  - **Anti-blabber hardening:** Caps synthesis chunks at `150` characters (`defaultMaxChunkCharacters = 150`), runs English Piper VITS with tighter stochastic variance (`noise_scale = 0.38`, `noise_scale_w = 0.38`) plus both runaway (`maxPlausibleAudioDurationSeconds`) and collapsed-clip (`< 0.08 s` for `>= 18` chars) fallback guards in `PiperSpeechSynthesisClient`, and requires **`>= 25%` Bengali letters** (or zero Latin letters) in `SpokenLanguageDetector.detectSpeechLanguage` so a single stray Bengali glyph can never route an English sentence to Bengali VITS.
 - **`SpokenTextSegmenter`** (`Sources/LocalBrainKit/SpokenTextSegmenter.swift`):
   - Streams speech **sentence-by-sentence while the LLM is still generating**, skipping complete `[POINT:...]`, `[SHAPE:...]`, and `[HIGHLIGHT:...]` tags and holding back unclosed tags or `<think` prefixes.
   - Detects complete sentence boundaries on **Bengali dari (`।`)** as well as `.`, `!`, `?` followed by whitespace (and newlines), then flushes the final sentence on stream end.

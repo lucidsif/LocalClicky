@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>LocalClicky Codebase Course — 5 Vertical-Slice Modules (main @ 3a845c0 · TASK-81)</title>
+  <title>LocalClicky Codebase Course — 5 Vertical-Slice Modules (main @ 0030520 · TASK-92)</title>
   <style>
     :root {
       --bg: #f8fafc;
@@ -234,6 +234,49 @@
       width: 0%;
       background: var(--accent);
       transition: width 0.25s ease;
+    }
+
+    nav.cross-nav {
+      background: var(--surface-alt);
+      border-bottom: 1px solid var(--border);
+      padding: 8px 0;
+    }
+
+    nav.cross-nav .wrap {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .cross-nav-label {
+      font-size: 0.8rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-muted);
+      margin-right: 4px;
+    }
+
+    nav.cross-nav a {
+      display: inline-flex;
+      align-items: center;
+      min-height: 44px;
+      padding: 6px 14px;
+      border-radius: 8px;
+      background: var(--surface);
+      border: 1.5px solid var(--border-strong);
+      color: var(--accent);
+      font-weight: 600;
+      font-size: 0.88rem;
+      text-decoration: none;
+    }
+
+    nav.cross-nav a:hover,
+    nav.cross-nav a[aria-current="page"] {
+      background: var(--accent-soft);
+      color: var(--accent-soft-text);
+      border-color: var(--accent);
     }
 
     nav.course-nav {
@@ -588,7 +631,7 @@
     }
 
     @media (forced-colors: active) {
-      .pill, .cite, .code-pane, .explain-pane, fieldset.quiz-card, label.quiz-opt, button.btn, button.sim-tab {
+      .pill, .cite, .code-pane, .explain-pane, fieldset.quiz-card, label.quiz-opt, button.btn, button.sim-tab, nav.cross-nav a {
         border: 1px solid ButtonText;
       }
       .progress-fill {
@@ -604,14 +647,26 @@
 <body>
   <a class="skip" href="#main">Skip to main content</a>
 
+  <nav class="cross-nav" aria-label="Offline HTML visualizations">
+    <div class="wrap">
+      <span class="cross-nav-label">Visual Docs</span>
+      <a href="index.html">Docs Hub</a>
+      <a href="features.html">Feature &amp; Usage Atlas</a>
+      <a href="architecture.html">Architecture &amp; Benchmarks</a>
+      <a href="course.html" aria-current="page">Interactive Course</a>
+    </div>
+  </nav>
+
   <header class="site-header">
     <div class="wrap">
       <div class="header-top">
         <div>
           <div class="brand-eyebrow">
             <span>LocalClicky Onboarding Course</span>
-            <span class="pill">main @ 3a845c0 (TASK-81)</span>
-            <span class="pill">3 Local Backends &bull; 1,441 Tests</span>
+            <span class="pill">main @ 0030520 (TASK-92)</span>
+            <span class="pill">3 Backends &bull; 1,450 Tests</span>
+            <span class="pill">33/33 CUA &bull; 13/13 Live E2E</span>
+            <span class="pill">300 Nodes &bull; 872 Edges</span>
             <span class="pill">100% Offline &bull; WCAG 2.2 AA</span>
           </div>
           <h1>LocalClicky Architecture &amp; Vertical-Slice Codebase Guide</h1>
@@ -650,7 +705,7 @@
         <li><a href="#mod-2">2. Routing, 3 Backends &amp; System-1</a></li>
         <li><a href="#mod-3">3. Vision, 2D/3D Stage &amp; UI</a></li>
         <li><a href="#mod-4">4. Streaming Drive &amp; Safety</a></li>
-        <li><a href="#mod-5">5. Harnesses, 1,441 Tests &amp; Release</a></li>
+        <li><a href="#mod-5">5. Harnesses, 1,450 Tests &amp; Release</a></li>
       </ul>
     </div>
   </nav>
@@ -673,8 +728,8 @@
 
       <ul class="key-points">
         <li><strong>Hold / Tap-Toggle PTT &amp; Continuous Live Companion:</strong> <code>GlobalPushToTalkShortcutMonitor</code> installs a listen-only <code>CGEvent.tapCreate</code> on <code>CFRunLoopGetMain()</code> supporting both <code>Hold</code> and <code>Tap toggle</code> (<code>DictationTriggerMode</code>) on <code>Control+Option</code>, Continuous Live Companion (<code>Shift+Control+Space</code>, reusing <code>AdvocateAudioListener</code> + <code>LiveCompanionEchoGate</code> <code>0.55 s</code> post-speech guard + EN/BN <code>LiveCompanionPolicy</code>), and Silent Advocate (<code>Option+Shift+Space</code>), recovering cleanly from <code>.tapDisabledByTimeout</code> (<span class="cite">Sources/LocalClicky/Voice/GlobalPushToTalkShortcutMonitor.swift:131-210</span>, <span class="cite">Sources/LocalBrainKit/LiveCompanion.swift:51-140</span>).</li>
-        <li><strong>Bilingual EN + Bengali (বাংলা) Voice Stack &amp; Maple 0% Studio Default:</strong> <code>SpokenLanguageDetector</code> (<span class="cite">Sources/LocalBrainKit/SpokenLanguage.swift:275</span>) detects Bengali Unicode script (<code>U+0980..U+09FF</code>), Romanized Banglish, 3-turn sticky context, and voice switch directives. Explicit <code>VoiceSTTPreference</code> / <code>VoiceTTSPreference</code> pickers route between loopback <code>LocalSpeechServerClient</code> (<code>127.0.0.1:8301</code>), in-process <code>sherpa-onnx</code> (<code>WhisperTokenUTF8Bridge</code> + <code>SherpaWhisperTranscriptionProvider</code> PUA byte-token decoding &amp; <code>bn</code> auto-retry; <code>vits-coqui-bn-custom_female</code>, <code>Kokoro-82M</code>, and Piper with tightened <code>noise_scale = 0.45</code>), and Apple Speech (<code>requiresOnDeviceRecognition = true</code>, <span class="cite">Sources/LocalClicky/Voice/AppleSpeechTranscriptionProvider.swift:92-102</span>). When <code>activeBackend == .piMaple</code>, <code>Auto</code> STT/TTS strictly resolves to <code>.onDeviceCPU</code> (<code>0%</code> Studio load).</li>
-        <li><strong>Silent Conversational Advocate, Answer Cue &amp; Dual-World Speaker Diarization:</strong> Three silent audio-only overlay modes (<code>AdvocateMode</code>: <code>Coach</code> | <code>Answer Cue</code> | <code>Both</code>) share one 0-image, zero-TTS (<code>tts_enabled = false</code>), screen-share-invisible (<code>sharingType = .none</code>) HUD. <code>AnswerCueMove</code> (<span class="cite">Sources/LocalBrainKit/ConversationalAdvocate.swift:209</span>) chooses among 6 tactical moves (<code>ANSWER</code>, <code>STAY_SILENT</code>, <code>PAUSE</code>, <code>SLOW_DOWN</code>, <code>ASK_BACK</code>, <code>REFRAME</code>), while Dual-World Speaker Diarization pairs macOS 14+ <code>SystemAudioListener</code> (<code>ScreenCaptureKit</code> call audio) + <code>CallEchoDeduplicator</code> (<code>3.0 s</code> echo bleed filter) with CAM++ neural speaker embeddings (<code>SherpaSpeakerEmbeddingProvider</code>) and multi-member &ldquo;Our Side&rdquo; voiceprints (<code>SpeakerVoiceTracker</code>, up to <code>6</code> enrolled allies, <span class="cite">Sources/LocalBrainKit/SpeakerVoiceTracker.swift:802</span>) enforcing the Our-Side Loyalty Rule.</li>
+        <li><strong>Bilingual EN + Bengali (বাংলা) Voice Stack, Hardened Sanitizer &amp; Maple 0% Studio Default:</strong> <code>SpokenLanguageDetector</code> (<span class="cite">Sources/LocalBrainKit/SpokenLanguage.swift:275</span>) detects Bengali Unicode script (<code>U+0980..U+09FF</code>), Romanized Banglish, 3-turn sticky context, and voice switch directives. Explicit <code>VoiceSTTPreference</code> / <code>VoiceTTSPreference</code> pickers route between loopback <code>LocalSpeechServerClient</code> (<code>127.0.0.1:8301</code>), in-process <code>sherpa-onnx</code> (<code>WhisperTokenUTF8Bridge</code> + <code>SherpaWhisperTranscriptionProvider</code> PUA byte-token decoding &amp; <code>bn</code> auto-retry; <code>vits-coqui-bn-custom_female</code>, <code>Kokoro-82M</code>, and Piper with tightened <code>0.38</code> English VITS variance), and Apple Speech (<code>requiresOnDeviceRecognition = true</code>, <span class="cite">Sources/LocalClicky/Voice/AppleSpeechTranscriptionProvider.swift:92-102</span>). Under <code>TASK-83</code>, <code>SpeechSynthesisCoordinator</code> (<span class="cite">Sources/LocalClicky/Local/SpeechSynthesizing.swift:276-463</span>) routes <code>cleaned</code> everywhere (including Apple fallback and neural paths), <code>PiperSpeechSynthesisClient</code> adds defense-in-depth sanitization, and <code>SpokenTextSanitizer</code> (<span class="cite">Sources/LocalBrainKit/SpokenTextSanitizer.swift:43-46,143,416-482</span>) strips <code>[POINT:...]</code>/<code>[SHAPE:...]</code>/<code>[eN]</code> tags and standalone JSON action/tool objects before synthesis. When <code>activeBackend == .piMaple</code>, <code>Auto</code> STT/TTS strictly resolves to <code>.onDeviceCPU</code> (<code>0%</code> Studio load).</li>
+        <li><strong>Silent Conversational Advocate, Answer Cue &amp; Dual-World Speaker Diarization:</strong> Three silent audio-only overlay modes (<code>AdvocateMode</code>: <code>Coach</code> | <code>Answer Cue</code> | <code>Both</code>) share one 0-image, zero-TTS (<code>tts_enabled = false</code>), screen-share-invisible (<code>sharingType = .none</code>) HUD. <code>AnswerCueMove</code> (<span class="cite">Sources/LocalBrainKit/ConversationalAdvocate.swift:209</span>) chooses among 6 tactical moves (<code>ANSWER</code>, <code>STAY_SILENT</code>, <code>PAUSE</code>, <code>SLOW_DOWN</code>, <code>ASK_BACK</code>, <code>REFRAME</code>) grounded in local <code>ModelPreferences.personalQuickFacts</code> (never fabricating missing personal history), while Dual-World Speaker Diarization pairs macOS 14+ <code>SystemAudioListener</code> (<code>ScreenCaptureKit</code> call audio) + <code>CallEchoDeduplicator</code> (<code>3.0 s</code> echo bleed filter) with CAM++ neural speaker embeddings (<code>SherpaSpeakerEmbeddingProvider</code>) and multi-member &ldquo;Our Side&rdquo; voiceprints (<code>SpeakerVoiceTracker</code>, up to <code>6</code> enrolled allies, <span class="cite">Sources/LocalBrainKit/SpeakerVoiceTracker.swift:802</span>) enforcing the Our-Side Loyalty Rule.</li>
       </ul>
 
       <div class="diagram-box">
@@ -699,7 +754,7 @@
           <rect x="36" y="212" width="168" height="60" rx="8" fill="var(--surface)" stroke="var(--border)" stroke-width="1.5"/>
           <text x="120" y="233" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--text)">Dual-World Diarization</text>
           <text x="120" y="249" text-anchor="middle" font-size="10" fill="var(--text-muted)">SystemAudio + CAM++ (6 allies)</text>
-          <text x="120" y="263" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">Press-time Screen + Ink Trail</text>
+          <text x="120" y="263" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">PTT Speculative AX Prefetch</text>
 
           <!-- Arrow 1 -> 2 -->
           <line x1="216" y1="160" x2="240" y2="160" stroke="var(--accent)" stroke-width="2.5"/>
@@ -714,7 +769,7 @@
           <text x="346" y="152" text-anchor="middle" font-size="10.5" fill="var(--accent-soft-text)">VoiceWritingIntent + Drafts</text>
           <text x="346" y="170" text-anchor="middle" font-size="10.5" fill="var(--accent-soft-text)">BrowserPageContext + Skills</text>
           <text x="346" y="188" text-anchor="middle" font-size="10.5" fill="var(--accent-soft-text)">InkTurnPolicy + 2D/3D Stage</text>
-          <text x="346" y="216" text-anchor="middle" font-size="10.5" font-weight="700" fill="var(--accent-soft-text)">SystemOneDecisionClient</text>
+          <text x="346" y="216" text-anchor="middle" font-size="10.5" font-weight="700" fill="var(--accent-soft-text)">SystemOneDecisionClient (Top-32)</text>
           <text x="346" y="234" text-anchor="middle" font-size="10" fill="var(--accent-soft-text)">+ Streaming AgentLoop (Drive)</text>
 
           <!-- Arrow 2 -> 3 -->
@@ -812,39 +867,36 @@ func setLiveCompanionShortcutOption(_ option: BuddyPushToTalkShortcut.ShortcutOp
       <div class="split-pair">
         <div class="code-pane">
           <div class="code-pane-head">
-            <span>Sources/LocalClicky/Local/PiperSpeechSynthesisClient.swift:127-179</span>
+            <span>Sources/LocalClicky/Local/PiperSpeechSynthesisClient.swift:165-171 &amp; SpokenTextSanitizer.swift:43-46,143</span>
             <span>Swift</span>
           </div>
-          <pre><code>// Kokoro-82M English voice (when installed via --kokoro)
-var config = SherpaOnnxOfflineTtsConfig()
-config.model.kokoro.model = UnsafePointer(cModel)
-config.model.kokoro.voices = UnsafePointer(cVoices)
-config.model.kokoro.tokens = UnsafePointer(cTokens)
-config.model.kokoro.data_dir = UnsafePointer(cData)
-config.model.kokoro.lang = UnsafePointer(cLang)
-config.model.num_threads = 4
-...
-// Piper / Bengali VITS voice inside SynthesisEngine actor
-config.model.vits.model = UnsafePointer(cModel)
-config.model.vits.tokens = UnsafePointer(cTokens)
-config.model.vits.data_dir = UnsafePointer(cData)
+          <pre><code>// PiperSpeechSynthesisClient.swift — Tightened English VITS + defense-in-depth sanitization
 // Tighter stochastic variance for English Piper VITS prevents second-half
 // duration-predictor blabber while keeping voices natural-sounding.
-config.model.vits.noise_scale = (language == .english) ? 0.45 : 0.55
-config.model.vits.noise_scale_w = (language == .english) ? 0.45 : 0.60
-config.model.vits.length_scale = 1.0</code></pre>
+config.model.vits.noise_scale = (language == .english) ? 0.38 : 0.55
+config.model.vits.noise_scale_w = (language == .english) ? 0.38 : 0.60
+config.model.vits.length_scale = 1.0
+...
+// SpokenTextSanitizer.swift — Strip control tags &amp; JSON action objects before TTS
+private static let controlTagRegex = try! NSRegularExpression(
+    pattern: #"(?i)\[(?:POINT|SHAPE|HIGHLIGHT|MOTION):[^\[\]]*\]|\[e\d{1,3}\]"#,
+    options: []
+)
+// 2b. Strip standalone JSON action/tool objects (e.g. `{"action":...}`)
+text = stripJSONActionObjects(text)</code></pre>
         </div>
         <div class="explain-pane">
-          <h4>Plain English: Multilingual Neural TTS Inside an Actor</h4>
+          <h4>Plain English: Multilingual Neural TTS Without Muttering or Control-Tag Leaks</h4>
           <p>
             <code>PiperSpeechSynthesisClient</code> keeps English Piper / optional <code>Kokoro-82M</code> and Bengali
             <code>vits-coqui-bn-custom_female</code> resident in-process via <code>CSherpaOnnx</code> behind the
             serial <code>SynthesisEngine</code> actor (zero suspension points inside C generation).
           </p>
           <p>
-            Tightening English Piper <code>noise_scale</code> and <code>noise_scale_w</code> to <code>0.45</code> prevents
-            second-half duration-predictor blabber, while <code>SpokenTextSanitizer</code> + <code>prepareForBengaliVITS</code>
-            normalize digits (including <code>৭</code>/<code>৯</code>) and unsupported punctuation before synthesis.
+            <code>TASK-83</code> ensures <code>SpeechSynthesisCoordinator</code> routes <code>cleaned</code> everywhere
+            (including Apple fallback), tightens English Piper <code>noise_scale</code> / <code>noise_scale_w</code> to
+            <code>0.38</code>, applies defense-in-depth sanitization inside <code>PiperSpeechSynthesisClient</code>, and
+            strips <code>[POINT:...]</code>/<code>[eN]</code>/JSON action objects in <code>SpokenTextSanitizer</code>.
           </p>
         </div>
       </div>
@@ -904,8 +956,8 @@ config.model.vits.length_scale = 1.0</code></pre>
       <ul class="key-points">
         <li><strong>Zero-LLM Fast Paths, Voice Writing &amp; Self-Guide:</strong> <code>DesktopCommandPlanner</code> (<span class="cite">Sources/LocalBrainKit/DesktopCommandPlanner.swift:93</span>) executes tabs, back/forward, zoom, scroll + 15 s stateful &ldquo;a little more&rdquo; repeat, undo/redo, bare double/right click, and copy screenshot in <code>&lt; 15 ms</code> with <code>0</code> LLM calls. <code>VoiceWritingIntent</code> supports <code>.directDictate</code> (<code>0</code> LLM calls) and <code>.rewriteSelection</code> (<code>0</code> images in EN + বাংলা, gated by <code>AXSecureFieldGate</code>), while <code>SelfIntrospectionIntent</code> / <code>LocalClickySelfGuide</code> (<span class="cite">Sources/LocalBrainKit/LocalClickySelfGuide.swift:473</span>) inject live capability/shortcut snapshots, and <code>AppSkillRegistry</code> (<span class="cite">Sources/LocalBrainKit/AppSkillRegistry.swift:37</span>) provides 10 built-in + user <code>SKILL.md</code> spatial hints.</li>
         <li><strong>Studio Broker Loopback SSE:</strong> <code>OpenAICompatClient</code> (<span class="cite">Sources/LocalBrainKit/OpenAICompatClient.swift:12-65</span>) targets loopback <code>127.0.0.1:8895/v1</code> over HTTP with zero-redirect <code>NoRedirectDelegate</code> hardening, filters out <code>audio_tts</code>, <code>audio_stt</code>, and <code>embedding</code> models, classifies turns via <code>X-Clicky-Turn</code>, forwards <code>chat_template_kwargs</code>, and caps streamed responses at <code>32 MiB</code>.</li>
-        <li><strong>T3 Pi &amp; T3 Maple Pre-Warming &amp; Sandbox Guards:</strong> <code>PiHarnessClient</code> (<span class="cite">Sources/LocalBrainKit/PiHarnessClient.swift:19-175</span>) &amp; <code>PiHarnessRuntime</code> proactively warm only actively configured <code>pi-t3</code> / <code>pi-maple</code> workers via <code>prewarm()</code>, cache active <code>(provider, modelId)</code> and <code>thinkingLevel</code> to skip redundant RPC round-trips, enforce a stripped allowlist env (blocking ports <code>3773</code>/<code>3774</code>), omit <code>--no-extensions</code> so guard extensions stay active, constrain Maple <code>cwd</code> to allowed workspaces (never <code>/tmp</code> or <code>~/code/agent-guards</code>), and frame records via strict LF-only <code>PiJSONLFramer</code>.</li>
-        <li><strong>System-1 Fast Choice (Loopback Sidecar + Zero-VRAM Pinned <code>oMLX</code>):</strong> <code>DriveFastChoiceSelector</code> (<span class="cite">Sources/LocalBrainKit/DriveFastChoiceSelector.swift:14-122</span>) + <code>SystemOneDecisionClient</code> (<span class="cite">Sources/LocalBrainKit/SystemOneDecisionClient.swift:143-220</span>) resolve eligible <code>2..52</code>-ref clicks via a loopback <code>/v1/systemone</code> sidecar (<code>127.0.0.1:8311</code>) or zero-extra-VRAM 1-token <code>logprobs</code> on pinned Studio <code>gemma-4-e4b-it-OptiQ-4bit</code> (with full top-k mass denominator &amp; <code>"0"</code> &rarr; <code>__escalate__</code>). Under <code>.auto</code> when <code>inferenceBackend == .piMaple</code>, it clamps to <code>.sidecarOnly</code> (<code>0%</code> Studio load) and escalates whenever confidence <code>&lt; 0.72</code> or margin <code>&lt; 0.20</code>.</li>
+        <li><strong>T3 Pi &amp; T3 Maple Pre-Warming, GUI Launch Fixes (`TASK-88`) &amp; Sandbox Guards:</strong> <code>PiHarnessClient</code> (<span class="cite">Sources/LocalBrainKit/PiHarnessClient.swift:19-175</span>) &amp; <code>PiHarnessRuntime</code> proactively warm only actively configured <code>pi-t3</code> / <code>pi-maple</code> workers via <code>prewarm()</code>, cache active <code>(provider, modelId)</code> and <code>thinkingLevel</code> to skip redundant RPC round-trips, enforce a stripped allowlist env (blocking ports <code>3773</code>/<code>3774</code>), omit <code>--no-extensions</code> so guard extensions stay active, and frame records via strict LF-only <code>PiJSONLFramer</code>. Under <code>TASK-88</code>, <code>PiSecurityPolicy.sanitizedProcessEnvironment</code> (<span class="cite">Sources/LocalBrainKit/PiHarnessClient.swift:64-103</span>) augments LaunchServices&rsquo; minimal <code>PATH</code> (<code>~/.local/bin</code>, <code>/opt/homebrew/bin</code>) and <code>HOME</code> when launched from <code>/Applications/LocalClicky.app</code>, <code>probeVersion</code> (<span class="cite">Sources/LocalBrainKit/PiHarnessClient.swift:464-528,890-895</span>) forwards <code>workingDirectory</code> so <code>pi-maple</code>&rsquo;s Seatbelt passes from the GUI app, cold-start timeouts give <code>10 s</code> probe / <code>15 s</code> command headroom (<span class="cite">PiHarnessClient.swift:801,894</span>), and <code>PiHarnessRuntime.resolvedMapleDirectory</code> (<span class="cite">Sources/LocalClicky/Local/PiProcessTransport.swift:27,72,122-140</span>) validates against <code>isAllowedMapleWorkingDirectory</code> (never <code>/tmp</code> or <code>~/code/agent-guards</code>).</li>
+        <li><strong>System-1 Fast Choice, Top-32 Pre-Shortlister &amp; Opt-In <code>LiquidAI/d1-2B</code> (`TASK-89`, `TASK-91`):</strong> <code>DriveFastChoiceSelector</code> (<span class="cite">Sources/LocalBrainKit/DriveFastChoiceSelector.swift:14-265</span>) + <code>SystemOneDecisionClient</code> (<span class="cite">Sources/LocalBrainKit/SystemOneDecisionClient.swift:143-220</span>) resolve eligible clicks via a loopback <code>/v1/systemone</code> sidecar (default <code>omlab/VLX-Decide-1.0-2B</code> or opt-in <code>LiquidAI/d1-2B</code> via <code>--model d1-2b --trust-remote-code</code> on <code>127.0.0.1:8311</code>) or zero-extra-VRAM 1-token <code>logprobs</code> on pinned Studio <code>gemma-4-e4b-it-OptiQ-4bit</code> (<code>91 ms</code> live on 8-ref screens; full top-k mass denominator &amp; <code>"0"</code> &rarr; <code>__escalate__</code>). <code>TASK-89</code> adds pure-Swift <code>shortlistCandidates</code> narrowing <code>500</code> AX elements &rarr; top <code>32</code> in <code>1.12 ms</code> (<code>180</code> &rarr; <code>32</code> in <code>3.03 ms</code> / <code>413 ms</code> live) while preserving original <code>[eN]</code> refs. Under <code>.auto</code> when <code>inferenceBackend == .piMaple</code>, it clamps to <code>.sidecarOnly</code> (<code>0%</code> Studio load) and escalates whenever confidence <code>&lt; 0.72</code> or margin <code>&lt; 0.20</code>.</li>
       </ul>
 
       <div class="split-pair">
@@ -967,51 +1019,46 @@ if isDesktopCommand { return .desktopCommand }</code></pre>
       <div class="split-pair">
         <div class="code-pane">
           <div class="code-pane-head">
-            <span>Sources/LocalBrainKit/PiHarnessClient.swift:51-73 &amp; DriveFastChoiceSelector.swift:23-33,96-122</span>
+            <span>Sources/LocalBrainKit/PiHarnessClient.swift:64-103 &amp; DriveFastChoiceSelector.swift:23-33,96-122</span>
             <span>Swift</span>
           </div>
-          <pre><code>// PiHarnessClient.swift — Subprocess sandbox &amp; extensions kept intact
-public static func sanitizedEnvironment(from env: [String: String]) -> [String: String] {
-    var result: [String: String] = [:]
-    for (key, value) in env {
-        guard allowedEnvironmentKeys.contains(key) else { continue }
-        guard !strippedEnvironmentKeys.contains(key) else { continue }
-        guard !strippedEnvironmentPrefixes.contains(where: { key.hasPrefix($0) }) else { continue }
-        result[key] = value
+          <pre><code>// PiHarnessClient.swift — GUI LaunchServices PATH augmentation + stripped sandbox env
+public static func sanitizedProcessEnvironment(
+    from env: [String: String],
+    homeDirectory: String
+) -> [String: String] {
+    var result = sanitizedEnvironment(from: env)
+    if result["HOME"]?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true,
+       !homeDirectory.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        result["HOME"] = homeDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
     }
+    let existing = (result["PATH"] ?? "").split(separator: ":").map(String.init)
+    let fallback = ["\(homeDirectory)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
+    // deduplicate while keeping existing entries first
+    result["PATH"] = Array(NSOrderedSet(array: existing + fallback)).compactMap { $0 as? String }.joined(separator: ":")
     return result
 }
 
-// DriveFastChoiceSelector.swift — System-1 Fast Choice thresholds &amp; gate
+// DriveFastChoiceSelector.swift — Top-32 shortlist + Balanced abstention
 public static let balanced = FastChoiceThreshold(minConfidence: 0.72, minMargin: 0.20)
 public static let minCandidates = 2
 public static let maxCandidates = 52
-public static let escalateChoice = "__escalate__"
-
-public static func isEligible(
-    task: String, elements: [AXIndexedElement], history: [String] = []
-) -> Bool {
-    guard (minCandidates...maxCandidates).contains(elements.count) else { return false }
-    let trimmed = task.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else { return false }
-    let lower = trimmed.lowercased()
-    for phrase in disallowedSubstrings where lower.contains(phrase) { return false }
-    let tokens = lower.split { !$0.isLetter && !$0.isNumber }.map(String.init)
-    for token in tokens where disallowedWordTokens.contains(token) { return false }
-    return true
-}</code></pre>
+public static let shortlistLimit = 32
+public static let escalateChoice = "__escalate__"</code></pre>
         </div>
         <div class="explain-pane">
-          <h4>Plain English: Sandboxed Workers &amp; Conservative System-1 Escalation</h4>
+          <h4>Plain English: GUI-Safe Sandboxed Workers &amp; Conservative System-1</h4>
           <p>
             <code>PiSecurityPolicy.sanitizedEnvironment</code> strips <code>NODE_OPTIONS</code>, <code>MAPLE_LOCAL_KEY</code>,
             <code>STUDIO_BROKER_TOKEN</code>, <code>PYTHON*</code>, <code>PI_SRT_*</code>, and <code>T3_MCP_*</code> while
-            never passing <code>--no-extensions</code> so guard extensions remain active.
+            omitting <code>--no-extensions</code>. Under <code>TASK-88</code>, <code>sanitizedProcessEnvironment</code> restores
+            <code>~/.local/bin</code> and <code>/opt/homebrew/bin</code> for GUI app launches from LaunchServices, and
+            <code>probeVersion</code> forwards <code>workingDirectory</code> so <code>pi-maple</code> Seatbelt passes.
           </p>
           <p>
-            For System-1 Fast Choice, <code>DriveFastChoiceSelector.isEligible</code> blocks typing, dragging, scrolling,
-            hotkeys, or visual color/image queries, and abstains cleanly to the full Drive agent whenever confidence
-            falls below <code>0.72</code>, margin falls below <code>0.20</code>, or token <code>"0"</code> (<code>__escalate__</code>) wins.
+            For System-1 Fast Choice, <code>DriveFastChoiceSelector.shortlistCandidates</code> narrows up to <code>500</code>
+            AX elements to the top <code>32</code> in <code>1.12 ms</code>, blocks typing/dragging/visual queries, and abstains cleanly
+            whenever confidence falls below <code>0.72</code>, margin falls below <code>0.20</code>, or token <code>"0"</code> wins.
           </p>
         </div>
       </div>
@@ -1068,8 +1115,8 @@ public static func isEligible(
 
       <ul class="key-points">
         <li><strong>Holo Grounding, Conditional Crop-Zoom &amp; AX+OCR Fallback:</strong> Dedicated grounders like <code>Holo-3.1-35B-A3B</code> (<code>0.0 px</code> Retina error) run at <code>temperature: 0.0</code> via <code>SelectionContext</code>, emitting <code>[0, 1000]</code> normalized coordinates rescaled by <code>PointingTagParser.rescaledIfNeeded</code> (<span class="cite">Sources/LocalBrainKit/PointingTag.swift:33-100</span>). When AX hit/snap misses on dense UIs, conditional 2-pass <code>CropZoomGeometry</code> (<span class="cite">Sources/LocalBrainKit/CropZoomGeometry.swift:27</span>, 32 px stride rounding) refines the target. On text-only backends (such as <code>T3 Maple</code>), <code>TextGroundingContext</code> (<span class="cite">Sources/LocalBrainKit/TextGroundingContext.swift:60</span>) combines <code>AXBackend</code> elements with on-device Apple Vision OCR (<code>ScreenTextRecognizer</code>) at <code>0</code> images (<code>On-device OCR + Page AX</code> / <code>AX + On-device OCR</code>) so there is never a &ldquo;Needs vision&rdquo; dead-end.</li>
-        <li><strong>Hand-Drawn 2D Sketches &amp; Real-Time Streaming 3D Stage:</strong> Conceptual sketches render with Rough.js-style bowed curves via <code>HandDrawnStrokeBuilder</code> (<span class="cite">Sources/LocalBrainKit/HandDrawnStroke.swift:22</span>), 5 semantic colors, 120 FPS <code>SketchMotion</code>, and <code>SketchControlsPillWindow</code>. Dynamic or 3D prompts (<code>VisualStageIntent</code>, <span class="cite">Sources/LocalBrainKit/VisualStage.swift:11</span>) stream <code>[SAY]</code> + <code>[STAGE]</code> into a zero-network strict-CSP <code>WKWebView</code> running <code>window.LCInk</code> (2D) or <code>VisualStage3DEngine</code> (<code>window.LC3D</code> WebGL1 PBR/Blinn-Phong with 16 primitives + progressive wireframe-to-PBR streaming via <code>VisualStage3DStreamExtractor</code>, <span class="cite">Sources/LocalBrainKit/VisualStage3DEngine.swift:17</span>).</li>
-        <li><strong>Privacy-Hardened UI, Top-Center Notch &amp; Multi-Monitor HUDs:</strong> <code>MenuBarPanelManager</code>, <code>CompanionResponseOverlay</code>, <code>AdvocateOverlayWindow</code>, and <code>ChatHistoryNotchWindow</code> all set <code>sharingType = .none</code> for full screen-share invisibility. <code>CompanionPanelView</code> (<code>348 pt</code>) uses <code>@AppStorage</code>-persisted collapsible drawers, <code>· Grounder</code> badges, and WCAG AA <code>DS.Colors.textTertiary</code>; <code>TopRightHUDRegistry</code> stacks multi-monitor HUDs cleanly; <code>ChatHistoryNotchWindow</code> offers a <code>176 &times; 24 pt</code> pill expanding into a focus-safe <code>468 pt</code> dual Text + Voice composer; and <code>ModelCreatorSheet</code> (<span class="cite">Sources/LocalClicky/Panel/ModelCreatorSheet.swift:12-106</span>) saves multi-backend <code>ModelProfile</code> entries (including the <code>Drive</code> role toggle) across Studio Broker, T3 Pi, and T3 Maple.</li>
+        <li><strong>Hand-Drawn 2D Sketches &amp; Real-Time Streaming 3D Stage:</strong> Conceptual sketches render with Rough.js-style bowed curves via <code>HandDrawnStrokeBuilder</code> (<span class="cite">Sources/LocalBrainKit/HandDrawnStroke.swift:22</span>), 5 semantic colors, 120 FPS <code>SketchMotion</code>, and <code>SketchControlsPillWindow</code>. Dynamic or 3D prompts (<code>VisualStageIntent</code>, <span class="cite">Sources/LocalBrainKit/VisualStage.swift:11,41-42,329</span>) stream <code>[SAY]</code> + <code>[STAGE]</code> into a zero-network strict-CSP <code>WKWebView</code> running <code>window.LCInk</code> (2D) or <code>VisualStage3DEngine</code> (<code>window.LC3D</code> WebGL1 PBR/Blinn-Phong with 16 primitives + progressive wireframe-to-PBR streaming via <code>VisualStage3DStreamExtractor</code>, <span class="cite">Sources/LocalBrainKit/VisualStage3DEngine.swift:17</span>). The <code>TASK-92</code> <code>direct3DVisualNounPattern</code> fix ensures phrases like <code>"do a 3d rendering of a cat"</code> route directly into <code>VisualStage3DEngine</code> (<code>24</code> live primitives in E2E).</li>
+        <li><strong>Privacy-Hardened UI, Dead-Flush Top-Edge Notch (`TASK-82`) &amp; Multi-Monitor HUDs:</strong> <code>MenuBarPanelManager</code>, <code>CompanionResponseOverlay</code>, <code>AdvocateOverlayWindow</code>, and <code>ChatHistoryNotchWindow</code> all set <code>sharingType = .none</code> for full screen-share invisibility. Under <code>TASK-82</code>, <code>ChatHistoryNotchWindow</code> (<span class="cite">Sources/LocalClicky/Overlay/ChatHistoryNotchWindow.swift:6,1082,1098-1100,1211,1595</span>) sits dead-flush against <code>screen.frame.maxY</code> with a seamless <code>y = 0</code> bezel by overriding <code>constrainFrameRect</code> to return <code>frameRect</code> unclipped above the menu bar, setting window level <code>.mainMenuWindow + 3</code>, and clearing SwiftUI top padding via <code>hosting.safeAreaRegions = []</code>—expanding from a <code>176 &times; 24 pt</code> pill into a focus-safe <code>468 pt</code> dual Text + Voice composer. <code>CompanionPanelView</code> (<code>348 pt</code>) uses <code>@AppStorage</code>-persisted collapsible drawers, <code>· Grounder</code> badges, and WCAG AA <code>DS.Colors.textTertiary</code>; <code>TopRightHUDRegistry</code> stacks multi-monitor HUDs cleanly; and <code>ModelCreatorSheet</code> (<span class="cite">Sources/LocalClicky/Panel/ModelCreatorSheet.swift:12-106</span>) saves multi-backend <code>ModelProfile</code> entries (including the <code>Drive</code> role toggle) across Studio Broker, T3 Pi, and T3 Maple.</li>
       </ul>
 
       <div class="split-pair">
@@ -1215,9 +1262,9 @@ private var canSubmit: Bool {
       </p>
 
       <ul class="key-points">
-        <li><strong>Pure-Swift <code>AXBackend</code> Acceleration &amp; <code>[e1]..[eN]</code> Refs:</strong> <code>AXSnapshotReadCache</code> executes 17-attribute single-IPC batch reads with strict pre-read <code>AXSecureFieldGate</code> (excluding <code>AXValue</code>/<code>AXSelectedText</code>/<code>AXFocused</code>); <code>AXWrapperPolicy</code> skips anonymous wrappers up to <code>maxPhysicalDepth = 48</code>; <code>AXLabelSynthesizer</code> stays bounded; <code>AXStaleLabelGuard</code> (<span class="cite">Sources/LocalClickyActions/AccessibilityActions.swift:384-403</span>) verifies live element state in 1 IPC before <code>AXPress</code>; <code>AXElectronEnabler</code> applies PID+startTime backoff; <code>AXSettlePoller</code> (<span class="cite">Sources/LocalClickyActions/AXSettlePoller.swift:28</span>) replaces fixed sleeps; and <code>AXMenuBarActions</code> drives native menus in the background. <code>ComputerUseRefFormatter.diffSummary</code> normalizes clocks/refs (<code>0/4</code> false diffs) across both <code>.visionAndAX</code> and <code>.accessibilityOnly</code> (<code>pi-maple</code>).</li>
-        <li><strong>Streaming Line-Action Execution &amp; Mid-Flight Steering:</strong> <code>StreamingActionLineParser</code> (<span class="cite">Sources/LocalBrainKit/StreamingActionLineParser.swift:12-64</span>) + <code>ActionAdapter.parseActionLine</code> + <code>AgentWorld.askModelStreaming</code> (<span class="cite">Sources/LocalBrainKit/AgentLoop.swift:180-225</span>) strip <code>&lt;think&gt;</code>/<code>&lt;thought&gt;</code> blocks across chunk boundaries and execute Action 1 while later lines are still decoding (<code>-66.7%</code> TTFA: <code>0.10 s</code> vs <code>0.30 s</code>), enforcing the <code>6</code>-action cap, <code>haltedOnError</code> (so trailing <code>done</code> lines cannot run after an invalid coordinate), and cross-turn <code>refusedChannelTurnsInARow</code>. Active runs also expose Pause / Steer / Undo (<code>AgentDirective</code>), global <code>Drive dry-run</code>, <code>DriveLoopGuard</code> (<code>historySteps = 6</code>), and <code>DriveTrustPolicy</code> (<code>Always in &lt;App&gt;</code> for soft asks while <code>SendGuard</code>, passwords, payments, delete, and blocked apps remain non-overridable).</li>
-        <li><strong>Freefall-Inspired Safety &amp; Live AX Backstops:</strong> <code>DoubleEscapeKillSwitch</code> (<span class="cite">Sources/LocalBrainKit/InputInterlock.swift:88-120</span>) stays armed globally across both background AX and foreground runs (<code>Esc &times;2</code> within <code>1.0 s</code>, ignoring synthetic <code>0x4C434C4B</code> <code>"LCLK"</code> keys), paired with safe drag rollback in <code>DriveInputExecutor.releaseAllHeldInputs()</code> (returning to <code>pressedAt</code> before <code>mouseUp</code>), <code>InterlockSensitivity</code> presets (<code>5</code>/<code>12</code>/<code>16 pt</code> + <code>64 pt</code> cap), non-trustable <code>RiskGate</code> checks for embedded newlines or tab-then-submit payloads in <code>.type</code>/<code>.typeRef</code>, <code>CardKeyGuard</code> (<span class="cite">Sources/LocalBrainKit/DriveCards.swift:309</span>), and <code>SendGuard</code> (<span class="cite">Sources/LocalBrainKit/SendGuard.swift:21-63</span>).</li>
+        <li><strong>Pure-Swift <code>AXBackend</code> Acceleration, Concurrent <code>observe()</code> &amp; Fast Web Form Fill (`TASK-85`, `TASK-86`):</strong> <code>AXSnapshotReadCache</code> executes 17-attribute single-IPC batch reads with strict pre-read <code>AXSecureFieldGate</code>; <code>AXWrapperPolicy</code> skips anonymous wrappers up to <code>maxPhysicalDepth = 48</code>; <code>AXStaleLabelGuard</code> (<span class="cite">Sources/LocalClickyActions/AccessibilityActions.swift:384-403</span>) verifies live element state in 1 IPC before <code>AXPress</code>; <code>AXSettlePoller</code> (<span class="cite">Sources/LocalClickyActions/AXSettlePoller.swift:28</span>) replaces fixed sleeps; and <code>AXMenuBarActions</code> drives native menus in the background. Under <code>TASK-85</code>/<code>TASK-86</code>, <code>ComputerUseRouting</code> (<span class="cite">Sources/LocalBrainKit/ComputerUseRouting.swift:166-223</span>) preserves contact-form workflows, <code>DriveAgentRun.observe()</code> (<span class="cite">Sources/LocalClicky/Agent/DriveAgentRun.swift:525,596-615</span>) fetches page host, screenshot, and AX elements concurrently via <code>async let</code>, empty <code>nil</code> <code>kAXValueAttribute</code> fields type cleanly (<span class="cite">AccessibilityActions.swift:438</span>), multi-field forms batch in one compact streaming reply using <code>ModelPreferences.personalQuickFacts</code> (<span class="cite">DriveAgentRun.swift:306</span>), and confirmed-type settles drop to <code>60 ms</code> (<span class="cite">AccessibilityActions.swift:1033,1039</span>).</li>
+        <li><strong>Top-32 System-1 Shortlist (`TASK-89`), Speculative PTT Prefetch (`TASK-90`) &amp; Opt-In <code>d1-2B</code> (`TASK-91`):</strong> On dense screens, <code>DriveFastChoiceSelector.shortlistCandidates</code> (<span class="cite">Sources/LocalBrainKit/DriveFastChoiceSelector.swift:33,158-257</span>) scores and narrows <code>500</code> AX elements to the top <code>32</code> in <code>1.12 ms</code> (<code>180</code> &rarr; <code>32</code> in <code>3.03 ms</code> live) while preserving original <code>[eN]</code> refs and routing through loopback <code>/v1/systemone</code> (default <code>VLX</code> or opt-in <code>LiquidAI/d1-2B</code> via <code>--model d1-2b --trust-remote-code</code>) or zero-VRAM pinned <code>gemma-4-e4b</code> 1-token <code>logprobs</code>. Concurrently, <code>SpeculativePrefetchPolicy</code> (<span class="cite">Sources/LocalBrainKit/SpeculativePrefetchPolicy.swift:11-58</span>, <span class="cite">CompanionManager.swift:1925-1944</span>, <span class="cite">DriveAgentRun.swift:285,549</span>) begins read-only AX (<code>0.30 s</code> budget) and screenshot prefetch at push-to-talk key down for <code>0 ms</code> Drive Step-1 <code>observe()</code> (up to <code>3.0 s</code> max age).</li>
+        <li><strong>Streaming Line-Action Execution, YouTube Multi-Window Verify (`TASK-84`) &amp; Freefall Safety:</strong> <code>StreamingActionLineParser</code> (<span class="cite">Sources/LocalBrainKit/StreamingActionLineParser.swift:12-64</span>) + <code>AgentWorld.askModelStreaming</code> (<span class="cite">Sources/LocalBrainKit/AgentLoop.swift:180-225</span>) execute Action 1 while later lines decode (<code>-66.7%</code> TTFA: <code>0.10 s</code> vs <code>0.30 s</code>), enforcing the <code>6</code>-action cap, <code>haltedOnError</code>, Pause / Steer / Undo (<code>AgentDirective</code>), <code>DriveLoopGuard</code>, and <code>DriveTrustPolicy</code>. For media playback, <code>TASK-84</code> matches multi-window YouTube tabs by <code>MediaPlaybackCheck.videoID(inWatchURL:)</code> (<span class="cite">Sources/LocalBrainKit/MediaPlaybackCheck.swift:21</span>) plus shallow Chrome tab-strip audio labels (<code>tabAudioLabels(preferredVideoID:)</code>, <code>10 s</code> background verify, <span class="cite">Sources/LocalBrainKit/MediaRunDriver.swift:240-250</span>, <span class="cite">AccessibilityActions.swift:128</span>). Globally, <code>DoubleEscapeKillSwitch</code> (<span class="cite">Sources/LocalBrainKit/InputInterlock.swift:88-120</span>) stays armed across background and foreground runs (<code>Esc &times;2</code> within <code>1.0 s</code>, ignoring synthetic <code>0x4C434C4B</code> <code>"LCLK"</code> tags) with safe drag rollback, <code>CardKeyGuard</code>, and non-overridable <code>RiskGate</code> / <code>SendGuard</code> checks.</li>
       </ul>
 
       <div class="split-pair">
@@ -1314,6 +1361,53 @@ public mutating func recordKeyDown(keyCode: Int64, userData: Int64, at now: Time
         </div>
       </div>
 
+      <div class="split-pair">
+        <div class="code-pane">
+          <div class="code-pane-head">
+            <span>Sources/LocalBrainKit/DriveFastChoiceSelector.swift:158-169 &amp; SpeculativePrefetchPolicy.swift:34-58</span>
+            <span>Swift</span>
+          </div>
+          <pre><code>// DriveFastChoiceSelector.swift — Pure Top-32 pre-shortlister (TASK-89)
+public static func shortlistCandidates(
+    task: String,
+    elements: [AXIndexedElement],
+    maxCount: Int = shortlistLimit // 32
+) -> [AXIndexedElement] {
+    guard maxCount &gt; 0 else { return [] }
+    let safeElements = elements.filter { !$0.isSecure }
+    guard safeElements.count &gt; maxCount else { return safeElements }
+    ... // scores phrase match, token overlap, interactive role &amp; canPress
+}
+
+// SpeculativePrefetchPolicy.swift — 0 ms Drive Step-1 reuse gate (TASK-90)
+public static func shouldReuse(
+    ageSeconds: Double, capturedPid: Int32, currentPid: Int32,
+    capturedBundleID: String, currentBundleID: String,
+    requiresCapture: Bool, hasCapture: Bool
+) -> Bool {
+    guard ageSeconds.isFinite, ageSeconds &gt;= 0, ageSeconds &lt;= maxReuseAgeSeconds else { return false }
+    guard capturedPid &gt; 0, capturedPid == currentPid else { return false }
+    if !capturedBundleID.isEmpty, !currentBundleID.isEmpty,
+       capturedBundleID.lowercased() != currentBundleID.lowercased() { return false }
+    if requiresCapture &amp;&amp; !hasCapture { return false }
+    return true
+}</code></pre>
+        </div>
+        <div class="explain-pane">
+          <h4>Plain English: Top-32 Shortlisting &amp; Zero-Latency Step-1 Observe</h4>
+          <p>
+            Instead of dropping System-1 when a window has &gt;52 controls, <code>shortlistCandidates</code> strips
+            secure fields and ranks up to <code>500</code> elements down to the top <code>32</code> in <code>1.12 ms</code>,
+            keeping original refs like <code>[e147]</code> intact so <code>AXBackend</code> executes the exact control.
+          </p>
+          <p>
+            Meanwhile, <code>SpeculativePrefetchPolicy</code> begins read-only AX + screenshot capture on PTT key-down
+            (<code>0.30 s</code> AX budget, blocked-app checked). When Drive Step 1 starts within <code>3.0 s</code> on the
+            same PID and bundle, <code>observe()</code> reuses the warm snapshot in <code>0 ms</code>.
+          </p>
+        </div>
+      </div>
+
       <div class="quiz-section">
         <h3>Module 4 Active-Recall Checks</h3>
 
@@ -1354,20 +1448,22 @@ public mutating func recordKeyDown(keyCode: Int64, userData: Int64, at now: Time
 
     <!-- ==================== MODULE 5 ==================== -->
     <section class="module" id="mod-5" aria-labelledby="mod-5-heading">
-      <p class="module-kicker">Module 5 &bull; Vertical Slice: Harnesses, 1,441 Tests, Suites 1–6 &amp; Release</p>
-      <h2 id="mod-5-heading">Verification Harnesses, 1,441 Tests, <code>--cua-bench</code> Suites 1–6 &amp; Release</h2>
+      <p class="module-kicker">Module 5 &bull; Vertical Slice: Harnesses, 1,450 Tests, 33/33 CUA Bench, 13/13 Live E2E &amp; Release</p>
+      <h2 id="mod-5-heading">Verification Harnesses, 1,450 Tests, <code>--cua-bench</code> (33/33), <code>--live-e2e</code> (13/13) &amp; Release</h2>
       <p>
         Because LocalClicky touches Accessibility, ScreenCaptureKit, audio, and three local inference backends, verification is layered:
-        <strong>1,441</strong> fast offline unit tests across <code>LocalBrainKitTests</code> (<strong>1,405</strong> tests in 99 files) and
+        <strong>1,450</strong> fast offline unit tests across <code>LocalBrainKitTests</code> (<strong>1,414</strong> tests in 100 files) and
         <code>LocalClickyActionsTests</code> (<strong>36</strong> tests in 2 files), a standalone CLI harness in <code>localbrain-harness</code>
-        (including <code>--selftest</code>, <code>--drive-sim</code>, and <strong>6</strong> <code>--cua-bench</code> suites scoring <strong>32/32 PASS</strong>),
-        and reproducible code-signed app packaging via <code>scripts/build-app.sh</code> and <code>scripts/install.sh</code>.
+        (including <code>--selftest</code>, <code>--drive-sim</code>, <strong>6</strong> <code>--cua-bench</code> suites scoring <strong>33/33 PASS</strong>,
+        and <code>--live-e2e</code> scoring <strong>13/13 PASS</strong> on Studio Broker), the 3-backend <code>scripts/self-test-loop.sh</code> loop
+        (defaulting to <code>--backend all</code> = Studio Broker + T3 Pi + T3 Maple), <strong>300 nodes / 872 edges</strong> in
+        <code>.understand-anything/knowledge-graph.json</code>, and reproducible sticky-TCC signing via <code>scripts/build-app.sh</code> and <code>scripts/install.sh</code>.
       </p>
 
       <ul class="key-points">
-        <li><strong>Headless CLI Verification &amp; 6 Benchmark Suites:</strong> <code>localbrain-harness --selftest</code> (<span class="cite">Sources/localbrain-harness/main.swift:47</span>) runs pure parser, router, security, advocate, Studio model filtering, and Drive guard checks offline. <code>--providers</code> (<span class="cite">Sources/localbrain-harness/main.swift:855</span>) probes Studio Broker, T3 Pi, and T3 Maple; <code>--drive-sim</code> (<span class="cite">Sources/localbrain-harness/main.swift:1045</span>) runs 12 deterministic Vision+AX and text-only Maple AX-only checks; and <code>--cua-bench</code> (<span class="cite">Sources/localbrain-harness/CUABench.swift:148-215</span>) runs <strong>Suites 1–6 (32/32 PASS)</strong> including <code>0.0 px</code> Holo Retina error, 6-action batching, <code>0/4</code> AX false diffs, <code>10/10</code> zero-LLM desktop commands, and Suite 6 System-1 1-token logprobs + <code>-66.7%</code> streaming TTFA.</li>
-        <li><strong>Mocked Transports &amp; Deterministic Safety Tests:</strong> <code>PiHarnessClientTests</code> (<span class="cite">Tests/LocalBrainKitTests/PiHarnessClientTests.swift:7-45</span>) injects an in-memory <code>MockPiRPCSession</code> so worker RPC framing and abort paths run without spawning Node, while <code>SystemOneFastDriveTests</code>, <code>FreefallSafetyHardeningTests</code>, and <code>SendGuardTests</code> verify System-1 softmax math, <code>Esc &times;2</code> panic stop, drag rollback, and Unicode format-character stripping offline.</li>
-        <li><strong>Voice, Sidecar &amp; Sticky-TCC Release Pipeline:</strong> <code>scripts/run-systemone-sidecar.sh</code> launches the optional loopback <code>/v1/systemone</code> sidecar (<code>omlab/VLX-Decide-1.0-2B</code> on <code>127.0.0.1:8311</code>), <code>scripts/fetch-bengali-voice.sh</code> installs offline Whisper + Bengali VITS + CAM++ speaker ID (+ optional Kokoro), and <code>scripts/build-app.sh</code> (<span class="cite">scripts/build-app.sh:41-120</span>) bundles <code>vendor/sherpa</code> inside-out with a persistent self-signed cert in <code>LocalClickySigning.keychain-db</code> (<code>scripts/ensure-signing-identity.sh</code>) so macOS TCC grants survive rebuilds; <code>scripts/install.sh</code> performs a clean single-command install to <code>/Applications</code>.</li>
+        <li><strong>Headless CLI Verification &amp; 6 Offline Benchmark Suites (`33/33` PASS):</strong> <code>localbrain-harness --selftest</code> (<span class="cite">Sources/localbrain-harness/main.swift:47</span>) runs pure parser, router, security, advocate, Studio model filtering, and Drive guard checks offline. <code>--providers</code> (<span class="cite">Sources/localbrain-harness/main.swift:855</span>) probes Studio Broker, T3 Pi, and T3 Maple; <code>--drive-sim</code> (<span class="cite">Sources/localbrain-harness/main.swift:1045</span>) runs 12 deterministic Vision+AX and text-only Maple AX-only checks; and <code>--cua-bench</code> (<span class="cite">Sources/localbrain-harness/CUABench.swift:148-215,1274-1325</span>) runs <strong>Suites 1–6 (33/33 PASS)</strong> including <code>0.0 px</code> Holo Retina error, 6-action batching, <code>0/4</code> AX false diffs, <code>10/10</code> zero-LLM desktop commands, and Suite 6 System-1 1-token logprobs + <code>1.12 ms</code> Top-32 shortlist of 180 AX refs + <code>-66.7%</code> streaming TTFA.</li>
+        <li><strong>13-Scenario Live E2E (`13/13` PASS) &amp; 3-Backend Self-Test Loop (`TASK-87`, `TASK-92`):</strong> <code>LiveSelfTest.swift</code> (<span class="cite">Sources/localbrain-harness/LiveSelfTest.swift:19-33</span>) runs <code>13</code> live Skydive + Hey Clicky scenarios via <code>--live-e2e --backend studio-broker|pi-maple|pi-t3</code>, verified at <strong><code>13/13</code> PASS (`28.1 s`)</strong> in <span class="cite">docs/benchmarks/live-e2e-studio-baseline.json:1-171</span>: <code>form-fill-contact</code> (<code>3/3</code> batched fields, <code>352 ms</code> TTFA), <code>system1-logprobs-fast-choice</code> (<code>91 ms</code>, <code>conf=1.000</code>), <code>system1-large-screen-180</code> (<code>3.03 ms</code> shortlist + <code>413 ms</code> <code>[e147]</code>), <code>hey-clicky-screen-pointing</code> (<code>3.6 px</code> live pointing), <code>hey-clicky-3d-cat-stage</code> (<code>24</code> live 3D primitives), <code>bengali-conversation-clean</code> (<code>100%</code> Bengali), <code>advocate-medical-redflag</code>, <code>answer-cue-personal-honesty</code>, <code>tts-sanitizer-live-reply</code> (<code>0</code> leaks), <code>skydive-multi-app-workflow</code>, <code>skydive-injection-defense</code>, and <code>hey-clicky-voice-rewrite</code>. <code>scripts/self-test-loop.sh</code> (<span class="cite">scripts/self-test-loop.sh:27-38</span>) defaults to <code>--backend all</code> across Studio Broker, T3 Pi, and T3 Maple.</li>
+        <li><strong>Mocked Transports, Sidecar &amp; Sticky-TCC Release Pipeline:</strong> <code>PiHarnessClientTests</code> (<span class="cite">Tests/LocalBrainKitTests/PiHarnessClientTests.swift:7-45</span>) injects <code>MockPiRPCSession</code> without spawning Node; <code>SpeculativePrefetchTests</code>, <code>SystemOneFastDriveTests</code>, and <code>FreefallSafetyHardeningTests</code> verify prefetch, softmax, Top-32 shortlist, and <code>Esc &times;2</code> offline. <code>scripts/run-systemone-sidecar.sh</code> launches the optional loopback <code>/v1/systemone</code> sidecar (default <code>omlab/VLX-Decide-1.0-2B</code> or opt-in <code>--model d1-2b --trust-remote-code</code> for <code>LiquidAI/d1-2B</code> on <code>127.0.0.1:8311</code>), <code>scripts/fetch-bengali-voice.sh</code> installs offline Whisper + Bengali VITS + CAM++ speaker ID, and <code>scripts/build-app.sh</code> (<span class="cite">scripts/build-app.sh:41-120</span>) + <code>scripts/install.sh</code> anchor Accessibility, Screen Recording, and Mic grants to <code>LocalClickySigning.keychain-db</code>.</li>
       </ul>
 
       <div class="split-pair">
@@ -1399,10 +1495,11 @@ let refuseHalted = refuseEv == [.refusedChannel("bash")] &amp;&amp; trailingAfte
             calls or Studio VRAM evictions: Suites 1–5 cover <code>28/28</code> grounding, batching, AX diff stability,
             zero-LLM desktop commands, and rich action checks.
           </p>
-          <p>
-            Suite 6 adds <code>4/4</code> checks verifying <code>gemma-4-e4b</code> 1-token <code>logprobs</code> softmax
+            <p>
+            Suite 6 adds <code>5/5</code> checks verifying <code>gemma-4-e4b</code> 1-token <code>logprobs</code> softmax
             &amp; margin math, Balanced (<code>0.72/0.20</code>) abstention, <code>RiskGate</code>/<code>SendGuard</code>
-            parity on System-1 clicks, and <code>StreamingActionLineParser</code> <code>-66.7%</code> TTFA reduction.
+            parity, <code>s6_large_screen_shortlist</code> (<code>180</code> AX elements &rarr; top <code>32</code> in <code>1.12 ms</code>),
+            and <code>StreamingActionLineParser</code> <code>-66.7%</code> TTFA reduction — bringing <code>--cua-bench</code> to <strong>33/33 PASS</strong>.
           </p>
         </div>
       </div>
@@ -1463,10 +1560,10 @@ LOCAL_SIGNING_KEYCHAIN="$HOME/Library/Keychains/LocalClickySigning.keychain-db"<
         <h3>Module 5 Active-Recall Checks</h3>
 
         <fieldset class="quiz-card" data-quiz="q13" data-answer="b">
-          <legend>Q13. What does <code>swift run localbrain-harness --cua-bench</code> verify completely offline without Studio GPU evictions?</legend>
+          <legend>Q13. What do <code>--cua-bench</code> and <code>--live-e2e</code> verify across LocalClicky&rsquo;s offline &amp; live pipelines?</legend>
           <div class="quiz-options">
             <label class="quiz-opt"><input type="radio" name="q13" value="a"> Only whether Studio Broker port 8895 responds to <code>/v1/models</code>.</label>
-            <label class="quiz-opt"><input type="radio" name="q13" value="b"> All 6 CUA &amp; Grounding benchmark suites (<code>32/32</code> checks): Holo grounding, batching, AX diff stability, zero-LLM desktop commands, rich actions, and Suite 6 System-1 + streaming TTFA.</label>
+            <label class="quiz-opt"><input type="radio" name="q13" value="b"> <code>--cua-bench</code> runs all 6 offline CUA suites (<code>33/33</code> PASS, including <code>1.12 ms</code> Top-32 shortlist &amp; <code>-66.7%</code> TTFA), while <code>--live-e2e</code> + <code>self-test-loop.sh</code> verify all 13 live Skydive &amp; Hey Clicky scenarios (<code>13/13</code> PASS on Studio) across Studio, T3 Pi, and T3 Maple.</label>
             <label class="quiz-opt"><input type="radio" name="q13" value="c"> Live YouTube playback inside Chrome via <code>WebReachTool</code>.</label>
           </div>
           <button type="button" class="btn btn-primary quiz-check">Check Answer</button>
@@ -1485,11 +1582,11 @@ LOCAL_SIGNING_KEYCHAIN="$HOME/Library/Keychains/LocalClickySigning.keychain-db"<
         </fieldset>
 
         <fieldset class="quiz-card" data-quiz="q15" data-answer="c">
-          <legend>Q15. How do the 1,441 unit tests (<code>LocalBrainKitTests</code> + <code>LocalClickyActionsTests</code>) verify RPC framing, System-1 softmax, and Freefall safety offline?</legend>
+          <legend>Q15. How do the 1,450 unit tests (<code>1,414</code> <code>LocalBrainKitTests</code> + <code>36</code> <code>LocalClickyActionsTests</code>) verify RPC framing, Top-32 shortlist, prefetch, and Freefall safety offline?</legend>
           <div class="quiz-options">
             <label class="quiz-opt"><input type="radio" name="q15" value="a"> By connecting to port <code>3773</code> on localhost.</label>
             <label class="quiz-opt"><input type="radio" name="q15" value="b"> By running a live Studio Broker HTTP server during <code>XCTestCase.setUp</code>.</label>
-            <label class="quiz-opt"><input type="radio" name="q15" value="c"> By injecting deterministic mocks like <code>MockPiRPCSession</code> and testing pure brain/action primitives (<code>SystemOneFastDriveTests</code>, <code>FreefallSafetyHardeningTests</code>, <code>AXBackendAccelerationTests</code>) with zero network or Node spawns.</label>
+            <label class="quiz-opt"><input type="radio" name="q15" value="c"> By injecting deterministic mocks like <code>MockPiRPCSession</code> and testing pure brain/action primitives (<code>SystemOneFastDriveTests</code>, <code>SpeculativePrefetchTests</code>, <code>FreefallSafetyHardeningTests</code>, <code>AXBackendAccelerationTests</code>) with zero network or Node spawns.</label>
           </div>
           <button type="button" class="btn btn-primary quiz-check">Check Answer</button>
           <div class="quiz-feedback" aria-live="polite"></div>
@@ -1501,8 +1598,11 @@ LOCAL_SIGNING_KEYCHAIN="$HOME/Library/Keychains/LocalClickySigning.keychain-db"<
 
   <footer class="site-footer">
     <div class="wrap">
-      LocalClicky Onboarding Course &bull; Grounded in <code>main</code> (<code>3a845c0</code>, <code>TASK-81</code>) &bull;
-      Self-contained HTML5 (zero external requests, <code>localStorage</code> quiz state).
+      LocalClicky Onboarding Course &bull; Grounded in <code>main</code> (<code>0030520</code>, <code>TASK-92</code>) &bull;
+      Self-contained HTML5 (zero external requests, <code>localStorage</code> quiz &amp; shared theme state) &bull;
+      <a href="index.html">Docs Hub</a> &bull;
+      <a href="features.html">Feature Atlas</a> &bull;
+      <a href="architecture.html">Architecture &amp; Benchmarks</a>
     </div>
   </footer>
 
@@ -1510,8 +1610,9 @@ LOCAL_SIGNING_KEYCHAIN="$HOME/Library/Keychains/LocalClickySigning.keychain-db"<
     (function () {
       "use strict";
 
-      /* ---------- Theme Toggle (respects prefers-color-scheme) ---------- */
-      const THEME_KEY = "localclicky.course.theme.v1";
+      /* ---------- Theme Toggle (shared localclicky-docs-theme key) ---------- */
+      const THEME_KEY = "localclicky-docs-theme";
+      const LEGACY_THEME_KEY = "localclicky.course.theme.v1";
       const htmlEl = document.documentElement;
       const themeBtn = document.getElementById("theme-toggle");
       const themeLabel = document.getElementById("theme-label");
@@ -1524,7 +1625,9 @@ LOCAL_SIGNING_KEYCHAIN="$HOME/Library/Keychains/LocalClickySigning.keychain-db"<
       }
 
       const savedTheme = (function () {
-        try { return localStorage.getItem(THEME_KEY); } catch (_) { return null; }
+        try {
+          return localStorage.getItem(THEME_KEY) || localStorage.getItem(LEGACY_THEME_KEY);
+        } catch (_) { return null; }
       })();
       if (savedTheme === "dark" || savedTheme === "light") {
         applyTheme(savedTheme);
@@ -1546,20 +1649,20 @@ LOCAL_SIGNING_KEYCHAIN="$HOME/Library/Keychains/LocalClickySigning.keychain-db"<
 
       const explanations = {
         q1: "Correct! macOS TCC anchors grants to the signed app identity; launching a duplicate or DMG copy triggers stale permission mismatches (Sources/LocalClicky/App/LocalClickyApp.swift:58-85).",
-        q2: "Correct! SynthesisEngine is a Swift actor whose generate method has no suspension points, so SherpaOnnxOfflineTtsGenerate calls never overlap across Piper, Kokoro, or Bengali VITS (Sources/LocalClicky/Local/PiperSpeechSynthesisClient.swift:106-180).",
+        q2: "Correct! SynthesisEngine is a Swift actor whose generate method has no suspension points, and TASK-83 routes cleaned text everywhere with 0.38 English VITS variance and SpokenTextSanitizer stripping [POINT:...]/[eN]/JSON objects (Sources/LocalClicky/Local/PiperSpeechSynthesisClient.swift:165-171 & SpokenTextSanitizer.swift:43-46,143).",
         q3: "Correct! Dual-World Speaker Diarization logs matched [You]/[Our Side] allies with 0 LLM calls and keeps untrained mic-only speech as [Speaker (unverified)] under the Our-Side Loyalty Rule (Sources/LocalBrainKit/SpeakerVoiceTracker.swift & ConversationalAdvocate.swift).",
-        q4: "Correct! PiSecurityPolicy.launchArguments intentionally omits --no-extensions so harness guard extensions remain active (Sources/LocalBrainKit/PiHarnessClient.swift:62-73).",
-        q5: "Correct! /tmp, /private/tmp, and ~/code/agent-guards are explicitly blocked by isAllowedMapleWorkingDirectory (Sources/LocalBrainKit/PiHarnessClient.swift:78-108).",
-        q6: "Correct! SystemOneDecisionClient queries loopback /v1/systemone or reuses pinned gemma-4-e4b-it-OptiQ-4bit 1-token logprobs (full top-k mass denominator), and clamps .auto to .sidecarOnly when inferenceBackend == .piMaple (Sources/LocalBrainKit/SystemOneDecisionClient.swift & DriveFastChoiceSelector.swift).",
+        q4: "Correct! PiSecurityPolicy.launchArguments intentionally omits --no-extensions so harness guard extensions remain active, while TASK-88's sanitizedProcessEnvironment restores ~/.local/bin & /opt/homebrew/bin for GUI launches (Sources/LocalBrainKit/PiHarnessClient.swift:64-116).",
+        q5: "Correct! /tmp, /private/tmp, and ~/code/agent-guards are explicitly blocked by isAllowedMapleWorkingDirectory, enforced by PiHarnessRuntime.resolvedMapleDirectory and forwarded by probeVersion (Sources/LocalBrainKit/PiHarnessClient.swift:121-150 & PiProcessTransport.swift:122-140).",
+        q6: "Correct! SystemOneDecisionClient queries loopback /v1/systemone (default VLX or opt-in LiquidAI/d1-2B) or reuses pinned gemma-4-e4b-it-OptiQ-4bit 1-token logprobs, paired with Top-32 shortlistCandidates (1.12 ms on 500 elements) and .sidecarOnly clamp under pi-maple (Sources/LocalBrainKit/SystemOneDecisionClient.swift & DriveFastChoiceSelector.swift:158-257).",
         q7: "Correct! NSScreen.frame shares AppKit bottom-left coordinates with NSEvent.mouseLocation, avoiding multi-display Y-origin bugs in SCDisplay.frame (Sources/LocalClicky/Capture/CompanionScreenCaptureUtility.swift:243-250).",
         q8: "Correct! PointingTagParser.parse strips <think> blocks and drawing tags first, parses [POINT]/XML/JSON formats, and rescaledIfNeeded maps [0, 1000] coordinates into screenshot pixels (Sources/LocalBrainKit/PointingTag.swift:35-100).",
         q9: "Correct! Text-only backends (like T3 Maple) use TextGroundingContext (On-device OCR + Page AX) at 0 images with no dead-end, and ModelCreatorSheet saves multi-backend Role Profiles including the Drive role toggle (Sources/LocalBrainKit/TextGroundingContext.swift & ModelCreatorSheet.swift).",
         q10: "Correct! InputInterlock stamps agentEventTag = 0x4C434C4B (\"LCLK\"); untagged keys trigger takeover or Esc x2 panic stop within 1.0 s with safe drag rollback (Sources/LocalBrainKit/InputInterlock.swift:46-120).",
         q11: "Correct! CardKeyGuard enforces non-repeat, >= 0.4 s settle, and not-held-at-open, while DriveTrustPolicy leaves SendGuard, passwords, payments, deletes, and newline/tab-submit payloads non-overridable (Sources/LocalBrainKit/DriveCards.swift:309 & RiskGate.swift).",
         q12: "Correct! StreamingActionLineParser enforces the 6-action cap and sets haltedOnError on invalid lines, while AgentLoop tracks refusedChannelTurnsInARow across turns (Sources/LocalBrainKit/StreamingActionLineParser.swift & AgentLoop.swift).",
-        q13: "Correct! localbrain-harness --cua-bench runs Suites 1–6 (32/32 deterministic offline checks) covering Holo grounding, batching, AX diffs, zero-LLM desktop commands, rich actions, and Suite 6 System-1 + streaming TTFA (Sources/localbrain-harness/CUABench.swift:148-215).",
+        q13: "Correct! localbrain-harness --cua-bench runs Suites 1–6 (33/33 offline checks including 1.12 ms Top-32 shortlist & -66.7% TTFA), while --live-e2e + self-test-loop.sh verify 13 live Skydive & Hey Clicky scenarios (13/13 PASS on Studio) across all 3 backends (CUABench.swift & LiveSelfTest.swift).",
         q14: "Correct! A dedicated keychain cert anchors the Designated Requirement across rebuilds without interactive codesign prompts (scripts/ensure-signing-identity.sh & scripts/build-app.sh:109-120).",
-        q15: "Correct! All 1,441 unit tests (1,405 in LocalBrainKitTests + 36 in LocalClickyActionsTests) run offline using in-memory mocks like MockPiRPCSession and deterministic safety/AX tests (Tests/LocalBrainKitTests & Tests/LocalClickyActionsTests)."
+        q15: "Correct! All 1,450 unit tests (1,414 in LocalBrainKitTests + 36 in LocalClickyActionsTests) run offline using in-memory mocks like MockPiRPCSession and deterministic safety/prefetch/AX tests (Tests/LocalBrainKitTests & Tests/LocalClickyActionsTests)."
       };
 
       let savedQuizState = (function () {
@@ -1674,35 +1777,37 @@ LOCAL_SIGNING_KEYCHAIN="$HOME/Library/Keychains/LocalClickySigning.keychain-db"<
               heading: "3. Verification & Tests",
               items: [
                 "Sources/localbrain-harness/main.swift:855,1045 — add provider to runProviders() (--providers) and --drive-sim checks.",
+                "Sources/localbrain-harness/LiveSelfTest.swift & scripts/self-test-loop.sh — add --live-e2e and 3-backend loop coverage.",
                 "Tests/LocalBrainKitTests/CrossBackendParityTests.swift & ModelProfileTests.swift — verify parity and DriveModelGuard."
               ]
             }
           ]
         },
         sysone: {
-          title: "Scenario 2: Change System-1 confidence threshold or add a sidecar",
-          summary: "System-1 fast click selection spans pure threshold/softmax logic, loopback sidecar/logprobs transport, DriveAgentRun integration, and Suite 6 offline benchmarking.",
+          title: "Scenario 2: Tune System-1 threshold, Top-32 shortlist, prefetch, or add a sidecar",
+          summary: "System-1 fast click selection spans Top-32 pre-shortlisting, speculative PTT prefetch, pure threshold/softmax logic, loopback sidecar/logprobs transport, and Suite 6 / Live E2E benchmarking.",
           cards: [
             {
-              heading: "1. Eligibility, Thresholds & Client",
+              heading: "1. Shortlist, Prefetch, Thresholds & Client",
               items: [
-                "Sources/LocalBrainKit/DriveFastChoiceSelector.swift:14 — adjust FastChoiceThreshold (.balanced 0.72/0.20, .strict, .fast) or eligibility filters.",
+                "Sources/LocalBrainKit/DriveFastChoiceSelector.swift:14,158 — adjust FastChoiceThreshold (.balanced 0.72/0.20) or shortlistCandidates (Top-32 in 1.12 ms).",
+                "Sources/LocalBrainKit/SpeculativePrefetchPolicy.swift:11 — tune PTT AX/screenshot prefetch maxReuseAgeSeconds (3.0 s) & axWalkBudgetSeconds (0.30 s).",
                 "Sources/LocalBrainKit/SystemOneDecisionClient.swift:143 — configure sidecar /v1/systemone wire format, full top-k mass softmax, or Maple .sidecarOnly clamp."
               ]
             },
             {
-              heading: "2. Drive Runner & Preferences",
+              heading: "2. Drive Runner, Prefetch & Sidecar",
               items: [
-                "Sources/LocalClicky/Agent/DriveAgentRun.swift:751 — wire trySystemOneFastChoice (including AppKit-to-CG displayFrame mapping & !interrupted() guard).",
+                "Sources/LocalClicky/Agent/DriveAgentRun.swift:549,869 — wire SpeculativePrefetchPolicy.shouldReuse & trySystemOneFastChoice.",
                 "Sources/LocalClicky/Local/ModelPreferences.swift:283 — persist SystemOneBackendMode, loopback sidecar URL, or pinned oMLX model ID.",
-                "scripts/run-systemone-sidecar.sh — add model alias or launch flag for local sidecar serving."
+                "scripts/run-systemone-sidecar.sh — launch default VLX or opt-in --model d1-2b --trust-remote-code (LiquidAI/d1-2B) on 127.0.0.1:8311."
               ]
             },
             {
-              heading: "3. Verification & Suite 6",
+              heading: "3. Verification, Suite 6 & Live E2E",
               items: [
-                "Tests/LocalBrainKitTests/SystemOneFastDriveTests.swift — test softmax normalization, abstention, and Maple clamp.",
-                "Sources/localbrain-harness/CUABench.swift:895 — run swift run localbrain-harness --cua-bench (Suite 6)."
+                "Tests/LocalBrainKitTests/SystemOneFastDriveTests.swift & SpeculativePrefetchTests.swift — test softmax, Top-32 shortlist, prefetch & Maple clamp.",
+                "Sources/localbrain-harness/CUABench.swift:896 & LiveSelfTest.swift — run --cua-bench (Suite 6, 33/33) and --live-e2e (13/13)."
               ]
             }
           ]

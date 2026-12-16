@@ -40,19 +40,23 @@ curl -fsSL https://raw.githubusercontent.com/tanavc1/LocalClicky/main/scripts/we
 
 ---
 
-## Documentation Hub & Interactive Course
+## Documentation Hub & Interactive Visualizations
 
-**No server required** — open the offline visual hub or 5-module codebase course directly from disk, or refresh the 0-token LLM repo map:
+**No server required** — open any of the **4 self-contained offline HTML visualizations** directly from disk (`file://`), or refresh the 0-token LLM repo map:
+
+| Visualization / Doc | What it gives you | Open command |
+|---|---|---|
+| [**Visual Docs Hub**](docs/index.html) | Quick-start launcher, architecture overview, and copyable commands | `open docs/index.html` |
+| [**Feature & Usage Atlas**](docs/features.html) | Searchable feature catalog, shortcuts, voice phrase copier, live route simulator | `open docs/features.html` |
+| [**Architecture & Benchmarks**](docs/architecture.html) | Interactive 6-layer SVG diagram, 5 data flows, live `13/13` E2E benchmark charts | `open docs/architecture.html` |
+| [**Interactive Codebase Course**](docs/course.html) | 5-module interactive walkthrough + 15 comprehension quizzes | `open docs/course.html` |
 
 ```bash
-open docs/index.html                    # Visual Docs Hub (no server required)
-open docs/course.html                   # Interactive 5-module Codebase Course + 15 quizzes
-node scripts/repo-map/build-graph.mjs   # Refresh 0-token LLM repo map (<100ms)
+node scripts/repo-map/build-graph.mjs   # Refresh 0-token LLM repo map (300 nodes, 872 edges, <100ms)
 ```
 
-See [`docs/UNDERSTAND-FOR-BOTH.md`](docs/UNDERSTAND-FOR-BOTH.md) for the full guide, vertical-slice overview, and optional Understand-Anything dashboard setup.
-
-Key feature references:
+See [`docs/UNDERSTAND-FOR-BOTH.md`](docs/UNDERSTAND-FOR-BOTH.md) for the vertical-slice guide and Understand-Anything integration, plus:
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — full technical pipeline, Grounding, Visual Stage, Drive, Voice, and Advocate architecture.
 - [`docs/SHORTCUTS-AND-CAPABILITIES.md`](docs/SHORTCUTS-AND-CAPABILITIES.md) — all keyboard shortcuts, conflict rules, per-engine capability & limitation matrix, voice triggers, and built-in self-introspection.
 - [`docs/VOICE-AND-ADVOCATE.md`](docs/VOICE-AND-ADVOCATE.md) — bilingual English + Bengali (বাংলা) voice, configurable local STT/TTS stack, Maple-mode `0%` Studio default, and Silent Conversational Advocate & Answer Cue.
 
@@ -69,17 +73,16 @@ Key feature references:
 | Animated sketches & visual stage | — | **smooth hand-drawn 120 FPS sketches + 100% offline 2D/3D interactive SVG/WebGL1/Canvas2D stage (`window.LCInk` & `window.LC3D`)** |
 | Text-to-speech | ElevenLabs (cloud) | **configurable local TTS: Studio Speech Server (`svara-tts`), on-device CPU neural (`Kokoro-82M` / Piper / `vits-coqui-bn-custom_female`), or Apple Voice (`Auto` defaults to on-device CPU in Maple mode)** |
 | Silent Advocate & Answer Cue | — | **toggleable (`Option + Shift + Space`) 3-mode silent overlay (`Coach` \| `Answer Cue` \| `Both`): Claims Ledger coaching, live-streaming talking points with 6 tactical moves (`ANSWER`, `STAY SILENT`, `PAUSE`, `SLOW DOWN`, `ASK BACK`, `REFRAME`), 1-click Copy + selectable text + dismiss `×`, VoiceOver high-severity alerts, local Personal Facts, non-overlapping multi-monitor HUD stacking, 100% silent & screen-share-invisible across all 3 backends** |
-| Top-center Chat History notch (text + voice) | — | **slim dark-glass pull-down notch (`176 × 24` pt) flush below the menu bar: hover for a 50-turn live-streaming transcript (`Copy`, `Copy All`, `Pin`, 2-tap `Clear?` confirm, `You` / `You · Typed` / `You · Live` & emerald `⚡ Local · 0 LLM` badges) or click to type in a multiline `1...4`-line composer (`Escape` restores frontmost-app focus) with Mic, silent-by-default Speak Aloud toggle, and Send/Stop (focus-safe `.nonactivatingPanel` & screen-share-invisible)** |
+| Top-center Chat History notch (text + voice) | — | **slim dark-glass pull-down notch (`176 × 24` pt) dead-flush with `screen.frame.maxY` (`y = 0` top bezel, `.mainMenuWindow + 3`, `safeAreaRegions = []`): hover for a 50-turn live-streaming transcript (`Copy`, `Copy All`, `Pin`, 2-tap `Clear?` confirm, `You` / `You · Typed` / `You · Live` & emerald `⚡ Local · 0 LLM` badges) or click to type in a multiline `1...4`-line composer (`Escape` restores frontmost-app focus) with Mic, silent-by-default Speak Aloud toggle, and Send/Stop (focus-safe `.nonactivatingPanel` & screen-share-invisible)** |
 | Per-role routing & profiles | — | **mix engines per role (`chat`, `vision`, `grounding`, `drive`) with `· Grounder` badges, custom `ModelProfile`s (including `Drive` role in `ModelCreatorSheet`), collapsible popover drawers, and screen-share-invisible popover & overlays (`sharingType = .none`)** |
 | Open apps / browser / desktop commands / voice writing | — | **instant (`< 15 ms`, `0` LLM calls) deterministic actions: tabs, back/forward, zoom, scroll + `"a little more"` repeat, `"undo that"` / `"redo that"`, double/right click, copy screenshot, apps, URLs, clipboard, direct voice dictation (`"dictate …"` / `"type …"` at `0` LLM calls), plus 0-image in-place selection rewrite (`"make this shorter"`, `"fix grammar"`, `"translate this to Bengali"`)** |
-| Computer use & Drive mode | none | **unified `Vision + AX` (Studio Broker / T3 Pi) & text-only `AX-only` (`pi-maple`, 0 screenshots) with System-1 fast choice (optional loopback `/v1/systemone` sidecar or zero-extra-VRAM pinned `oMLX` 1-token `logprobs`, Balanced `0.72/0.20` abstention), streaming line-action execution (`-66.7%` TTFA on 3-action batches, up to 6/turn), native `AXMenuBar` + `drag` + `hover`, Per-App Trust Policies (`Always in <App>`), mid-flight Pause/Steer/Undo, live Drive telemetry (`System-1 · XX ms`), amber `DRY-RUN · NO CLICKS` badges, global `Esc × 2` kill switch + safe drag rollback, `DriveLoopGuard`, adaptive AX settle polling, and 10 built-in app/site `SKILL.md` hints built directly into Talk & Live Companion** |
-| Play a video on YouTube | none | **looks the video up, asks with its title, opens it after your yes, no model involved** |
+| Computer use & Drive mode | none | **unified `Vision + AX` (Studio Broker / T3 Pi) & text-only `AX-only` (`pi-maple`, 0 screenshots) with speculative PTT AX + screenshot prefetch (`0 ms` Step-1 observe), System-1 fast choice (pure-Swift Top-32 shortlist over `500` AX refs in `~1.1 ms`; optional loopback `/v1/systemone` sidecar or zero-extra-VRAM pinned `oMLX` 1-token `logprobs`, Balanced `0.72/0.20` abstention), streaming line-action execution (`-66.7%` TTFA on 3-action batches, up to 6/turn), multi-field compact form batching (`0` Send clicks) + optional local `personalQuickFacts`, native `AXMenuBar` + `drag` + `hover`, Per-App Trust Policies (`Always in <App>`), mid-flight Pause/Steer/Undo, live Drive telemetry (`System-1 · XX ms`), amber `DRY-RUN · NO CLICKS` badges, global `Esc × 2` kill switch + safe drag rollback, `DriveLoopGuard`, adaptive AX settle polling + fast `60/120 ms` typing settle, and 10 built-in app/site `SKILL.md` hints built directly into Talk & Live Companion** |
+| Play a video on YouTube | none | **looks the video up, asks with its title, opens it after your yes, verifies target `videoID` & tab-strip audio in the background (`10 s` window), no model involved** |
 | Internet (opt-in) | — | **on request only** — *"what's the latest… online"* (the one cloud exception) |
 | Analytics / telemetry | PostHog (full transcript!) | **none** |
 | Auto-updater | Sparkle (cloud appcast) | **none** |
 
-The blue cursor's **point-at-things** accuracy is ~9/10 (up from ~1/2 in the first
-local build — see [`docs/benchmarks/`](docs/benchmarks)). Everything stays on your
+Live Retina pointing achieves **`3.6 px` error** (`0.0 px` offline Holo Retina error in `--cua-bench`, **`33/33` PASS** offline Suites 1–6, **`13/13` PASS** live Skydive + Hey Clicky E2E — see [`docs/benchmarks/`](docs/benchmarks) and [`docs/architecture.html`](docs/architecture.html)). Everything stays on your
 Mac except the single, clearly-flagged, opt-in web lookup.
 
 ---
@@ -264,8 +267,9 @@ scripts/release.sh            # build + DMG + publish the GitHub Release (mainta
   vs **WEB** (amber) badges so you always know what it is doing and whether a step
   is on-device or online.
 - **Top-center Chat History notch (text + voice chat):** a slim dark-glass pill
-  (`176 × 24` pt) sits flush directly below the macOS menu bar / MacBook notch.
-  Hover to open a `468 pt`-wide scrollable 50-turn transcript showing live-streaming
+  (`176 × 24` pt) sits dead-flush with the top-center display edge (`screen.frame.maxY`,
+  `constrainFrameRect` passthrough, `.mainMenuWindow + 3`, `safeAreaRegions = []`, seamless
+  `y = 0` bezel). Hover to open a `468 pt`-wide scrollable 50-turn transcript showing live-streaming
   replies (stripped of internal thinking and control tags, with `You` / `You · Typed` /
   `You · Live` source badges, engine/route/latency/timestamp badges, emerald
   **`⚡ Local · 0 LLM`** badges on zero-LLM routes, per-message **Copy**, **Copy All**,
@@ -374,11 +378,12 @@ scripts/release.sh            # build + DMG + publish the GitHub Release (mainta
   *"visualize a human heart cutaway"*, or *"show me how an F-35 hovers in 3D"* — and
   LocalClicky opens a floating, non-activating dark-glass stage window centered on your
   active display (`820×520` for 3D, clamped to the screen's visible frame). **Choosing 3D
-  vs 2D:** say **"in 3D"** or **"3D …"** (e.g., *"show me a 3D house"*, *"sketch a 3D
-  guitar"*, *"build a 3D model of a chair"*) to render any object in 3D; physical,
-  mechanical, anatomical, and geometric subjects automatically use 3D; say **"in 2D"** or
-  **"flat diagram"** (e.g., *"sketch a V8 engine in 2D"*) to force a 2D hand-drawn sketch
-  instead. Your local **Text model** (working identically across **Studio Broker**, **T3
+  vs 2D:** say **"do a 3d rendering of …"**, **"give me a 3d rendering of …"**, **"in 3D"**,
+  or **"3D …"** (e.g., *"do a 3d rendering of a cat"*, *"show me a 3D house"*, *"sketch a 3D
+  guitar"*, *"build a 3D model of a chair"*) to render any object in 3D (while plain 3D
+  questions stay on `.text`); physical, mechanical, anatomical, and geometric subjects
+  automatically use 3D; say **"in 2D"** or **"flat diagram"** (e.g., *"sketch a V8 engine in
+  2D"*) to force a 2D hand-drawn sketch instead. Your local **Text model** (working identically across **Studio Broker**, **T3
   Pi**, and text-only **T3 Maple**, with zero screenshots and a `3600`-token budget for
   3D) narrates what is happening out loud while rendering a self-contained
   HTML/SVG/CSS/Canvas2D/WebGL scene inside a zero-network `WKWebView` locked down by
@@ -459,10 +464,13 @@ up"*, *"so I can see it"*) to bring Chrome to the front and watch it happen.
    make; nothing is opened yet) and picks the best match.
 2. A card appears and asks *"Play this on youtube.com?"*, and it says the title of the video it
    picked out loud. Say **yes** or press **Return**. It asks every time.
-3. Only then does Chrome open that video (in the background). If Chrome's page can be read, it
-   checks that the video is playing, and presses Play once if the page opened but the video did
-   not start. If the page cannot be read, it says it opened the video and that it cannot tell
-   whether it started. If the lookup fails, it falls back to opening the results page in Chrome and
+3. Only then does Chrome open that video (in the background). If Chrome's page can be read
+   (`10 s` background direct-open verify window, re-nudging web access once if `pageURL` is
+   `nil`), it matches the target `videoID` across all Chrome windows, checks shallow tab-strip
+   audio indicators (`Mute tab` / `Audio playing`, rejecting `Unmute`/`Muted`) alongside
+   playback controls, and presses Play once if the page opened but the video did not start. If
+   the page cannot be read, it says it opened the video and that it cannot tell whether it
+   started. If the lookup fails, it falls back to opening the results page in Chrome and
    pressing the first result (a faint arrow shows where). The card lists each step in words.
 
 To stop it at any point, press a talk key or the card's **Stop** button; in the foreground
@@ -487,17 +495,23 @@ Computer Use pipeline across **Studio Broker**, **T3 Pi**, and text-only **T3 Ma
 
 - **Built directly into Talk & Live Companion (no separate shortcut):** just speak naturally
   on Talk (**Control + Option**) or Continuous Live Companion (**Shift + Control + Space**)
-  — e.g., *"do this for me"*, *"do that for me"*, *"go ahead and …"*, *"fill out …"*,
+  — e.g., *"do this for me"*, *"do that for me"*, *"go ahead and …"*, *"scroll down and fill out
+  the contact form at the bottom"*, *"fill out the form at <url>"*, *"fill out …"*,
   *"type … into …"*, *"sign in to …"*, *"download … from …"*, *"upload … to …"*,
   *"drive …"*, or multi-step chains like *"open Safari and search …"* / *"open Notes and
   type …"*. Single-shot deterministic actions (*"open spotify"*, *"open gmail"*,
   *"draft an email..."*, *"play X on youtube"*) are never hijacked.
-- **Hybrid `Vision + AX` and text-only `AX-only`:** on every step, LocalClicky harvests an
-  indexed Accessibility table (`[e1]..[eN]` in reading order, skipping password fields) via a
-  single-IPC batched `AXSnapshotReadCache` + adaptive `AXSettlePoller` (replacing fixed sleeps) so
-  the model can target real controls directly (`click_ref` / `type_ref`, native `AXMenuBar`
-  `menu` execution, plus `drag`, `hover`, `double_click`, `right_click`, targeted `scrollAt`,
-  and `"submit": true`). Vision models on **Studio Broker**
+- **Speculative PTT prefetch & Hybrid `Vision + AX` / `AX-only`:** speculative Push-to-Talk
+  AX + browser `pageHost` + screenshot prefetch (`SpeculativePrefetchPolicy` `<= 3.0 s` TTL,
+  blocked-app exclusion, `DriveInitialPrefetch`) gives **`0 ms` Step-1 observe** on Drive
+  runs, backed by concurrent `async let` `DriveAgentRun.observe()` on subsequent steps. Each
+  step harvests an indexed Accessibility table (`[e1]..[eN]` in reading order, skipping password
+  fields) via a single-IPC batched `AXSnapshotReadCache` + adaptive `AXSettlePoller` (with fast
+  `60 ms / 120 ms` settle on confirmed typing and empty `nil` `kAXValueAttribute` web-input
+  support in `AXBackend.type`) so the model can target real controls directly (`click_ref` /
+  `type_ref`, native `AXMenuBar` `menu` execution, plus `drag`, `hover`, `double_click`,
+  `right_click`, targeted `scrollAt`, and `"submit": true`), pinning `preferredTargetBundleID`
+  after background `open_url`. Vision models on **Studio Broker**
   or **T3 Pi** — including first-class **`Holo-3.1-35B-A3B`**, `Qwen3.6` / `Qwen3.5`, `UI-TARS`,
   `OS-Atlas`, `UGround`, `ShowUI`, `Aria-UI`, and `GTA1` (`[0, 1000]` normalized coords, `0.0`
   temperature, XML `<tool_call>` / direct JSON / 4-element bbox support, and conditional 2-pass
@@ -505,36 +519,41 @@ Computer Use pipeline across **Studio Broker**, **T3 Pi**, and text-only **T3 Ma
   models like **T3 Maple** skip screenshots (`0` images) and drive macOS apps and browser
   pages cleanly through AX refs, native `AXMenuBar` items, and `open_app`, `open_url`, `key`,
   `scroll`, `wait`, `ask_user`, and `done`.
-- **System-1 fast choice (`SystemOneDecisionClient`, `DriveFastChoiceSelector`):** bounded
-  `2..52`-ref non-typing click turns can skip the heavy Drive LLM under the Balanced
-  threshold (`confidence >= 0.72`, `margin >= 0.20`, explicit `"__escalate__"` abstention) via
-  two zero-cloud local lanes (`ModelPreferences.systemOneBackendMode`: `.auto` default,
-  `.sidecarOnly`, `.omlxLogprobs`, `.off`):
+- **System-1 fast choice (`SystemOneDecisionClient`, `DriveFastChoiceSelector`):** non-typing,
+  non-scrolling, non-form click turns run a pure-Swift **Top-32 pre-shortlister**
+  (`DriveFastChoiceSelector.shortlistCandidates`: up to `500` AX elements → top `32` in
+  `~1.1 ms`, preserving original `[eN]` refs + `"__escalate__"`), then evaluate under the
+  Balanced threshold (`confidence >= 0.72`, `margin >= 0.20`) via two zero-cloud local lanes
+  (`ModelPreferences.systemOneBackendMode`: `.auto` default, `.sidecarOnly`, `.omlxLogprobs`,
+  `.off`), fast-skipping forms and scroll requests:
   - **Lane A (optional loopback sidecar):** `POST /v1/systemone` on `127.0.0.1:8311`
-    (`scripts/run-systemone-sidecar.sh` targeting `omlab/VLX-Decide-1.0-2B` by default, also
-    compatible with `LiquidAI/d1-2B`, `Cloudflare/clef-2`, `openjev/OpenJev-2`; rejects
-    non-loopback hosts and ports `3773`/`3774`).
+    (`scripts/run-systemone-sidecar.sh` targeting `omlab/VLX-Decide-1.0-2B` by default, with
+    opt-in `--model d1-2b --trust-remote-code` for `LiquidAI/d1-2B`, `--model valen` for
+    `Valen-Decision-1.5`, plus `Cloudflare/clef-2` / `openjev/OpenJev-2`; rejects non-loopback
+    hosts and ports `3773`/`3774`).
   - **Lane B (zero-extra-VRAM pinned `oMLX` 1-token `logprobs`):** queries already-pinned
     Studio `oMLX` `gemma-4-e4b-it-OptiQ-4bit` (`6.39 GB`, `enable_thinking: false`, full top-k
     probability mass normalization, `0` model evictions, `maxNonPinnedResident = 1` intact). Under
     `.auto`, **T3 Maple** (`pi-maple`) clamps to `.sidecarOnly` (`0%` Studio load). Shows a subtle
     `"System-1 · XX ms"` phase badge in `DriveRunPanel` with zero new UI drawers/hotkeys/windows
     and full `RiskGate`/`SendGuard` parity.
-- **Streaming line-action execution & multi-action batching:** `StreamingActionLineParser` +
+- **Streaming line-action execution & multi-field form batching:** `StreamingActionLineParser` +
   `ActionAdapter.parseActionLine` + `AgentWorld.askModelStreaming` execute streamed compact
   one-line actions (`click_ref e3 "Compose"`, `type_ref e4 "text" submit`, `key cmd+f`,
   `menu "File > Export..."`, etc.), NDJSON, and legacy JSON/XML line-by-line during model decode
-  (up to **`6` actions/turn**, cutting 3-action batch TTFA by **`-66.7%`** and LLM round-trips by
-  **60%** on 5-step tasks) while stripping `<think>`/`<thought>` tags, halting mid-stream on
-  validation errors (`haltedOnError`), halting on consecutive refusals
-  (`refusedChannelTurnsInARow`), and enforcing strict per-action `RiskGate`, `SendGuard`,
-  foreground, and target-unchanged checks. `DriveLoopGuard` (clock-masked & ref-stripped
-  signatures, stuck-repeat / 2- & 3-cycle oscillation detection, empty-scroll reverse hints),
-  `historySteps = 6`, specific parse-error feedback, and **10 built-in App/Site `SKILL.md` spatial
-  hints** (Xcode, Safari, Chrome, Finder, Mail, Gmail, GitHub, Slack, Figma, Terminal — overridable
-  via `~/Library/Application Support/LocalClicky/app-skills/*/SKILL.md`, with a 1-line **App
-  Skills** row + **Open Folder** button in the Drive drawer) keep runs fast and accurate across all
-  three backends.
+  (up to **`6` actions/turn**, cutting 3-action batch TTFA by **`-66.7%`** [`352 ms` live E2E
+  form-fill TTFA] and LLM round-trips by **60%** on 5-step tasks). `DriveModelInput.userText` +
+  `ComputerUsePrompts` enforce compact multi-field form batching (*"no prose"*, *"NEVER click
+  Send/Submit -> done"*), optionally inject local `personalQuickFacts` for non-sensitive fields,
+  strip `<think>`/`<thought>` tags, halt mid-stream on validation errors (`haltedOnError`), halt on
+  consecutive refusals (`refusedChannelTurnsInARow`), and enforce strict per-action `RiskGate`,
+  `SendGuard`, foreground, and target-unchanged checks. `DriveLoopGuard` (clock-masked &
+  ref-stripped signatures, stuck-repeat / 2- & 3-cycle oscillation detection, empty-scroll reverse
+  hints), `historySteps = 6`, specific parse-error feedback, and **10 built-in App/Site `SKILL.md`
+  spatial hints** (Xcode, Safari, Chrome, Finder, Mail, Gmail, GitHub, Slack, Figma, Terminal —
+  overridable via `~/Library/Application Support/LocalClicky/app-skills/*/SKILL.md`, with a 1-line
+  **App Skills** row + **Open Folder** button in the Drive drawer) keep runs fast and accurate
+  across all three backends.
 - **Per-App Trust Policies, mid-flight Steering/Pause/Undo, Freefall safety & live Drive HUD:**
   every action passes through `RiskGate` and `SendGuard`, never allows shell/AppleScript execution
   or blocked system/password apps, and asks explicit consent on the floating `DriveRunPanel` card
@@ -557,7 +576,9 @@ Computer Use pipeline across **Studio Broker**, **T3 Pi**, and text-only **T3 Ma
   16 pt).
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) ("Unified cross-backend Computer Use &
-Drive mode"), [`docs/benchmarks/system-one-fast-drive-eval.md`](docs/benchmarks/system-one-fast-drive-eval.md),
+Drive mode"), [`docs/architecture.html`](docs/architecture.html) (interactive 6-layer architecture &
+benchmark explorer), [`docs/benchmarks/live-e2e-studio-baseline.json`](docs/benchmarks/live-e2e-studio-baseline.json),
+[`docs/benchmarks/system-one-fast-drive-eval.md`](docs/benchmarks/system-one-fast-drive-eval.md),
 [`docs/benchmarks/cua-hybrid-baseline.md`](docs/benchmarks/cua-hybrid-baseline.md),
 [`docs/plans/system-one-fast-drive-plan.html`](docs/plans/system-one-fast-drive-plan.html),
 and [`docs/plans/computer-use-unified-plan.md`](docs/plans/computer-use-unified-plan.md) for details.
@@ -587,13 +608,14 @@ and model (or custom `ModelProfile`) to each role from the menu-bar panel's
 
 - **Studio Broker** (default, `http://127.0.0.1:8895/v1`) — loopback OpenAI-compatible
   server discovered automatically via `/v1/models`.
-- **T3 Pi** (`~/.local/bin/pi-t3`) — warm JSON-RPC worker (proactively pre-warmed when
-  actively configured and caches warm-session model/thinking state across turns to avoid
-  Turn-1 spawn lag and redundant RPC round-trips).
+- **T3 Pi** (`~/.local/bin/pi-t3`) — warm JSON-RPC worker (LaunchServices-safe `PATH`,
+  proactively pre-warmed when actively configured, and caches warm-session model/thinking state
+  across turns to avoid Turn-1 spawn lag and redundant RPC round-trips).
 - **T3 Maple** (`~/.local/bin/pi-maple`) — warm JSON-RPC worker scoped to your
-  configured project directory (proactively pre-warmed only when actively configured,
-  with the same warm-session RPC caching and full English/Bengali parity including
-  opt-in web search).
+  configured project directory (`PiHarnessRuntime.resolvedMapleDirectory` validated via
+  `isAllowedMapleWorkingDirectory`, LaunchServices-safe GUI `.app` `PATH`, `10 s`/`15 s`
+  cold-start timeouts, proactively pre-warmed only when actively configured, with the same
+  warm-session RPC caching and full English/Bengali parity including opt-in web search).
 
 Per-role pickers:
 
@@ -669,14 +691,14 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full pipeline.
 ## Verify the brain without the GUI
 
 ```bash
-swift test                                                # 1,450/1,450 offline unit tests (LocalBrainKitTests + LocalClickyActionsTests)
+swift test                                                # 1,450/1,450 offline unit tests (1,414 LocalBrainKitTests + 36 LocalClickyActionsTests)
 swift run localbrain-harness --selftest                  # unit checks: parser, router, prompts, safety
 swift run localbrain-harness --providers                 # probe Studio Broker, T3 Pi, and T3 Maple
 swift run localbrain-harness --ping studio-broker        # live streaming turn against Studio Broker
 swift run localbrain-harness --drive-sim                 # headless AgentLoop + DriveModelGuard simulation (Vision+AX & text-only Maple AX-only)
-swift run localbrain-harness --cua-bench                 # offline Hybrid CUA & System-1 benchmark (Suites 1-6, 33/33 PASS, 1.1 ms Top-32 shortlist, -66.7% streaming TTFA)
-swift run localbrain-harness --live-e2e --backend studio-broker  # 13-scenario live Skydive + Hey Clicky E2E self-test (form fill, 180-el System-1, Retina pointing, 3D cat stage, multi-app, injection defense, Bengali, Advocate, Answer Cue, rewrite, TTS; supports pi-maple & --compare)
-./scripts/self-test-loop.sh --backend all                # autonomous offline + live Studio, T3 Pi, and T3 Maple self-test and regression diff loop
+swift run localbrain-harness --cua-bench                 # offline Hybrid CUA & System-1 benchmark (Suites 1-6, 33/33 PASS, 0.0 px Holo Retina, 1.12 ms Top-32 shortlist, -66.7% streaming TTFA)
+swift run localbrain-harness --live-e2e --backend studio-broker  # 13/13 PASS live Skydive + Hey Clicky E2E (91 ms/413 ms System-1, 3.6 px Retina pointing, 24-primitive 3D cat, 352 ms TTFA form fill, multi-app, injection, Bengali, Advocate, Answer Cue, rewrite, 0-leak TTS; docs/benchmarks/live-e2e-studio-baseline.json)
+./scripts/self-test-loop.sh                              # autonomous offline + live --backend all (Studio Broker + T3 Pi + T3 Maple) self-test & regression diff loop
 swift run localbrain-harness --visual-probe studio-broker # live Phase 1 & Phase 2 (2D/3D) visual probes (or pi-maple / pi-t3)
 swift run localbrain-harness --probe-browser-page        # zero-model local AX browser page read diagnostic (optional filter: safari|chrome|…)
 swift run localbrain-harness --webreach "latest mars news"  # the opt-in web tool, end-to-end

@@ -12,8 +12,8 @@
       "sh",
       "mjs"
     ],
-    "analyzedAt": "2026-12-16T06:55:19.617Z",
-    "gitCommitHash": "4d40edb"
+    "analyzedAt": "2026-12-16T07:15:56.449Z",
+    "gitCommitHash": "0030520"
   },
   "nodes": [
     {
@@ -37,9 +37,9 @@
       "name": "AGENTS.md",
       "filePath": "AGENTS.md",
       "layer": "config-docs",
-      "lines": 696,
+      "lines": 731,
       "exports": [],
-      "summary": "AGENTS.md (696 lines)",
+      "summary": "AGENTS.md (731 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -52,9 +52,9 @@
       "name": "README.md",
       "filePath": "README.md",
       "layer": "config-docs",
-      "lines": 691,
+      "lines": 713,
       "exports": [],
-      "summary": "README.md (691 lines)",
+      "summary": "README.md (713 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -67,9 +67,9 @@
       "name": "ARCHITECTURE.md",
       "filePath": "docs/ARCHITECTURE.md",
       "layer": "config-docs",
-      "lines": 1269,
+      "lines": 1315,
       "exports": [],
-      "summary": "docs/ARCHITECTURE.md (1269 lines)",
+      "summary": "docs/ARCHITECTURE.md (1315 lines)",
       "tags": [
         "config-docs",
         "md"
@@ -5462,11 +5462,11 @@
       "name": "self-test-loop.sh",
       "filePath": "scripts/self-test-loop.sh",
       "layer": "tests-harness-scripts",
-      "lines": 167,
+      "lines": 174,
       "exports": [
         "usage"
       ],
-      "summary": "self-test-loop.sh — Autonomous offline + live E2E self-test and baseline comparison runner for LocalClicky (Studio Broker and/or T3 Maple).  Never loads/unloads/evicts Studio Broker resident models.",
+      "summary": "self-test-loop.sh — Autonomous offline + live E2E self-test and baseline comparison runner for LocalClicky (Studio Broker, T3 Pi, and T3 Maple).  Never loads/unloads/evicts Studio Broker resident models.",
       "tags": [
         "tests-harness-scripts",
         "sh"
