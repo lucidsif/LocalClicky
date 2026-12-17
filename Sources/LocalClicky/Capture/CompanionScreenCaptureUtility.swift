@@ -233,11 +233,15 @@ enum CompanionScreenCaptureUtility {
 
         let mouseLocation = focusPoint ?? NSEvent.mouseLocation
 
-        // Exclude all windows belonging to this app so the AI sees
-        // only the user's content, not our overlays or panels.
+        // Exclude all windows belonging to this app AND built-in password managers / vaults
+        // (`LocalPrivacyShield`) so neither our overlays nor sensitive credential windows
+        // ever appear in captured screenshots.
         let ownBundleIdentifier = Bundle.main.bundleIdentifier
-        let ownAppWindows = content.windows.filter { window in
-            window.owningApplication?.bundleIdentifier == ownBundleIdentifier
+        let excludedWindows = content.windows.filter { window in
+            let bundleID = window.owningApplication?.bundleIdentifier
+            let appName = window.owningApplication?.applicationName
+            return bundleID == ownBundleIdentifier
+                || LocalPrivacyShield.isPrivacyExcludedApp(bundleID: bundleID, appName: appName)
         }
 
         // Build a lookup from display ID to NSScreen so we can use AppKit-coordinate
@@ -276,7 +280,7 @@ enum CompanionScreenCaptureUtility {
                           width: CGFloat(display.width), height: CGFloat(display.height))
             let isCursorScreen = displayFrame.contains(mouseLocation)
 
-            let filter = SCContentFilter(display: display, excludingWindows: ownAppWindows)
+            let filter = SCContentFilter(display: display, excludingWindows: excludedWindows)
 
             let configuration = SCStreamConfiguration()
             let scaleFactor = nsScreenByDisplayID[display.displayID]?.backingScaleFactor ?? 1.0

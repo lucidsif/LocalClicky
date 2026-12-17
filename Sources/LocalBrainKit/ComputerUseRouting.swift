@@ -20,7 +20,7 @@ public enum ComputerUseIntent {
         "can you please ", "could you please ", "would you please ",
         "can you help me ", "could you help me ", "would you help me ",
         "can you ", "could you ", "would you ",
-        "help me ",
+        "go and help me ", "go help me ", "help me go ", "help me ",
         "i want you to ", "i'd like you to ", "i would like you to ",
         "please ",
         "i'm on this page, ", "i'm on this page ",
@@ -223,6 +223,11 @@ public enum ComputerUseIntent {
         //     and fill out the form", "submit the contact form").
         if containsFormFillingImperativeClause(stripped) { return true }
 
+        // 2c) Off-screen online portal / registration / application / filing workflows
+        //     (e.g. "hey, go help me register online for a property in New York City with the HPD",
+        //     "apply online for a passport renewal", "file my annual registration online").
+        if containsOnlinePortalWorkflowClause(stripped) { return true }
+
         // 3) Multi-step compound browser/app chains with an interactive follow-up verb.
         guard launchOrNavPrefixes.contains(where: stripped.hasPrefix) else { return false }
         guard let (firstClause, rest) = splitFirstCompound(stripped) else { return false }
@@ -253,6 +258,32 @@ public enum ComputerUseIntent {
             if !matched { break }
         }
         return result
+    }
+
+    private static let onlineWorkflowVerbs: [String] = [
+        "register ", "apply ", "renew ", "file ", "sign up ", "signup ",
+        "enroll ", "enrol ", "book ", "schedule ", "check in ",
+    ]
+
+    private static let onlinePortalCues: [String] = [
+        " online", " on the website", " on the web", " on their website",
+        " portal", " website", " registration", " application",
+    ]
+
+    /// True when a non-question imperative asks LocalClicky to help complete an online
+    /// registration, application, renewal, filing, or booking workflow (even when the
+    /// relevant website is not open on screen yet).
+    private static func containsOnlinePortalWorkflowClause(_ stripped: String) -> Bool {
+        let normalized = stripped.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".,!?")))
+        guard !normalized.isEmpty else { return false }
+
+        // Never steal pure web-lookup or informational questions.
+        if normalized.hasSuffix("?") { return false }
+
+        let startsWithWorkflowVerb = onlineWorkflowVerbs.contains { normalized.hasPrefix($0) }
+        guard startsWithWorkflowVerb else { return false }
+
+        return onlinePortalCues.contains { normalized.contains($0) }
     }
 
     private static func containsFormFillingImperativeClause(_ stripped: String) -> Bool {

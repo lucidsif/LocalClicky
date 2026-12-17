@@ -55,7 +55,7 @@ public enum VoiceRoutineRegistry {
     public static func normalizePhrase(_ raw: String) -> String {
         var lowered = raw
             .lowercased()
-            .replacingOccurrences(of: #"[^\p{L}\p{N}\s]+"#, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"[^\p{L}\p{M}\p{N}\s]+"#, with: " ", options: .regularExpression)
             .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
 

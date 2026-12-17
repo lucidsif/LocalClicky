@@ -204,7 +204,7 @@ public enum ConversationRouter {
             //        the open page UNLESS they explicitly also asked to check online.
             if !isPointingQuestion {
                 if wantsPageWithWeb { return .webReach }
-                if !referencesWebPage, wantsWebReach(text) { return .webReach }
+                if !referencesWebPage, !isComputerUse, wantsWebReach(text) { return .webReach }
             }
             //    a5) "set a timer for 4 minutes" — start a countdown.
             if !isPointingQuestion, ComputerActionPlanner.timerRequest(from: text) != nil { return .setTimer }

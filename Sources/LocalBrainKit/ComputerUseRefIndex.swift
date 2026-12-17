@@ -325,7 +325,9 @@ public enum ComputerUsePrompts {
         """
 
         let formGuidance = """
-        if the requested form, button, or section is not visible in [e1]..[eN], scroll down first (e.g. key cmd+down or scroll down 12 when "at the bottom", or scroll down 6 for nearby items) to reveal it before filling fields.
+        if the task asks to register, apply, renew, file, book, or handle something on a website or portal and the current app or webpage is UNRELATED to that task, NEVER stall, scroll an unrelated app, or say "I don't see it on your screen" — immediately use open_url to navigate straight to the official website (when well-known, e.g. https://www.nyc.gov/site/hpd/services-and-information/register-your-property.page or https://www.nyc.gov/hpd) or open a search page (e.g. https://www.bing.com/search?q=<encoded+query> — prefer Bing or DuckDuckGo over Google search to reduce bot checks) and continue from there.
+        if a webpage displays a CAPTCHA, "verify you are human", Cloudflare security check, or sign-in gate, NEVER try to click, solve, or bypass it — immediately reply with ask_user telling the user to complete the check in their browser and say "continue" when ready.
+        if the requested form, button, or section is on the current page but not visible in [e1]..[eN], scroll down first (e.g. key cmd+down or scroll down 12 when "at the bottom", or scroll down 6 for nearby items) to reveal it before filling fields.
         when filling a visible form, ALWAYS batch all visible non-sensitive fields in one turn using compact lines (one per line, up to 6 lines):
         type_ref e1 "Alex" into "Name"
         type_ref e2 "alex@example.com" into "Email"

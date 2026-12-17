@@ -199,6 +199,7 @@ final class DriveAgentRun: AgentWorld {
     private var lastStepNeededDetailEscalation: Bool = false
     private var lastStaticScreenKey: StaticScreenReuseKey?
     private var cachedStaticVisualFused: [AXIndexedElement] = []
+    private var runStartedAtUptime: TimeInterval = 0
 
     private(set) var isActive = false
     private(set) var isAsking = false {
@@ -296,6 +297,7 @@ final class DriveAgentRun: AgentWorld {
         lastStepNeededDetailEscalation = false
         lastStaticScreenKey = nil
         cachedStaticVisualFused.removeAll()
+        runStartedAtUptime = ProcessInfo.processInfo.systemUptime
         currentBatchTotal = 0
         currentBatchIndex = 0
         preferredTargetBundleID = nil
@@ -409,10 +411,35 @@ final class DriveAgentRun: AgentWorld {
         }
     }
 
+    /// Returns a pure-value snapshot of the running Drive task for 0-LLM foreground status
+    /// checks and dual-system HUD badges while the user converses concurrently.
+    func liveStatusSnapshot() -> BackgroundTaskSnapshot {
+        let elapsed = isActive && runStartedAtUptime > 0
+            ? Int(max(0, ProcessInfo.processInfo.systemUptime - runStartedAtUptime))
+            : 0
+        return BackgroundTaskSnapshot(
+            isRunning: isActive,
+            isPaused: isPaused,
+            taskSummary: taskText,
+            activeAppName: lastFrontAppName,
+            currentStep: currentStepNumber,
+            totalSteps: caps.maxSteps,
+            lastActionLabel: undoCheckpoints.last?.stepSummary,
+            elapsedSeconds: elapsed
+        )
+    }
+
     /// Sends a mid-flight steering instruction to the running loop (auto-resuming if paused).
-    func steer(_ instruction: String) {
+    /// When `requiresFreshReGround` is true (default), invalidates the static-screen cache and
+    /// escalates the next capture to `1280px` detail so the correction never acts on stale refs.
+    func steer(_ instruction: String, requiresFreshReGround: Bool = true) {
         let trimmed = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
         guard isActive, !trimmed.isEmpty else { return }
+        if requiresFreshReGround {
+            lastStaticScreenKey = nil
+            cachedStaticVisualFused.removeAll()
+            lastStepNeededDetailEscalation = true
+        }
         pendingDirectives.append(.steer(trimmed))
         if isPaused {
             isPaused = false
@@ -420,7 +447,7 @@ final class DriveAgentRun: AgentWorld {
             panel.setPhaseStatus(nil)
             resumePauseWaiters()
         } else {
-            panel.setPhaseStatus("Steering queued…")
+            panel.setPhaseStatus(requiresFreshReGround ? "Re-grounding & steering…" : "Steering queued…")
         }
     }
 
@@ -614,6 +641,19 @@ final class DriveAgentRun: AgentWorld {
         indexedElements.removeAll()
         visualIconElements.removeAll()
         currentIndexedElements.removeAll()
+
+        if LocalPrivacyShield.isPrivacyExcludedApp(bundleID: frontBundleID, appName: frontAppName) {
+            panel.setPhaseStatus("Privacy Shield · excluded app")
+            return Observation(
+                jpeg: Data(),
+                pixelWidth: 0,
+                pixelHeight: 0,
+                frontAppName: frontAppName,
+                frontBundleID: frontBundleID,
+                pageHost: nil,
+                accessibilitySummary: "Privacy Shield: password manager or vault window excluded."
+            )
+        }
 
         let primaryHeight = NSScreen.screens.first?.frame.height ?? NSScreen.main?.frame.height ?? 0
 
@@ -969,12 +1009,29 @@ final class DriveAgentRun: AgentWorld {
             frontAppName: frontAppName,
             frontBundleID: frontBundleID,
             pageHost: pageHost,
-            accessibilitySummary: summary
+            accessibilitySummary: LocalPrivacyShield.redactSecrets(in: summary)
         )
     }
 
     func askModel(system: String, history: [String], observation: Observation) async -> String {
         guard canRunDriveModelTurn() else { return "" }
+
+        // Never attempt to click, solve, or bypass a CAPTCHA / human-verification gate:
+        // immediately hand off to the user via `ask_user` at 0 LLM calls so they can
+        // complete verification in their browser and say "continue" to resume seamlessly.
+        if let captchaPrompt = CaptchaGateDetector.detectInObservation(
+            accessibilitySummary: observation.accessibilitySummary,
+            pageHost: observation.pageHost
+        ) {
+            resetBatchProgress()
+            panel.setPhaseStatus("CAPTCHA · waiting for you")
+            if let data = try? JSONSerialization.data(
+                withJSONObject: ["action": "ask_user", "question": captchaPrompt]
+            ),
+               let reply = String(data: data, encoding: .utf8) {
+                return reply
+            }
+        }
 
         if let fastAction = await trySystemOneFastChoice(history: history, observation: observation) {
             resetBatchProgress()

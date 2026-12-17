@@ -87,25 +87,130 @@ public enum WebReachTool {
         return URL(string: "\(jinaReaderBase)https://lite.duckduckgo.com/lite/?q=\(encoded)")
     }
 
+    /// Official Bing RSS search feed URL (pure XML, no JS/HTML scraping CAPTCHA).
+    /// Used as a clean fallback when DuckDuckGo HTML/Lite via Jina Reader returns a bot gate.
+    public static func bingRSSSearchURL(for query: String) -> URL? {
+        let augmented = freshnessBiasedQuery(query)
+        let encoded = StrictURLEncoder.encode(augmented)
+        return URL(string: "https://www.bing.com/search?format=rss&q=\(encoded)")
+    }
+
+    public struct RSSSearchItem: Equatable, Sendable {
+        public let title: String
+        public let link: String
+        public let summary: String
+    }
+
+    /// Parses `<item><title>...</title><link>...</link><description>...</description></item>`
+    /// entries from a standard RSS 2.0 search feed into clean results.
+    public static func parseRSSSearchResults(xml: String, maxItems: Int = 6) -> [RSSSearchItem] {
+        guard !xml.isEmpty else { return [] }
+        let nsXML = xml as NSString
+        guard let itemRegex = try? NSRegularExpression(
+            pattern: "<item>([\\s\\S]*?)</item>",
+            options: [.caseInsensitive]
+        ) else {
+            return []
+        }
+
+        func extractTag(_ tag: String, from block: String) -> String {
+            let nsBlock = block as NSString
+            guard let regex = try? NSRegularExpression(
+                pattern: "<\(tag)>([\\s\\S]*?)</\(tag)>",
+                options: [.caseInsensitive]
+            ),
+                  let match = regex.firstMatch(in: block, range: NSRange(location: 0, length: nsBlock.length)) else {
+                return ""
+            }
+            var raw = nsBlock.substring(with: match.range(at: 1))
+            if raw.hasPrefix("<![CDATA[") && raw.hasSuffix("]]>") {
+                raw = String(raw.dropFirst(9).dropLast(3))
+            }
+            return raw
+                .replacingOccurrences(of: "&amp;", with: "&")
+                .replacingOccurrences(of: "&lt;", with: "<")
+                .replacingOccurrences(of: "&gt;", with: ">")
+                .replacingOccurrences(of: "&quot;", with: "\"")
+                .replacingOccurrences(of: "&#39;", with: "'")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        var items: [RSSSearchItem] = []
+        let matches = itemRegex.matches(in: xml, range: NSRange(location: 0, length: nsXML.length))
+        for match in matches {
+            let block = nsXML.substring(with: match.range(at: 1))
+            let title = extractTag("title", from: block)
+            let link = extractTag("link", from: block)
+            let summary = extractTag("description", from: block)
+            guard !title.isEmpty, link.hasPrefix("http") else { continue }
+            items.append(RSSSearchItem(title: title, link: link, summary: summary))
+            if items.count >= maxItems { break }
+        }
+        return items
+    }
+
+    private static func fetchBingRSSFallback(for query: String) async -> (markdown: String, urls: [String])? {
+        guard let url = bingRSSSearchURL(for: query) else { return nil }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 15
+        request.setValue("application/rss+xml, application/xml, text/xml", forHTTPHeaderField: "Accept")
+        do {
+            let (data, response) = try await sharedSession.data(for: request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200,
+                  let xml = String(data: data, encoding: .utf8),
+                  !xml.isEmpty else {
+                return nil
+            }
+            let items = parseRSSSearchResults(xml: xml, maxItems: 6)
+            guard !items.isEmpty else { return nil }
+            let markdown = items.map { item in
+                "- [\(item.title)](\(item.link)): \(item.summary)"
+            }.joined(separator: "\n")
+            return (markdown, items.map(\.link))
+        } catch {
+            return nil
+        }
+    }
+
     /// Searches the web (keyless) and returns content for the model to answer
     /// from. Crucially this is a **two-step** read: it gets the ranked results
     /// page (titles + snippets) AND then *reads the top result pages themselves*
-    /// for fresh, full content. Snippets alone are thin and often stale, which is
-    /// why a snippet-only answer can be out of date ("who's the CEO of X"); the
-    /// actual top pages carry the current answer. Top pages are read concurrently
-    /// to keep it fast, and everything degrades gracefully to snippets/fallback.
+    /// for fresh, full content. Rejects bot-gate/CAPTCHA pages cleanly and falls
+    /// back to the official Bing RSS search feed if DuckDuckGo via Jina is gated.
     public static func search(_ query: String) async -> String? {
-        // 1) Ranked results page (snippets + the result links).
-        var resultsPage = await fetchMarkdown(searchURL(for: query) ?? URL(fileURLWithPath: "/"), maxCharacters: 4000)
-        if (resultsPage?.count ?? 0) < 200, let fallbackURL = fallbackSearchURL(for: query) {
-            resultsPage = await fetchMarkdown(fallbackURL, maxCharacters: 4000)
+        func usableMarkdown(_ text: String?) -> String? {
+            guard let text, text.count >= 200, !CaptchaGateDetector.isBotGateWebContent(text) else {
+                return nil
+            }
+            return text
         }
 
-        // 2) Read the top couple of real result pages for fresh, complete content.
-        let topURLs = Array(extractResultURLs(from: resultsPage ?? "").prefix(2))
+        // 1) Ranked results page (snippets + the result links), rejecting bot-gate/CAPTCHA walls.
+        var resultsPage = usableMarkdown(
+            await fetchMarkdown(searchURL(for: query) ?? URL(fileURLWithPath: "/"), maxCharacters: 4000)
+        )
+        if resultsPage == nil, let fallbackURL = fallbackSearchURL(for: query) {
+            resultsPage = usableMarkdown(await fetchMarkdown(fallbackURL, maxCharacters: 4000))
+        }
+
+        var topURLs = Array(extractResultURLs(from: resultsPage ?? "").prefix(2))
+        if resultsPage == nil || topURLs.isEmpty,
+           let rss = await fetchBingRSSFallback(for: query) {
+            resultsPage = rss.markdown
+            topURLs = Array(rss.urls.prefix(2))
+        }
+
+        // 2) Read the top couple of real result pages for fresh, complete content
+        //    (dropping any page that responds with a CAPTCHA / bot gate).
         let pageContents = await withTaskGroup(of: String?.self) { group -> [String] in
             for pageURL in topURLs {
-                group.addTask { await read(pageURL, maxCharacters: 3500) }
+                group.addTask {
+                    let page = await read(pageURL, maxCharacters: 3500)
+                    guard let page, !page.isEmpty, !CaptchaGateDetector.isBotGateWebContent(page) else {
+                        return nil
+                    }
+                    return page
+                }
             }
             var collected: [String] = []
             for await page in group {

@@ -200,6 +200,7 @@ final class CompanionManager: ObservableObject {
     private var liveCompanionEchoGate = LiveCompanionEchoGate()
     private var lastLiveCompanionUtterance: String?
     private var liveCompanionTurnTask: Task<Void, Never>?
+    private var foregroundDuringDriveTask: Task<Void, Never>?
     private var liveCompanionBargeInTask: Task<Void, Never>?
     private var liveCompanionBargeInActiveForUtterance: Bool = false
     private var liveCompanionLevelCancellable: AnyCancellable?
@@ -7050,8 +7051,41 @@ final class CompanionManager: ObservableObject {
             liveCompanionOverlayModel.lastHeardPreview = "Undoing last step…"
             driveAgentRun?.requestUndoLastStep()
         case .steerDrive(let instruction):
-            liveCompanionOverlayModel.lastHeardPreview = "Steer: \(String(instruction.prefix(56)))"
-            driveAgentRun?.steer(instruction)
+            let snapshot = driveAgentRun?.liveStatusSnapshot()
+            let disposition = DualSystemDispatcher.classify(
+                transcript: instruction,
+                activeTask: snapshot
+            )
+            switch disposition {
+            case .stopBackground:
+                liveCompanionOverlayModel.lastHeardPreview = "Stopped Drive"
+                driveAgentRun?.stop(byTalkPress: true)
+                speechSynthesizer.stopPlayback()
+            case .statusCheck:
+                let statusLine = snapshot?.spokenStatusLine ?? "working on your task right now."
+                liveCompanionOverlayModel.lastHeardPreview = "Status: \(String(statusLine.prefix(52)))"
+                recordConversationExchange(
+                    user: instruction,
+                    assistant: statusLine,
+                    routeLabel: "Background Status",
+                    isLiveCompanion: true,
+                    inputSource: .voice
+                )
+                await speakOnly(statusLine, speakAloud: true)
+                await drainLiveCompanionSpeechIfNeeded()
+                liveCompanionEchoGate.recordSpeechEnded()
+            case .steerBackground(let directive, let requiresFreshReGround):
+                liveCompanionOverlayModel.lastHeardPreview = "Steer: \(String(directive.prefix(56)))"
+                driveAgentRun?.steer(directive, requiresFreshReGround: requiresFreshReGround)
+            case .foregroundConversation(let query):
+                liveCompanionOverlayModel.lastHeardPreview = "Chat: \(String(query.prefix(56)))"
+                handleForegroundConversationDuringDrive(
+                    query: query,
+                    speakAloud: true,
+                    fromLiveCompanion: true,
+                    inputSource: .voice
+                )
+            }
         case .bargeInNewTurn(let transcript):
             if LiveCompanionPolicy.wantsStopLiveCompanion(transcript) {
                 await handleLiveCompanionStopCommand(transcript)
@@ -7078,6 +7112,73 @@ final class CompanionManager: ObservableObject {
             liveCompanionOverlayModel.isSpeaking = false
             syncChatHistoryNotchStatus()
             sendTranscriptToLocalModel(transcript: transcript, fromLiveCompanion: true)
+        }
+    }
+
+    /// Answers a standalone conversational question concurrently in the foreground while a
+    /// background Drive task continues running undisturbed (`DualSystemDispatcher`).
+    private func handleForegroundConversationDuringDrive(
+        query: String,
+        speakAloud: Bool,
+        fromLiveCompanion: Bool,
+        inputSource: ChatInputSource
+    ) {
+        foregroundDuringDriveTask?.cancel()
+        foregroundDuringDriveTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.foregroundDuringDriveTask = nil }
+
+            let chatBackend = self.roleBackend(for: .chat)
+            let responseLanguage = self.effectiveResponseLanguage(for: query)
+            let baseSystem = responseLanguage == .bengali
+                ? "তুমি একজন সংক্ষিপ্ত, সহায়ক ম্যাক সহকারী। ব্যবহারকারীর ব্যাকগ্রাউন্ড কাজ চলমান অবস্থায় এই প্রশ্নের ১–২ বাক্যে সরাসরি বাংলায় উত্তর দাও।"
+                : "You are a concise, helpful Mac assistant. A background desktop task is running simultaneously; answer this standalone foreground question directly in 1–2 brief spoken sentences without mentioning or altering the background task."
+            let messages: [InferenceChatMessage] = [
+                InferenceChatMessage(role: "system", content: baseSystem),
+                InferenceChatMessage(role: "user", content: query),
+            ]
+            do {
+                let target = try await self.resolveTarget(
+                    role: .chat,
+                    backend: chatBackend,
+                    requiresVision: false
+                )
+                let accumulator = AccumulatedTextBox()
+                let result = try await self.streamOnce(
+                    target: target,
+                    role: .chat,
+                    messages: messages,
+                    temperature: 0.4,
+                    maxTokens: 240,
+                    thinkingLevel: .off,
+                    resetSession: true,
+                    turnHeader: "foreground-during-drive",
+                    accumulator: accumulator,
+                    onAccumulated: { _ in }
+                )
+                guard !Task.isCancelled else { return }
+                let reply = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !reply.isEmpty else { return }
+                self.recordConversationExchange(
+                    user: query,
+                    assistant: reply,
+                    routeLabel: "Foreground Chat",
+                    isLiveCompanion: fromLiveCompanion,
+                    inputSource: inputSource
+                )
+                self.lastSpokenAnswer = reply
+                if speakAloud {
+                    await self.speakOnly(reply, speakAloud: true)
+                    if fromLiveCompanion {
+                        await self.drainLiveCompanionSpeechIfNeeded()
+                        self.liveCompanionEchoGate.recordSpeechEnded()
+                    }
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                print("⚠️ Foreground chat during Drive failed: \(error)")
+            }
         }
     }
 
