@@ -164,6 +164,9 @@ public protocol ActionBackend: Sendable {
     /// calls below never make this call. Returns every set that was attempted (empty for an app that
     /// needs no nudge, or without the Accessibility permission). Calling it again after it settled does nothing.
     func beginWebContentAccess(pid: pid_t) async -> [WebContentSetAttempt]
+    /// Bounded variant of `beginWebContentAccess(pid:)` for interactive Drive observations that
+    /// should never stall for the full cold-launch browser nudge window.
+    func beginWebContentAccess(pid: pid_t, budget: TimeInterval) async -> [WebContentSetAttempt]
     /// One bounded look at the front window's tree and what it holds. Nil without the Accessibility permission.
     func walkTelemetry(pid: pid_t, budget: TimeInterval) async -> WalkTelemetry?
     /// The focused window's title and the URL of its web area. Nil when the app has no window or no web area.
@@ -265,6 +268,9 @@ public protocol ActionBackend: Sendable {
 }
 
 extension ActionBackend {
+    public func beginWebContentAccess(pid: pid_t, budget: TimeInterval) async -> [WebContentSetAttempt] {
+        await beginWebContentAccess(pid: pid)
+    }
     public func pageState(pid: pid_t, preferredVideoID: String?) async -> WebPageState? {
         await pageState(pid: pid)
     }

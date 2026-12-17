@@ -645,4 +645,66 @@ final class AXBackendAccelerationTests: XCTestCase {
 
         XCTAssertEqual(outcome, AXSettleOutcome(changed: false, newWindowOpened: false, elapsedMs: 500))
     }
+
+    // MARK: - Viewport-First Interactive Element Prioritization (Safari & Chrome)
+
+    func testPrioritizedInteractiveIndicesReturnsOnlyVisibleFormInputsOverOffScreenLinks() {
+        let windowFrame = CGRect(x: 0, y: 80, width: 1440, height: 820)
+        var items: [(frame: CGRect, role: String, label: String, isEditable: Bool)] = []
+        // 80 off-screen header/body links scrolled above the viewport (y < 0).
+        for i in 0..<80 {
+            items.append((
+                frame: CGRect(x: 40, y: CGFloat(-2200 + i * 24), width: 160, height: 20),
+                role: "AXLink",
+                label: "Header Link \(i)",
+                isEditable: false
+            ))
+        }
+        // 4 visible bottom-of-page contact form elements inside the viewport.
+        let visibleStart = items.count
+        items.append((frame: CGRect(x: 120, y: 260, width: 320, height: 36), role: "AXTextField", label: "Full Name", isEditable: true))
+        items.append((frame: CGRect(x: 120, y: 320, width: 320, height: 36), role: "AXTextField", label: "Email Address", isEditable: true))
+        items.append((frame: CGRect(x: 120, y: 380, width: 320, height: 110), role: "AXTextArea", label: "Message", isEditable: true))
+        items.append((frame: CGRect(x: 120, y: 510, width: 140, height: 40), role: "AXButton", label: "Send Message", isEditable: false))
+
+        let selected = AXBackend.prioritizedInteractiveIndices(
+            items: items,
+            windowFrame: windowFrame,
+            maxElements: 60
+        )
+
+        XCTAssertEqual(selected, [visibleStart, visibleStart + 1, visibleStart + 2, visibleStart + 3])
+    }
+
+    func testPrioritizedInteractiveIndicesPreservesVisibleEditableInputsWhenViewportHasOverSixtyControls() {
+        let windowFrame = CGRect(x: 0, y: 80, width: 1440, height: 820)
+        var items: [(frame: CGRect, role: String, label: String, isEditable: Bool)] = []
+        // 70 visible links at the top of the viewport.
+        for i in 0..<70 {
+            items.append((
+                frame: CGRect(x: CGFloat((i % 7) * 180 + 20), y: CGFloat(100 + (i / 7) * 28), width: 120, height: 20),
+                role: "AXLink",
+                label: "Link \(i)",
+                isEditable: false
+            ))
+        }
+        // 3 visible editable fields near the bottom of the same viewport.
+        let nameIdx = items.count
+        items.append((frame: CGRect(x: 120, y: 620, width: 300, height: 32), role: "AXTextField", label: "Full Name", isEditable: true))
+        let emailIdx = items.count
+        items.append((frame: CGRect(x: 120, y: 670, width: 300, height: 32), role: "AXTextField", label: "Email Address", isEditable: true))
+        let msgIdx = items.count
+        items.append((frame: CGRect(x: 120, y: 720, width: 300, height: 80), role: "AXTextArea", label: "Message", isEditable: true))
+
+        let selected = AXBackend.prioritizedInteractiveIndices(
+            items: items,
+            windowFrame: windowFrame,
+            maxElements: 60
+        )
+
+        XCTAssertEqual(selected.count, 60)
+        XCTAssertTrue(selected.contains(nameIdx))
+        XCTAssertTrue(selected.contains(emailIdx))
+        XCTAssertTrue(selected.contains(msgIdx))
+    }
 }

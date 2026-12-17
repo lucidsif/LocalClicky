@@ -331,18 +331,13 @@ final class DriveAgentRun: AgentWorld {
             if (initialHost?.isEmpty ?? true),
                initialPid != 0,
                let bundleID = initialBundleID,
-               Self.isBrowser(bundleIdentifier: bundleID) {
-                if let initialPrefetch,
-                   initialPrefetch.pid == initialPid,
-                   let prefetchedHost = initialPrefetch.pageHost {
-                    let ageSeconds = Double(DispatchTime.now().uptimeNanoseconds &- initialPrefetch.capturedAtNanoseconds) / 1_000_000_000.0
-                    if ageSeconds >= 0 && ageSeconds <= SpeculativePrefetchPolicy.maxReuseAgeSeconds {
-                        initialHost = prefetchedHost
-                    }
-                }
-                if (initialHost?.isEmpty ?? true),
-                   let pageURL = await self.backend.pageState(pid: initialPid)?.pageURL {
-                    initialHost = RiskGate.host(of: pageURL)
+               Self.isBrowser(bundleIdentifier: bundleID),
+               let initialPrefetch,
+               initialPrefetch.pid == initialPid,
+               let prefetchedHost = initialPrefetch.pageHost {
+                let ageSeconds = Double(DispatchTime.now().uptimeNanoseconds &- initialPrefetch.capturedAtNanoseconds) / 1_000_000_000.0
+                if ageSeconds >= 0 && ageSeconds <= SpeculativePrefetchPolicy.maxReuseAgeSeconds {
+                    initialHost = prefetchedHost
                 }
             }
             self.panel.setActiveSkillName(
@@ -648,10 +643,7 @@ final class DriveAgentRun: AgentWorld {
             pendingInitialPrefetch = nil
         }
 
-        if pid != 0, WebPageReading.needsAssistiveClientNudge(bundleIdentifier: frontBundleID) {
-            await ensureWebContentAccess(pid: pid)
-        }
-
+        let needsWebNudge = pid != 0 && WebPageReading.needsAssistiveClientNudge(bundleIdentifier: frontBundleID)
         let windowFrame = pid != 0 ? await backend.focusedWindowFrame(pid: pid) : nil
         lastWindowFrame = windowFrame
 
@@ -746,6 +738,9 @@ final class DriveAgentRun: AgentWorld {
         }()
         async let elementsTask: [ScreenElement] = {
             guard pid != 0 else { return [] }
+            if needsWebNudge {
+                await self.ensureWebContentAccess(pid: pid)
+            }
             return await actionBackend.interactiveElements(pid: pid, budget: 0.35)
         }()
 
@@ -1436,11 +1431,13 @@ final class DriveAgentRun: AgentWorld {
             }
             let canSetValue = matchedElement?.canSetValue ?? false
             let canPress = matchedElement != nil
+            let isBrowserApp = BackgroundDrivePolicy.isBrowser(bundleID: lastFrontBundleID)
             return DriveForeground.needs(
                 action,
                 hasTarget: target != nil,
                 canSetValue: canSetValue,
-                canPress: canPress
+                canPress: canPress,
+                isBrowser: isBrowserApp
             )
         case .key, .openApp, .openURL, .wait, .waitUntil, .askUser, .done:
             let matchedElement = cachedScreenElement(for: target)
@@ -1565,9 +1562,9 @@ final class DriveAgentRun: AgentWorld {
                     pid: postActionPid,
                     baselineSignature: baselineSignature,
                     baselineWindowIDs: baselineWindowIDs,
-                    stabilityMs: 60,
-                    noChangeFastExitMs: 120,
-                    maxWaitMs: 350
+                    stabilityMs: 30,
+                    noChangeFastExitMs: 45,
+                    maxWaitMs: 120
                 )
             } else {
                 _ = await backend.waitUntilSettled(
@@ -1747,7 +1744,8 @@ final class DriveAgentRun: AgentWorld {
             return .unverifiable
 
         case .typeRef(_, let text, _):
-            if !foreground, let element = cachedScreenElement(for: target), element.canSetValue {
+            let isBrowserApp = BackgroundDrivePolicy.isBrowser(bundleID: lastFrontBundleID)
+            if !foreground, !isBrowserApp, let element = cachedScreenElement(for: target), element.canSetValue {
                 return await backend.type(text, into: element)
             }
             if !foreground {
@@ -1781,8 +1779,23 @@ final class DriveAgentRun: AgentWorld {
                     return .noop
                 }
             }
+            let liveElement = cachedScreenElement(for: target)
+            let liveBefore: ScreenElement? = if let liveElement {
+                await backend.readBack(liveElement)
+            } else {
+                nil
+            }
+            if DriveFormTypeVerifier.alreadyMatches(liveValue: liveBefore?.value, intendedText: text) {
+                return .confirmed
+            }
+            let liveClickPoint: CGPoint? = {
+                if let frame = liveBefore?.frame, frame.width >= 4, frame.height >= 4 {
+                    return CGPoint(x: frame.midX, y: frame.midY)
+                }
+                return lastClickCGPoint ?? target.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) }
+            }()
             await activateTargetAppIfNeeded()
-            if let point = lastClickCGPoint ?? target.map({ CGPoint(x: $0.frame.midX, y: $0.frame.midY) }) {
+            if let point = liveClickPoint {
                 ghost.show(atCGGlobalPoint: point, isDryRun: isDryRun)
                 isExecutingForegroundMouseAction = true
                 await Task.detached(priority: .userInitiated) {
@@ -1790,15 +1803,43 @@ final class DriveAgentRun: AgentWorld {
                 }.value
                 interlockMonitor.resetMouseBaseline()
                 isExecutingForegroundMouseAction = false
-                try? await Task.sleep(nanoseconds: 120_000_000)
+                try? await Task.sleep(nanoseconds: 90_000_000)
+            }
+            if isBrowserApp,
+               liveElement?.role == "AXTextField",
+               let existing = liveBefore?.value?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !existing.isEmpty {
+                _ = await Task.detached(priority: .userInitiated) {
+                    DriveInputExecutor.press(KeyCombo("cmd+a"))
+                }.value
+                try? await Task.sleep(nanoseconds: 35_000_000)
             }
             await Task.detached(priority: .userInitiated) {
                 DriveInputExecutor.type(text)
             }.value
+            if let liveElement, liveElement.canSetValue {
+                try? await Task.sleep(nanoseconds: 55_000_000)
+                var liveAfter = await backend.readBack(liveElement)
+                if !DriveFormTypeVerifier.didLand(
+                    beforeValue: liveBefore?.value,
+                    afterValue: liveAfter?.value,
+                    intendedText: text
+                ) {
+                    try? await Task.sleep(nanoseconds: 85_000_000)
+                    liveAfter = await backend.readBack(liveElement)
+                }
+                return DriveFormTypeVerifier.classifyForegroundTypeOutcome(
+                    hadReadableSettableElement: liveBefore != nil || liveAfter != nil,
+                    beforeValue: liveBefore?.value,
+                    afterValue: liveAfter?.value,
+                    intendedText: text
+                )
+            }
             return .unverifiable
 
         case .type(let text, _):
-            if !foreground, let element = cachedScreenElement(for: target), element.canSetValue {
+            let isBrowserApp = BackgroundDrivePolicy.isBrowser(bundleID: lastFrontBundleID)
+            if !foreground, !isBrowserApp, let element = cachedScreenElement(for: target), element.canSetValue {
                 return await backend.type(text, into: element)
             }
             if !foreground {
@@ -1815,10 +1856,37 @@ final class DriveAgentRun: AgentWorld {
                     return .noop
                 }
             }
+            let liveElement = cachedScreenElement(for: target)
+            let liveBefore: ScreenElement? = if let liveElement {
+                await backend.readBack(liveElement)
+            } else {
+                nil
+            }
+            if DriveFormTypeVerifier.alreadyMatches(liveValue: liveBefore?.value, intendedText: text) {
+                return .confirmed
+            }
             await activateTargetAppIfNeeded()
             await Task.detached(priority: .userInitiated) {
                 DriveInputExecutor.type(text)
             }.value
+            if let liveElement, liveElement.canSetValue {
+                try? await Task.sleep(nanoseconds: 55_000_000)
+                var liveAfter = await backend.readBack(liveElement)
+                if !DriveFormTypeVerifier.didLand(
+                    beforeValue: liveBefore?.value,
+                    afterValue: liveAfter?.value,
+                    intendedText: text
+                ) {
+                    try? await Task.sleep(nanoseconds: 85_000_000)
+                    liveAfter = await backend.readBack(liveElement)
+                }
+                return DriveFormTypeVerifier.classifyForegroundTypeOutcome(
+                    hadReadableSettableElement: liveBefore != nil || liveAfter != nil,
+                    beforeValue: liveBefore?.value,
+                    afterValue: liveAfter?.value,
+                    intendedText: text
+                )
+            }
             return .unverifiable
 
         case .key(let combo):
@@ -2695,7 +2763,7 @@ final class DriveAgentRun: AgentWorld {
     private func ensureWebContentAccess(pid: pid_t) async {
         guard !accessBegunPids.contains(pid) else { return }
         accessBegunPids.insert(pid)
-        _ = await backend.beginWebContentAccess(pid: pid)
+        _ = await backend.beginWebContentAccess(pid: pid, budget: 0.6)
     }
 
     private func endAllWebContentAccess() {

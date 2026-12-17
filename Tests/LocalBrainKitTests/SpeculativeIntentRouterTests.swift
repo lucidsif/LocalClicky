@@ -212,7 +212,9 @@ final class SpeculativeIntentRouterTests: XCTestCase {
             )
         )
 
-        // Fresh match within <= 3.0s is reusable.
+        let maxReuseNs = UInt64(SpeculativeIntentRouter.maxReuseAgeSeconds * 1_000_000_000)
+
+        // Fresh match within <= maxReuseAgeSeconds is reusable.
         XCTAssertTrue(
             SpeculativeIntentRouter.canReuseShortlist(
                 snapshot: exportPDFSnapshot,
@@ -224,16 +226,16 @@ final class SpeculativeIntentRouterTests: XCTestCase {
             SpeculativeIntentRouter.canReuseShortlist(
                 snapshot: exportPDFSnapshot,
                 finalTranscript: "click export pdf",
-                nowNanoseconds: capturedAt + 3_000_000_000
+                nowNanoseconds: capturedAt + maxReuseNs
             )
         )
 
-        // Expired (> 3.0s) or clock skew (now < captured) is rejected.
+        // Expired (> maxReuseAgeSeconds) or clock skew (now < captured) is rejected.
         XCTAssertFalse(
             SpeculativeIntentRouter.canReuseShortlist(
                 snapshot: exportPDFSnapshot,
                 finalTranscript: "click export pdf",
-                nowNanoseconds: capturedAt + 3_000_000_001
+                nowNanoseconds: capturedAt + maxReuseNs + 1
             )
         )
         XCTAssertFalse(

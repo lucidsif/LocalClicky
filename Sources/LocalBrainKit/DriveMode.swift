@@ -210,14 +210,87 @@ public enum DriveModelInput {
 
 /// Whether a step needs the real keys or mouse. The loop asks for the foreground card when this is true.
 public enum DriveForeground {
-    public static func needs(_ action: AgentAction, hasTarget: Bool, canSetValue: Bool, canPress: Bool = true) -> Bool {
+    public static func needs(
+        _ action: AgentAction,
+        hasTarget: Bool,
+        canSetValue: Bool,
+        canPress: Bool = true,
+        isBrowser: Bool = false
+    ) -> Bool {
         switch action {
         case .click, .clickRef: return !(hasTarget && canPress)
         case .doubleClick, .rightClick: return true
-        case .type, .typeRef: return !(hasTarget && canSetValue)
+        case .type, .typeRef:
+            // Web form inputs in browsers (Chrome, Safari, Arc, Firefox, etc.) frequently report
+            // AXValue as settable while ignoring AXUIElementSetAttributeValue or failing to fire
+            // DOM/React focus/input/change listeners. Always use real focus-click + keystrokes in browsers.
+            if isBrowser { return true }
+            return !(hasTarget && canSetValue)
         case .key, .scroll, .scrollAt, .drag, .hover: return true
         case .menu, .openApp, .openURL, .wait, .waitUntil, .askUser, .done: return false
         }
+    }
+}
+
+/// Pure readback verification rules for foreground form-field typing (`type_ref` / `type`),
+/// enabling idempotent retries and 1-turn multi-field batch continuation on `.confirmed`.
+public enum DriveFormTypeVerifier: Sendable {
+    /// True when the field's live value already matches `intendedText` (trimmed, case-insensitive),
+    /// preventing duplicate concatenation on retries.
+    public static func alreadyMatches(liveValue: String?, intendedText: String) -> Bool {
+        let intended = intendedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !intended.isEmpty,
+              let live = liveValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !live.isEmpty else {
+            return false
+        }
+        return live.caseInsensitiveCompare(intended) == .orderedSame
+    }
+
+    /// True when typing `intendedText` visibly landed in the field between `beforeValue` and `afterValue`.
+    public static func didLand(beforeValue: String?, afterValue: String?, intendedText: String) -> Bool {
+        let intended = intendedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !intended.isEmpty,
+              let afterRaw = afterValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !afterRaw.isEmpty else {
+            return false
+        }
+        let beforeRaw = beforeValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if afterRaw.caseInsensitiveCompare(intended) == .orderedSame {
+            return true
+        }
+        guard afterRaw != beforeRaw else {
+            return false
+        }
+        if afterRaw.lowercased().contains(intended.lowercased()) {
+            return true
+        }
+        // Formatted inputs (phone numbers, dates, currency masks) may transform punctuation while growing.
+        let intendedAlphaNum = intended.filter { $0.isLetter || $0.isNumber }.lowercased()
+        let afterAlphaNum = afterRaw.filter { $0.isLetter || $0.isNumber }.lowercased()
+        if !intendedAlphaNum.isEmpty, afterAlphaNum.contains(intendedAlphaNum) {
+            return true
+        }
+        return false
+    }
+
+    /// Maps live before/after AX readback values to an `ActionEffect` for foreground typing.
+    public static func classifyForegroundTypeOutcome(
+        hadReadableSettableElement: Bool,
+        beforeValue: String?,
+        afterValue: String?,
+        intendedText: String
+    ) -> ActionEffect {
+        guard hadReadableSettableElement else { return .unverifiable }
+        if didLand(beforeValue: beforeValue, afterValue: afterValue, intendedText: intendedText) {
+            return .confirmed
+        }
+        let beforeTrimmed = beforeValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let afterTrimmed = afterValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if afterTrimmed == beforeTrimmed {
+            return .noop
+        }
+        return afterTrimmed.count > beforeTrimmed.count ? .partial : .noop
     }
 }
 

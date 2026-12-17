@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Acme Widgets — Tall Page &amp; Contact Form Test Fixture</title>
+  <style>
+    :root { color-scheme: light dark; font-family: -apple-system, BlinkMacSystemFont, sans-serif; }
+    body { max-width: 860px; margin: 0 auto; padding: 24px 20px 120px; line-height: 1.55; }
+    nav, .link-grid { display: flex; flex-wrap: wrap; gap: 10px; margin: 16px 0 32px; }
+    nav a, .link-grid a { padding: 6px 12px; border: 1px solid #8884; border-radius: 6px; text-decoration: none; color: inherit; }
+    section.filler { min-height: 520px; padding: 24px; margin: 24px 0; border: 1px solid #8883; border-radius: 12px; }
+    form { display: grid; gap: 16px; padding: 24px; border: 2px solid #2563eb; border-radius: 14px; margin-top: 40px; }
+    .field { display: grid; gap: 6px; }
+    label { font-weight: 600; }
+    input, textarea, select { padding: 10px 12px; font-size: 16px; border: 1px solid #8886; border-radius: 8px; }
+    button[type="submit"] { justify-self: start; padding: 10px 20px; font-size: 16px; font-weight: 600; border-radius: 8px; border: none; background: #2563eb; color: #fff; cursor: pointer; }
+    #telemetry { margin-top: 16px; padding: 12px; border-radius: 8px; background: #8881; font-family: ui-monospace, monospace; font-size: 13px; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Acme Widgets</h1>
+    <p>Fictional offline test page for Safari &amp; Chrome Drive form-fill verification (zero external traffic).</p>
+    <nav aria-label="Primary">
+      <a href="#features">Features</a>
+      <a href="#pricing">Pricing</a>
+      <a href="#faq">FAQ</a>
+      <a href="#contact">Contact Form</a>
+    </nav>
+  </header>
+
+  <section id="features" class="filler">
+    <h2>Above-the-Fold Navigation &amp; Feature Links (Stress-Tests Viewport AX Pruning)</h2>
+    <p>This section intentionally includes 60+ links above the contact form to verify Safari and Chrome AX walks skip off-screen links when scrolled down.</p>
+    <div class="link-grid" id="filler-links"></div>
+  </section>
+
+  <section id="pricing" class="filler">
+    <h2>Pricing Tiers</h2>
+    <p>Starter, Growth, and Enterprise fictional tiers for scroll depth testing.</p>
+  </section>
+
+  <section id="faq" class="filler">
+    <h2>Frequently Asked Questions</h2>
+    <p>Scroll down to reach the contact form at the bottom of the page.</p>
+  </section>
+
+  <section id="contact">
+    <h2>Contact Acme Widgets</h2>
+    <form id="contact-form" novalidate>
+      <div class="field">
+        <label for="full-name">Full Name</label>
+        <input id="full-name" name="name" type="text" placeholder="e.g. Jordan Avery" autocomplete="off" />
+      </div>
+      <div class="field">
+        <label for="email-address">Email Address</label>
+        <input id="email-address" name="email" type="email" placeholder="e.g. jordan@acme-widgets.example" autocomplete="off" />
+      </div>
+      <div class="field">
+        <label for="topic">Topic</label>
+        <select id="topic" name="topic">
+          <option value="general">General Inquiry</option>
+          <option value="audit">Accessibility Audit</option>
+          <option value="support">Technical Support</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="message-body">Message</label>
+        <textarea id="message-body" name="message" rows="4" placeholder="Tell us about your project"></textarea>
+      </div>
+      <button type="submit">Send Message</button>
+    </form>
+    <div id="telemetry" aria-live="polite">DOM input events: name=0, email=0, message=0 | submitted=false</div>
+  </section>
+
+  <script>
+    const grid = document.getElementById('filler-links');
+    for (let i = 1; i <= 64; i++) {
+      const a = document.createElement('a');
+      a.href = '#section-' + i;
+      a.textContent = 'Feature Link ' + i;
+      grid.appendChild(a);
+    }
+
+    const counts = { name: 0, email: 0, message: 0 };
+    let submitted = false;
+    const telemetry = document.getElementById('telemetry');
+    function updateTelemetry() {
+      const nameVal = document.getElementById('full-name').value;
+      const emailVal = document.getElementById('email-address').value;
+      const msgVal = document.getElementById('message-body').value;
+      telemetry.textContent =
+        `DOM input events: name=${counts.name}, email=${counts.email}, message=${counts.message} | submitted=${submitted}\n` +
+        `Values: name=${JSON.stringify(nameVal)} | email=${JSON.stringify(emailVal)} | message=${JSON.stringify(msgVal)}`;
+    }
+    document.getElementById('full-name').addEventListener('input', () => { counts.name += 1; updateTelemetry(); });
+    document.getElementById('email-address').addEventListener('input', () => { counts.email += 1; updateTelemetry(); });
+    document.getElementById('message-body').addEventListener('input', () => { counts.message += 1; updateTelemetry(); });
+    document.getElementById('contact-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      submitted = true;
+      updateTelemetry();
+    });
+  </script>
+</body>
+</html>

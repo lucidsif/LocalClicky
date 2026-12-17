@@ -18,12 +18,27 @@ public enum ComputerUseIntent {
     private static let leadIns = [
         "hey clicky, ", "hey clicky ", "clicky, ", "clicky ",
         "can you please ", "could you please ", "would you please ",
+        "can you help me ", "could you help me ", "would you help me ",
         "can you ", "could you ", "would you ",
+        "help me ",
         "i want you to ", "i'd like you to ", "i would like you to ",
         "please ",
+        "i'm on this page, ", "i'm on this page ",
+        "i'm on a page, ", "i'm on a page ",
+        "i am on this page, ", "i am on this page ",
         "on this page, ", "on this page ",
         "on the page, ", "on the page ",
+        "on this website, ", "on this website ",
+        "on this site, ", "on this site ",
+        "at this website, ", "at this website ",
+        "at this site, ", "at this site ",
         "here, ",
+        "hey, ", "hey ",
+        "okay, ", "okay ",
+        "ok, ", "ok ",
+        "so, ", "so ",
+        "now, ", "now ",
+        "just ",
     ]
 
     /// Natural action phrases that work either bare ("do this for me") or followed
@@ -241,17 +256,21 @@ public enum ComputerUseIntent {
     }
 
     private static func containsFormFillingImperativeClause(_ stripped: String) -> Bool {
+        let mentionsForm = stripped.range(of: #"\bforms?\b"#, options: .regularExpression) != nil
         var remaining = stripped
         while !remaining.isEmpty {
             let clause: String
             if let (head, tail) = splitFirstCompound(remaining) {
                 clause = head
                 remaining = tail
+            } else if let commaRange = remaining.range(of: ", ") {
+                clause = String(remaining[..<commaRange.lowerBound])
+                remaining = String(remaining[commaRange.upperBound...])
             } else {
                 clause = remaining
                 remaining = ""
             }
-            if isFormFillingClause(clause) {
+            if isFormFillingClause(clause, fullTextMentionsForm: mentionsForm) {
                 return true
             }
         }
@@ -260,7 +279,7 @@ public enum ComputerUseIntent {
             var searchStart = stripped.startIndex
             while let toRange = stripped.range(of: " to ", range: searchStart..<stripped.endIndex) {
                 let tail = String(stripped[toRange.upperBound...])
-                if isFormFillingClause(tail) {
+                if isFormFillingClause(tail, fullTextMentionsForm: mentionsForm) {
                     return true
                 }
                 searchStart = toRange.upperBound
@@ -270,12 +289,15 @@ public enum ComputerUseIntent {
         return false
     }
 
-    private static func isFormFillingClause(_ clause: String) -> Bool {
+    private static func isFormFillingClause(_ clause: String, fullTextMentionsForm: Bool = false) -> Bool {
         let trimmed = clause.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".,!?")))
         guard !trimmed.isEmpty else { return false }
         for prefix in ["fill out ", "fill in "] where trimmed.hasPrefix(prefix) {
             let remainder = String(trimmed.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
             return !remainder.isEmpty
+        }
+        if fullTextMentionsForm && (trimmed == "fill it out" || trimmed == "fill it in" || trimmed.hasPrefix("fill it out ") || trimmed.hasPrefix("fill it in ")) {
+            return true
         }
         let formVerbs = ["fill ", "complete ", "submit "]
         if formVerbs.contains(where: trimmed.hasPrefix) {

@@ -19,6 +19,8 @@ final class LiveCompanionOverlayModel: ObservableObject {
     @Published var isListening: Bool = false
     @Published var isSpeaking: Bool = false
     @Published var isThinking: Bool = false
+    @Published var isFullDuplex: Bool = true
+    @Published var isAECActive: Bool = false
     @Published var watchScreen: Bool = true
     @Published var audioLevel: CGFloat = 0
     @Published var callsUsed: Int = 0
@@ -92,11 +94,11 @@ struct LiveCompanionOverlayView: View {
     private var statusSubtitle: String {
         var parts: [String] = []
         if model.isSpeaking {
-            parts.append("Speaking…")
+            parts.append(model.isFullDuplex ? "Speaking · Interruptible" : "Speaking…")
         } else if model.isThinking {
             parts.append("Thinking…")
         } else if model.isListening {
-            parts.append("Listening")
+            parts.append(model.isFullDuplex ? (model.isAECActive ? "Full-Duplex · AEC" : "Full-Duplex") : "Listening")
         } else {
             parts.append("Paused")
         }

@@ -2252,10 +2252,11 @@ enum CUABench {
                 finalTranscript: "click the Export PDF button",
                 nowNanoseconds: capturedAtNs + 1_000_000_000
             )
+            let expiredOffsetNs = UInt64((SpeculativeIntentRouter.maxReuseAgeSeconds + 1.0) * 1_000_000_000)
             let reuseExpired = SpeculativeIntentRouter.canReuseShortlist(
                 snapshot: snapshot,
                 finalTranscript: "click the Export PDF button",
-                nowNanoseconds: capturedAtNs + 4_000_000_000
+                nowNanoseconds: capturedAtNs + expiredOffsetNs
             )
             let reuseAddedTokens = SpeculativeIntentRouter.canReuseShortlist(
                 snapshot: snapshot,

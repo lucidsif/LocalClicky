@@ -11,7 +11,7 @@ import Foundation
 public enum SpeculativePrefetchPolicy: Sendable {
     /// Maximum age of a key-press prefetch that Drive Step 1 may reuse without
     /// re-capturing or re-walking Accessibility.
-    public static let maxReuseAgeSeconds: Double = 3.0
+    public static let maxReuseAgeSeconds: Double = 8.0
 
     /// Bounded budget for the speculative read-only Accessibility tree walk.
     public static let axWalkBudgetSeconds: Double = 0.30

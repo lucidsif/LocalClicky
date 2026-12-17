@@ -55,6 +55,7 @@ enum AdvocateAudioListenerError: LocalizedError {
 final class AdvocateAudioListener: ObservableObject {
     @Published private(set) var isListening = false
     @Published private(set) var currentLevel: CGFloat = 0
+    @Published private(set) var isVoiceProcessingActive = false
 
     private static let targetSampleRate: Double = 16_000
     private static let targetSampleRateInt = 16_000
@@ -74,6 +75,8 @@ final class AdvocateAudioListener: ObservableObject {
     private let engineController = EngineController()
     private var activeRunID = UUID()
     private var pendingPermissionTask: Task<Void, Never>?
+    private var storedEnableVoiceProcessingAEC = false
+    private var storedOnSpeechOnset: (@MainActor (Float, TimeInterval) -> Void)?
     private var storedOnSegmentReady: (@MainActor (AdvocateAudioSegment) -> Void)?
     private var storedOnError: (@MainActor (String) -> Void)?
 
@@ -82,6 +85,8 @@ final class AdvocateAudioListener: ObservableObject {
     }
 
     func start(
+        enableVoiceProcessingAEC: Bool = false,
+        onSpeechOnset: (@MainActor (Float, TimeInterval) -> Void)? = nil,
         onSegmentReady: @escaping @MainActor (AdvocateAudioSegment) -> Void,
         onError: @escaping @MainActor (String) -> Void
     ) throws {
@@ -90,6 +95,8 @@ final class AdvocateAudioListener: ObservableObject {
 
         let runID = UUID()
         activeRunID = runID
+        storedEnableVoiceProcessingAEC = enableVoiceProcessingAEC
+        storedOnSpeechOnset = onSpeechOnset
         storedOnSegmentReady = onSegmentReady
         storedOnError = onError
 
@@ -98,6 +105,8 @@ final class AdvocateAudioListener: ObservableObject {
             do {
                 try startCaptureEngine(
                     runID: runID,
+                    enableVoiceProcessingAEC: enableVoiceProcessingAEC,
+                    onSpeechOnset: onSpeechOnset,
                     onSegmentReady: onSegmentReady,
                     onError: onError
                 )
@@ -122,6 +131,8 @@ final class AdvocateAudioListener: ObservableObject {
                 do {
                     try self.startCaptureEngine(
                         runID: runID,
+                        enableVoiceProcessingAEC: enableVoiceProcessingAEC,
+                        onSpeechOnset: onSpeechOnset,
                         onSegmentReady: onSegmentReady,
                         onError: onError
                     )
@@ -146,20 +157,37 @@ final class AdvocateAudioListener: ObservableObject {
         activeRunID = UUID()
         pendingPermissionTask?.cancel()
         pendingPermissionTask = nil
+        storedEnableVoiceProcessingAEC = false
+        storedOnSpeechOnset = nil
         storedOnSegmentReady = nil
         storedOnError = nil
 
         engineController.tearDown()
 
         isListening = false
+        isVoiceProcessingActive = false
         currentLevel = 0
     }
 
     private func startCaptureEngine(
         runID: UUID,
+        enableVoiceProcessingAEC: Bool,
+        onSpeechOnset: (@MainActor (Float, TimeInterval) -> Void)?,
         onSegmentReady: @escaping @MainActor (AdvocateAudioSegment) -> Void,
         onError: @escaping @MainActor (String) -> Void
     ) throws {
+        let speechOnsetHandler: (@Sendable (Float, TimeInterval) -> Void)?
+        if onSpeechOnset != nil {
+            speechOnsetHandler = { [weak self] rms, duration in
+                Task { @MainActor [weak self] in
+                    guard let self, self.isListening, self.activeRunID == runID else { return }
+                    self.storedOnSpeechOnset?(rms, duration)
+                }
+            }
+        } else {
+            speechOnsetHandler = nil
+        }
+
         let pipeline = AudioSegmentVADPipeline(
             source: .microphone,
             targetSampleRate: Self.targetSampleRate,
@@ -172,12 +200,14 @@ final class AdvocateAudioListener: ObservableObject {
             silenceHangDurationSeconds: Self.silenceHangDurationSeconds,
             maxUtteranceDurationSeconds: Self.maxUtteranceDurationSeconds,
             minClipDurationSeconds: Self.minClipDurationSeconds,
+            onsetNotifyDurationSeconds: FullDuplexPolicy.minOnsetDurationSeconds,
             onLevelUpdate: { [weak self] boostedLevel in
                 Task { @MainActor [weak self] in
                     guard let self, self.isListening, self.activeRunID == runID else { return }
                     self.currentLevel = max(boostedLevel, self.currentLevel * 0.72)
                 }
             },
+            onSpeechOnset: speechOnsetHandler,
             onSegmentReady: { [weak self] segment in
                 Task { @MainActor [weak self] in
                     guard let self, self.isListening, self.activeRunID == runID else { return }
@@ -186,8 +216,9 @@ final class AdvocateAudioListener: ObservableObject {
             }
         )
 
-        try engineController.start(
+        let aecActive = try engineController.start(
             pipeline: pipeline,
+            enableVoiceProcessingAEC: enableVoiceProcessingAEC,
             onConfigurationChange: { [weak self] in
                 Task { @MainActor [weak self] in
                     self?.handleAudioConfigurationChange(for: runID)
@@ -196,6 +227,7 @@ final class AdvocateAudioListener: ObservableObject {
         )
 
         isListening = true
+        isVoiceProcessingActive = aecActive
         currentLevel = 0
     }
 
@@ -211,6 +243,8 @@ final class AdvocateAudioListener: ObservableObject {
         do {
             try startCaptureEngine(
                 runID: runID,
+                enableVoiceProcessingAEC: storedEnableVoiceProcessingAEC,
+                onSpeechOnset: storedOnSpeechOnset,
                 onSegmentReady: onSegmentReady,
                 onError: onError
             )
@@ -250,6 +284,7 @@ private extension AdvocateAudioListener {
         private let lock = NSLock()
         private let audioEngine = AVAudioEngine()
         private var hasInstalledTap = false
+        private var voiceProcessingEnabled = false
         private var activePipeline: AudioSegmentVADPipeline?
         private var configObserver: NSObjectProtocol?
 
@@ -261,8 +296,9 @@ private extension AdvocateAudioListener {
 
         func start(
             pipeline: AudioSegmentVADPipeline,
+            enableVoiceProcessingAEC: Bool,
             onConfigurationChange: @escaping @Sendable () -> Void
-        ) throws {
+        ) throws -> Bool {
             lock.lock()
             defer { lock.unlock() }
 
@@ -277,6 +313,25 @@ private extension AdvocateAudioListener {
                 audioEngine.stop()
             }
             audioEngine.reset()
+
+            var aecActive = false
+            if enableVoiceProcessingAEC {
+                do {
+                    try inputNode.setVoiceProcessingEnabled(true)
+                    let aecFormat = inputNode.outputFormat(forBus: 0)
+                    if aecFormat.sampleRate > 0, aecFormat.channelCount > 0 {
+                        aecActive = true
+                        voiceProcessingEnabled = true
+                    } else {
+                        try? inputNode.setVoiceProcessingEnabled(false)
+                        audioEngine.reset()
+                    }
+                } catch {
+                    print("🎙️ Voice Processing AEC unavailable on current audio device; falling back to standard input: \(error.localizedDescription)")
+                    try? inputNode.setVoiceProcessingEnabled(false)
+                    audioEngine.reset()
+                }
+            }
 
             let inputFormat = inputNode.outputFormat(forBus: 0)
             guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
@@ -299,6 +354,10 @@ private extension AdvocateAudioListener {
                 inputNode.removeTap(onBus: 0)
                 hasInstalledTap = false
                 activePipeline = nil
+                if voiceProcessingEnabled {
+                    try? inputNode.setVoiceProcessingEnabled(false)
+                    voiceProcessingEnabled = false
+                }
                 audioEngine.stop()
                 audioEngine.reset()
                 throw error
@@ -311,6 +370,7 @@ private extension AdvocateAudioListener {
             ) { _ in
                 onConfigurationChange()
             }
+            return aecActive
         }
 
         func tearDown() {
@@ -337,6 +397,11 @@ private extension AdvocateAudioListener {
                 audioEngine.stop()
             }
 
+            if voiceProcessingEnabled {
+                try? audioEngine.inputNode.setVoiceProcessingEnabled(false)
+                voiceProcessingEnabled = false
+            }
+
             audioEngine.reset()
         }
     }
@@ -360,8 +425,10 @@ internal final class AudioSegmentVADPipeline: @unchecked Sendable {
     private let silenceHangSamples: Int
     private let maxUtteranceSamples: Int
     private let minClipSamples: Int
+    private let onsetNotifySamples: Int
 
     private let onLevelUpdate: @Sendable (CGFloat) -> Void
+    private let onSpeechOnset: (@Sendable (Float, TimeInterval) -> Void)?
     private let onSegmentReady: @Sendable (AdvocateAudioSegment) -> Void
 
     private var isInvalidated = false
@@ -370,6 +437,8 @@ internal final class AudioSegmentVADPipeline: @unchecked Sendable {
     private var isInSpeech = false
     private var speechSampleCount = 0
     private var trailingSilenceSampleCount = 0
+    private var peakSpeechRMS: Float = 0
+    private var hasNotifiedOnset = false
     private var lastLevelDispatchTime: CFAbsoluteTime = 0
 
     private static let bytesPerSample = MemoryLayout<Int16>.size
@@ -387,7 +456,9 @@ internal final class AudioSegmentVADPipeline: @unchecked Sendable {
         silenceHangDurationSeconds: TimeInterval = 0.65,
         maxUtteranceDurationSeconds: TimeInterval = 9.0,
         minClipDurationSeconds: TimeInterval = 0.32,
+        onsetNotifyDurationSeconds: TimeInterval = FullDuplexPolicy.minOnsetDurationSeconds,
         onLevelUpdate: @escaping @Sendable (CGFloat) -> Void,
+        onSpeechOnset: (@Sendable (Float, TimeInterval) -> Void)? = nil,
         onSegmentReady: @escaping @Sendable (AdvocateAudioSegment) -> Void
     ) {
         self.source = source
@@ -402,7 +473,9 @@ internal final class AudioSegmentVADPipeline: @unchecked Sendable {
         self.silenceHangSamples = Int((silenceHangDurationSeconds * targetSampleRate).rounded())
         self.maxUtteranceSamples = Int((maxUtteranceDurationSeconds * targetSampleRate).rounded())
         self.minClipSamples = Int((minClipDurationSeconds * targetSampleRate).rounded())
+        self.onsetNotifySamples = max(1, Int((onsetNotifyDurationSeconds * targetSampleRate).rounded()))
         self.onLevelUpdate = onLevelUpdate
+        self.onSpeechOnset = onSpeechOnset
         self.onSegmentReady = onSegmentReady
     }
 
@@ -414,6 +487,8 @@ internal final class AudioSegmentVADPipeline: @unchecked Sendable {
         isInSpeech = false
         speechSampleCount = 0
         trailingSilenceSampleCount = 0
+        peakSpeechRMS = 0
+        hasNotifiedOnset = false
         lock.unlock()
     }
 
@@ -458,17 +533,19 @@ internal final class AudioSegmentVADPipeline: @unchecked Sendable {
     private struct IngestOutcome {
         let stillValid: Bool
         let levelToReport: CGFloat?
+        let speechOnset: (rms: Float, duration: TimeInterval)?
         let finalizedPCMData: Data?
     }
 
     private func ingestPCM16Locked(_ pcm16Chunk: Data) -> IngestOutcome {
         let chunkSampleCount = pcm16Chunk.count / Self.bytesPerSample
         guard chunkSampleCount > 0 else {
-            return IngestOutcome(stillValid: !isInvalidated, levelToReport: nil, finalizedPCMData: nil)
+            return IngestOutcome(stillValid: !isInvalidated, levelToReport: nil, speechOnset: nil, finalizedPCMData: nil)
         }
 
         var finalizedPCMData: Data?
         var levelToReport: CGFloat?
+        var speechOnset: (rms: Float, duration: TimeInterval)?
 
         let chunkRMS = Self.rmsLevel(ofPCM16Data: pcm16Chunk)
 
@@ -487,6 +564,8 @@ internal final class AudioSegmentVADPipeline: @unchecked Sendable {
                 preRollPCMData.removeAll(keepingCapacity: true)
                 speechSampleCount = chunkSampleCount
                 trailingSilenceSampleCount = 0
+                peakSpeechRMS = chunkRMS
+                hasNotifiedOnset = false
             } else {
                 appendPreRollLocked(pcm16Chunk)
             }
@@ -496,6 +575,13 @@ internal final class AudioSegmentVADPipeline: @unchecked Sendable {
             if chunkRMS > speechContinueRMSThreshold {
                 speechSampleCount += chunkSampleCount
                 trailingSilenceSampleCount = 0
+                if chunkRMS > peakSpeechRMS {
+                    peakSpeechRMS = chunkRMS
+                }
+                if !hasNotifiedOnset, speechSampleCount >= onsetNotifySamples {
+                    hasNotifiedOnset = true
+                    speechOnset = (rms: peakSpeechRMS, duration: Double(speechSampleCount) / sampleRate)
+                }
             } else {
                 trailingSilenceSampleCount += chunkSampleCount
             }
@@ -520,6 +606,7 @@ internal final class AudioSegmentVADPipeline: @unchecked Sendable {
         return IngestOutcome(
             stillValid: !isInvalidated,
             levelToReport: levelToReport,
+            speechOnset: speechOnset,
             finalizedPCMData: finalizedPCMData
         )
     }
@@ -529,6 +616,10 @@ internal final class AudioSegmentVADPipeline: @unchecked Sendable {
 
         if let levelToReport = outcome.levelToReport {
             onLevelUpdate(levelToReport)
+        }
+
+        if let onset = outcome.speechOnset {
+            onSpeechOnset?(onset.rms, onset.duration)
         }
 
         if let finalizedPCMData = outcome.finalizedPCMData,
@@ -554,6 +645,8 @@ internal final class AudioSegmentVADPipeline: @unchecked Sendable {
         activeUtterancePCMData.removeAll(keepingCapacity: true)
         speechSampleCount = 0
         trailingSilenceSampleCount = 0
+        peakSpeechRMS = 0
+        hasNotifiedOnset = false
     }
 
     private func buildSegment(from pcm16Data: Data) -> AdvocateAudioSegment? {

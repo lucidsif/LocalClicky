@@ -180,6 +180,13 @@ final class CompanionManager: ObservableObject {
 
     @Published var liveCompanionShortcut: BuddyPushToTalkShortcut.ShortcutOption = ModelPreferences.liveCompanionShortcut
     @Published var liveCompanionWatchScreen: Bool = ModelPreferences.liveCompanionWatchScreen
+    @Published var fullDuplexVoiceBargeIn: Bool = ModelPreferences.fullDuplexVoiceBargeIn {
+        didSet {
+            guard fullDuplexVoiceBargeIn != oldValue else { return }
+            ModelPreferences.fullDuplexVoiceBargeIn = fullDuplexVoiceBargeIn
+            liveCompanionOverlayModel.isFullDuplex = fullDuplexVoiceBargeIn
+        }
+    }
     @Published private(set) var isLiveCompanionActive: Bool = false {
         didSet {
             syncChatHistoryNotchStatus()
@@ -191,6 +198,8 @@ final class CompanionManager: ObservableObject {
     private var liveCompanionEchoGate = LiveCompanionEchoGate()
     private var lastLiveCompanionUtterance: String?
     private var liveCompanionTurnTask: Task<Void, Never>?
+    private var liveCompanionBargeInTask: Task<Void, Never>?
+    private var liveCompanionBargeInActiveForUtterance: Bool = false
     private var liveCompanionLevelCancellable: AnyCancellable?
     private var liveCompanionSpeechDrainTask: Task<Void, Never>?
 
@@ -6644,6 +6653,9 @@ final class CompanionManager: ObservableObject {
 
         liveCompanionTurnTask?.cancel()
         liveCompanionTurnTask = nil
+        liveCompanionBargeInTask?.cancel()
+        liveCompanionBargeInTask = nil
+        liveCompanionBargeInActiveForUtterance = false
         liveCompanionSpeechDrainTask?.cancel()
         liveCompanionSpeechDrainTask = nil
         liveCompanionEchoGate.reset()
@@ -6654,6 +6666,8 @@ final class CompanionManager: ObservableObject {
         liveCompanionOverlayModel.isListening = true
         liveCompanionOverlayModel.isThinking = false
         liveCompanionOverlayModel.isSpeaking = false
+        liveCompanionOverlayModel.isFullDuplex = fullDuplexVoiceBargeIn
+        liveCompanionOverlayModel.isAECActive = false
         liveCompanionOverlayModel.watchScreen = liveCompanionWatchScreen
         liveCompanionOverlayModel.audioLevel = 0
         liveCompanionOverlayModel.callsUsed = 0
@@ -6672,6 +6686,10 @@ final class CompanionManager: ObservableObject {
 
         do {
             try advocateAudioListener.start(
+                enableVoiceProcessingAEC: fullDuplexVoiceBargeIn,
+                onSpeechOnset: { [weak self] rms, duration in
+                    self?.handleLiveCompanionSpeechOnset(rms: rms, sustainedDuration: duration)
+                },
                 onSegmentReady: { [weak self] segment in
                     self?.handleLiveCompanionAudioSegment(segment)
                 },
@@ -6680,17 +6698,20 @@ final class CompanionManager: ObservableObject {
                     self.liveCompanionOverlayModel.isListening = false
                     self.liveCompanionOverlayModel.isThinking = false
                     self.liveCompanionOverlayModel.isSpeaking = false
+                    self.liveCompanionOverlayModel.isAECActive = false
                     self.liveCompanionOverlayModel.lastHeardPreview = message
                     self.liveCompanionLevelCancellable?.cancel()
                     self.liveCompanionLevelCancellable = nil
                     self.isLiveCompanionActive = false
                 }
             )
+            liveCompanionOverlayModel.isAECActive = advocateAudioListener.isVoiceProcessingActive
             isLiveCompanionActive = true
         } catch {
             liveCompanionOverlayModel.isListening = false
             liveCompanionOverlayModel.isThinking = false
             liveCompanionOverlayModel.isSpeaking = false
+            liveCompanionOverlayModel.isAECActive = false
             liveCompanionOverlayModel.lastHeardPreview = error.localizedDescription
             liveCompanionLevelCancellable?.cancel()
             liveCompanionLevelCancellable = nil
@@ -6701,6 +6722,9 @@ final class CompanionManager: ObservableObject {
     func stopLiveCompanionMode() {
         liveCompanionTurnTask?.cancel()
         liveCompanionTurnTask = nil
+        liveCompanionBargeInTask?.cancel()
+        liveCompanionBargeInTask = nil
+        liveCompanionBargeInActiveForUtterance = false
         liveCompanionSpeechDrainTask?.cancel()
         liveCompanionSpeechDrainTask = nil
         if !isAdvocateActive && !isEnrollingUserVoice {
@@ -6712,16 +6736,102 @@ final class CompanionManager: ObservableObject {
         liveCompanionOverlayModel.isListening = false
         liveCompanionOverlayModel.isThinking = false
         liveCompanionOverlayModel.isSpeaking = false
+        liveCompanionOverlayModel.isAECActive = false
         liveCompanionOverlayModel.audioLevel = 0
         liveCompanionEchoGate.reset()
         isLiveCompanionActive = false
     }
 
+    /// Full-duplex speech-onset handler: after ~220 ms of sustained user voice,
+    /// immediately flushes queued TTS audio and (when not driving) cancels the
+    /// in-flight LLM reply so the user can interrupt naturally mid-sentence.
+    private func handleLiveCompanionSpeechOnset(rms: Float, sustainedDuration: TimeInterval) {
+        guard isLiveCompanionActive else { return }
+        let isSpeaking = speechSynthesizer.isPlaying || voiceState == .responding
+        let isActivelyDriving = isDriving && (driveAgentRun?.isActive == true)
+        let isBusy = isSpeaking || currentResponseTask != nil || isActivelyDriving
+        guard FullDuplexPolicy.shouldTriggerBargeInOnSpeechOnset(
+            fullDuplexEnabled: fullDuplexVoiceBargeIn,
+            isAssistantBusy: isBusy,
+            rmsLevel: rms,
+            sustainedSpeechSeconds: sustainedDuration,
+            voiceProcessingAECActive: advocateAudioListener.isVoiceProcessingActive
+        ) else {
+            return
+        }
+
+        liveCompanionBargeInActiveForUtterance = true
+        if isSpeaking {
+            speechSynthesizer.stopPlayback()
+            liveCompanionSpeechDrainTask?.cancel()
+            liveCompanionSpeechDrainTask = nil
+            liveCompanionEchoGate.reset()
+            liveCompanionOverlayModel.isSpeaking = false
+            if !isActivelyDriving {
+                voiceState = .idle
+            }
+        }
+        if !isActivelyDriving, currentResponseTask != nil {
+            currentResponseTask?.cancel()
+            currentResponseTask = nil
+            let activeChatBackend = roleBackend(for: .chat)
+            let activeProvider = provider(for: activeChatBackend)
+            Task {
+                await activeProvider.abortActiveRequest()
+            }
+            liveCompanionOverlayModel.isThinking = false
+        }
+        liveCompanionOverlayModel.lastHeardPreview = isActivelyDriving
+            ? "Listening to steer…"
+            : "Interrupted · Listening…"
+        syncChatHistoryNotchStatus()
+    }
+
     private func handleLiveCompanionAudioSegment(_ segment: AdvocateAudioSegment) {
         guard isLiveCompanionActive else { return }
         let segmentStart = Date().addingTimeInterval(-segment.durationSeconds)
+        let wasAssistantSpeaking = speechSynthesizer.isPlaying || voiceState == .responding
+        let hadBargeIn = liveCompanionBargeInActiveForUtterance
+        liveCompanionBargeInActiveForUtterance = false
+
+        let isActivelyDriving = isDriving && (driveAgentRun?.isActive == true)
+        let isBusy = wasAssistantSpeaking || currentResponseTask != nil || isActivelyDriving
+
+        if fullDuplexVoiceBargeIn && isBusy {
+            // Full-duplex concurrent path: accept speech during TTS, streaming replies,
+            // or active Drive runs, relying on hardware Voice Processing AEC + echo filter.
+            let chatBackend = roleBackend(for: .chat)
+            let languageHint = spokenLanguageMode.whisperLanguageHint
+            liveCompanionBargeInTask?.cancel()
+            liveCompanionBargeInTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                defer { self.liveCompanionBargeInTask = nil }
+
+                guard let rawTranscript = await self.transcribeAudioSegment(
+                    segment,
+                    effectiveBackend: chatBackend,
+                    languageHint: languageHint
+                ) else {
+                    return
+                }
+                guard self.isLiveCompanionActive, !Task.isCancelled else { return }
+
+                let stillDriving = self.isDriving && (self.driveAgentRun?.isActive == true)
+                let action = FullDuplexPolicy.classifyInterruption(
+                    transcript: rawTranscript,
+                    isDriving: stillDriving,
+                    isDrivePaused: self.driveAgentRun?.isPaused ?? false,
+                    isAwaitingConsent: self.driveAgentRun?.isAwaitingConsent ?? false,
+                    recentAssistantUtterance: self.lastSpokenAnswer,
+                    capturedDuringAssistantSpeech: wasAssistantSpeaking || hadBargeIn
+                )
+                await self.dispatchFullDuplexAction(action, chatBackend: chatBackend)
+            }
+            return
+        }
+
         guard liveCompanionEchoGate.shouldAcceptAudioSegment(
-            isAssistantSpeaking: speechSynthesizer.isPlaying || voiceState == .responding,
+            isAssistantSpeaking: wasAssistantSpeaking,
             segmentStartedAt: segmentStart
         ) else {
             return
@@ -6744,32 +6854,33 @@ final class CompanionManager: ObservableObject {
                 return
             }
             guard self.isLiveCompanionActive, !Task.isCancelled else { return }
-            guard self.liveCompanionEchoGate.shouldAcceptAudioSegment(
-                isAssistantSpeaking: self.speechSynthesizer.isPlaying || self.voiceState == .responding,
-                segmentStartedAt: segmentStart
-            ) else {
+            if !self.fullDuplexVoiceBargeIn {
+                guard self.liveCompanionEchoGate.shouldAcceptAudioSegment(
+                    isAssistantSpeaking: self.speechSynthesizer.isPlaying || self.voiceState == .responding,
+                    segmentStartedAt: segmentStart
+                ) else {
+                    return
+                }
+                guard self.currentResponseTask == nil else { return }
+            }
+
+            let stillDriving = self.isDriving && (self.driveAgentRun?.isActive == true)
+            if stillDriving {
+                let action = FullDuplexPolicy.classifyInterruption(
+                    transcript: rawTranscript,
+                    isDriving: true,
+                    isDrivePaused: self.driveAgentRun?.isPaused ?? false,
+                    isAwaitingConsent: self.driveAgentRun?.isAwaitingConsent ?? false,
+                    recentAssistantUtterance: self.lastSpokenAnswer,
+                    capturedDuringAssistantSpeech: wasAssistantSpeaking || hadBargeIn
+                )
+                await self.dispatchFullDuplexAction(action, chatBackend: chatBackend)
                 return
             }
-            guard self.currentResponseTask == nil else { return }
 
             let transcript = rawTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
             if LiveCompanionPolicy.wantsStopLiveCompanion(transcript) {
-                let stopResponseLanguage: SpokenLanguage =
-                    (self.spokenLanguageMode == .bengali || SpokenLanguageDetector.containsBengaliScript(transcript))
-                    ? .bengali
-                    : .english
-                let stopMessage = (stopResponseLanguage == .bengali)
-                    ? "লাইভ মোড থামানো হলো।"
-                    : "live mode paused."
-                self.stopLiveCompanionMode()
-                await self.speakOnly(stopMessage)
-                self.presentBengaliVoiceFallbackTextIfNeeded(
-                    spokenText: stopMessage,
-                    responseLanguage: stopResponseLanguage
-                )
-                if !self.buddyDictationManager.isDictationInProgress {
-                    self.voiceState = .idle
-                }
+                await self.handleLiveCompanionStopCommand(transcript)
                 return
             }
 
@@ -6790,6 +6901,80 @@ final class CompanionManager: ObservableObject {
             self.liveCompanionOverlayModel.isSpeaking = false
             self.syncChatHistoryNotchStatus()
             self.sendTranscriptToLocalModel(transcript: transcript, fromLiveCompanion: true)
+        }
+    }
+
+    private func dispatchFullDuplexAction(
+        _ action: FullDuplexAction,
+        chatBackend: InferenceBackend
+    ) async {
+        switch action {
+        case .ignore:
+            return
+        case .deliverConsent(let answer):
+            liveCompanionOverlayModel.lastHeardPreview = "Consent: \(answer == .no ? "No" : "Yes")"
+            driveAgentRun?.deliverSpokenConsent(answer)
+        case .stopDrive:
+            liveCompanionOverlayModel.lastHeardPreview = "Stopped Drive"
+            driveAgentRun?.stop(byTalkPress: true)
+            speechSynthesizer.stopPlayback()
+        case .pauseDrive:
+            liveCompanionOverlayModel.lastHeardPreview = "Paused Drive"
+            driveAgentRun?.pause()
+        case .resumeDrive:
+            liveCompanionOverlayModel.lastHeardPreview = "Resumed Drive"
+            driveAgentRun?.resume()
+        case .undoLastStep:
+            liveCompanionOverlayModel.lastHeardPreview = "Undoing last step…"
+            driveAgentRun?.requestUndoLastStep()
+        case .steerDrive(let instruction):
+            liveCompanionOverlayModel.lastHeardPreview = "Steer: \(String(instruction.prefix(56)))"
+            driveAgentRun?.steer(instruction)
+        case .bargeInNewTurn(let transcript):
+            if LiveCompanionPolicy.wantsStopLiveCompanion(transcript) {
+                await handleLiveCompanionStopCommand(transcript)
+                return
+            }
+            speechSynthesizer.stopPlayback()
+            liveCompanionSpeechDrainTask?.cancel()
+            liveCompanionSpeechDrainTask = nil
+            if currentResponseTask != nil {
+                currentResponseTask?.cancel()
+                currentResponseTask = nil
+                let activeProvider = provider(for: chatBackend)
+                Task {
+                    await activeProvider.abortActiveRequest()
+                }
+            }
+            lastLiveCompanionUtterance = transcript
+            lastTranscript = transcript
+            liveCompanionOverlayModel.lastHeardPreview = String(transcript.prefix(64))
+            liveCompanionOverlayModel.backendLabel = chatBackend.shortName
+            liveCompanionCallsUsed += 1
+            liveCompanionOverlayModel.callsUsed = liveCompanionCallsUsed
+            liveCompanionOverlayModel.isThinking = true
+            liveCompanionOverlayModel.isSpeaking = false
+            syncChatHistoryNotchStatus()
+            sendTranscriptToLocalModel(transcript: transcript, fromLiveCompanion: true)
+        }
+    }
+
+    private func handleLiveCompanionStopCommand(_ transcript: String) async {
+        let stopResponseLanguage: SpokenLanguage =
+            (spokenLanguageMode == .bengali || SpokenLanguageDetector.containsBengaliScript(transcript))
+            ? .bengali
+            : .english
+        let stopMessage = (stopResponseLanguage == .bengali)
+            ? "লাইভ মোড থামানো হলো।"
+            : "live mode paused."
+        stopLiveCompanionMode()
+        await speakOnly(stopMessage)
+        presentBengaliVoiceFallbackTextIfNeeded(
+            spokenText: stopMessage,
+            responseLanguage: stopResponseLanguage
+        )
+        if !buddyDictationManager.isDictationInProgress {
+            voiceState = .idle
         }
     }
 

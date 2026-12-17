@@ -46,6 +46,7 @@ enum ModelPreferences {
     static let dictationTriggerModeKey = "localClicky.dictationTriggerMode"
     static let liveCompanionShortcutKey = "localClicky.liveCompanionShortcut"
     static let liveCompanionWatchScreenKey = "localClicky.liveCompanionWatchScreen"
+    static let fullDuplexVoiceBargeInKey = "localClicky.fullDuplexVoiceBargeIn"
     static let showChatHistoryNotchKey = "localClicky.showChatHistoryNotch"
     static let speakTextChatRepliesKey = "localClicky.speakTextChatReplies"
     static let defaultMapleWorkingDirectory = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
@@ -455,6 +456,18 @@ enum ModelPreferences {
                 : UserDefaults.standard.bool(forKey: liveCompanionWatchScreenKey)
         }
         set { UserDefaults.standard.set(newValue, forKey: liveCompanionWatchScreenKey) }
+    }
+
+    /// Whether Continuous Live Companion enables full-duplex macOS Voice Processing AEC,
+    /// instant TTS barge-in on speech onset, and hands-free mid-Drive voice steering.
+    /// Defaults to `true`.
+    static var fullDuplexVoiceBargeIn: Bool {
+        get {
+            UserDefaults.standard.object(forKey: fullDuplexVoiceBargeInKey) == nil
+                ? true
+                : UserDefaults.standard.bool(forKey: fullDuplexVoiceBargeInKey)
+        }
+        set { UserDefaults.standard.set(newValue, forKey: fullDuplexVoiceBargeInKey) }
     }
 
     /// Whether the slim top-center Chat History notch HUD is displayed below the menu bar.

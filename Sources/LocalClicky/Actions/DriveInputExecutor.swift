@@ -13,8 +13,10 @@ import CoreGraphics
 import LocalBrainKit
 
 enum DriveInputExecutor {
-    /// Unicode units per keyboard event; longer text is sent in pieces.
-    private static let unitsPerEvent = 20
+    /// Post one Unicode scalar (1 UTF-16 unit, or 2 for a surrogate pair) per keyboard event
+    /// with cleared modifier flags so WebKit/Safari and Chromium `<input>` / `<textarea>` controls
+    /// never truncate multi-character bursts or inherit stale push-to-talk modifiers.
+    private static let unitsPerEvent = 1
 
     private final class DragState: @unchecked Sendable {
         let lock = NSLock()
@@ -37,17 +39,23 @@ enum DriveInputExecutor {
         var start = 0
         while start < units.count {
             var end = min(start + unitsPerEvent, units.count)
-            // Do not cut a surrogate pair in two.
-            if end < units.count, UTF16.isLeadSurrogate(units[end - 1]) { end -= 1 }
+            // Keep surrogate pairs intact in one event.
+            if end < units.count, UTF16.isLeadSurrogate(units[end - 1]) { end += 1 }
+            end = min(end, units.count)
             let piece = Array(units[start..<end])
-            for keyDown in [true, false] {
-                let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: keyDown)
-                event?.setIntegerValueField(.eventSourceUserData, value: InputInterlock.agentEventTag)
-                event?.keyboardSetUnicodeString(stringLength: piece.count, unicodeString: piece)
-                event?.post(tap: .cghidEventTap)
+            if let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true) {
+                down.flags = []
+                down.setIntegerValueField(.eventSourceUserData, value: InputInterlock.agentEventTag)
+                down.keyboardSetUnicodeString(stringLength: piece.count, unicodeString: piece)
+                down.post(tap: .cghidEventTap)
+            }
+            if let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) {
+                up.flags = []
+                up.setIntegerValueField(.eventSourceUserData, value: InputInterlock.agentEventTag)
+                up.post(tap: .cghidEventTap)
             }
             start = end
-            usleep(8_000)
+            usleep(3_000)
         }
     }
 

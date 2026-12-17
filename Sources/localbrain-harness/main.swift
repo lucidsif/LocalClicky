@@ -17,6 +17,7 @@
 //    localbrain-harness --eval-dryrun           # render scenes & verify all 26 tasks/graders offline
 //    localbrain-harness --visual-probe [modelId] # live Phase 1 & Phase 2 visual probes on Studio Broker
 //    localbrain-harness --probe-browser-page    # zero-model local AX browser page read diagnostic
+//    localbrain-harness --browser-form-probe [safari|chrome] # live Safari/Chrome AX viewport & form-field probe
 //    localbrain-harness --webreach "<query>"    # opt-in web reach end-to-end via Studio Broker
 //    localbrain-harness --help                  # print CLI usage
 //
@@ -1477,6 +1478,92 @@ func runProbeBrowserPage(filter: String? = nil) async {
     print("  last 200 chars:  \(tail.isEmpty ? "(empty)" : previewText(tail))")
 }
 
+/// Live local AX probe for Safari / Chrome Drive observations: verifies viewport-first
+/// interactive element discovery, `<label>` resolution, timing, and editable input visibility
+/// without posting any synthetic events.
+func runBrowserFormProbe(filter: String?) async {
+    let trusted = AXIsProcessTrusted()
+    print("=== Browser Form AX Probe (Safari / Chrome) ===")
+    print("  AXIsProcessTrusted: \(trusted)")
+    guard trusted else {
+        print("❌ Accessibility permission is not granted for this process.")
+        exit(1)
+    }
+
+    let runningBrowsers = NSWorkspace.shared.runningApplications.filter {
+        !$0.isTerminated && BrowserPageContext.isSupportedBrowser(bundleIdentifier: $0.bundleIdentifier)
+    }
+    guard !runningBrowsers.isEmpty else {
+        print("❌ No supported browser (Safari, Chrome, Arc, etc.) is running.")
+        exit(1)
+    }
+
+    let target: NSRunningApplication?
+    if let rawFilter = filter?.trimmingCharacters(in: .whitespacesAndNewlines), !rawFilter.isEmpty {
+        let needle = rawFilter.lowercased()
+        target = runningBrowsers.first {
+            ($0.bundleIdentifier?.lowercased().contains(needle) ?? false)
+                || ($0.localizedName?.lowercased().contains(needle) ?? false)
+        }
+    } else {
+        let preferred = ["com.apple.safari", "com.apple.safaritechnologypreview", "com.google.chrome"]
+        target = preferred.compactMap { b in
+            runningBrowsers.first { $0.bundleIdentifier?.lowercased() == b }
+        }.first ?? runningBrowsers.first
+    }
+
+    guard let target else {
+        print("❌ No running browser matched filter \"\(filter ?? "")\".")
+        exit(1)
+    }
+
+    let bundleID = target.bundleIdentifier ?? ""
+    let appName = target.localizedName ?? "Browser"
+    let pid = target.processIdentifier
+    print("  target: \(appName) [\(bundleID)] pid=\(pid)")
+
+    let backend = AXBackend()
+    let start = CFAbsoluteTimeGetCurrent()
+    if WebPageReading.needsAssistiveClientNudge(bundleIdentifier: bundleID) {
+        _ = await backend.beginWebContentAccess(pid: pid, budget: 0.6)
+    }
+    let windowFrame = await backend.focusedWindowFrame(pid: pid)
+    let elements = await backend.interactiveElements(pid: pid, budget: 0.35)
+    let elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1000.0
+    if WebPageReading.needsAssistiveClientNudge(bundleIdentifier: bundleID) {
+        _ = backend.endWebContentAccess(pid: pid)
+    }
+
+    let rawItems = elements.map { el in
+        (
+            role: el.role,
+            label: el.label,
+            value: el.value,
+            frame: el.frame,
+            canPress: !el.canSetValue,
+            canSetValue: el.canSetValue,
+            isSecure: el.isSecure
+        )
+    }
+    let indexed = ComputerUseRefFormatter.buildIndex(from: rawItems)
+    let editableInputs = indexed.filter { $0.canSetValue || $0.role == "AXTextField" || $0.role == "AXTextArea" }
+    let labeledEditable = editableInputs.filter { !$0.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    print("  elapsed: \(String(format: "%.1f", elapsedMs)) ms")
+    print("  windowFrame: \(windowFrame.map { "\($0)" } ?? "(nil)")")
+    print("  indexed elements: \(indexed.count) (editable inputs: \(editableInputs.count), labeled editable: \(labeledEditable.count))")
+    print("  foreground typing enforced: \(DriveForeground.needs(.typeRef(ref: "e1", text: "test", into: nil), hasTarget: true, canSetValue: true, canPress: true, isBrowser: BackgroundDrivePolicy.isBrowser(bundleID: bundleID)))")
+    for el in indexed.prefix(20) {
+        let kind = el.canSetValue ? "editable" : "action"
+        let valNote = el.value.map { " value=\"\($0)\"" } ?? ""
+        print("    [\(el.ref)] \(el.role) (\(kind)) \"\(el.label)\"\(valNote) frame=(\(Int(el.frame.minX)),\(Int(el.frame.minY)),\(Int(el.frame.width))x\(Int(el.frame.height)))")
+    }
+    if editableInputs.isEmpty {
+        print("⚠️ No visible editable form inputs detected in current viewport. Scroll the form into view and re-run.")
+        exit(2)
+    }
+}
+
 func runHarness() async {
     let arguments = Array(CommandLine.arguments.dropFirst())
     if arguments.first == "--help" || arguments.first == "-h" {
@@ -1533,6 +1620,11 @@ func runHarness() async {
     if arguments.first == "--probe-browser-page" {
         let filter = arguments.count >= 2 ? arguments[1] : nil
         await runProbeBrowserPage(filter: filter)
+        return
+    }
+    if arguments.first == "--browser-form-probe" {
+        let filter = arguments.count >= 2 ? arguments[1] : nil
+        await runBrowserFormProbe(filter: filter)
         return
     }
     if arguments.first == "--webreach" {

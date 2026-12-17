@@ -330,7 +330,7 @@ public enum ComputerUsePrompts {
         type_ref e1 "Alex" into "Name"
         type_ref e2 "alex@example.com" into "Email"
         every type_ref MUST have non-empty text — for open message/comment fields when the user did not give exact wording, write a brief polite note matching the task instead of an empty string.
-        never guess passwords or payment details. NEVER click Send, Send Message, or Submit buttons — as soon as all visible form fields are filled, immediately finish with done summarizing concisely what was filled so the user can review and send.
+        never guess passwords or payment details. NEVER click Send, Send Message, or Submit buttons — as soon as all visible form fields are filled, immediately finish with done summarizing concisely what was filled so the user can review and send. if one compact batch fills all remaining fields and finishes the task, you may put done "short summary" on the final line of that same batch (it only runs if every prior line succeeds).
         """
 
         let modeBlock: String

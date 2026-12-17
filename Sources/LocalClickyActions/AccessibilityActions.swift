@@ -53,11 +53,16 @@ public struct AXBackend: ActionBackend {
     private static let tabAudioRoles: Set<String> = ["AXButton", "AXTab", "AXRadioButton"]
     private static let pageWalkMaxNodes = 5000
     private static let pageWalkMaxDepth = 40
-    private static let interactiveWalkMaxNodes = 500
+    private static let interactiveWalkMaxNodes = 1000
     private static let interactiveWalkMaxDepth = 14
-    private static let interactiveMaxElements = 60
+    public static let interactiveMaxElements = 60
     private static let interactiveMinDimension: CGFloat = 4
     private static let interactiveRowBandHeight: CGFloat = 18
+    private static let neverPruneContainerRoles: Set<String> = [
+        "AXApplication", "AXWindow", "AXWebArea", "AXScrollArea",
+        "AXSplitGroup", "AXTabGroup", "AXSheet", "AXDrawer",
+        "AXToolbar", "AXPopUpButton", "AXMenu",
+    ]
     private static let maxValueCharacters = 80
     private static let secureRole = "AXSecureTextField"
     private static let potentiallySecureRoles: Set<String> = [
@@ -289,8 +294,14 @@ public struct AXBackend: ActionBackend {
         let effectiveBudget = max(0.05, budget)
         let deadline = Date().addingTimeInterval(effectiveBudget)
         let collected = LockedList<ScreenElement>()
+        let resolvedWindowFrame = LockedBox<CGRect?>(nil)
         return await Self.withinBudget(effectiveBudget,
-                                       onTimeout: { Self.sortedInteractiveElements(collected.snapshot()) }) {
+                                       onTimeout: {
+                                           Self.sortedInteractiveElements(
+                                               collected.snapshot(),
+                                               windowFrame: resolvedWindowFrame.get()
+                                           )
+                                       }) {
             // Ensure Chromium / Electron accessibility tree is exposed once per (pid, startTime)
             // with 3.0 s refusal backoff on .apiDisabled / .cannotComplete.
             _ = AXElectronEnabler.shared.ensureEnabledIfNeeded(pid: pid)
@@ -301,6 +312,11 @@ public struct AXBackend: ActionBackend {
             guard let window = Self.element(application, kAXFocusedWindowAttribute)
                     ?? Self.element(application, kAXMainWindowAttribute)
                     ?? Self.elements(application, kAXWindowsAttribute).first else { return [] }
+
+            let rawWindowFrame = Self.frame(of: window)
+            let windowFrame: CGRect? = (rawWindowFrame.width > 0 && rawWindowFrame.height > 0) ? rawWindowFrame : nil
+            let subtreeCullBounds: CGRect? = windowFrame?.insetBy(dx: -80, dy: -80)
+            resolvedWindowFrame.set(windowFrame)
 
             let cache = AXSnapshotReadCache(perElementTimeoutSeconds: Self.perElementTimeoutSeconds)
             var queue: [(node: AXUIElement, logicalDepth: Int, physicalDepth: Int)] = [(window, 0, 0)]
@@ -368,6 +384,17 @@ public struct AXBackend: ActionBackend {
                     }
                 }
 
+                // Skip descending into laid-out section subtrees that lie entirely outside the
+                // visible window viewport (e.g. off-screen header/hero sections above a bottom form
+                // in Safari or Chrome) so the node budget reaches visible controls immediately.
+                if let cullBounds = subtreeCullBounds,
+                   !role.isEmpty,
+                   !Self.neverPruneContainerRoles.contains(role),
+                   Self.isVisibleFrame(attrs.frame),
+                   !attrs.frame.intersects(cullBounds) {
+                    continue
+                }
+
                 // Transparent web wrappers consume 0 logical depth, still bounded by maxPhysicalDepth.
                 let nextLogicalDepth = isTransparent ? logicalDepth : (logicalDepth + 1)
                 let nextPhysicalDepth = physicalDepth + 1
@@ -386,7 +413,7 @@ public struct AXBackend: ActionBackend {
                 }
             }
 
-            return Self.sortedInteractiveElements(collected.snapshot())
+            return Self.sortedInteractiveElements(collected.snapshot(), windowFrame: windowFrame)
         }
     }
 
@@ -603,8 +630,23 @@ public struct AXBackend: ActionBackend {
         return String(trimmed.prefix(maxValueCharacters))
     }
 
-    private static func sortedInteractiveElements(_ elements: [ScreenElement]) -> [ScreenElement] {
-        let sorted = elements.sorted { lhs, rhs in
+    /// Pure viewport-first ordering for harvested interactive elements. Elements whose frames
+    /// intersect `windowFrame` (within 8 pt slack) always precede off-screen DOM elements, and
+    /// when more than `maxElements` items are visible in the viewport, editable inputs are
+    /// guaranteed to survive truncation ahead of excess links/buttons.
+    public static func prioritizedInteractiveIndices(
+        items: [(frame: CGRect, role: String, label: String, isEditable: Bool)],
+        windowFrame: CGRect?,
+        maxElements: Int = interactiveMaxElements
+    ) -> [Int] {
+        guard maxElements > 0, !items.isEmpty else { return [] }
+        let visibleBounds: CGRect? = windowFrame.flatMap { rect in
+            (rect.width > 0 && rect.height > 0) ? rect.insetBy(dx: -8, dy: -8) : nil
+        }
+
+        func readingOrder(_ lhsIdx: Int, _ rhsIdx: Int) -> Bool {
+            let lhs = items[lhsIdx]
+            let rhs = items[rhsIdx]
             let bandA = floor(lhs.frame.minY / interactiveRowBandHeight)
             let bandB = floor(rhs.frame.minY / interactiveRowBandHeight)
             if bandA != bandB { return bandA < bandB }
@@ -613,7 +655,62 @@ public struct AXBackend: ActionBackend {
             if lhs.role != rhs.role { return lhs.role < rhs.role }
             return lhs.label < rhs.label
         }
-        return Array(sorted.prefix(interactiveMaxElements))
+
+        var inViewport: [Int] = []
+        var offScreen: [Int] = []
+        inViewport.reserveCapacity(items.count)
+        for index in items.indices {
+            if let visibleBounds {
+                if items[index].frame.intersects(visibleBounds) {
+                    inViewport.append(index)
+                } else {
+                    offScreen.append(index)
+                }
+            } else {
+                inViewport.append(index)
+            }
+        }
+
+        inViewport.sort(by: readingOrder)
+        if inViewport.count > maxElements {
+            let editableVisible = inViewport.filter { items[$0].isEditable }
+            if editableVisible.count < maxElements {
+                let editableSet = Set(editableVisible)
+                let remainingSlots = maxElements - editableVisible.count
+                let nonEditableKept = inViewport.filter { !editableSet.contains($0) }.prefix(remainingSlots)
+                var kept = Array(editableVisible)
+                kept.append(contentsOf: nonEditableKept)
+                kept.sort(by: readingOrder)
+                return kept
+            }
+            return Array(editableVisible.prefix(maxElements))
+        }
+
+        if inViewport.isEmpty && !offScreen.isEmpty {
+            offScreen.sort(by: readingOrder)
+            return Array(offScreen.prefix(maxElements))
+        }
+        return inViewport
+    }
+
+    private static func sortedInteractiveElements(
+        _ elements: [ScreenElement],
+        windowFrame: CGRect? = nil
+    ) -> [ScreenElement] {
+        let descriptors = elements.map { element in
+            (
+                frame: element.frame,
+                role: element.role,
+                label: element.label,
+                isEditable: element.canSetValue || Self.textInputRoles.contains(element.role)
+            )
+        }
+        let indices = prioritizedInteractiveIndices(
+            items: descriptors,
+            windowFrame: windowFrame,
+            maxElements: Self.interactiveMaxElements
+        )
+        return indices.map { elements[$0] }
     }
 
     private static func canPress(_ node: AXUIElement) -> Bool {
@@ -652,6 +749,11 @@ public struct AXBackend: ActionBackend {
 
     public func beginWebContentAccess(pid: pid_t) async -> [WebContentSetAttempt] {
         await beginWebContentAccess(pid: pid, bundleIdentifier: nil, budget: Self.beginBudgetSeconds)
+    }
+
+    public func beginWebContentAccess(pid: pid_t, budget: TimeInterval) async -> [WebContentSetAttempt] {
+        let bounded = min(Self.beginBudgetSeconds, max(0.2, budget))
+        return await beginWebContentAccess(pid: pid, bundleIdentifier: nil, budget: bounded)
     }
 
     private func beginWebContentAccess(pid: pid_t, bundleIdentifier: String?, budget: TimeInterval) async -> [WebContentSetAttempt] {
@@ -1557,6 +1659,14 @@ public struct AXBackend: ActionBackend {
         private var items: [Item] = []
         func append(_ item: Item) { lock.lock(); defer { lock.unlock() }; items.append(item) }
         func snapshot() -> [Item] { lock.lock(); defer { lock.unlock() }; return items }
+    }
+
+    private final class LockedBox<Value: Sendable>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: Value
+        init(_ initial: Value) { self.value = initial }
+        func set(_ newValue: Value) { lock.lock(); defer { lock.unlock() }; value = newValue }
+        func get() -> Value { lock.lock(); defer { lock.unlock() }; return value }
     }
 
     /// Thread-safe one-shot flag used for cancellation and pre-action timeout checks.

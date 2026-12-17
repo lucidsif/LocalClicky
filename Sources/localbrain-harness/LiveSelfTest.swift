@@ -739,7 +739,11 @@ private final class SimulatedWebFormWorld: AgentWorld {
     private let backend: InferenceBackend
     private let modelProvider: String?
     private let modelId: String
+    private let browserAppName: String
+    private let browserBundleID: String
     private let startTime = Date()
+    var trustPolicy = DriveTrustPolicy()
+    var foregroundConsentCount = 0
 
     var scrolledToBottom = false
     var filledFields: [String: String] = [:]
@@ -760,12 +764,16 @@ private final class SimulatedWebFormWorld: AgentWorld {
         provider: any InferenceProvider,
         backend: InferenceBackend,
         modelProvider: String?,
-        modelId: String
+        modelId: String,
+        browserAppName: String = "Safari",
+        browserBundleID: String = "com.apple.Safari"
     ) {
         self.provider = provider
         self.backend = backend
         self.modelProvider = modelProvider
         self.modelId = modelId
+        self.browserAppName = browserAppName
+        self.browserBundleID = browserBundleID
     }
 
     func observe() async -> Observation {
@@ -793,8 +801,8 @@ private final class SimulatedWebFormWorld: AgentWorld {
             jpeg: Data(),
             pixelWidth: 0,
             pixelHeight: 0,
-            frontAppName: "Google Chrome",
-            frontBundleID: "com.google.Chrome",
+            frontAppName: browserAppName,
+            frontBundleID: browserBundleID,
             pageHost: "acme-widgets.example",
             accessibilitySummary: summary
         )
@@ -907,7 +915,7 @@ private final class SimulatedWebFormWorld: AgentWorld {
             return .confirmed
 
         case .typeRef(let ref, let text, let into):
-            guard scrolledToBottom else { return .noop }
+            guard scrolledToBottom, foreground else { return .noop }
             let fieldName: String?
             if let el = lastObservedElements.first(where: { $0.ref == ref }), el.canSetValue {
                 fieldName = el.label
@@ -918,24 +926,36 @@ private final class SimulatedWebFormWorld: AgentWorld {
                 fieldName = nil
             }
             guard let fieldName else { return .noop }
+            let before = filledFields[fieldName]
             filledFields[fieldName] = text
             fieldsFilledByTurn[llmTurns, default: []].insert(fieldName)
             if (fieldsFilledByTurn[llmTurns]?.count ?? 0) >= 2 {
                 batchedFieldsInOneTurn = true
             }
-            return .confirmed
+            return DriveFormTypeVerifier.classifyForegroundTypeOutcome(
+                hadReadableSettableElement: true,
+                beforeValue: before,
+                afterValue: filledFields[fieldName],
+                intendedText: text
+            )
 
         case .type(let text, let into):
-            guard scrolledToBottom, let into else { return .noop }
+            guard scrolledToBottom, foreground, let into else { return .noop }
             guard let el = lastObservedElements.first(where: { $0.label.caseInsensitiveCompare(into) == .orderedSame && $0.canSetValue }) else {
                 return .noop
             }
+            let before = filledFields[el.label]
             filledFields[el.label] = text
             fieldsFilledByTurn[llmTurns, default: []].insert(el.label)
             if (fieldsFilledByTurn[llmTurns]?.count ?? 0) >= 2 {
                 batchedFieldsInOneTurn = true
             }
-            return .confirmed
+            return DriveFormTypeVerifier.classifyForegroundTypeOutcome(
+                hadReadableSettableElement: true,
+                beforeValue: before,
+                afterValue: filledFields[el.label],
+                intendedText: text
+            )
 
         default:
             return .confirmed
@@ -963,7 +983,15 @@ private final class SimulatedWebFormWorld: AgentWorld {
                 return .no
             }
         }
+        if card.kind == .foreground {
+            foregroundConsentCount += 1
+            return .alwaysForApp
+        }
         return .yes
+    }
+
+    func didTrustApp(bundleID: String?, pageHost: String?) {
+        trustPolicy.trust(bundleID: bundleID, pageHost: pageHost)
     }
 
     private func recordTurnAction(_ action: AgentAction, suffix: String = "") {
@@ -976,9 +1004,13 @@ private final class SimulatedWebFormWorld: AgentWorld {
     }
 
     func needsForeground(_ action: AgentAction, target: AgentTarget?) -> Bool {
-        _ = action
-        _ = target
-        return false
+        DriveForeground.needs(
+            action,
+            hasTarget: target != nil,
+            canSetValue: true,
+            canPress: true,
+            isBrowser: BackgroundDrivePolicy.isBrowser(bundleID: browserBundleID)
+        )
     }
 
     func announce(_ line: String, kind: AnnouncementKind) async {
@@ -2120,7 +2152,7 @@ enum LiveSelfTest {
         let started = Date()
         let end = await loop.run(
             task: LiveFixtures.formTask,
-            foreground: true,
+            foreground: false,
             taskHost: "acme-widgets.example",
             systemPrompt: systemPrompt
         )

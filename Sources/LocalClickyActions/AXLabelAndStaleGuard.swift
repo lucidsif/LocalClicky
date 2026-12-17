@@ -310,10 +310,6 @@ public enum AXLabelSynthesizer {
             return String(help.prefix(WebPageReading.maxLabelCharacters))
         }
 
-        if let placeholder = AXWrapperPolicy.trimmedNonEmpty(attributes.placeholderValue) {
-            return String(placeholder.prefix(WebPageReading.maxLabelCharacters))
-        }
-
         if let titleElement = attributes.titleUIElement {
             let titleAttrs = cache.attributes(for: titleElement)
             if !titleAttrs.isSecure {
@@ -323,13 +319,29 @@ public enum AXLabelSynthesizer {
                         ?? AXWrapperPolicy.trimmedNonEmpty(titleAttrs.title)
                         ?? AXWrapperPolicy.trimmedNonEmpty(titleAttrs.description)
                 } else {
+                    // Safari/WebKit exposes `<label for="...">` as an `AXGroup` wrapping an
+                    // `AXStaticText` child, with nil title/description on the group itself.
                     titleText = AXWrapperPolicy.trimmedNonEmpty(titleAttrs.title)
                         ?? AXWrapperPolicy.trimmedNonEmpty(titleAttrs.description)
+                        ?? AXWrapperPolicy.trimmedNonEmpty(
+                            synthesizeLabel(
+                                for: titleElement,
+                                attributes: titleAttrs,
+                                cache: cache,
+                                maxDepth: 2,
+                                maxVisited: 8,
+                                maxFragments: 2
+                            )
+                        )
                 }
                 if let titleText {
                     return String(titleText.prefix(WebPageReading.maxLabelCharacters))
                 }
             }
+        }
+
+        if let placeholder = AXWrapperPolicy.trimmedNonEmpty(attributes.placeholderValue) {
+            return String(placeholder.prefix(WebPageReading.maxLabelCharacters))
         }
 
         let role = attributes.role ?? ""
