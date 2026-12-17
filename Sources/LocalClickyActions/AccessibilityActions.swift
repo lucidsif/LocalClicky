@@ -489,6 +489,66 @@ public struct AXBackend: ActionBackend {
         )
     }
 
+    // MARK: - Background-Window Drive
+
+    public func primaryWindowInfo(pid: pid_t) async -> (windowID: CGWindowID, frameCG: CGRect)? {
+        guard AXIsProcessTrusted(), pid > 0 else { return nil }
+        return BackgroundWindowResolver.primaryWindowInfo(pid: pid)
+    }
+
+    public func backgroundScroll(
+        at globalCGPoint: CGPoint,
+        pid: pid_t,
+        windowID: CGWindowID,
+        direction: ScrollDirection,
+        pages: Double
+    ) async -> BackgroundActionResult {
+        if BackgroundWindowResolver.isReadOnlyGuarded(pid: pid) {
+            return .refused("This app blocks synthesized input to protect your session; read-only observation only.")
+        }
+        guard AXIsProcessTrusted(), pid > 0 else {
+            return .needsFocus("Accessibility permission is required for background scroll.")
+        }
+        return await Self.withinBudget(
+            Self.singleCallBudgetSeconds,
+            onTimeout: { .needsFocus("Background AX scroll timed out.") }
+        ) {
+            BackgroundWindowScroll.scrollAX(
+                at: globalCGPoint,
+                pid: pid,
+                windowID: windowID,
+                direction: direction,
+                pages: pages
+            )
+        }
+    }
+
+    public func backgroundTypeSelectedText(
+        _ text: String,
+        pid: pid_t
+    ) async -> BackgroundActionResult {
+        if BackgroundWindowResolver.isReadOnlyGuarded(pid: pid) {
+            return .refused("This app blocks synthesized input to protect your session; read-only observation only.")
+        }
+        guard AXIsProcessTrusted(), pid > 0 else {
+            return .needsFocus("Accessibility permission is required for background typing.")
+        }
+        return await Self.withinBudget(
+            Self.singleCallBudgetSeconds,
+            onTimeout: { .refused("Background AX text insertion timed out before verifying field security.") }
+        ) {
+            BackgroundWindowAXText.typeSelectedText(text, pid: pid)
+        }
+    }
+
+    public func visibleWindowTextSnapshot(pid: pid_t, budget: TimeInterval) async -> String {
+        guard AXIsProcessTrusted(), pid > 0 else { return "" }
+        let clampedBudget = max(0.05, min(budget, 1.0))
+        return await Self.withinBudget(clampedBudget + 0.1, onTimeout: { "" }) {
+            BackgroundWindowAXText.visibleWindowTextSnapshot(pid: pid, budget: clampedBudget)
+        }
+    }
+
     /// Role, name, frame, secure flag and clipped value of any element. A secure field is never read for its name or value.
     private static func screenElement(_ node: AXUIElement) -> ScreenElement? {
         let cache = AXSnapshotReadCache(perElementTimeoutSeconds: perElementTimeoutSeconds)

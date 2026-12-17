@@ -69,6 +69,9 @@ public enum ActionAdapter {
 
     static let refusedChannelWords = ["bash", "shell", "terminal", "applescript", "osascript"]
     static let maxWaitSeconds = 30.0
+    public static let defaultWaitPredicateSeconds = 8.0
+    static let minWaitPredicateSeconds = 0.5
+    static let maxWaitPredicateSeconds = 15.0
     static let defaultScrollAmount = 3
     static let maxScrollAmount = 50
     /// Qwen scrolls in pixels; one of our steps is about this many.
@@ -78,7 +81,9 @@ public enum ActionAdapter {
         "click", "left_click", "double_click", "right_click", "click_ref",
         "type", "type_ref", "key", "scroll",
         "menu", "drag", "hover",
-        "open_app", "open_url", "wait", "ask_user",
+        "open_app", "open_url", "wait",
+        "wait_ax_contains", "wait_ax_absent", "wait_screen_changed",
+        "ask_user",
         "done", "terminate", "answer",
     ]
 
@@ -86,7 +91,9 @@ public enum ActionAdapter {
         "click_ref", "click", "left_click", "double_click", "right_click",
         "type_ref", "type", "key", "scroll",
         "menu", "drag", "hover",
-        "open_app", "open_url", "wait", "ask_user",
+        "open_app", "open_url", "wait",
+        "wait_ax_contains", "wait_ax_absent", "wait_screen_changed",
+        "ask_user",
         "done", "terminate", "answer",
     ]
 
@@ -456,9 +463,61 @@ public enum ActionAdapter {
             guard let url = fields["url"] as? String, !url.isEmpty else { return .failure(.malformed("url")) }
             return .success([.openURL(url)])
         case "wait":
+            if fields["ax_contains"] != nil || fields["contains"] != nil {
+                guard let rawText = (fields["ax_contains"] ?? fields["contains"]) as? String else {
+                    return .failure(.malformed("text"))
+                }
+                let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { return .failure(.malformed("text")) }
+                return waitPredicateTimeout(from: fields).map {
+                    [.waitUntil(condition: .axContains(trimmed), timeoutSeconds: $0)]
+                }
+            }
+            if fields["ax_absent"] != nil || fields["absent"] != nil {
+                guard let rawText = (fields["ax_absent"] ?? fields["absent"]) as? String else {
+                    return .failure(.malformed("text"))
+                }
+                let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { return .failure(.malformed("text")) }
+                return waitPredicateTimeout(from: fields).map {
+                    [.waitUntil(condition: .axAbsent(trimmed), timeoutSeconds: $0)]
+                }
+            }
+            if fields["screen_changed"] != nil {
+                if isTruthyBool(fields["screen_changed"]) {
+                    return waitPredicateTimeout(from: fields).map {
+                        [.waitUntil(condition: .screenChanged, timeoutSeconds: $0)]
+                    }
+                }
+                if fields["seconds"] == nil && fields["time"] == nil {
+                    return .failure(.malformed("screen_changed"))
+                }
+            }
             guard let seconds = number(fields["seconds"] ?? fields["time"]), seconds >= 0, seconds <= maxWaitSeconds
             else { return .failure(.malformed("seconds")) }
             return .success([.wait(seconds: seconds)])
+        case "wait_ax_contains":
+            guard let rawText = (fields["text"] ?? fields["ax_contains"] ?? fields["contains"]) as? String else {
+                return .failure(.malformed("text"))
+            }
+            let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return .failure(.malformed("text")) }
+            return waitPredicateTimeout(from: fields).map {
+                [.waitUntil(condition: .axContains(trimmed), timeoutSeconds: $0)]
+            }
+        case "wait_ax_absent":
+            guard let rawText = (fields["text"] ?? fields["ax_absent"] ?? fields["absent"]) as? String else {
+                return .failure(.malformed("text"))
+            }
+            let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return .failure(.malformed("text")) }
+            return waitPredicateTimeout(from: fields).map {
+                [.waitUntil(condition: .axAbsent(trimmed), timeoutSeconds: $0)]
+            }
+        case "wait_screen_changed":
+            return waitPredicateTimeout(from: fields).map {
+                [.waitUntil(condition: .screenChanged, timeoutSeconds: $0)]
+            }
         case "ask_user":
             guard let question = fields["question"] as? String else { return .failure(.malformed("question")) }
             return .success([.askUser(question: question)])
@@ -708,6 +767,28 @@ public enum ActionAdapter {
         return nil
     }
 
+    private static func waitPredicateTimeout(from fields: [String: Any]) -> Result<Double, ParseError> {
+        if let rawMs = fields["timeout_ms"] {
+            guard let ms = number(rawMs), ms.isFinite, ms >= 0 else {
+                return .failure(.malformed("timeout_ms"))
+            }
+            return .success(clampWaitPredicateSeconds(ms / 1000.0))
+        }
+        for key in ["seconds", "timeout", "time"] {
+            if let rawSeconds = fields[key] {
+                guard let seconds = number(rawSeconds), seconds.isFinite, seconds >= 0 else {
+                    return .failure(.malformed(key))
+                }
+                return .success(clampWaitPredicateSeconds(seconds))
+            }
+        }
+        return .success(defaultWaitPredicateSeconds)
+    }
+
+    private static func clampWaitPredicateSeconds(_ rawSeconds: Double) -> Double {
+        min(maxWaitPredicateSeconds, max(minWaitPredicateSeconds, rawSeconds))
+    }
+
     // MARK: - Compact one-line action DSL
 
     private struct LineToken {
@@ -853,6 +934,21 @@ public enum ActionAdapter {
                 return .failure(.malformed("seconds"))
             }
             return .success([.wait(seconds: seconds)])
+
+        case "wait_ax_contains":
+            return parseCompactWaitText(args).map {
+                [.waitUntil(condition: .axContains($0.text), timeoutSeconds: $0.timeout)]
+            }
+
+        case "wait_ax_absent":
+            return parseCompactWaitText(args).map {
+                [.waitUntil(condition: .axAbsent($0.text), timeoutSeconds: $0.timeout)]
+            }
+
+        case "wait_screen_changed":
+            return parseCompactWaitScreenChanged(args).map {
+                [.waitUntil(condition: .screenChanged, timeoutSeconds: $0)]
+            }
 
         case "ask_user":
             guard !args.isEmpty else { return .failure(.malformed("question")) }
@@ -1050,5 +1146,31 @@ public enum ActionAdapter {
             return .success(.scrollAt(direction: direction, amount: amount, ref: ref, x: x, y: y))
         }
         return .failure(.malformed("scroll"))
+    }
+
+    private static func parseCompactWaitText(_ args: [LineToken]) -> Result<(text: String, timeout: Double), ParseError> {
+        guard !args.isEmpty else { return .failure(.malformed("text")) }
+        var timeout = defaultWaitPredicateSeconds
+        var textTokens = args
+        if args.count >= 2, let last = args.last, !last.isQuoted, let num = number(last.text) {
+            guard num.isFinite, num >= 0 else {
+                return .failure(.malformed("timeout"))
+            }
+            let rawSeconds = num >= 100 ? (num / 1000.0) : num
+            timeout = clampWaitPredicateSeconds(rawSeconds)
+            textTokens = Array(args.dropLast())
+        }
+        let text = textTokens.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return .failure(.malformed("text")) }
+        return .success((text, timeout))
+    }
+
+    private static func parseCompactWaitScreenChanged(_ args: [LineToken]) -> Result<Double, ParseError> {
+        guard !args.isEmpty else { return .success(defaultWaitPredicateSeconds) }
+        guard args.count == 1, let num = number(args[0].text), num.isFinite, num >= 0 else {
+            return .failure(.malformed("timeout"))
+        }
+        let rawSeconds = num >= 100 ? (num / 1000.0) : num
+        return .success(clampWaitPredicateSeconds(rawSeconds))
     }
 }

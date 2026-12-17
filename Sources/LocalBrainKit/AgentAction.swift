@@ -13,6 +13,12 @@ public enum ScrollDirection: String, Equatable, Sendable, Codable {
     case up, down, left, right
 }
 
+public enum WaitCondition: Equatable, Sendable, Codable {
+    case axContains(String)
+    case axAbsent(String)
+    case screenChanged
+}
+
 public enum AgentAction: Equatable, Sendable, Codable {
     case click(x: Int, y: Int, label: String)
     case doubleClick(x: Int, y: Int, label: String)
@@ -36,6 +42,7 @@ public enum AgentAction: Equatable, Sendable, Codable {
     case openApp(name: String)
     case openURL(String)
     case wait(seconds: Double)
+    case waitUntil(condition: WaitCondition, timeoutSeconds: Double)
     case askUser(question: String)
     case done(summary: String)
 
@@ -58,6 +65,7 @@ public enum AgentAction: Equatable, Sendable, Codable {
         case .openApp: return "open_app"
         case .openURL: return "open_url"
         case .wait: return "wait"
+        case .waitUntil: return "wait_until"
         case .askUser: return "ask_user"
         case .done: return "done"
         }

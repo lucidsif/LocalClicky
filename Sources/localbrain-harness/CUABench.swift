@@ -34,6 +34,7 @@ enum CUABench {
         let replyProvider: (_ turn: Int, _ history: [String], _ executedCount: Int) -> String
         let streamingHandler: ((_ world: FakeAgentWorld, _ turn: Int, _ history: [String], _ onAction: @escaping @MainActor (AgentAction) async -> Bool) async -> String)?
         let observationProvider: (_ turn: Int, _ executedCount: Int) -> Observation
+        let waitForConditionHandler: ((_ condition: WaitCondition, _ baselineHash: UInt32?, _ timeoutSeconds: Double) async -> WaitConditionOutcome)?
         let targetsByLabel: [String: AgentTarget]
         let targetsByRef: [String: AgentTarget]
         let consentPolicy: (AgentCard) -> ConsentAnswer?
@@ -51,7 +52,8 @@ enum CUABench {
             consentPolicy: @escaping (AgentCard) -> ConsentAnswer? = { _ in .yes },
             observationProvider: @escaping (_ turn: Int, _ executedCount: Int) -> Observation,
             replyProvider: @escaping (_ turn: Int, _ history: [String], _ executedCount: Int) -> String,
-            streamingHandler: ((_ world: FakeAgentWorld, _ turn: Int, _ history: [String], _ onAction: @escaping @MainActor (AgentAction) async -> Bool) async -> String)? = nil
+            streamingHandler: ((_ world: FakeAgentWorld, _ turn: Int, _ history: [String], _ onAction: @escaping @MainActor (AgentAction) async -> Bool) async -> String)? = nil,
+            waitForConditionHandler: ((_ condition: WaitCondition, _ baselineHash: UInt32?, _ timeoutSeconds: Double) async -> WaitConditionOutcome)? = nil
         ) {
             self.targetsByLabel = targetsByLabel
             self.targetsByRef = targetsByRef
@@ -59,6 +61,7 @@ enum CUABench {
             self.observationProvider = observationProvider
             self.replyProvider = replyProvider
             self.streamingHandler = streamingHandler
+            self.waitForConditionHandler = waitForConditionHandler
         }
 
         func observe() async -> Observation {
@@ -139,6 +142,17 @@ enum CUABench {
         func record(_ record: StepRecord) {
             records.append(record)
         }
+
+        func waitForCondition(
+            _ condition: WaitCondition,
+            baselineHash: UInt32?,
+            timeoutSeconds: Double
+        ) async -> WaitConditionOutcome {
+            if let waitForConditionHandler {
+                return await waitForConditionHandler(condition, baselineHash, timeoutSeconds)
+            }
+            return WaitConditionOutcome(matched: false, elapsedMs: 0, updatedAccessibilitySummary: nil)
+        }
     }
 
     // MARK: - Suite Entry Point
@@ -185,10 +199,18 @@ enum CUABench {
         printSuite(title: "Suite 6 — System-1 Fast Choice & Streaming Execution", checks: suite6.checks)
 
         // ---------------------------------------------------------------------
+        // Suite 7 — OpenSkydive-Inspired Speed & Isolation
+        // ---------------------------------------------------------------------
+        let suite7 = await runSuite7OpenSkydiveSpeedAndIsolation()
+        printSuite(title: "Suite 7 — OpenSkydive-Inspired Speed & Isolation", checks: suite7.checks)
+
+        // ---------------------------------------------------------------------
         // Markdown-Friendly Summary Table
         // ---------------------------------------------------------------------
         let pxErrorDisplay = String(format: "%.1f px", suite1.retinaPxError)
         let ttfaReductionDisplay = String(format: "%.1f%%", suite6.ttfaReductionPercent)
+        let earlyAbortSavingsDisplay = String(format: "%.1f%%", suite7.earlyAbortSavingsPct)
+        let fnv1aHashDisplay = String(format: "%.2f ms", suite7.fnv1aHashMs)
         let rows: [(suite: String, metric: String, value: String, status: String)] = [
             ("Suite 1", "Holo & modern grounding checks", "\(suite1.passed)/\(suite1.total)", suite1.passed == suite1.total ? "PASS" : "BASELINE"),
             ("Suite 1", "Holo Retina 2880x1800 px_error", pxErrorDisplay, suite1.retinaPxError <= 2.0 ? "PASS" : "BASELINE"),
@@ -203,6 +225,11 @@ enum CUABench {
             ("Suite 5", "rich_action_space_checks", "\(suite5.passed)/\(suite5.total)", suite5.passed == suite5.total ? "PASS" : "BASELINE"),
             ("Suite 6", "system1_fast_choice_&_streaming", "\(suite6.passed)/\(suite6.total)", suite6.passed == suite6.total ? "PASS" : "FAIL"),
             ("Suite 6", "streaming_ttfa_reduction", ttfaReductionDisplay, suite6.ttfaReductionPercent >= 50.0 ? "PASS" : "FAIL"),
+            ("Suite 7", "early_abort_savings", earlyAbortSavingsDisplay, suite7.earlyAbortSavingsPct >= 40.0 ? "PASS" : "FAIL"),
+            ("Suite 7", "batch_grounding_requests", "\(suite7.batchGroundingRequests)", suite7.batchGroundingPassed ? "PASS" : "FAIL"),
+            ("Suite 7", "modal_workflow_llm_turns", "\(suite7.modalWorkflowLLMTurns)", suite7.modalWorkflowLLMTurns == 1 ? "PASS" : "FAIL"),
+            ("Suite 7", "fnv1a_640x400_hash_ms", fnv1aHashDisplay, suite7.fnv1aHashMs < 25.0 ? "PASS" : "FAIL"),
+            ("Suite 7", "suite7_checks", "\(suite7.passed)/\(suite7.total)", suite7.passed == suite7.total ? "PASS" : "FAIL"),
         ]
 
         print("### CUA Benchmark Summary\n")
@@ -213,6 +240,8 @@ enum CUABench {
         // ---------------------------------------------------------------------
         let roundedPxError = (suite1.retinaPxError * 10.0).rounded() / 10.0
         let roundedTTFAReduction = (suite6.ttfaReductionPercent * 10.0).rounded() / 10.0
+        let roundedEarlyAbortSavings = (suite7.earlyAbortSavingsPct * 10.0).rounded() / 10.0
+        let roundedFnv1aHashMs = (suite7.fnv1aHashMs * 100.0).rounded() / 100.0
         let summaryJSON: [String: Any] = [
             "suite1_holo_passed": suite1.passed,
             "suite1_holo_total": suite1.total,
@@ -238,11 +267,28 @@ enum CUABench {
             "suite6_safety_parity": suite6.safetyParityPassed,
             "suite6_ttfa_reduction_pct": roundedTTFAReduction,
             "suite6_large_screen_shortlist": suite6.largeScreenShortlistPassed,
+            "suite7_passed": suite7.passed,
+            "suite7_total": suite7.total,
+            "suite7_early_abort_savings_pct": roundedEarlyAbortSavings,
+            "suite7_batch_grounding_requests": suite7.batchGroundingRequests,
+            "suite7_modal_workflow_llm_turns": suite7.modalWorkflowLLMTurns,
+            "suite7_fnv1a_hash_ms": roundedFnv1aHashMs,
         ]
 
         if let data = try? JSONSerialization.data(withJSONObject: summaryJSON, options: [.sortedKeys]),
            let jsonString = String(data: data, encoding: .utf8) {
             print("\nCUA_BENCH_JSON: \(jsonString)")
+        }
+
+        let allPassed = suite1.passed == suite1.total
+            && suite2.checks.allSatisfy(\.passed)
+            && suite3.checks.allSatisfy(\.passed)
+            && suite4.zeroLLMCount == suite4.total
+            && suite5.passed == suite5.total
+            && suite6.passed == suite6.total
+            && suite7.passed == suite7.total
+        if !allPassed {
+            exit(1)
         }
     }
 
@@ -1336,6 +1382,529 @@ enum CUABench {
             safetyParityPassed: safetyParityPassed,
             ttfaReductionPercent: ttfaReductionPercent,
             largeScreenShortlistPassed: largeScreenShortlistPassed
+        )
+    }
+
+    // MARK: - Suite 7: OpenSkydive-Inspired Speed & Isolation
+
+    private final class BenchGroundingStubProtocol: URLProtocol, @unchecked Sendable {
+        struct TimedChunk: Sendable {
+            let delaySeconds: TimeInterval
+            let payload: String
+        }
+
+        enum StubResponse: Sendable {
+            case sseTimed(chunks: [TimedChunk])
+            case httpError(statusCode: Int, body: String)
+        }
+
+        private static let stateLock = NSLock()
+        private static var requestCountValue: Int = 0
+        private static var handlerValue: (@Sendable (URLRequest, Int) -> StubResponse)?
+        private static let deliveryQueue = DispatchQueue(label: "localclicky.cuabench.sse-stub")
+
+        private let instanceLock = NSLock()
+        private var isStopped = false
+        private var pendingWorkItems: [DispatchWorkItem] = []
+
+        static func reset() {
+            stateLock.lock()
+            requestCountValue = 0
+            handlerValue = nil
+            stateLock.unlock()
+        }
+
+        static func setHandler(_ handler: @escaping @Sendable (URLRequest, Int) -> StubResponse) {
+            stateLock.lock()
+            handlerValue = handler
+            stateLock.unlock()
+        }
+
+        static var requestCount: Int {
+            stateLock.lock()
+            defer { stateLock.unlock() }
+            return requestCountValue
+        }
+
+        override class func canInit(with request: URLRequest) -> Bool {
+            true
+        }
+
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest {
+            request
+        }
+
+        override func startLoading() {
+            Self.stateLock.lock()
+            Self.requestCountValue += 1
+            let callIndex = Self.requestCountValue
+            let handler = Self.handlerValue
+            Self.stateLock.unlock()
+
+            guard let url = request.url else {
+                client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+                return
+            }
+
+            let stub = handler?(request, callIndex) ?? .httpError(statusCode: 500, body: "No stub handler configured")
+            switch stub {
+            case .httpError(let statusCode, let body):
+                let response = HTTPURLResponse(
+                    url: url,
+                    statusCode: statusCode,
+                    httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "text/plain"]
+                )!
+                client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: Data(body.utf8))
+                client?.urlProtocolDidFinishLoading(self)
+
+            case .sseTimed(let chunks):
+                let response = HTTPURLResponse(
+                    url: url,
+                    statusCode: 200,
+                    httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "text/event-stream"]
+                )!
+                client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+
+                if chunks.isEmpty {
+                    client?.urlProtocolDidFinishLoading(self)
+                    return
+                }
+
+                let lastIndex = chunks.count - 1
+                var hasDelayedChunk = false
+                for (index, chunk) in chunks.enumerated() {
+                    let isLast = (index == lastIndex)
+                    if chunk.delaySeconds <= 0 && !hasDelayedChunk {
+                        instanceLock.lock()
+                        let stoppedNow = isStopped
+                        instanceLock.unlock()
+                        if stoppedNow { return }
+                        if !chunk.payload.isEmpty {
+                            client?.urlProtocol(self, didLoad: Data(chunk.payload.utf8))
+                        }
+                        if isLast {
+                            client?.urlProtocolDidFinishLoading(self)
+                        }
+                    } else {
+                        hasDelayedChunk = true
+                        let workItem = DispatchWorkItem { [weak self] in
+                            guard let self else { return }
+                            self.instanceLock.lock()
+                            let stoppedNow = self.isStopped
+                            self.instanceLock.unlock()
+                            guard !stoppedNow else { return }
+                            if !chunk.payload.isEmpty {
+                                self.client?.urlProtocol(self, didLoad: Data(chunk.payload.utf8))
+                            }
+                            if isLast {
+                                self.client?.urlProtocolDidFinishLoading(self)
+                            }
+                        }
+                        instanceLock.lock()
+                        let stoppedNow = isStopped
+                        if !stoppedNow {
+                            pendingWorkItems.append(workItem)
+                        }
+                        instanceLock.unlock()
+                        if !stoppedNow {
+                            Self.deliveryQueue.asyncAfter(
+                                deadline: .now() + max(0.0, chunk.delaySeconds),
+                                execute: workItem
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        override func stopLoading() {
+            instanceLock.lock()
+            isStopped = true
+            let items = pendingWorkItems
+            pendingWorkItems.removeAll()
+            instanceLock.unlock()
+            for item in items {
+                item.cancel()
+            }
+        }
+    }
+
+    private struct Suite7Result {
+        let checks: [CheckResult]
+        let passed: Int
+        let total: Int
+        let earlyAbortSavingsPct: Double
+        let batchGroundingRequests: Int
+        let batchGroundingPassed: Bool
+        let modalWorkflowLLMTurns: Int
+        let fnv1aHashMs: Double
+    }
+
+    private static func makeStubbedGroundingClient() -> OpenAICompatClient {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [BenchGroundingStubProtocol.self]
+        config.waitsForConnectivity = false
+        config.urlCache = nil
+        let session = URLSession(configuration: config)
+        return OpenAICompatClient(
+            baseURL: URL(string: "http://127.0.0.1:8895/v1")!,
+            session: session
+        )
+    }
+
+    private static func sseLine(content: String) -> String {
+        let payload: [String: Any] = [
+            "choices": [
+                ["delta": ["content": content]],
+            ],
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: []),
+              let json = String(data: data, encoding: .utf8) else {
+            return ""
+        }
+        return "data: \(json)\n\n"
+    }
+
+    private static func makeSyntheticCGImage(width: Int, height: Int, modifySinglePixel: Bool) -> CGImage? {
+        let bytesPerPixel = 4
+        let bytesPerRow = width * bytesPerPixel
+        var pixels = [UInt8](repeating: 0x40, count: height * bytesPerRow)
+        if modifySinglePixel {
+            let offset = (height / 2) * bytesPerRow + (width / 2) * bytesPerPixel
+            pixels[offset] = 0xFF
+            pixels[offset + 1] = 0x10
+        }
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        guard let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
+        return CGImage(
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: bytesPerRow,
+            space: colorSpace,
+            bitmapInfo: CGBitmapInfo(rawValue: bitmapInfo),
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: false,
+            intent: .defaultIntent
+        )
+    }
+
+    @MainActor
+    private static func runSuite7OpenSkydiveSpeedAndIsolation() async -> Suite7Result {
+        var checks: [CheckResult] = []
+        let dummyJPEG = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10])
+
+        // 1. s7_sse_early_abort — SSE Early-Abort Grounding Latency Reduction
+        BenchGroundingStubProtocol.reset()
+        defer { BenchGroundingStubProtocol.reset() }
+
+        BenchGroundingStubProtocol.setHandler { _, _ in
+            .sseTimed(chunks: [
+                .init(delaySeconds: 0.00, payload: sseLine(content: "Locating element... ")),
+                .init(delaySeconds: 0.04, payload: sseLine(content: #"{"point_2d": [612, 340]}"#)),
+                .init(delaySeconds: 0.08, payload: sseLine(content: " Target is centered near the toolbar.")),
+                .init(delaySeconds: 0.12, payload: sseLine(content: " Verifying icon boundaries and padding.")),
+                .init(delaySeconds: 0.16, payload: sseLine(content: " Completing grounding justification.")),
+                .init(delaySeconds: 0.20, payload: sseLine(content: " Done.") + "data: [DONE]\n\n"),
+            ])
+        }
+
+        let sseClient = makeStubbedGroundingClient()
+        let sseRequest = InferenceChatRequest(
+            backend: .studioBroker,
+            modelId: "holo1.5-7b",
+            messages: [.user("Locate Export button", images: [dummyJPEG])],
+            thinkingLevel: .off,
+            temperature: 0.0,
+            maxTokens: 96,
+            turn: InferenceTurnHeader.drive
+        )
+
+        var earlyAbortMs = 0.0
+        var fullStreamMs = 0.0
+        var abortedEarly = false
+        var parsedEarlyPair: GroundingRawPair?
+        var sseErrorDetail: String?
+
+        do {
+            let t0 = DispatchTime.now().uptimeNanoseconds
+            let earlyResult = try await sseClient.streamChatEarlyAbort(
+                sseRequest,
+                shouldAbort: { GroundingEarlyStopParser.shouldAbortSingleTargetStream($0) }
+            )
+            let t1 = DispatchTime.now().uptimeNanoseconds
+            earlyAbortMs = Double(t1 - t0) / 1_000_000.0
+            abortedEarly = earlyResult.abortedEarly
+            parsedEarlyPair = GroundingEarlyStopParser.parseStrictLabelledPair(in: earlyResult.text)
+
+            let t2 = DispatchTime.now().uptimeNanoseconds
+            _ = try await sseClient.streamChat(sseRequest) { _ in }
+            let t3 = DispatchTime.now().uptimeNanoseconds
+            fullStreamMs = Double(t3 - t2) / 1_000_000.0
+        } catch {
+            sseErrorDetail = error.localizedDescription
+        }
+
+        let pairMatches = (parsedEarlyPair == GroundingRawPair(first: 612, second: 340))
+        let earlyAbortSavingsPct = fullStreamMs > 0
+            ? max(0.0, (1.0 - earlyAbortMs / fullStreamMs) * 100.0)
+            : 0.0
+        let earlyAbortPassed = sseErrorDetail == nil
+            && abortedEarly
+            && pairMatches
+            && earlyAbortMs < fullStreamMs
+            && earlyAbortSavingsPct >= 40.0
+        checks.append(CheckResult(
+            id: "s7_sse_early_abort",
+            name: "SSE early-abort grounding latency reduction",
+            passed: earlyAbortPassed,
+            detail: sseErrorDetail ?? String(
+                format: "early=%.1fms vs full=%.1fms (savings=%.1f%%), aborted=%@, pair=(%.0f,%.0f)",
+                earlyAbortMs,
+                fullStreamMs,
+                earlyAbortSavingsPct,
+                abortedEarly ? "true" : "false",
+                parsedEarlyPair?.first ?? -1,
+                parsedEarlyPair?.second ?? -1
+            )
+        ))
+
+        // 2. s7_batch_grounding — Batch Multi-Target Grounding (locateMany) & Sequential Fallback
+        let runner = VisualGroundingRunner(client: makeStubbedGroundingClient())
+        var caseARequests = 0
+        var caseBRequests = 0
+        var caseAPassed = false
+        var caseBPassed = false
+        var batchErrorDetail: String?
+
+        do {
+            // Case A: 3 targets on 1440x900 resolved in 1 HTTP request
+            BenchGroundingStubProtocol.reset()
+            BenchGroundingStubProtocol.setHandler { _, _ in
+                .sseTimed(chunks: [
+                    .init(delaySeconds: 0, payload: sseLine(content: #"[{"point_2d": [100, 200]}, {"point_2d": [500, 500]}, {"point_2d": [750, 600]}]"#) + "data: [DONE]\n\n"),
+                ])
+            }
+            let caseAResults = try await runner.locateMany(
+                modelId: "holo1.5-7b",
+                imageJPEG: dummyJPEG,
+                imageWidth: 1440,
+                imageHeight: 900,
+                descriptions: ["File", "Save", "Export"],
+                convention: .norm1000
+            )
+            caseARequests = BenchGroundingStubProtocol.requestCount
+            caseAPassed = caseARequests == 1
+                && caseAResults.count == 3
+                && caseAResults.allSatisfy { !$0.usedBatchFallback && $0.pixelPoint != nil }
+
+            // Case B: out-of-bounds [1200, 500] triggers sequential fallback (1 + 3 = 4 requests)
+            BenchGroundingStubProtocol.reset()
+            BenchGroundingStubProtocol.setHandler { _, callIndex in
+                switch callIndex {
+                case 1:
+                    return .sseTimed(chunks: [
+                        .init(delaySeconds: 0, payload: sseLine(content: #"[{"point_2d": [100, 200]}, {"point_2d": [500, 500]}, {"point_2d": [1200, 500]}]"#) + "data: [DONE]\n\n"),
+                    ])
+                case 2:
+                    return .sseTimed(chunks: [
+                        .init(delaySeconds: 0, payload: sseLine(content: #"{"point_2d": [125, 250]}"#) + "data: [DONE]\n\n"),
+                    ])
+                case 3:
+                    return .sseTimed(chunks: [
+                        .init(delaySeconds: 0, payload: sseLine(content: #"{"point_2d": [500, 500]}"#) + "data: [DONE]\n\n"),
+                    ])
+                default:
+                    return .sseTimed(chunks: [
+                        .init(delaySeconds: 0, payload: sseLine(content: #"{"point_2d": [800, 700]}"#) + "data: [DONE]\n\n"),
+                    ])
+                }
+            }
+            let caseBResults = try await runner.locateMany(
+                modelId: "holo1.5-7b",
+                imageJPEG: dummyJPEG,
+                imageWidth: 1440,
+                imageHeight: 900,
+                descriptions: ["File", "Save", "Export"],
+                convention: .norm1000
+            )
+            caseBRequests = BenchGroundingStubProtocol.requestCount
+            caseBPassed = caseBRequests == 4
+                && caseBResults.count == 3
+                && caseBResults.allSatisfy { $0.usedBatchFallback && $0.pixelPoint != nil }
+        } catch {
+            batchErrorDetail = error.localizedDescription
+        }
+
+        let batchGroundingPassed = batchErrorDetail == nil && caseAPassed && caseBPassed
+        checks.append(CheckResult(
+            id: "s7_batch_grounding",
+            name: "Batch multi-target grounding (locateMany) & sequential fallback",
+            passed: batchGroundingPassed,
+            detail: batchErrorDetail ?? "caseA_reqs=\(caseARequests) (pass=\(caseAPassed)), caseB_reqs=\(caseBRequests) (pass=\(caseBPassed))"
+        ))
+
+        // 3. s7_inline_wait_and_fnv1a — 1-Turn Modal Workflow via wait_ax_contains + FNV-1a 32-bit CGImage Diffing
+        var waitMatched = false
+        let modalTargets: [String: AgentTarget] = [
+            "e1": AgentTarget(role: "AXButton", label: "Export", frame: CGRect(x: 80, y: 120, width: 96, height: 32)),
+            "e2": AgentTarget(role: "AXButton", label: "Confirm", frame: CGRect(x: 420, y: 310, width: 96, height: 32)),
+        ]
+        let modalReply = """
+        click_ref e1 "Export"
+        wait_ax_contains "Save As" 5
+        click_ref e2 "Confirm"
+        done "Exported"
+        """
+        let modalWorld = FakeAgentWorld(
+            targetsByRef: modalTargets,
+            consentPolicy: { _ in .yes },
+            observationProvider: { _, _ in
+                Observation(
+                    jpeg: Data(),
+                    pixelWidth: 0,
+                    pixelHeight: 0,
+                    frontAppName: "Preview",
+                    frontBundleID: "com.apple.Preview",
+                    pageHost: nil,
+                    accessibilitySummary: """
+                    [e1] button "Export"
+                    [e2] button "Confirm"
+                    """
+                )
+            },
+            replyProvider: { _, _, _ in modalReply },
+            waitForConditionHandler: { condition, _, _ in
+                if case .axContains(let needle) = condition, needle == "Save As" {
+                    waitMatched = true
+                    return WaitConditionOutcome(
+                        matched: true,
+                        elapsedMs: 12,
+                        updatedAccessibilitySummary: "[e2] button \"Confirm\" (Save As)"
+                    )
+                }
+                return WaitConditionOutcome(matched: false, elapsedMs: 0, updatedAccessibilitySummary: nil)
+            }
+        )
+        let modalLoop = AgentLoop(world: modalWorld, caps: .drive, model: "cua-bench-model")
+        let modalEnd = await modalLoop.run(task: "export document and confirm Save As modal")
+        let modalWorkflowLLMTurns = modalWorld.modelCallCount
+        let executedInOrder = modalWorld.executed.map(\.action) == [
+            .clickRef(ref: "e1", label: "Export"),
+            .clickRef(ref: "e2", label: "Confirm"),
+        ]
+
+        let imageA = makeSyntheticCGImage(width: 640, height: 400, modifySinglePixel: false)
+        let imageB = makeSyntheticCGImage(width: 640, height: 400, modifySinglePixel: true)
+        var hashA: UInt32?
+        var hashB: UInt32?
+        let hashStart = DispatchTime.now().uptimeNanoseconds
+        if let imageA, let imageB {
+            hashA = FrameDiffHash.fnv1a32(image: imageA)
+            hashB = FrameDiffHash.fnv1a32(image: imageB)
+        }
+        let fnv1aHashMs = Double(DispatchTime.now().uptimeNanoseconds - hashStart) / 1_000_000.0
+        let hashesDistinct = (hashA != nil && hashB != nil && hashA != hashB)
+
+        let inlineWaitAndHashPassed = modalEnd == .done("Exported")
+            && modalWorkflowLLMTurns == 1
+            && waitMatched
+            && executedInOrder
+            && hashesDistinct
+            && fnv1aHashMs < 25.0
+        checks.append(CheckResult(
+            id: "s7_inline_wait_and_fnv1a",
+            name: "1-turn modal workflow (wait_ax_contains) & FNV-1a 640x400 diffing",
+            passed: inlineWaitAndHashPassed,
+            detail: String(
+                format: "llm_turns=%d waitMatched=%@ executed=%@ distinct=%@ hash_ms=%.2fms",
+                modalWorkflowLLMTurns,
+                waitMatched ? "true" : "false",
+                modalWorld.executed.map(\.action.caseName).joined(separator: "->"),
+                hashesDistinct ? "true" : "false",
+                fnv1aHashMs
+            )
+        ))
+
+        // 4. s7_background_drive_policy — Background-Window Policy, WeChat Guard & Pointer Compensation
+        let weChatOK: Bool = {
+            if case .readOnlyGuarded = BackgroundDrivePolicy.classify(bundleID: "com.tencent.xinwechat", appName: "WeChat") {
+                return true
+            }
+            return false
+        }()
+        let chromeOK: Bool = {
+            if case .foregroundRequired = BackgroundDrivePolicy.classify(bundleID: "com.google.Chrome", appName: "Google Chrome") {
+                return true
+            }
+            return false
+        }()
+        let electronOK: Bool = {
+            if case .foregroundRequired = BackgroundDrivePolicy.classify(
+                bundleID: "com.example.electron",
+                appName: "ElectronApp",
+                isElectronBundle: true
+            ) {
+                return true
+            }
+            return false
+        }()
+        let dragOK: Bool = {
+            if case .foregroundRequired = BackgroundDrivePolicy.classify(
+                bundleID: "com.apple.finder",
+                appName: "Finder",
+                isCanvasOrDragAction: true
+            ) {
+                return true
+            }
+            return false
+        }()
+        let nativeAppsOK = BackgroundDrivePolicy.classify(bundleID: "com.apple.finder", appName: "Finder") == .backgroundNative
+            && BackgroundDrivePolicy.classify(bundleID: "com.apple.Notes", appName: "Notes") == .backgroundNative
+            && BackgroundDrivePolicy.classify(bundleID: "com.apple.Preview", appName: "Preview") == .backgroundNative
+            && BackgroundDrivePolicy.classify(bundleID: "com.apple.calculator", appName: "Calculator") == .backgroundNative
+
+        let localPt = BackgroundPointerGeometry.globalToWindowLocal(
+            globalCGPoint: CGPoint(x: 250, y: 180),
+            windowFrameCG: CGRect(x: 100, y: 80, width: 600, height: 400)
+        )
+        let nsPt = BackgroundPointerGeometry.compensatedNSEventLocation(
+            localTopLeft: CGPoint(x: 150, y: 100),
+            primaryScreenHeight: 900
+        )
+        let scrollVal = BackgroundPointerGeometry.nextScrollBarValue(
+            current: 0.9,
+            direction: .down,
+            pages: 1.0
+        )
+        let geometryOK = localPt == CGPoint(x: 150, y: 100)
+            && nsPt == CGPoint(x: 150, y: 800)
+            && scrollVal == 1.0
+
+        let policyPassed = weChatOK && chromeOK && electronOK && dragOK && nativeAppsOK && geometryOK
+        checks.append(CheckResult(
+            id: "s7_background_drive_policy",
+            name: "Background-window policy, WeChat read-only guard & pointer geometry",
+            passed: policyPassed,
+            detail: "wechat=\(weChatOK) chrome=\(chromeOK) electron=\(electronOK) drag=\(dragOK) native=\(nativeAppsOK) geometry=\(geometryOK)"
+        ))
+
+        let passed = checks.filter(\.passed).count
+        return Suite7Result(
+            checks: checks,
+            passed: passed,
+            total: checks.count,
+            earlyAbortSavingsPct: earlyAbortSavingsPct,
+            batchGroundingRequests: caseARequests,
+            batchGroundingPassed: batchGroundingPassed,
+            modalWorkflowLLMTurns: modalWorkflowLLMTurns,
+            fnv1aHashMs: fnv1aHashMs
         )
     }
 

@@ -132,8 +132,13 @@ final class DriveAgentRun: AgentWorld {
     /// State remembered from the latest `observe()` / `target(for:)` for `readBack` and `execute`.
     private var lastMapping: ScreenMapping?
     private var lastCapturedJPEG: Data?
+    private var lastObservedScreenHash: UInt32?
     private var lastCaptureScreen: NSScreen?
     private var lastFrontPid: pid_t = 0
+    private var lastBackgroundWindowID: CGWindowID?
+    private var lastFrontBundleID: String = ""
+    private var lastFrontAppName: String = ""
+    private var lastObservationWasSingleWindow: Bool = false
     private var preferredTargetBundleID: String?
     private var lastWindowFrame: CGRect?
     private var lastClickCGPoint: CGPoint?
@@ -241,6 +246,10 @@ final class DriveAgentRun: AgentWorld {
         currentBatchTotal = 0
         currentBatchIndex = 0
         preferredTargetBundleID = nil
+        lastBackgroundWindowID = nil
+        lastFrontBundleID = ""
+        lastFrontAppName = ""
+        lastObservationWasSingleWindow = false
         isActive = true
 
         startPanicEscapeMonitor()
@@ -439,12 +448,17 @@ final class DriveAgentRun: AgentWorld {
         undoCheckpoints.removeAll()
         resumePauseWaiters()
         lastCapturedJPEG = nil
+        lastObservedScreenHash = nil
         indexedElements.removeAll()
         currentIndexedElements.removeAll()
         previousIndexedElements.removeAll()
         currentBatchTotal = 0
         currentBatchIndex = 0
         preferredTargetBundleID = nil
+        lastBackgroundWindowID = nil
+        lastFrontBundleID = ""
+        lastFrontAppName = ""
+        lastObservationWasSingleWindow = false
         pendingInitialPrefetch = nil
         panel.setPhaseStatus(nil)
         panel.setBatchProgressLabel(nil)
@@ -536,8 +550,13 @@ final class DriveAgentRun: AgentWorld {
         let frontAppName = targetApp?.localizedName ?? "Finder"
         let frontBundleID = targetApp?.bundleIdentifier ?? ""
         lastFrontPid = pid
+        lastFrontBundleID = frontBundleID
+        lastFrontAppName = frontAppName
+        lastBackgroundWindowID = nil
+        lastObservationWasSingleWindow = false
         cachedElement = nil
         lastClickCGPoint = nil
+        lastObservedScreenHash = nil
         indexedElements.removeAll()
         currentIndexedElements.removeAll()
 
@@ -591,6 +610,17 @@ final class DriveAgentRun: AgentWorld {
         let focusAppKitPoint = windowFrame.map {
             CGPoint(x: $0.midX, y: primaryHeight - $0.midY)
         }
+        let useSingleWindowCapture = shouldCaptureScreen
+            && pid != 0
+            && backgroundCapability(pid: pid, bundleID: frontBundleID, appName: frontAppName) == .backgroundNative
+
+        struct CaptureOutcome: Sendable {
+            let capture: CompanionScreenCapture?
+            let backgroundWindowID: CGWindowID?
+            let backgroundWindowFrameCG: CGRect?
+            let isSingleWindow: Bool
+            let singleWindowImageHash: UInt32?
+        }
 
         let axStart = ProcessInfo.processInfo.systemUptime
         async let pageHostTask: String? = {
@@ -600,16 +630,66 @@ final class DriveAgentRun: AgentWorld {
             }
             return RiskGate.host(of: pageURL)
         }()
-        async let captureTask: CompanionScreenCapture? = {
-            guard shouldCaptureScreen else { return nil }
+        async let captureTask: CaptureOutcome = {
+            guard shouldCaptureScreen else {
+                return CaptureOutcome(
+                    capture: nil,
+                    backgroundWindowID: nil,
+                    backgroundWindowFrameCG: nil,
+                    isSingleWindow: false,
+                    singleWindowImageHash: nil
+                )
+            }
+            if useSingleWindowCapture,
+               let result = try? await BackgroundWindowCaptureCache.shared.captureSingleWindow(
+                   pid: pid,
+                   maxLongEdge: captureEdgeCap
+               ),
+               let jpegData = CompanionScreenCaptureUtility.encodeJPEG(result.cgImage, compressionQuality: 0.8),
+               !jpegData.isEmpty
+            {
+                let frameCG = result.windowFrameCG
+                let appKitFrame = CGRect(
+                    x: frameCG.origin.x,
+                    y: primaryHeight - frameCG.maxY,
+                    width: frameCG.width,
+                    height: frameCG.height
+                )
+                let singleCapture = CompanionScreenCapture(
+                    imageData: jpegData,
+                    label: frontAppName,
+                    isCursorScreen: true,
+                    displayWidthInPoints: max(1, Int(frameCG.width.rounded())),
+                    displayHeightInPoints: max(1, Int(frameCG.height.rounded())),
+                    displayFrame: appKitFrame,
+                    screenshotWidthInPixels: result.cgImage.width,
+                    screenshotHeightInPixels: result.cgImage.height
+                )
+                return CaptureOutcome(
+                    capture: singleCapture,
+                    backgroundWindowID: result.windowID,
+                    backgroundWindowFrameCG: frameCG,
+                    isSingleWindow: true,
+                    singleWindowImageHash: FrameDiffHash.fnv1a32(image: result.cgImage)
+                )
+            }
+            let fallbackCapture: CompanionScreenCapture?
             if let focusAppKitPoint {
-                return try? await CompanionScreenCaptureUtility.captureDisplayAsJPEG(
+                fallbackCapture = try? await CompanionScreenCaptureUtility.captureDisplayAsJPEG(
                     containing: focusAppKitPoint,
                     maxLongEdge: captureEdgeCap
                 )
+            } else {
+                fallbackCapture = try? await CompanionScreenCaptureUtility.captureCursorScreenAsJPEG(
+                    maxLongEdge: captureEdgeCap
+                )
             }
-            return try? await CompanionScreenCaptureUtility.captureCursorScreenAsJPEG(
-                maxLongEdge: captureEdgeCap
+            return CaptureOutcome(
+                capture: fallbackCapture,
+                backgroundWindowID: nil,
+                backgroundWindowFrameCG: nil,
+                isSingleWindow: false,
+                singleWindowImageHash: nil
             )
         }()
         async let elementsTask: [ScreenElement] = {
@@ -617,20 +697,28 @@ final class DriveAgentRun: AgentWorld {
             return await actionBackend.interactiveElements(pid: pid, budget: 0.35)
         }()
 
-        let (pageHost, capture, liveElements) = await (pageHostTask, captureTask, elementsTask)
+        let (pageHost, captureOutcome, liveElements) = await (pageHostTask, captureTask, elementsTask)
         let axWalkMs = (ProcessInfo.processInfo.systemUptime - axStart) * 1000
+        let effectiveWindowFrame = captureOutcome.backgroundWindowFrameCG ?? windowFrame
+        lastWindowFrame = effectiveWindowFrame
+        lastBackgroundWindowID = captureOutcome.backgroundWindowID
+        lastObservationWasSingleWindow = captureOutcome.isSingleWindow
+        let effectiveFocusAppKitPoint = effectiveWindowFrame.map {
+            CGPoint(x: $0.midX, y: primaryHeight - $0.midY)
+        }
         return await buildObservation(
             frontAppName: frontAppName,
             frontBundleID: frontBundleID,
-            windowFrame: windowFrame,
-            focusAppKitPoint: focusAppKitPoint,
+            windowFrame: effectiveWindowFrame,
+            focusAppKitPoint: effectiveFocusAppKitPoint,
             primaryHeight: primaryHeight,
             pageHost: pageHost,
-            capture: capture,
+            capture: captureOutcome.capture,
             liveElements: liveElements,
             measuredAXMs: axWalkMs,
             allowGridFallback: true,
-            gridFallbackStartTime: axStart
+            gridFallbackStartTime: axStart,
+            singleWindowImageHash: captureOutcome.singleWindowImageHash
         )
     }
 
@@ -645,7 +733,8 @@ final class DriveAgentRun: AgentWorld {
         liveElements: [ScreenElement],
         measuredAXMs: Double,
         allowGridFallback: Bool,
-        gridFallbackStartTime: TimeInterval? = nil
+        gridFallbackStartTime: TimeInterval? = nil,
+        singleWindowImageHash: UInt32? = nil
     ) async -> Observation {
         panel.setActiveSkillName(resolvedSkillBadge(bundleID: frontBundleID, pageHost: pageHost))
 
@@ -659,6 +748,7 @@ final class DriveAgentRun: AgentWorld {
             pixelHeight = 0
             lastMapping = nil
             lastCapturedJPEG = nil
+            lastObservedScreenHash = nil
             if let focusAppKitPoint {
                 lastCaptureScreen = NSScreen.screens.first { $0.frame.contains(focusAppKitPoint) }
                     ?? NSScreen.main ?? NSScreen.screens.first
@@ -669,6 +759,11 @@ final class DriveAgentRun: AgentWorld {
             if let capture {
                 jpeg = capture.imageData
                 lastCapturedJPEG = capture.imageData
+                if let singleWindowImageHash {
+                    lastObservedScreenHash = singleWindowImageHash
+                } else {
+                    lastObservedScreenHash = !jpeg.isEmpty ? FrameDiffHash.fnv1a32(jpeg) : nil
+                }
                 pixelWidth = capture.screenshotWidthInPixels
                 pixelHeight = capture.screenshotHeightInPixels
                 lastMapping = ScreenMapping(
@@ -678,10 +773,14 @@ final class DriveAgentRun: AgentWorld {
                     screenshotWidthInPixels: capture.screenshotWidthInPixels,
                     screenshotHeightInPixels: capture.screenshotHeightInPixels
                 )
+                let windowCenter = CGPoint(x: capture.displayFrame.midX, y: capture.displayFrame.midY)
                 lastCaptureScreen = NSScreen.screens.first { $0.frame == capture.displayFrame }
+                    ?? NSScreen.screens.first { $0.frame.contains(windowCenter) }
+                    ?? NSScreen.main ?? NSScreen.screens.first
             } else {
                 jpeg = Data()
                 lastCapturedJPEG = nil
+                lastObservedScreenHash = nil
                 pixelWidth = 0
                 pixelHeight = 0
                 lastMapping = nil
@@ -1129,19 +1228,43 @@ final class DriveAgentRun: AgentWorld {
             cachedElement = (target, element)
             return target
 
-        case .key, .scroll, .menu, .openApp, .openURL, .wait, .askUser, .done:
+        case .key, .scroll, .menu, .openApp, .openURL, .wait, .waitUntil, .askUser, .done:
             return nil
         }
     }
 
     func needsForeground(_ action: AgentAction, target: AgentTarget?) -> Bool {
         if isDryRun { return false }
+        let isBackgroundNative = backgroundCapability(
+            pid: lastFrontPid,
+            bundleID: lastFrontBundleID,
+            appName: lastFrontAppName,
+            for: action
+        ) == .backgroundNative
         switch action {
         case .menu:
             return false
-        case .doubleClick, .rightClick, .scrollAt, .drag, .hover:
+        case .doubleClick, .rightClick, .scrollAt:
+            if isBackgroundNative && (lastBackgroundWindowID != nil || target != nil) {
+                return false
+            }
             return true
-        case .click, .clickRef, .type, .typeRef, .key, .scroll, .openApp, .openURL, .wait, .askUser, .done:
+        case .drag, .hover:
+            return true
+        case .click, .clickRef, .type, .typeRef, .scroll:
+            if isBackgroundNative && (lastBackgroundWindowID != nil || target != nil) {
+                return false
+            }
+            let matchedElement = cachedScreenElement(for: target)
+            let canSetValue = matchedElement?.canSetValue ?? false
+            let canPress = matchedElement != nil
+            return DriveForeground.needs(
+                action,
+                hasTarget: target != nil,
+                canSetValue: canSetValue,
+                canPress: canPress
+            )
+        case .key, .openApp, .openURL, .wait, .waitUntil, .askUser, .done:
             let matchedElement = cachedScreenElement(for: target)
             let canSetValue = matchedElement?.canSetValue ?? false
             let canPress = matchedElement != nil
@@ -1183,7 +1306,7 @@ final class DriveAgentRun: AgentWorld {
         case .click, .clickRef, .doubleClick, .rightClick, .type, .typeRef,
              .key, .scroll, .scrollAt, .menu, .drag, .hover, .openApp, .openURL:
             isMutatingAction = true
-        case .wait, .askUser, .done:
+        case .wait, .waitUntil, .askUser, .done:
             isMutatingAction = false
         }
 
@@ -1274,6 +1397,14 @@ final class DriveAgentRun: AgentWorld {
     }
 
     private func performAction(_ action: AgentAction, target: AgentTarget?, foreground: Bool) async -> ActionEffect {
+        if case .readOnlyGuarded = backgroundCapability(
+            pid: lastFrontPid,
+            bundleID: lastFrontBundleID,
+            appName: lastFrontAppName,
+            for: action
+        ) {
+            return .noop
+        }
         switch action {
         case .click, .clickRef:
             if let targetLabel = target?.label, !SendGuard.mayPress(label: targetLabel) {
@@ -1290,9 +1421,33 @@ final class DriveAgentRun: AgentWorld {
                 ghost.show(atCGGlobalPoint: point, isDryRun: isDryRun)
             }
             if !foreground, let element = cachedScreenElement(for: target) {
-                return await backend.press(element)
+                let axEffect = await backend.press(element)
+                if axEffect != .noop {
+                    return axEffect
+                }
             }
             guard let point else { return .noop }
+            if !foreground {
+                guard let winInfo = await resolveBackgroundWindowInfo(for: action) else {
+                    return .noop
+                }
+                let bgResult = await BackgroundInputExecutor.postClick(
+                    globalCGPoint: point,
+                    pid: lastFrontPid,
+                    windowID: winInfo.windowID,
+                    windowFrameCG: winInfo.frameCG,
+                    button: .left,
+                    clickCount: 1
+                )
+                switch bgResult {
+                case .confirmed:
+                    return .confirmed
+                case .unverifiable:
+                    return .unverifiable
+                case .refused, .needsFocus:
+                    return .noop
+                }
+            }
             await activateTargetAppIfNeeded()
             isExecutingForegroundMouseAction = true
             defer {
@@ -1319,6 +1474,27 @@ final class DriveAgentRun: AgentWorld {
                 ghost.show(atCGGlobalPoint: point, isDryRun: isDryRun)
             }
             guard let point else { return .noop }
+            if !foreground {
+                guard let winInfo = await resolveBackgroundWindowInfo(for: action) else {
+                    return .noop
+                }
+                let bgResult = await BackgroundInputExecutor.postClick(
+                    globalCGPoint: point,
+                    pid: lastFrontPid,
+                    windowID: winInfo.windowID,
+                    windowFrameCG: winInfo.frameCG,
+                    button: .left,
+                    clickCount: 2
+                )
+                switch bgResult {
+                case .confirmed:
+                    return .confirmed
+                case .unverifiable:
+                    return .unverifiable
+                case .refused, .needsFocus:
+                    return .noop
+                }
+            }
             await activateTargetAppIfNeeded()
             isExecutingForegroundMouseAction = true
             defer {
@@ -1345,6 +1521,27 @@ final class DriveAgentRun: AgentWorld {
                 ghost.show(atCGGlobalPoint: point, isDryRun: isDryRun)
             }
             guard let point else { return .noop }
+            if !foreground {
+                guard let winInfo = await resolveBackgroundWindowInfo(for: action) else {
+                    return .noop
+                }
+                let bgResult = await BackgroundInputExecutor.postClick(
+                    globalCGPoint: point,
+                    pid: lastFrontPid,
+                    windowID: winInfo.windowID,
+                    windowFrameCG: winInfo.frameCG,
+                    button: .right,
+                    clickCount: 1
+                )
+                switch bgResult {
+                case .confirmed:
+                    return .confirmed
+                case .unverifiable:
+                    return .unverifiable
+                case .refused, .needsFocus:
+                    return .noop
+                }
+            }
             await activateTargetAppIfNeeded()
             isExecutingForegroundMouseAction = true
             defer {
@@ -1359,6 +1556,37 @@ final class DriveAgentRun: AgentWorld {
         case .typeRef(_, let text, _):
             if !foreground, let element = cachedScreenElement(for: target), element.canSetValue {
                 return await backend.type(text, into: element)
+            }
+            if !foreground {
+                guard let winInfo = await resolveBackgroundWindowInfo(for: action) else {
+                    return .noop
+                }
+                if let point = lastClickCGPoint ?? target.map({ CGPoint(x: $0.frame.midX, y: $0.frame.midY) }) {
+                    ghost.show(atCGGlobalPoint: point, isDryRun: isDryRun)
+                    let clickResult = await BackgroundInputExecutor.postClick(
+                        globalCGPoint: point,
+                        pid: lastFrontPid,
+                        windowID: winInfo.windowID,
+                        windowFrameCG: winInfo.frameCG,
+                        button: .left,
+                        clickCount: 1
+                    )
+                    switch clickResult {
+                    case .refused, .needsFocus:
+                        return .noop
+                    case .confirmed, .unverifiable:
+                        try? await Task.sleep(nanoseconds: 80_000_000)
+                    }
+                }
+                let bgType = await performBackgroundType(text, pid: lastFrontPid, windowID: winInfo.windowID)
+                switch bgType {
+                case .confirmed:
+                    return .confirmed
+                case .unverifiable:
+                    return .unverifiable
+                case .refused, .needsFocus:
+                    return .noop
+                }
             }
             await activateTargetAppIfNeeded()
             if let point = lastClickCGPoint ?? target.map({ CGPoint(x: $0.frame.midX, y: $0.frame.midY) }) {
@@ -1380,6 +1608,20 @@ final class DriveAgentRun: AgentWorld {
             if !foreground, let element = cachedScreenElement(for: target), element.canSetValue {
                 return await backend.type(text, into: element)
             }
+            if !foreground {
+                guard let winInfo = await resolveBackgroundWindowInfo(for: action) else {
+                    return .noop
+                }
+                let bgType = await performBackgroundType(text, pid: lastFrontPid, windowID: winInfo.windowID)
+                switch bgType {
+                case .confirmed:
+                    return .confirmed
+                case .unverifiable:
+                    return .unverifiable
+                case .refused, .needsFocus:
+                    return .noop
+                }
+            }
             await activateTargetAppIfNeeded()
             await Task.detached(priority: .userInitiated) {
                 DriveInputExecutor.type(text)
@@ -1395,8 +1637,29 @@ final class DriveAgentRun: AgentWorld {
             return pressed ? .unverifiable : .noop
 
         case .scroll(let direction, let amount):
-            await activateTargetAppIfNeeded()
             let scrollPoint = lastWindowFrame.map { CGPoint(x: $0.midX, y: $0.midY) }
+            if !foreground {
+                guard let winInfo = await resolveBackgroundWindowInfo(for: action) else {
+                    return .noop
+                }
+                let targetPoint = scrollPoint ?? CGPoint(x: winInfo.frameCG.midX, y: winInfo.frameCG.midY)
+                let bgResult = await backend.backgroundScroll(
+                    at: targetPoint,
+                    pid: lastFrontPid,
+                    windowID: winInfo.windowID,
+                    direction: direction,
+                    pages: Double(max(1, amount)) / 3.0
+                )
+                switch bgResult {
+                case .confirmed:
+                    return .confirmed
+                case .unverifiable:
+                    return .unverifiable
+                case .refused, .needsFocus:
+                    return .noop
+                }
+            }
+            await activateTargetAppIfNeeded()
             isExecutingForegroundMouseAction = true
             defer {
                 interlockMonitor.resetMouseBaseline()
@@ -1411,6 +1674,27 @@ final class DriveAgentRun: AgentWorld {
             let scrollPoint = resolveScrollAtPoint(ref: ref, x: x, y: y, target: target)
             if let scrollPoint {
                 ghost.show(atCGGlobalPoint: scrollPoint, isDryRun: isDryRun)
+            }
+            if !foreground {
+                guard let winInfo = await resolveBackgroundWindowInfo(for: action) else {
+                    return .noop
+                }
+                let targetPoint = scrollPoint ?? CGPoint(x: winInfo.frameCG.midX, y: winInfo.frameCG.midY)
+                let bgResult = await backend.backgroundScroll(
+                    at: targetPoint,
+                    pid: lastFrontPid,
+                    windowID: winInfo.windowID,
+                    direction: direction,
+                    pages: Double(max(1, amount)) / 3.0
+                )
+                switch bgResult {
+                case .confirmed:
+                    return .confirmed
+                case .unverifiable:
+                    return .unverifiable
+                case .refused, .needsFocus:
+                    return .noop
+                }
             }
             await activateTargetAppIfNeeded()
             isExecutingForegroundMouseAction = true
@@ -1499,6 +1783,9 @@ final class DriveAgentRun: AgentWorld {
 
         case .wait(let seconds):
             await interruptibleSleep(seconds: max(0, min(seconds, 30)))
+            return .confirmed
+
+        case .waitUntil:
             return .confirmed
 
         case .askUser, .done:
@@ -1649,6 +1936,160 @@ final class DriveAgentRun: AgentWorld {
 
     func record(_ record: StepRecord) {}
 
+    func currentScreenDiffHash() async -> UInt32? {
+        if let lastObservedScreenHash {
+            return lastObservedScreenHash
+        }
+        let capturedHash = await captureDisplayDiffHash()
+        if let capturedHash {
+            lastObservedScreenHash = capturedHash
+        }
+        return capturedHash
+    }
+
+    func waitForCondition(
+        _ condition: WaitCondition,
+        baselineHash: UInt32?,
+        timeoutSeconds: Double
+    ) async -> WaitConditionOutcome {
+        if isDryRun {
+            print("🧪 [dry-run] Drive inline wait \(condition)")
+            return WaitConditionOutcome(matched: true, elapsedMs: 0, updatedAccessibilitySummary: nil)
+        }
+
+        let clampedTimeout = min(15.0, max(0.5, timeoutSeconds))
+        let pollIntervalNs: UInt64 = 250_000_000
+        let startTime = now()
+        let deadline = startTime + clampedTimeout
+
+        func elapsedMs() -> Int {
+            max(0, Int(((now() - startTime) * 1000.0).rounded()))
+        }
+
+        switch condition {
+        case .axContains(let rawNeedle), .axAbsent(let rawNeedle):
+            let needle = rawNeedle.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let expectPresent: Bool
+            if case .axContains = condition {
+                expectPresent = true
+            } else {
+                expectPresent = false
+            }
+            guard !needle.isEmpty else {
+                return WaitConditionOutcome(matched: false, elapsedMs: 0, updatedAccessibilitySummary: nil)
+            }
+
+            let ownPid = ProcessInfo.processInfo.processIdentifier
+            let maxChars = (executionMode == .accessibilityOnly)
+                ? DriveSettings.maxTextOnlySummaryCharacters
+                : DriveSettings.maxSummaryCharacters
+
+            while true {
+                if Task.isCancelled || interrupted() {
+                    return WaitConditionOutcome(matched: false, elapsedMs: elapsedMs(), updatedAccessibilitySummary: nil)
+                }
+
+                let pid = lastFrontPid > 0
+                    ? lastFrontPid
+                    : (resolveTargetApplication(ownPid: ownPid)?.processIdentifier ?? 0)
+                if pid > 0 {
+                    lastFrontPid = pid
+                    async let elementsTask = backend.interactiveElements(pid: pid, budget: 0.35)
+                    async let visibleTextTask = backend.visibleWindowTextSnapshot(pid: pid, budget: 0.25)
+                    let (liveElements, visibleWindowText) = await (elementsTask, visibleTextTask)
+                    let (indexed, refLookup) = Self.buildIndexedElements(from: liveElements)
+                    let summary = ComputerUseRefFormatter.formatSummary(indexed, maxCharacters: maxChars)
+                    let containsNeedle = summary.lowercased().contains(needle)
+                        || visibleWindowText.lowercased().contains(needle)
+                        || liveElements.contains {
+                            $0.label.lowercased().contains(needle)
+                                || ($0.value?.lowercased().contains(needle) ?? false)
+                        }
+                    let isMatch = expectPresent ? containsNeedle : !containsNeedle
+                    if isMatch {
+                        indexedElements = refLookup
+                        currentIndexedElements = indexed
+                        previousIndexedElements = indexed
+                        return WaitConditionOutcome(
+                            matched: true,
+                            elapsedMs: elapsedMs(),
+                            updatedAccessibilitySummary: summary
+                        )
+                    }
+                }
+
+                let remaining = deadline - now()
+                if remaining <= 0 || Task.isCancelled || interrupted() {
+                    return WaitConditionOutcome(matched: false, elapsedMs: elapsedMs(), updatedAccessibilitySummary: nil)
+                }
+                let sleepNs = min(pollIntervalNs, UInt64(max(0, remaining) * 1_000_000_000))
+                try? await Task.sleep(nanoseconds: sleepNs)
+            }
+
+        case .screenChanged:
+            var baseline = baselineHash
+            if baseline == nil {
+                baseline = await currentScreenDiffHash()
+            }
+            guard let baseline else {
+                return WaitConditionOutcome(matched: false, elapsedMs: 0, updatedAccessibilitySummary: nil)
+            }
+
+            while true {
+                if Task.isCancelled || interrupted() {
+                    return WaitConditionOutcome(matched: false, elapsedMs: elapsedMs(), updatedAccessibilitySummary: nil)
+                }
+                if let currentHash = await captureDisplayDiffHash(), currentHash != baseline {
+                    lastObservedScreenHash = currentHash
+                    return WaitConditionOutcome(
+                        matched: true,
+                        elapsedMs: elapsedMs(),
+                        updatedAccessibilitySummary: nil
+                    )
+                }
+                let remaining = deadline - now()
+                if remaining <= 0 || Task.isCancelled || interrupted() {
+                    return WaitConditionOutcome(matched: false, elapsedMs: elapsedMs(), updatedAccessibilitySummary: nil)
+                }
+                let sleepNs = min(pollIntervalNs, UInt64(max(0, remaining) * 1_000_000_000))
+                try? await Task.sleep(nanoseconds: sleepNs)
+            }
+        }
+    }
+
+    private func captureDisplayDiffHash() async -> UInt32? {
+        // Match observe()'s capture edge in vision+AX so baseline and poll hashes compare identical scales;
+        // use 640px for fast diffing when running in accessibility-only mode.
+        let diffLongEdge: Int? = (executionMode == .accessibilityOnly) ? 640 : maxScreenshotEdge
+        if lastObservationWasSingleWindow && lastFrontPid > 0 {
+            if let singleWindow = try? await BackgroundWindowCaptureCache.shared.captureSingleWindow(
+                pid: lastFrontPid,
+                windowID: lastBackgroundWindowID,
+                maxLongEdge: diffLongEdge
+            ),
+               let hash = FrameDiffHash.fnv1a32(image: singleWindow.cgImage) {
+                return hash
+            }
+        }
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? NSScreen.main?.frame.height ?? 0
+        let focusAppKitPoint = lastWindowFrame.map {
+            CGPoint(x: $0.midX, y: primaryHeight - $0.midY)
+        }
+        let capture: CompanionScreenCapture?
+        if let focusAppKitPoint {
+            capture = try? await CompanionScreenCaptureUtility.captureDisplayAsJPEG(
+                containing: focusAppKitPoint,
+                maxLongEdge: diffLongEdge
+            )
+        } else {
+            capture = try? await CompanionScreenCaptureUtility.captureCursorScreenAsJPEG(
+                maxLongEdge: diffLongEdge
+            )
+        }
+        guard let capture, !capture.imageData.isEmpty else { return nil }
+        return FrameDiffHash.fnv1a32(capture.imageData)
+    }
+
     var trustPolicy: DriveTrustPolicy {
         ModelPreferences.driveTrustPolicy
     }
@@ -1761,7 +2202,7 @@ final class DriveAgentRun: AgentWorld {
             if undoCheckpoints.count > Self.maxUndoCheckpoints {
                 undoCheckpoints.removeFirst(undoCheckpoints.count - Self.maxUndoCheckpoints)
             }
-        case .scroll, .scrollAt, .hover, .openApp, .openURL, .wait, .askUser, .done:
+        case .scroll, .scrollAt, .hover, .openApp, .openURL, .wait, .waitUntil, .askUser, .done:
             break
         }
     }
@@ -1849,7 +2290,7 @@ final class DriveAgentRun: AgentWorld {
             return resolveScrollAtPoint(ref: ref, x: x, y: y, target: target)
         case .type:
             return target.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) }
-        case .key, .menu, .openApp, .openURL, .wait, .askUser, .done:
+        case .key, .menu, .openApp, .openURL, .wait, .waitUntil, .askUser, .done:
             return nil
         }
     }
@@ -1901,7 +2342,18 @@ final class DriveAgentRun: AgentWorld {
         )
 
         do {
-            let (reply, metrics) = try await inferenceProvider.streamChat(request, onToken: { _ in })
+            let reply: String
+            let metrics: InferenceTurnMetrics
+            if let openAIClient = inferenceProvider as? OpenAICompatClient {
+                let result = try await openAIClient.streamChatEarlyAbort(
+                    request,
+                    shouldAbort: { GroundingEarlyStopParser.shouldAbortSingleTargetStream($0) }
+                )
+                reply = result.text
+                metrics = result.metrics
+            } else {
+                (reply, metrics) = try await inferenceProvider.streamChat(request, onToken: { _ in })
+            }
             onTurnMetrics?(metrics)
             guard !interrupted() else { return nil }
             let parsed = PointingTagParser.parse(from: reply)
@@ -1935,6 +2387,66 @@ final class DriveAgentRun: AgentWorld {
         } catch {
             print("⚠️ Drive crop-zoom refinement skipped (\(error.localizedDescription)); keeping Pass-1 point.")
             return nil
+        }
+    }
+
+    private func backgroundCapability(
+        pid: pid_t,
+        bundleID: String,
+        appName: String,
+        for action: AgentAction? = nil
+    ) -> BackgroundDriveCapability {
+        let isCanvasOrDrag: Bool
+        switch action {
+        case .drag, .hover:
+            isCanvasOrDrag = true
+        default:
+            isCanvasOrDrag = false
+        }
+        let isElectron = pid > 0 && BackgroundWindowResolver.isElectronApplication(pid: pid)
+        return BackgroundDrivePolicy.classify(
+            bundleID: bundleID,
+            appName: appName,
+            isElectronBundle: isElectron,
+            isCanvasOrDragAction: isCanvasOrDrag
+        )
+    }
+
+    private func resolveBackgroundWindowInfo(for action: AgentAction) async -> (windowID: CGWindowID, frameCG: CGRect)? {
+        guard lastFrontPid > 0,
+              backgroundCapability(
+                  pid: lastFrontPid,
+                  bundleID: lastFrontBundleID,
+                  appName: lastFrontAppName,
+                  for: action
+              ) == .backgroundNative
+        else {
+            return nil
+        }
+        if let id = lastBackgroundWindowID,
+           let live = BackgroundWindowResolver.windowInfo(pid: lastFrontPid, windowID: id) {
+            lastWindowFrame = live.frameCG
+            return live
+        }
+        if let primary = await backend.primaryWindowInfo(pid: lastFrontPid) {
+            lastBackgroundWindowID = primary.windowID
+            lastWindowFrame = primary.frameCG
+            return primary
+        }
+        return nil
+    }
+
+    private func performBackgroundType(
+        _ text: String,
+        pid: pid_t,
+        windowID: CGWindowID
+    ) async -> BackgroundActionResult {
+        let axResult = await backend.backgroundTypeSelectedText(text, pid: pid)
+        switch axResult {
+        case .confirmed, .unverifiable, .refused:
+            return axResult
+        case .needsFocus:
+            return await BackgroundInputExecutor.postUnicode(text, pid: pid, windowID: windowID)
         }
     }
 

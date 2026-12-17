@@ -7572,21 +7572,46 @@ final class CompanionManager: ObservableObject {
         }
 
         do {
-            let (cropReply, cropMetrics) = try await streamInferenceTurn(
-                target: target,
-                role: role,
-                messages: [
-                    .system(cropSystem),
-                    .user(cropUser, images: [crop.jpegData]),
-                ],
-                temperature: 0.0,
-                maxTokens: 96,
-                thinkingLevel: .off,
-                resetSession: true,
-                turnHeader: nil,
-                allowFailover: false,
-                onAccumulated: { _ in }
-            )
+            let cropReply: String
+            let cropMetrics: InferenceTurnMetrics
+            let cropMessages: [InferenceChatMessage] = [
+                .system(cropSystem),
+                .user(cropUser, images: [crop.jpegData]),
+            ]
+            if target.backend == .studioBroker {
+                let brokerClient = (provider(for: .studioBroker) as? OpenAICompatClient) ?? studioBrokerClient
+                let request = InferenceChatRequest(
+                    backend: target.backend,
+                    provider: target.providerName,
+                    modelId: target.modelId,
+                    messages: cropMessages,
+                    thinkingLevel: .off,
+                    numCtx: contextWindow(for: role),
+                    temperature: 0.0,
+                    maxTokens: 96,
+                    resetSession: true,
+                    turn: nil
+                )
+                let result = try await brokerClient.streamChatEarlyAbort(
+                    request,
+                    shouldAbort: { GroundingEarlyStopParser.shouldAbortSingleTargetStream($0) }
+                )
+                cropReply = result.text
+                cropMetrics = result.metrics
+            } else {
+                (cropReply, cropMetrics) = try await streamInferenceTurn(
+                    target: target,
+                    role: role,
+                    messages: cropMessages,
+                    temperature: 0.0,
+                    maxTokens: 96,
+                    thinkingLevel: .off,
+                    resetSession: true,
+                    turnHeader: nil,
+                    allowFailover: false,
+                    onAccumulated: { _ in }
+                )
+            }
             guard !Task.isCancelled else { return nil }
             let parsed = PointingTagParser.parse(from: cropReply)
             guard let rawCenter = parsed.centerInImagePixels else { return nil }

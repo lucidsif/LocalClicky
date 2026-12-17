@@ -303,6 +303,12 @@ public struct DriveLoopGuard: Sendable {
             return "open_url:\(url.lowercased())"
         case .wait(let seconds):
             return "wait:\(seconds)"
+        case .waitUntil(let condition, let timeoutSeconds):
+            switch condition {
+            case .axContains(let text): return "wait_ax_contains:\(text.lowercased()):\(timeoutSeconds)"
+            case .axAbsent(let text): return "wait_ax_absent:\(text.lowercased()):\(timeoutSeconds)"
+            case .screenChanged: return "wait_screen_changed:\(timeoutSeconds)"
+            }
         case .askUser(let question):
             return "ask_user:\(question)"
         case .done(let summary):

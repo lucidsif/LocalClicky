@@ -248,6 +248,20 @@ public protocol ActionBackend: Sendable {
     /// Finds and directly invokes an enabled leaf menu item matching `path` via `AXPress`
     /// (`SendGuard` applies; never posts synthetic input or alters window focus).
     func pressMenuItem(path: String, pid: pid_t) async -> ActionEffect
+    /// Resolves the frontmost layer-0 window ID and Core Graphics bounds for `pid`.
+    func primaryWindowInfo(pid: pid_t) async -> (windowID: CGWindowID, frameCG: CGRect)?
+    /// Scrolls the background `AXScrollArea` under `globalCGPoint` in `windowID` via Accessibility.
+    func backgroundScroll(
+        at globalCGPoint: CGPoint,
+        pid: pid_t,
+        windowID: CGWindowID,
+        direction: ScrollDirection,
+        pages: Double
+    ) async -> BackgroundActionResult
+    /// Inserts text into the focused native control for `pid` via `kAXSelectedTextAttribute`.
+    func backgroundTypeSelectedText(_ text: String, pid: pid_t) async -> BackgroundActionResult
+    /// Bounded read-only snapshot of window titles, static text, and busy/progress indicators for AX waits.
+    func visibleWindowTextSnapshot(pid: pid_t, budget: TimeInterval) async -> String
 }
 
 extension ActionBackend {
@@ -271,6 +285,20 @@ extension ActionBackend {
     }
     public func menuBarItems(pid: pid_t, budget: TimeInterval = 0.25) async -> [AXMenuItemDescriptor] { [] }
     public func pressMenuItem(path: String, pid: pid_t) async -> ActionEffect { .noop }
+    public func primaryWindowInfo(pid: pid_t) async -> (windowID: CGWindowID, frameCG: CGRect)? { nil }
+    public func backgroundScroll(
+        at globalCGPoint: CGPoint,
+        pid: pid_t,
+        windowID: CGWindowID,
+        direction: ScrollDirection,
+        pages: Double
+    ) async -> BackgroundActionResult {
+        .needsFocus("Unsupported")
+    }
+    public func backgroundTypeSelectedText(_ text: String, pid: pid_t) async -> BackgroundActionResult {
+        .needsFocus("Unsupported")
+    }
+    public func visibleWindowTextSnapshot(pid: pid_t, budget: TimeInterval) async -> String { "" }
 }
 
 /// The one place the backend is chosen. The plan's Cua Driver would replace this line after its probes pass.

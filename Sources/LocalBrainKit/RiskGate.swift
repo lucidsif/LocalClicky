@@ -82,7 +82,7 @@ public enum RiskGate {
 
     public static func judge(_ action: AgentAction, _ ctx: StepContext) -> RiskVerdict {
         switch action {
-        case .done, .askUser, .wait: return .allow
+        case .done, .askUser, .wait, .waitUntil: return .allow
         default: break
         }
         if let reason = refusal(action, ctx) { return .refuse(reason) }
@@ -93,7 +93,11 @@ public enum RiskGate {
     // MARK: - Refuse
 
     private static func refusal(_ action: AgentAction, _ ctx: StepContext) -> String? {
-        // Hover is read-only and non-destructive; only blocked system apps are refused.
+        if actsOnFrontApp(action),
+           BackgroundDrivePolicy.isReadOnlyGuarded(bundleID: ctx.frontBundleID, appName: ctx.frontAppName) {
+            return "that app blocks synthesized input to protect your session."
+        }
+        // Hover is read-only and non-destructive; only blocked system apps (and read-only guarded apps above) are refused.
         if case .hover = action {
             return isBlockedApp(name: ctx.frontAppName, bundleID: ctx.frontBundleID)
                 ? "that app is off limits."

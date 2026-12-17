@@ -132,6 +132,18 @@ public enum AgentRunEnd: Equatable, Sendable {
     case refused
 }
 
+public struct WaitConditionOutcome: Equatable, Sendable {
+    public let matched: Bool
+    public let elapsedMs: Int
+    public let updatedAccessibilitySummary: String?
+
+    public init(matched: Bool, elapsedMs: Int, updatedAccessibilitySummary: String? = nil) {
+        self.matched = matched
+        self.elapsedMs = elapsedMs
+        self.updatedAccessibilitySummary = updatedAccessibilitySummary
+    }
+}
+
 @MainActor
 public protocol AgentWorld: AnyObject {
     func observe() async -> Observation
@@ -174,6 +186,14 @@ public protocol AgentWorld: AnyObject {
     func didTrustApp(bundleID: String?, pageHost: String?)
     /// Active per-app/per-host trust allowlist.
     var trustPolicy: DriveTrustPolicy { get }
+    /// Returns a fast FNV-1a 32-bit hash of the current screen observation, if available.
+    func currentScreenDiffHash() async -> UInt32?
+    /// Polls locally for an inline wait predicate without burning an LLM turn.
+    func waitForCondition(
+        _ condition: WaitCondition,
+        baselineHash: UInt32?,
+        timeoutSeconds: Double
+    ) async -> WaitConditionOutcome
 }
 
 public extension AgentWorld {
@@ -190,6 +210,14 @@ public extension AgentWorld {
     func undoLastExecutedStep() async -> String? { nil }
     func didTrustApp(bundleID: String?, pageHost: String?) {}
     var trustPolicy: DriveTrustPolicy { DriveTrustPolicy() }
+    func currentScreenDiffHash() async -> UInt32? { nil }
+    func waitForCondition(
+        _ condition: WaitCondition,
+        baselineHash: UInt32?,
+        timeoutSeconds: Double
+    ) async -> WaitConditionOutcome {
+        WaitConditionOutcome(matched: false, elapsedMs: 0, updatedAccessibilitySummary: nil)
+    }
 }
 
 @MainActor
@@ -214,6 +242,7 @@ public final class AgentLoop {
     private var justOpened = false
     private var preOpenFrontAppName: String?
     private var preOpenForeground = false
+    private var turnBaselineScreenHash: UInt32?
     private var loopGuard = DriveLoopGuard()
     private let runId = UUID().uuidString
 
@@ -222,12 +251,19 @@ public final class AgentLoop {
         var dispatchedCount = 0
         var terminalEnd: AgentRunEnd?
         var stoppedBatch = false
+        var awaitingWaitAfterUnverifiable = false
     }
 
     private enum StepExecutionOutcome {
         case continueBatch
+        case continueOnlyForWait
         case breakBatch
         case terminal(AgentRunEnd)
+    }
+
+    private static func isWaitUntil(_ action: AgentAction) -> Bool {
+        if case .waitUntil = action { return true }
+        return false
     }
 
     /// How far a target may move between choosing it and acting on it, per edge, in points.
@@ -260,6 +296,7 @@ public final class AgentLoop {
 
             let observation = await world.observe()
             noteOpened(in: observation)
+            turnBaselineScreenHash = observation.jpeg.isEmpty ? nil : await world.currentScreenDiffHash()
             let screenSignature = DriveLoopGuard.normalizeScreenSignature(observation.accessibilitySummary)
             let askedAt = world.now()
             let streamState = StreamTurnState()
@@ -274,6 +311,13 @@ public final class AgentLoop {
                     || streamState.dispatchedCount >= ActionAdapter.maxBatchActions {
                     return false
                 }
+                if streamState.awaitingWaitAfterUnverifiable {
+                    guard Self.isWaitUntil(action) else {
+                        streamState.stoppedBatch = true
+                        return false
+                    }
+                    streamState.awaitingWaitAfterUnverifiable = false
+                }
                 let actionIndex = streamState.dispatchedCount
                 streamState.dispatchedCount += 1
                 let stepModelMillis = actionIndex == 0 ? Int((self.world.now() - askedAt) * 1000) : 0
@@ -284,6 +328,8 @@ public final class AgentLoop {
                     extraActionsCount: 0,
                     stepModelMillis: stepModelMillis,
                     checkDirectivesBeforeStep: true,
+                    nextActionIsWait: false,
+                    allowWaitAfterUnverifiable: true,
                     task: task,
                     foreground: foreground,
                     taskHost: taskHost,
@@ -292,6 +338,9 @@ public final class AgentLoop {
                 )
                 switch outcome {
                 case .continueBatch:
+                    return true
+                case .continueOnlyForWait:
+                    streamState.awaitingWaitAfterUnverifiable = true
                     return true
                 case .breakBatch:
                     streamState.stoppedBatch = true
@@ -318,7 +367,9 @@ public final class AgentLoop {
                         if refusedChannelTurnsInARow >= 2 { return await finish(.refused) }
                     default:
                         refusedChannelTurnsInARow = 0
-                        history.append(parseError.modelFeedback)
+                        if !streamState.stoppedBatch {
+                            history.append(parseError.modelFeedback)
+                        }
                     }
                 } else {
                     refusedChannelTurnsInARow = 0
@@ -356,8 +407,17 @@ public final class AgentLoop {
             }
 
             let isBatch = parsed.actions.count > 1
+            if turnBaselineScreenHash == nil,
+               parsed.actions.contains(where: {
+                   if case .waitUntil(.screenChanged, _) = $0 { return true }
+                   return false
+               }) {
+                turnBaselineScreenHash = await world.currentScreenDiffHash()
+            }
 
             batchLoop: for (batchIndex, action) in parsed.actions.enumerated() {
+                let nextActionIsWait = (batchIndex + 1 < parsed.actions.count)
+                    && Self.isWaitUntil(parsed.actions[batchIndex + 1])
                 let outcome = await executeParsedAction(
                     action,
                     batchIndex: batchIndex,
@@ -365,6 +425,8 @@ public final class AgentLoop {
                     extraActionsCount: parsed.extraActionsCount,
                     stepModelMillis: batchIndex == 0 ? modelMillis : 0,
                     checkDirectivesBeforeStep: batchIndex > 0,
+                    nextActionIsWait: nextActionIsWait,
+                    allowWaitAfterUnverifiable: false,
                     task: task,
                     foreground: foreground,
                     taskHost: taskHost,
@@ -374,7 +436,7 @@ public final class AgentLoop {
                 switch outcome {
                 case .continueBatch:
                     continue
-                case .breakBatch:
+                case .continueOnlyForWait, .breakBatch:
                     break batchLoop
                 case .terminal(let end):
                     return await finish(end)
@@ -392,6 +454,8 @@ public final class AgentLoop {
         extraActionsCount: Int,
         stepModelMillis: Int,
         checkDirectivesBeforeStep: Bool,
+        nextActionIsWait: Bool = false,
+        allowWaitAfterUnverifiable: Bool = false,
         task: String,
         foreground: Bool,
         taskHost: String?,
@@ -485,6 +549,39 @@ public final class AgentLoop {
         case .askUser(let question):
             log(step: action.caseName, action: action, verdict: "allow", outcome: "askedUser", modelMillis: stepModelMillis)
             return .terminal(.askedUser(question))
+        case .waitUntil(let condition, let timeoutSeconds):
+            if case .screenChanged = condition, turnBaselineScreenHash == nil {
+                turnBaselineScreenHash = await world.currentScreenDiffHash()
+            }
+            await world.announce(summary, kind: .step(action))
+            let outcome = await world.waitForCondition(
+                condition,
+                baselineHash: turnBaselineScreenHash,
+                timeoutSeconds: timeoutSeconds
+            )
+            if world.interrupted() {
+                return .terminal(.interrupted)
+            }
+            if let end = stopReason() {
+                return .terminal(end)
+            }
+            log(
+                step: action.caseName,
+                action: action,
+                verdict: Self.name(verdict),
+                effect: outcome.matched ? .confirmed : .noop,
+                consent: consent,
+                foreground: false,
+                outcome: outcome.matched ? "confirmed" : "timed_out",
+                modelMillis: stepModelMillis
+            )
+            history.append(Self.waitConditionHistoryLine(condition: condition, outcome: outcome))
+            if outcome.matched {
+                turnBaselineScreenHash = await world.currentScreenDiffHash()
+                return .continueBatch
+            }
+            _ = loopGuard.record(action: action, screenSignature: screenSignature, effect: .noop)
+            return .breakBatch
         default: break
         }
 
@@ -536,6 +633,9 @@ public final class AgentLoop {
             return .breakBatch
         }
 
+        if turnBaselineScreenHash == nil {
+            turnBaselineScreenHash = await world.currentScreenDiffHash()
+        }
         await world.announce(summary, kind: .step(action))
         let effect = await world.execute(action, target: target, foreground: useForeground)
         switch action {
@@ -569,7 +669,18 @@ public final class AgentLoop {
         }
         history.append(historyLine)
 
-        return effect == .confirmed ? .continueBatch : .breakBatch
+        if effect == .confirmed {
+            return .continueBatch
+        }
+        if effect == .unverifiable {
+            if nextActionIsWait {
+                return .continueBatch
+            }
+            if allowWaitAfterUnverifiable {
+                return .continueOnlyForWait
+            }
+        }
+        return .breakBatch
     }
 
     private struct DirectiveDrainResult {
@@ -762,8 +873,30 @@ public final class AgentLoop {
         case .openApp(let name): return "open \(name)"
         case .openURL(let url): return "open \(url)"
         case .wait(let seconds): return "wait \(seconds) seconds"
+        case .waitUntil(let condition, let timeoutSeconds):
+            switch condition {
+            case .axContains(let text): return "wait until \"\(text)\" appears (\(Int(timeoutSeconds.rounded()))s)"
+            case .axAbsent(let text): return "wait until \"\(text)\" disappears (\(Int(timeoutSeconds.rounded()))s)"
+            case .screenChanged: return "wait for screen change (\(Int(timeoutSeconds.rounded()))s)"
+            }
         case .askUser(let question): return "ask: \(question)"
         case .done(let text): return "done: \(text)"
         }
+    }
+
+    private static func waitConditionHistoryLine(
+        condition: WaitCondition,
+        outcome: WaitConditionOutcome
+    ) -> String {
+        let verb: String
+        switch condition {
+        case .axContains(let text): verb = "wait_ax_contains \"\(text)\""
+        case .axAbsent(let text): verb = "wait_ax_absent \"\(text)\""
+        case .screenChanged: verb = "wait_screen_changed"
+        }
+        let status = outcome.matched
+            ? "matched (\(outcome.elapsedMs)ms)"
+            : "timed out (\(outcome.elapsedMs)ms)"
+        return "\(verb) -> \(status)"
     }
 }

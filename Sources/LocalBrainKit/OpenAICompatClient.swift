@@ -169,6 +169,36 @@ public final class OpenAICompatClient: InferenceProvider, @unchecked Sendable {
         _ request: InferenceChatRequest,
         onToken: @escaping @Sendable (String) -> Void
     ) async throws -> (text: String, metrics: InferenceTurnMetrics) {
+        let (text, metrics, _) = try await performStreamChat(
+            request,
+            shouldAbort: nil,
+            onToken: onToken
+        )
+        return (text, metrics)
+    }
+
+    /// Streams chat completions from the local Studio Broker and aborts the HTTP stream
+    /// early as soon as `shouldAbort(accumulatedText)` returns `true`, returning the
+    /// accumulated text, turn metrics, and `abortedEarly: true` without throwing
+    /// `InferenceError.cancelled`. External task cancellation and `abortActiveRequest()`
+    /// still throw `InferenceError.cancelled`.
+    public func streamChatEarlyAbort(
+        _ request: InferenceChatRequest,
+        shouldAbort: @escaping @Sendable (String) -> Bool,
+        onToken: @escaping @Sendable (String) -> Void = { _ in }
+    ) async throws -> (text: String, metrics: InferenceTurnMetrics, abortedEarly: Bool) {
+        try await performStreamChat(
+            request,
+            shouldAbort: shouldAbort,
+            onToken: onToken
+        )
+    }
+
+    private func performStreamChat(
+        _ request: InferenceChatRequest,
+        shouldAbort: (@Sendable (String) -> Bool)?,
+        onToken: @escaping @Sendable (String) -> Void
+    ) async throws -> (text: String, metrics: InferenceTurnMetrics, abortedEarly: Bool) {
         guard Self.isValidLoopbackURL(baseURL) else {
             throw InferenceError.securityViolation("Studio Broker URL must be loopback: \(baseURL.absoluteString)")
         }
@@ -178,7 +208,7 @@ public final class OpenAICompatClient: InferenceProvider, @unchecked Sendable {
 
         let urlRequest = try Self.buildChatURLRequest(request, baseURL: baseURL, apiKey: apiKey)
 
-        let task = Task<(String, InferenceTurnMetrics), Error> {
+        let task = Task<(text: String, metrics: InferenceTurnMetrics, abortedEarly: Bool), Error> {
             let startDate = Date()
             var firstTokenDate: Date?
 
@@ -211,28 +241,44 @@ public final class OpenAICompatClient: InferenceProvider, @unchecked Sendable {
             var accumulator = SSEStreamAccumulator()
             var totalBytesRead = 0
             var reportedTPS: Double?
+            var abortedEarly = false
 
-            for try await rawLine in byteStream.lines {
-                if Task.isCancelled {
+            do {
+                for try await rawLine in byteStream.lines {
+                    if Task.isCancelled {
+                        throw InferenceError.cancelled
+                    }
+                    totalBytesRead += rawLine.utf8.count + 1
+                    if totalBytesRead > Self.maxResponseBytes {
+                        throw InferenceError.transportFailure("Studio Broker response exceeded 32 MiB limit")
+                    }
+
+                    let event = accumulator.consume(line: rawLine)
+                    if let tps = event.tokensPerSecond {
+                        reportedTPS = tps
+                    }
+                    if let delta = event.delta, !delta.isEmpty {
+                        if firstTokenDate == nil {
+                            firstTokenDate = Date()
+                        }
+                        onToken(delta)
+                        if let shouldAbort, shouldAbort(accumulator.finalText) {
+                            abortedEarly = true
+                            byteStream.task.cancel()
+                            break
+                        }
+                    }
+                    if event.isDone {
+                        break
+                    }
+                }
+            } catch let urlError as URLError where urlError.code == .cancelled {
+                if !abortedEarly {
                     throw InferenceError.cancelled
                 }
-                totalBytesRead += rawLine.utf8.count + 1
-                if totalBytesRead > Self.maxResponseBytes {
-                    throw InferenceError.transportFailure("Studio Broker response exceeded 32 MiB limit")
-                }
-
-                let event = accumulator.consume(line: rawLine)
-                if let tps = event.tokensPerSecond {
-                    reportedTPS = tps
-                }
-                if let delta = event.delta, !delta.isEmpty {
-                    if firstTokenDate == nil {
-                        firstTokenDate = Date()
-                    }
-                    onToken(delta)
-                }
-                if event.isDone {
-                    break
+            } catch is CancellationError {
+                if !abortedEarly {
+                    throw InferenceError.cancelled
                 }
             }
 
@@ -240,7 +286,9 @@ public final class OpenAICompatClient: InferenceProvider, @unchecked Sendable {
                 throw InferenceError.cancelled
             }
 
-            if let synthesized = accumulator.finalizeSynthesizedToolCallsIfNeeded(), !synthesized.isEmpty {
+            if !abortedEarly,
+               let synthesized = accumulator.finalizeSynthesizedToolCallsIfNeeded(),
+               !synthesized.isEmpty {
                 if firstTokenDate == nil {
                     firstTokenDate = Date()
                 }
@@ -265,7 +313,7 @@ public final class OpenAICompatClient: InferenceProvider, @unchecked Sendable {
                 tokensPerSecond: computedTPS,
                 outputCharacters: trimmed.count
             )
-            return (trimmed, metrics)
+            return (trimmed, metrics, abortedEarly)
         }
 
         let requestToken = UUID()

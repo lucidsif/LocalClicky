@@ -338,6 +338,7 @@ public enum ComputerUsePrompts {
             modeBlock = """
             each turn you get a screenshot, an indexed [e1]..[eN] accessibility element list, and your last few steps. reply with one json object (or {"thought":"...","actions":[...]} for up to 6 safe known steps).
             you may also reply with compact one-line actions (one per line, up to 6, e.g. click_ref e1 "Compose") for faster batched execution.
+            to wait across dialog or page transitions inside a 1-6 step batch without wasting a turn, use wait_ax_contains "text", wait_ax_absent "text", or wait_screen_changed.
             prefer click_ref and type_ref using [eN] refs; fall back to click/double_click/right_click with x,y (0 to 1000, top-left 0,0 to bottom-right 1000,1000). add "submit":true on type/type_ref to press return after typing, or ref/x,y on scroll to target a region.
             \(formGuidance)
             allowed actions:
@@ -362,6 +363,7 @@ public enum ComputerUsePrompts {
             modeBlock = """
             there is no screenshot this turn. each turn you get an indexed [e1]..[eN] accessibility element list of the active app and your last few steps. reply with one json object (or {"thought":"...","actions":[...]} for up to 6 safe known steps).
             you may also reply with compact one-line actions (one per line, up to 6, e.g. click_ref e1 "Compose") for faster batched execution.
+            to wait across dialog or page transitions inside a 1-6 step batch without wasting a turn, use wait_ax_contains "text", wait_ax_absent "text", or wait_screen_changed.
             act exclusively through [eN] refs (click_ref, type_ref, hover, targeted scroll) or menu, app, url, key, scroll, wait, ask_user, and done actions. add "submit":true on type_ref to press return after typing. do not guess pixel coordinates.
             \(formGuidance)
             allowed actions:

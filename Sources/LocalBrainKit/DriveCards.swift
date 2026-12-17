@@ -39,6 +39,12 @@ public enum DriveNarration {
         case .openApp(let name): return "open \(clip(name))"
         case .openURL(let url): return "open \(clip(RiskGate.host(of: url) ?? url))"
         case .wait(let seconds): return "wait \(Int(seconds.rounded())) seconds"
+        case .waitUntil(let condition, _):
+            switch condition {
+            case .axContains(let text): return "wait for \"\(clip(text))\""
+            case .axAbsent(let text): return "wait for \"\(clip(text))\" to clear"
+            case .screenChanged: return "wait for screen change"
+            }
         case .askUser: return "ask you a question"
         case .done: return "finish"
         }
@@ -58,7 +64,7 @@ public enum DriveNarration {
         case .hover: return "hovering."
         case .openApp: return "opening an app."
         case .openURL: return "opening a web page."
-        case .wait: return "waiting."
+        case .wait, .waitUntil: return "waiting."
         case .askUser, .done: return ""
         }
     }
@@ -126,7 +132,7 @@ public enum DriveNarration {
             case .hover: return "Hover over \(target(card)) in \(card.appName)?"
             case .openApp(let name): return "Open \(clip(name))?"
             case .openURL(let url): return "Open \(clip(RiskGate.host(of: url) ?? url))?"
-            case .wait, .askUser, .done: return "Do this step?"
+            case .wait, .waitUntil, .askUser, .done: return "Do this step?"
             }
         }
     }
