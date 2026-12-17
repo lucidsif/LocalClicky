@@ -14,12 +14,14 @@ import LocalBrainKit
 /// Tracks how much of a streaming response has already been spoken, so each
 /// `onText` update can emit only the newly-completed sentences. `onText` is
 /// called serially by the streaming client, but the lock keeps it safe even so.
-final class StreamingSpeechProgress: @unchecked Sendable {
+public final class StreamingSpeechProgress: @unchecked Sendable {
     private let lock = NSLock()
     private var spokenLength = 0
 
+    public init() {}
+
     /// Newly-complete sentence(s) from the speakable text, or nil if none yet.
-    func advance(speakable: String) -> (text: String, newSpokenLength: Int)? {
+    public func advance(speakable: String) -> (text: String, newSpokenLength: Int)? {
         lock.lock(); defer { lock.unlock() }
         guard let result = SpokenTextSegmenter.nextCompleteSentences(
             speakable: speakable, alreadySpoken: spokenLength) else { return nil }
@@ -28,7 +30,7 @@ final class StreamingSpeechProgress: @unchecked Sendable {
     }
 
     /// Whatever is left unspoken, called once after streaming completes.
-    func remainder(speakable: String) -> String {
+    public func remainder(speakable: String) -> String {
         lock.lock(); defer { lock.unlock() }
         let text = SpokenTextSegmenter.remainder(speakable: speakable, alreadySpoken: spokenLength)
         spokenLength = Array(speakable).count
@@ -37,20 +39,20 @@ final class StreamingSpeechProgress: @unchecked Sendable {
 }
 
 /// A speech clip began playing.
-struct SpeechClipStart: Sendable, Equatable {
+public struct SpeechClipStart: Sendable, Equatable {
     /// The id the caller gave `speakText(_:clipID:)`.
-    let id: Int
+    public let id: Int
     /// How long after this notification the first word is heard: the silence
     /// the client put in front of the clip, or 0 when it has none. Lets the
     /// caller time something to land just before the words.
-    let audibleIn: TimeInterval
+    public let audibleIn: TimeInterval
 }
 
 /// Anything that can speak text aloud, with a pollable `isPlaying` flag (the
 /// transient-cursor hide loop relies on it flipping back to false when speech
 /// ends).
 @MainActor
-protocol SpeechSynthesizing: AnyObject {
+public protocol SpeechSynthesizing: AnyObject {
     var isPlaying: Bool { get }
     /// Called on the main actor when a clip that was queued with a `clipID`
     /// starts playing. Not called for clips queued without an id, and never for
@@ -64,7 +66,7 @@ protocol SpeechSynthesizing: AnyObject {
 }
 
 extension SpeechSynthesizing {
-    func speakText(_ text: String) async throws {
+    public func speakText(_ text: String) async throws {
         try await speakText(text, clipID: nil)
     }
 }
@@ -77,10 +79,10 @@ extension SpeechSynthesizing {
 /// Honors `ttsPreference` and `activeBackend`: when pinned to `.onDeviceCPU` or `.appleBuiltIn`,
 /// or when `.auto` runs under `.piMaple`, `127.0.0.1:8301` is NEVER contacted (zero Mac Studio GPU load).
 @MainActor
-final class SpeechSynthesisCoordinator: SpeechSynthesizing {
-    var activeBackend: InferenceBackend = .studioBroker
-    var ttsPreference: VoiceTTSPreference = .auto
-    var speechServerURL: URL = LocalSpeechServerClient.defaultBaseURL {
+public final class SpeechSynthesisCoordinator: SpeechSynthesizing {
+    public var activeBackend: InferenceBackend = .studioBroker
+    public var ttsPreference: VoiceTTSPreference = .auto
+    public var speechServerURL: URL = LocalSpeechServerClient.defaultBaseURL {
         didSet {
             guard speechServerURL != oldValue else { return }
             speechServerClient = LocalSpeechServerClient(baseURL: speechServerURL)
@@ -98,7 +100,7 @@ final class SpeechSynthesisCoordinator: SpeechSynthesizing {
 
     /// Called on the main actor whenever `isSpeechServerHealthy` transitions between
     /// healthy and unhealthy (e.g. transient server error or post-cooldown recovery).
-    var onSpeechServerHealthChanged: (@MainActor (Bool) -> Void)?
+    public var onSpeechServerHealthChanged: (@MainActor (Bool) -> Void)?
 
     private var kokoroEnglish: PiperSpeechSynthesisClient?
     private var neural: PiperSpeechSynthesisClient?
@@ -118,12 +120,12 @@ final class SpeechSynthesisCoordinator: SpeechSynthesizing {
     private let neuralFailureToleranceBeforeFallback = 3
 
     /// True when the last health probe of the loopback Speech Server succeeded.
-    var isSpeechServerHealthy: Bool { lastSpeechServerHealthy }
+    public var isSpeechServerHealthy: Bool { lastSpeechServerHealthy }
 
     /// Probes the loopback Speech Server (`GET /health`) and caches the result.
     /// On failure, enters a 30-second cooldown before subsequent utterances re-probe.
     @discardableResult
-    func refreshSpeechServerHealth() async -> Bool {
+    public func refreshSpeechServerHealth() async -> Bool {
         let healthy = await speechServerClient.checkHealth(timeoutSeconds: 0.5) != nil
         if healthy {
             speechServerRetryAfter = nil
@@ -143,7 +145,7 @@ final class SpeechSynthesisCoordinator: SpeechSynthesizing {
     }
 
     /// True if a neural voice (Speech Server, Kokoro-82M, or Piper) is active for English.
-    var isUsingNeuralVoice: Bool {
+    public var isUsingNeuralVoice: Bool {
         let effective = ttsPreference.effectivePreference(activeBackend: activeBackend)
         if effective == .appleBuiltIn {
             return false
@@ -157,7 +159,7 @@ final class SpeechSynthesisCoordinator: SpeechSynthesizing {
 
     /// True if at least one local Bengali voice (Speech Server when allowed & healthy,
     /// sherpa-onnx Bengali VITS, or installed Apple Bengali voice) is currently available.
-    var hasBengaliVoice: Bool {
+    public var hasBengaliVoice: Bool {
         let effective = ttsPreference.effectivePreference(activeBackend: activeBackend)
         if effective == .appleBuiltIn {
             return AppleSpeechSynthesisClient.hasInstalledBengaliVoice
@@ -170,7 +172,7 @@ final class SpeechSynthesisCoordinator: SpeechSynthesizing {
     }
 
     /// Human-readable status of the active English voice for settings/panel display.
-    var activeEnglishVoiceDescription: String {
+    public var activeEnglishVoiceDescription: String {
         let effective = ttsPreference.effectivePreference(activeBackend: activeBackend)
         if effective == .appleBuiltIn {
             return "Apple Voice"
@@ -188,7 +190,7 @@ final class SpeechSynthesisCoordinator: SpeechSynthesizing {
     }
 
     /// Human-readable status of the Bengali voice for settings/panel display.
-    var bengaliVoiceDescription: String {
+    public var bengaliVoiceDescription: String {
         let effective = ttsPreference.effectivePreference(activeBackend: activeBackend)
         if effective == .appleBuiltIn {
             return AppleSpeechSynthesisClient.hasInstalledBengaliVoice ? "Apple Voice" : "Not installed"
@@ -209,9 +211,9 @@ final class SpeechSynthesisCoordinator: SpeechSynthesizing {
     /// (e.g. Bengali when neither the Speech Server, sherpa-onnx Bengali model,
     /// nor an Apple Bengali voice is available), so the UI can show the text visibly
     /// instead of going silent.
-    var onMissingVoiceForLanguage: (@MainActor (SpokenLanguage, String) -> Void)?
+    public var onMissingVoiceForLanguage: (@MainActor (SpokenLanguage, String) -> Void)?
 
-    init() {
+    public init() {
         speechServerClient = LocalSpeechServerClient(baseURL: LocalSpeechServerClient.defaultBaseURL)
         kokoroEnglish = PiperSpeechSynthesisClient.makeKokoroEnglish()
         neural = PiperSpeechSynthesisClient.make()
@@ -232,7 +234,7 @@ final class SpeechSynthesisCoordinator: SpeechSynthesizing {
         }
     }
 
-    var isPlaying: Bool {
+    public var isPlaying: Bool {
         serverAudioQueue.isPlaying
             || (kokoroEnglish?.isPlaying ?? false)
             || (neural?.isPlaying ?? false)
@@ -242,7 +244,7 @@ final class SpeechSynthesisCoordinator: SpeechSynthesizing {
 
     /// Forwarded to all voices, so a clip's start is reported whichever one
     /// speaks it.
-    var onClipStart: (@MainActor (SpeechClipStart) -> Void)? {
+    public var onClipStart: (@MainActor (SpeechClipStart) -> Void)? {
         didSet {
             serverAudioQueue.onClipStart = onClipStart
             kokoroEnglish?.onClipStart = onClipStart
@@ -254,7 +256,7 @@ final class SpeechSynthesisCoordinator: SpeechSynthesizing {
 
     /// Re-scans disk for optional neural voices (Kokoro-82M English and Bengali
     /// sherpa-onnx VITS) without restarting the app.
-    func reloadOptionalVoices() {
+    public func reloadOptionalVoices() {
         if kokoroEnglish == nil, let loaded = PiperSpeechSynthesisClient.makeKokoroEnglish() {
             loaded.onClipStart = onClipStart
             kokoroEnglish = loaded
@@ -271,7 +273,7 @@ final class SpeechSynthesisCoordinator: SpeechSynthesizing {
         }
     }
 
-    func speakText(_ text: String, clipID: Int?) async throws {
+    public func speakText(_ text: String, clipID: Int?) async throws {
         try Task.checkCancellation()
         let cleaned = SpokenTextSanitizer.sanitize(text)
         guard !cleaned.isEmpty else { return }
@@ -586,7 +588,7 @@ final class SpeechSynthesisCoordinator: SpeechSynthesizing {
         }
     }
 
-    func stopPlayback() {
+    public func stopPlayback() {
         speechServerGeneration &+= 1
         serverAudioQueue.stopPlayback()
         kokoroEnglish?.stopPlayback()
@@ -597,7 +599,7 @@ final class SpeechSynthesisCoordinator: SpeechSynthesizing {
 
     /// Pays the one-time graph warm-up for the preferred on-device English neural
     /// voice so the first real answer speaks instantly; Bengali warms up lazily.
-    func warmUp() {
+    public func warmUp() {
         guard ttsPreference.effectivePreference(activeBackend: activeBackend) != .appleBuiltIn else { return }
         if let kokoroEnglish, !hasDisabledKokoroEnglish {
             kokoroEnglish.warmUp()
@@ -606,7 +608,7 @@ final class SpeechSynthesisCoordinator: SpeechSynthesizing {
         }
     }
 
-    enum SpeechSynthesisError: Error {
+    public enum SpeechSynthesisError: Error {
         case neuralTimedOut
         case serverPlaybackFailed
     }

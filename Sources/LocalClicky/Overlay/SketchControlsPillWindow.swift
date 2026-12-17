@@ -8,6 +8,7 @@
 //  click-through (`ignoresMouseEvents = true`).
 //
 
+import ClickyChromeKit
 import AppKit
 import LocalBrainKit
 import SwiftUI

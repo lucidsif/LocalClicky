@@ -7,6 +7,7 @@
 //  (the step card says the same thing in words). The real cursor is never moved.
 //
 
+import ClickyChromeKit
 import AppKit
 import Combine
 import SwiftUI

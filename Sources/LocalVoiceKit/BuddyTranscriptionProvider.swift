@@ -12,14 +12,14 @@ import AVFoundation
 import Foundation
 import LocalBrainKit
 
-protocol BuddyStreamingTranscriptionSession: AnyObject {
+public protocol BuddyStreamingTranscriptionSession: AnyObject {
     var finalTranscriptFallbackDelaySeconds: TimeInterval { get }
     func appendAudioBuffer(_ audioBuffer: AVAudioPCMBuffer)
     func requestFinalTranscript()
     func cancel()
 }
 
-protocol BuddyTranscriptionProvider {
+public protocol BuddyTranscriptionProvider {
     var displayName: String { get }
     var requiresSpeechRecognitionPermission: Bool { get }
     var isConfigured: Bool { get }
@@ -33,10 +33,10 @@ protocol BuddyTranscriptionProvider {
     ) async throws -> any BuddyStreamingTranscriptionSession
 }
 
-enum BuddyTranscriptionProviderFactory {
+public enum BuddyTranscriptionProviderFactory {
     /// Selects the local speech-to-text backend for `mode`, user `sttPreference`, and `activeBackend`.
     /// There is no cloud transcription backend — nothing you say ever leaves the machine.
-    static func makeProvider(
+    public static func makeProvider(
         for mode: SpokenLanguageMode,
         sttPreference: VoiceSTTPreference,
         activeBackend: InferenceBackend = .studioBroker,
@@ -45,42 +45,37 @@ enum BuddyTranscriptionProviderFactory {
         let effective = sttPreference.effectivePreference(activeBackend: activeBackend)
         let provider: any BuddyTranscriptionProvider
 
-        switch effective {
-        case .appleBuiltIn:
+        // English-first fast path: in Auto STT + English mode, prefer streaming on-device
+        // Apple Speech (Neural Engine, live partials for SpeculativeIntentRouter, 0 ms
+        // post-release CPU Whisper wait, 0% Studio load) across Local, Maple, and Hybrid.
+        // Bengali / Auto (EN + বাংলা) or explicit Speech Server / Whisper CPU picks still
+        // use Whisper / Speech Server seamlessly.
+        if sttPreference == .auto && mode == .english {
             provider = AppleSpeechTranscriptionProvider()
-        case .onDeviceCPU:
-            if SherpaWhisperTranscriptionProvider.isModelInstalled {
-                let whisper = SherpaWhisperTranscriptionProvider.shared
-                whisper.languageHint = mode.whisperLanguageHint
-                provider = whisper
-            } else {
+        } else {
+            switch effective {
+            case .appleBuiltIn:
                 provider = AppleSpeechTranscriptionProvider()
+            case .onDeviceCPU:
+                if SherpaWhisperTranscriptionProvider.isModelInstalled {
+                    let whisper = SherpaWhisperTranscriptionProvider.shared
+                    whisper.languageHint = mode.whisperLanguageHint
+                    provider = whisper
+                } else {
+                    provider = AppleSpeechTranscriptionProvider()
+                }
+            case .speechServer, .auto:
+                let localFallback: any BuddyTranscriptionProvider = makeLocalFallback(for: mode)
+                provider = LocalSpeechServerTranscriptionProvider(
+                    baseURL: speechServerURL,
+                    languageHint: mode.whisperLanguageHint,
+                    fallbackProvider: localFallback
+                )
             }
-        case .speechServer, .auto:
-            let localFallback: any BuddyTranscriptionProvider = makeLocalFallback(for: mode)
-            provider = LocalSpeechServerTranscriptionProvider(
-                baseURL: speechServerURL,
-                languageHint: mode.whisperLanguageHint,
-                fallbackProvider: localFallback
-            )
         }
 
         print("🎙️ Transcription: using \(provider.displayName) (pref: \(sttPreference.rawValue), effective: \(effective.rawValue), backend: \(activeBackend.rawValue), mode: \(mode.rawValue))")
         return provider
-    }
-
-    /// Selects the local speech-to-text backend for `mode` using `.auto` preference.
-    static func makeProvider(for mode: SpokenLanguageMode) -> any BuddyTranscriptionProvider {
-        makeProvider(for: mode, sttPreference: .auto, activeBackend: ModelPreferences.activeBackend)
-    }
-
-    static func makeDefaultProvider() -> any BuddyTranscriptionProvider {
-        makeProvider(
-            for: ModelPreferences.spokenLanguageMode,
-            sttPreference: ModelPreferences.voiceSTTPreference,
-            activeBackend: ModelPreferences.activeBackend,
-            speechServerURL: ModelPreferences.resolvedSpeechServerURL
-        )
     }
 
     private static func makeLocalFallback(for mode: SpokenLanguageMode) -> any BuddyTranscriptionProvider {

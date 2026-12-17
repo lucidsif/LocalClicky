@@ -15,22 +15,22 @@ import SwiftUI
 // MARK: - Observable State Model
 
 @MainActor
-final class LiveCompanionOverlayModel: ObservableObject {
-    @Published var isListening: Bool = false
-    @Published var isSpeaking: Bool = false
-    @Published var isThinking: Bool = false
-    @Published var isFullDuplex: Bool = true
-    @Published var isAECActive: Bool = false
-    @Published var watchScreen: Bool = true
-    @Published var audioLevel: CGFloat = 0
-    @Published var callsUsed: Int = 0
-    @Published var lastHeardPreview: String? = nil
-    @Published var backendLabel: String = ""
+public final class LiveCompanionOverlayModel: ObservableObject {
+    @Published public var isListening: Bool = false
+    @Published public var isSpeaking: Bool = false
+    @Published public var isThinking: Bool = false
+    @Published public var isFullDuplex: Bool = true
+    @Published public var isAECActive: Bool = false
+    @Published public var watchScreen: Bool = true
+    @Published public var audioLevel: CGFloat = 0
+    @Published public var callsUsed: Int = 0
+    @Published public var lastHeardPreview: String? = nil
+    @Published public var backendLabel: String = ""
 
-    var onToggleWatchScreen: (@MainActor () -> Void)?
-    var onStopRequested: (@MainActor () -> Void)?
+    public var onToggleWatchScreen: (@MainActor () -> Void)?
+    public var onStopRequested: (@MainActor () -> Void)?
 
-    init(
+    public init(
         isListening: Bool = false,
         isSpeaking: Bool = false,
         isThinking: Bool = false,
@@ -67,14 +67,14 @@ private enum LiveCompanionPalette {
 
 // MARK: - Compact Floating HUD View
 
-struct LiveCompanionOverlayView: View {
-    @ObservedObject var model: LiveCompanionOverlayModel
+public struct LiveCompanionOverlayView: View {
+    @ObservedObject public var model: LiveCompanionOverlayModel
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
 
-    static let hudWidth: CGFloat = 320
-    static let outerPadding: CGFloat = 10
+    public static let hudWidth: CGFloat = 320
+    public static let outerPadding: CGFloat = 10
 
     private var trimmedHeardPreview: String? {
         guard let raw = model.lastHeardPreview?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -113,7 +113,7 @@ struct LiveCompanionOverlayView: View {
         return parts.joined(separator: " · ")
     }
 
-    var body: some View {
+    public var body: some View {
         VStack(alignment: .trailing, spacing: 6) {
             mainPill
 
@@ -301,8 +301,8 @@ struct LiveCompanionOverlayView: View {
 
 // MARK: - Floating Non-Activating NSPanel
 
-final class LiveCompanionOverlayPanel: NSPanel {
-    init(contentRect: CGRect) {
+public final class LiveCompanionOverlayPanel: NSPanel {
+    public init(contentRect: CGRect) {
         super.init(
             contentRect: contentRect,
             styleMask: [.borderless, .nonactivatingPanel],
@@ -323,14 +323,15 @@ final class LiveCompanionOverlayPanel: NSPanel {
         isReleasedWhenClosed = false
     }
 
-    override var canBecomeKey: Bool { false }
-    override var canBecomeMain: Bool { false }
+    public override var canBecomeKey: Bool { false }
+    public override var canBecomeMain: Bool { false }
 }
 
 // MARK: - Window Controller
 
 @MainActor
-final class LiveCompanionOverlayWindowController {
+public final class LiveCompanionOverlayWindowController {
+    public init() {}
     private static let topRightMargin: CGFloat = 20
 
     private var panel: LiveCompanionOverlayPanel?
@@ -340,7 +341,7 @@ final class LiveCompanionOverlayWindowController {
     private weak var observedModel: LiveCompanionOverlayModel?
     private var resizeScheduled = false
 
-    var isVisible: Bool {
+    public var isVisible: Bool {
         panel?.isVisible == true
     }
 
@@ -355,7 +356,7 @@ final class LiveCompanionOverlayWindowController {
         }
     }
 
-    func show(model: LiveCompanionOverlayModel) {
+    public func show(model: LiveCompanionOverlayModel) {
         let rootView = LiveCompanionOverlayView(model: model)
 
         if let panel, let hostingView {
@@ -392,7 +393,7 @@ final class LiveCompanionOverlayWindowController {
         scheduleResizePass()
     }
 
-    func hide() {
+    public func hide() {
         modelChangeCancellable?.cancel()
         modelChangeCancellable = nil
         if let observer = screenObserver {

@@ -21,6 +21,8 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .library(name: "LocalBrainKit", targets: ["LocalBrainKit"]),
+        .library(name: "LocalVoiceKit", targets: ["LocalVoiceKit"]),
+        .library(name: "ClickyChromeKit", targets: ["ClickyChromeKit"]),
         .executable(name: "localbrain-harness", targets: ["localbrain-harness"]),
         .executable(name: "LocalClicky", targets: ["LocalClicky"]),
     ],
@@ -32,19 +34,42 @@ let package = Package(
         // The action layer: reads a page through Accessibility and presses a
         // link in the background. Behind the ActionBackend protocol, so the
         // backend can be swapped in one place. Needs the Accessibility API
-        // (ApplicationServices), which the pure LocalBrainKit never touches.
+        // (ApplicationServices), which LocalBrainKit, LocalVoiceKit, and
+        // ClickyChromeKit never touch.
         .target(
             name: "LocalClickyActions",
             dependencies: ["LocalBrainKit"],
             path: "Sources/LocalClickyActions",
             linkerSettings: [.linkedFramework("ApplicationServices")]
         ),
-        // C interop shim exposing the sherpa-onnx C API (neural text-to-speech)
-        // to Swift. The implementations live in the vendored dylib that the
-        // LocalClicky target links against; this just provides the header/module.
+        // C interop shim exposing the sherpa-onnx C API (neural STT/TTS/Speaker-ID)
+        // to Swift. The implementations live in the vendored dylib.
         .target(
             name: "CSherpaOnnx",
             path: "Sources/CSherpaOnnx"
+        ),
+        // Reusable zero-TCC / zero-CUA local voice engine (Whisper STT, Piper/Kokoro/VITS TTS,
+        // CAM++ neural speaker ID, full-duplex AVAudioEngine Voice Processing AEC).
+        // Never imports ScreenCaptureKit, ApplicationServices AX, LocalClickyActions, or CGEvent.
+        .target(
+            name: "LocalVoiceKit",
+            dependencies: ["LocalBrainKit", "CSherpaOnnx"],
+            path: "Sources/LocalVoiceKit",
+            linkerSettings: [
+                .unsafeFlags([
+                    "-L\(sherpaLibDirectory)",
+                    "-lsherpa-onnx-c-api",
+                ]),
+            ]
+        ),
+        // Reusable zero-TCC / zero-CUA native SwiftUI + AppKit window chrome
+        // (DesignSystem, TopRightHUDRegistry, pixel-flush Notch, Live Companion HUD,
+        // Visual Stage HTML/SVG recap window, Advocate HUD).
+        // Never imports ScreenCaptureKit, ApplicationServices AX, LocalClickyActions, or CGEvent.
+        .target(
+            name: "ClickyChromeKit",
+            dependencies: ["LocalBrainKit"],
+            path: "Sources/ClickyChromeKit"
         ),
         .executableTarget(
             name: "localbrain-harness",
@@ -58,7 +83,13 @@ let package = Package(
         // the code loads them via Bundle.main.
         .executableTarget(
             name: "LocalClicky",
-            dependencies: ["LocalBrainKit", "LocalClickyActions", "CSherpaOnnx"],
+            dependencies: [
+                "LocalBrainKit",
+                "LocalVoiceKit",
+                "ClickyChromeKit",
+                "LocalClickyActions",
+                "CSherpaOnnx",
+            ],
             path: "Sources/LocalClicky",
             exclude: ["Resources"],
             linkerSettings: [

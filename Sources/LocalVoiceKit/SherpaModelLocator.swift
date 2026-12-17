@@ -8,14 +8,14 @@
 
 import Foundation
 
-enum SherpaModelLocator {
+public enum SherpaModelLocator {
     private static let repoWalkMaxParentLevels = 6
 
     /// Returns candidate root directories for `subpath` in priority order:
     /// 1) App bundle: `Contents/Resources/sherpa/<subpath>`
     /// 2) User Application Support: `~/Library/Application Support/LocalClicky/sherpa/<subpath>`
     /// 3) Repo checkout: upward walk (6 parent levels from executable) to `vendor/sherpa/<subpath>`
-    static func candidateRoots(subpath: String) -> [URL] {
+    public static func candidateRoots(subpath: String) -> [URL] {
         var roots: [URL] = []
 
         if let resources = Bundle.main.resourceURL {
@@ -38,7 +38,7 @@ enum SherpaModelLocator {
 
     /// Returns each existing candidate root directory and, when enabled, its
     /// deterministically sorted immediate subdirectories (e.g. extracted model folders).
-    static func candidateDirectories(
+    public static func candidateDirectories(
         subpath: String,
         includeImmediateSubdirectories: Bool = true
     ) -> [URL] {
@@ -73,7 +73,7 @@ enum SherpaModelLocator {
     }
 
     /// Walks `candidateDirectories` in priority order and returns the first non-nil result from `resolve`.
-    static func findModel<Result>(
+    public static func findModel<Result>(
         subpath: String,
         includeImmediateSubdirectories: Bool = true,
         resolve: (URL) -> Result?
@@ -93,7 +93,7 @@ enum SherpaModelLocator {
     /// - When `substring` is provided, matches only filenames containing it (case-insensitive).
     /// - When `preferInt8` is true, prefers `*.int8.onnx` over full-precision `*.onnx`.
     /// - When `substring` is nil, prefers `model.onnx` over other non-int8 `*.onnx` files.
-    static func preferredOnnxFile(
+    public static func preferredOnnxFile(
         in directory: URL,
         matching substring: String? = nil,
         preferInt8: Bool = true

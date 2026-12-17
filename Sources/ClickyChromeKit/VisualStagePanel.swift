@@ -13,8 +13,8 @@ import LocalBrainKit
 import SwiftUI
 import WebKit
 
-final class VisualStageNSPanel: NSPanel {
-    init(contentRect: CGRect) {
+public final class VisualStageNSPanel: NSPanel {
+    public init(contentRect: CGRect) {
         super.init(
             contentRect: contentRect,
             styleMask: [.borderless, .nonactivatingPanel],
@@ -32,8 +32,8 @@ final class VisualStageNSPanel: NSPanel {
         hasShadow = false
     }
 
-    override var canBecomeKey: Bool { false }
-    override var canBecomeMain: Bool { false }
+    public override var canBecomeKey: Bool { false }
+    public override var canBecomeMain: Bool { false }
 }
 
 private enum VisualStageLayout {
@@ -635,7 +635,8 @@ private struct VisualStageView: View {
 }
 
 @MainActor
-final class VisualStageWindowManager {
+public final class VisualStageWindowManager {
+    public init() {}
     private var panel: VisualStageNSPanel?
     private var hostingView: NSHostingView<VisualStageView>?
     private let model = VisualStageModel()
@@ -644,11 +645,11 @@ final class VisualStageWindowManager {
     private var lastIs3D: Bool?
     private var lastCanvasSize: CGSize?
 
-    var isShowing: Bool {
+    public var isShowing: Bool {
         panel?.isVisible == true
     }
 
-    func showLoading(
+    public func showLoading(
         title: String,
         is3D: Bool = false,
         screen: NSScreen?,
@@ -670,7 +671,7 @@ final class VisualStageWindowManager {
         presentPanel(screen: screen, repositionIfScreenChanged: true, onClose: onClose)
     }
 
-    func showLiveStreaming3D(
+    public func showLiveStreaming3D(
         title: String,
         reduceMotion: Bool,
         screen: NSScreen?,
@@ -696,12 +697,12 @@ final class VisualStageWindowManager {
         presentPanel(screen: screen, repositionIfScreenChanged: true, onClose: onClose)
     }
 
-    func appendLive3DPrimitives(_ primitives: [Streamed3DPrimitive]) {
+    public func appendLive3DPrimitives(_ primitives: [Streamed3DPrimitive]) {
         guard model.isStreamingLive3D, !primitives.isEmpty else { return }
         model.livePrimitives.append(contentsOf: primitives)
     }
 
-    func render(
+    public func render(
         title: String,
         htmlBody: String,
         reduceMotion: Bool,
@@ -734,7 +735,7 @@ final class VisualStageWindowManager {
         presentPanel(screen: screen, repositionIfScreenChanged: false, onClose: onClose)
     }
 
-    func hide() {
+    public func hide() {
         panel?.orderOut(nil)
         panel?.contentView = nil
         panel = nil

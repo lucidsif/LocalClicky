@@ -13,12 +13,12 @@ import CSherpaOnnx
 import Foundation
 import LocalBrainKit
 
-enum SherpaWhisperTranscriptionError: LocalizedError {
+public enum SherpaWhisperTranscriptionError: LocalizedError {
     case modelNotInstalled
     case recognizerInitializationFailed
     case streamCreationFailed
 
-    var errorDescription: String? {
+    public var errorDescription: String? {
         switch self {
         case .modelNotInstalled:
             return "Install offline Whisper STT via ./scripts/fetch-bengali-voice.sh"
@@ -30,27 +30,27 @@ enum SherpaWhisperTranscriptionError: LocalizedError {
     }
 }
 
-final class SherpaWhisperTranscriptionProvider: BuddyTranscriptionProvider {
+public final class SherpaWhisperTranscriptionProvider: BuddyTranscriptionProvider {
     /// Shared process-wide instance so push-to-talk dictation, Speech Server fallback,
     /// and Conversational Advocate reuse a single warm Whisper ONNX recognizer in RAM.
-    static let shared = SherpaWhisperTranscriptionProvider(languageHint: "")
+    public static let shared = SherpaWhisperTranscriptionProvider(languageHint: "")
 
-    struct ModelFiles: Sendable {
-        let directory: URL
-        let encoder: URL
-        let decoder: URL
-        let tokens: URL
+    public struct ModelFiles: Sendable {
+        public let directory: URL
+        public let encoder: URL
+        public let decoder: URL
+        public let tokens: URL
     }
 
     private let languageLock = NSLock()
     private var _languageHint: String
     private let engine = WhisperEngine()
 
-    init(languageHint: String = "") {
+    public init(languageHint: String = "") {
         self._languageHint = Self.normalizeLanguageHint(languageHint)
     }
 
-    var languageHint: String {
+    public var languageHint: String {
         get {
             languageLock.lock()
             defer { languageLock.unlock() }
@@ -64,27 +64,27 @@ final class SherpaWhisperTranscriptionProvider: BuddyTranscriptionProvider {
         }
     }
 
-    var displayName: String {
+    public var displayName: String {
         languageHint == "bn" ? "Whisper বাংলা" : "Whisper (on-device)"
     }
 
-    let requiresSpeechRecognitionPermission = false
+    public let requiresSpeechRecognitionPermission = false
 
-    var isConfigured: Bool {
+    public var isConfigured: Bool {
         Self.isModelInstalled
     }
 
-    var unavailableExplanation: String? {
+    public var unavailableExplanation: String? {
         isConfigured ? nil : "Install offline Whisper STT via ./scripts/fetch-bengali-voice.sh"
     }
 
-    static var isModelInstalled: Bool {
+    public static var isModelInstalled: Bool {
         locateModelDirectory() != nil
     }
 
     /// Preloads the ONNX Whisper recognizer on a background task so the first
     /// push-to-talk utterance decodes without cold-start latency.
-    func warmUp() {
+    public func warmUp() {
         let engine = self.engine
         Task.detached(priority: .utility) {
             await engine.warmUp()
@@ -93,7 +93,7 @@ final class SherpaWhisperTranscriptionProvider: BuddyTranscriptionProvider {
 
     /// One-shot offline transcription helper reusing the warm resident `WhisperEngine`
     /// actor without loading a second Whisper ONNX model (used by Conversational Advocate).
-    func transcribeSamples(
+    public func transcribeSamples(
         _ samples: [Float],
         sampleRate: Int32 = 16_000,
         languageHint: String? = nil
@@ -119,7 +119,7 @@ final class SherpaWhisperTranscriptionProvider: BuddyTranscriptionProvider {
         return trimmed
     }
 
-    func startStreamingSession(
+    public func startStreamingSession(
         keyterms: [String],
         onTranscriptUpdate: @escaping (String) -> Void,
         onFinalTranscriptReady: @escaping (String) -> Void,
@@ -148,11 +148,11 @@ final class SherpaWhisperTranscriptionProvider: BuddyTranscriptionProvider {
 
     // MARK: - Model Discovery
 
-    static func locateModelDirectory() -> URL? {
+    public static func locateModelDirectory() -> URL? {
         locateModelFiles()?.directory
     }
 
-    static func locateModelFiles() -> ModelFiles? {
+    public static func locateModelFiles() -> ModelFiles? {
         SherpaModelLocator.findModel(subpath: "asr-whisper") { directory in
             resolveModelFiles(in: directory)
         }

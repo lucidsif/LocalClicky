@@ -13,16 +13,16 @@ import Combine
 import Foundation
 import LocalBrainKit
 
-struct AdvocateAudioSegment: Sendable {
+public struct AdvocateAudioSegment: Sendable {
     /// 16 kHz mono 16-bit PCM WAV payload ready for `LocalSpeechServerClient.transcribe`.
-    let wavData: Data
+    public let wavData: Data
     /// 16 kHz mono samples normalized to `[-1, 1]` ready for in-process `SherpaWhisperTranscriptionProvider`.
-    let floatSamples: [Float]
-    let durationSeconds: TimeInterval
-    let source: AudioCaptureSource
-    let capturedAt: Date
+    public let floatSamples: [Float]
+    public let durationSeconds: TimeInterval
+    public let source: AudioCaptureSource
+    public let capturedAt: Date
 
-    init(
+    public init(
         wavData: Data,
         floatSamples: [Float],
         durationSeconds: TimeInterval,
@@ -37,11 +37,11 @@ struct AdvocateAudioSegment: Sendable {
     }
 }
 
-enum AdvocateAudioListenerError: LocalizedError {
+public enum AdvocateAudioListenerError: LocalizedError {
     case microphonePermissionDenied
     case microphoneUnavailable
 
-    var errorDescription: String? {
+    public var errorDescription: String? {
         switch self {
         case .microphonePermissionDenied:
             return "Microphone permission is required for live Advocate listening."
@@ -52,10 +52,10 @@ enum AdvocateAudioListenerError: LocalizedError {
 }
 
 @MainActor
-final class AdvocateAudioListener: ObservableObject {
-    @Published private(set) var isListening = false
-    @Published private(set) var currentLevel: CGFloat = 0
-    @Published private(set) var isVoiceProcessingActive = false
+public final class AdvocateAudioListener: ObservableObject {
+    @Published public private(set) var isListening = false
+    @Published public private(set) var currentLevel: CGFloat = 0
+    @Published public private(set) var isVoiceProcessingActive = false
 
     private static let targetSampleRate: Double = 16_000
     private static let targetSampleRateInt = 16_000
@@ -80,11 +80,13 @@ final class AdvocateAudioListener: ObservableObject {
     private var storedOnSegmentReady: (@MainActor (AdvocateAudioSegment) -> Void)?
     private var storedOnError: (@MainActor (String) -> Void)?
 
+    public init() {}
+
     deinit {
         engineController.tearDown()
     }
 
-    func start(
+    public func start(
         enableVoiceProcessingAEC: Bool = false,
         onSpeechOnset: (@MainActor (Float, TimeInterval) -> Void)? = nil,
         onSegmentReady: @escaping @MainActor (AdvocateAudioSegment) -> Void,
@@ -153,7 +155,7 @@ final class AdvocateAudioListener: ObservableObject {
         }
     }
 
-    func stop() {
+    public func stop() {
         activeRunID = UUID()
         pendingPermissionTask?.cancel()
         pendingPermissionTask = nil
@@ -409,7 +411,7 @@ private extension AdvocateAudioListener {
 
 // MARK: - Thread-Safe Energy + Silence-Hang VAD Pipeline
 
-internal final class AudioSegmentVADPipeline: @unchecked Sendable {
+public final class AudioSegmentVADPipeline: @unchecked Sendable {
     private let lock = NSLock()
     private let source: AudioCaptureSource
     private let converter: BuddyPCM16AudioConverter
@@ -444,7 +446,7 @@ internal final class AudioSegmentVADPipeline: @unchecked Sendable {
     private static let bytesPerSample = MemoryLayout<Int16>.size
     private static let levelDispatchIntervalSeconds: CFAbsoluteTime = 0.045
 
-    init(
+    public init(
         source: AudioCaptureSource = .microphone,
         targetSampleRate: Double = 16_000,
         targetSampleRateInt: Int = 16_000,
@@ -479,7 +481,7 @@ internal final class AudioSegmentVADPipeline: @unchecked Sendable {
         self.onSegmentReady = onSegmentReady
     }
 
-    func invalidate() {
+    public func invalidate() {
         lock.lock()
         isInvalidated = true
         preRollPCMData.removeAll(keepingCapacity: false)
@@ -494,7 +496,7 @@ internal final class AudioSegmentVADPipeline: @unchecked Sendable {
 
     /// Converts an `AVAudioPCMBuffer` (from `AVAudioEngine`) to 16 kHz mono Int16 PCM
     /// and feeds the shared hysteresis RMS VAD pipeline.
-    func process(buffer: AVAudioPCMBuffer) {
+    public func process(buffer: AVAudioPCMBuffer) {
         lock.lock()
         if isInvalidated {
             lock.unlock()
@@ -515,7 +517,7 @@ internal final class AudioSegmentVADPipeline: @unchecked Sendable {
 
     /// Directly feeds 16 kHz mono little-endian Int16 PCM data (e.g. from `SystemAudioListener`)
     /// through the shared hysteresis RMS VAD pipeline.
-    func process(pcm16Data: Data) {
+    public func process(pcm16Data: Data) {
         guard !pcm16Data.isEmpty else { return }
 
         lock.lock()

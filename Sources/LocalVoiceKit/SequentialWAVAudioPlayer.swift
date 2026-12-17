@@ -11,7 +11,7 @@ import AVFoundation
 import Foundation
 
 @MainActor
-final class SequentialWAVAudioPlayer: NSObject, AVAudioPlayerDelegate {
+public final class SequentialWAVAudioPlayer: NSObject, AVAudioPlayerDelegate {
     private struct QueuedClip {
         let wav: Data
         let id: Int?
@@ -22,13 +22,13 @@ final class SequentialWAVAudioPlayer: NSObject, AVAudioPlayerDelegate {
 
     private var clipQueue: [QueuedClip] = []
     private var player: AVAudioPlayer?
-    private(set) var isPlaying: Bool = false
+    public private(set) var isPlaying: Bool = false
 
     /// Called on the main actor when a clip queued with a non-nil `clipID` actually begins playing.
-    var onClipStart: (@MainActor (SpeechClipStart) -> Void)?
+    public var onClipStart: (@MainActor (SpeechClipStart) -> Void)?
 
     @discardableResult
-    func enqueue(wav: Data, clipID: Int?, leadInSilenceSeconds: Double = 0) -> Bool {
+    public func enqueue(wav: Data, clipID: Int?, leadInSilenceSeconds: Double = 0) -> Bool {
         guard !wav.isEmpty else { return false }
         clipQueue.append(
             QueuedClip(
@@ -41,7 +41,7 @@ final class SequentialWAVAudioPlayer: NSObject, AVAudioPlayerDelegate {
         return startNextIfIdle()
     }
 
-    func stopPlayback() {
+    public func stopPlayback() {
         clipQueue.removeAll()
         player?.stop()
         player = nil
@@ -88,7 +88,7 @@ final class SequentialWAVAudioPlayer: NSObject, AVAudioPlayerDelegate {
     }
 
     // Delegate callbacks arrive off the main actor — hop back before touching state.
-    nonisolated func audioPlayerDidFinishPlaying(_ finishedPlayer: AVAudioPlayer, successfully flag: Bool) {
+    public nonisolated func audioPlayerDidFinishPlaying(_ finishedPlayer: AVAudioPlayer, successfully flag: Bool) {
         Task { @MainActor in
             // Only advance when the player that finished is still the active one;
             // a stale callback from an already-superseded clip must not nil out

@@ -19,7 +19,7 @@ import Foundation
 import LocalBrainKit
 
 @MainActor
-final class PiperSpeechSynthesisClient: SpeechSynthesizing {
+public final class PiperSpeechSynthesisClient: SpeechSynthesizing {
 
     private struct VoiceModelFiles {
         let modelURL: URL
@@ -36,7 +36,7 @@ final class PiperSpeechSynthesisClient: SpeechSynthesizing {
         let dataDirURL: URL
     }
 
-    let language: SpokenLanguage
+    public let language: SpokenLanguage
 
     /// Opaque `const SherpaOnnxOfflineTts *`. Wrapped so it can cross to the
     /// synthesis background task; owned by `SynthesisEngine` so it is never
@@ -52,12 +52,12 @@ final class PiperSpeechSynthesisClient: SpeechSynthesizing {
     /// Shared sequential WAV player so successive streamed sentences play back-to-back
     /// without overlapping or race-induced cutoffs.
     private let audioPlayer = SequentialWAVAudioPlayer()
-    var isPlaying: Bool { audioPlayer.isPlaying }
+    public var isPlaying: Bool { audioPlayer.isPlaying }
     /// Bumped on every `stopPlayback()` so an in-flight synthesis from a
     /// cancelled turn is discarded instead of playing after Escape / barge-in.
     private var playbackGeneration: UInt64 = 0
     /// Called when a clip queued with an id starts playing (see SpeechSynthesizing).
-    var onClipStart: (@MainActor (SpeechClipStart) -> Void)? {
+    public var onClipStart: (@MainActor (SpeechClipStart) -> Void)? {
         get { audioPlayer.onClipStart }
         set { audioPlayer.onClipStart = newValue }
     }
@@ -65,7 +65,7 @@ final class PiperSpeechSynthesisClient: SpeechSynthesizing {
     /// Returns nil if the bundled English voice can't be found or the model won't load,
     /// so the coordinator can fall back to the Apple voice. (A factory rather
     /// than a failable `init()` to avoid colliding with `NSObject.init()`.)
-    static func make() -> PiperSpeechSynthesisClient? {
+    public static func make() -> PiperSpeechSynthesisClient? {
         guard let voiceDirectory = locateVoiceDirectory() else { return nil }
         let files = VoiceModelFiles(
             modelURL: voiceDirectory.appendingPathComponent("en_US-ryan-medium.onnx"),
@@ -77,20 +77,20 @@ final class PiperSpeechSynthesisClient: SpeechSynthesizing {
 
     /// True if an optional on-device Kokoro-82M English model (`sherpa/voice-kokoro`)
     /// is present on disk in any of the searched locations.
-    static var isKokoroEnglishInstalled: Bool {
+    public static var isKokoroEnglishInstalled: Bool {
         locateKokoroVoiceFiles() != nil
     }
 
     /// Loads the optional on-device Kokoro-82M English voice placed under
     /// `sherpa/voice-kokoro`, or returns nil if not installed or unable to load.
-    static func makeKokoroEnglish() -> PiperSpeechSynthesisClient? {
+    public static func makeKokoroEnglish() -> PiperSpeechSynthesisClient? {
         guard let files = locateKokoroVoiceFiles() else { return nil }
         return PiperSpeechSynthesisClient(kokoroFiles: files)
     }
 
     /// True if an optional on-device Bengali VITS model (`sherpa/voice-bn`) is
     /// present on disk in any of the searched locations.
-    static var isBengaliModelInstalled: Bool {
+    public static var isBengaliModelInstalled: Bool {
         locateBengaliVoiceFiles() != nil
     }
 
@@ -98,7 +98,7 @@ final class PiperSpeechSynthesisClient: SpeechSynthesizing {
     /// (`vits-coqui-bn-custom_female` or another VITS `.onnx` + `tokens.txt`
     /// placed under `sherpa/voice-bn`), or returns nil if not installed or
     /// unable to load.
-    static func makeBengali() -> PiperSpeechSynthesisClient? {
+    public static func makeBengali() -> PiperSpeechSynthesisClient? {
         guard let files = locateBengaliVoiceFiles() else { return nil }
         return PiperSpeechSynthesisClient(language: .bengali, files: files)
     }
@@ -185,7 +185,7 @@ final class PiperSpeechSynthesisClient: SpeechSynthesizing {
 
     // MARK: - SpeechSynthesizing
 
-    func speakText(_ text: String, clipID: Int?) async throws {
+    public func speakText(_ text: String, clipID: Int?) async throws {
         try Task.checkCancellation()
         let cleaned = SpokenTextSanitizer.sanitize(text)
         guard !cleaned.isEmpty else { return }
@@ -228,7 +228,7 @@ final class PiperSpeechSynthesisClient: SpeechSynthesizing {
         }
     }
 
-    func stopPlayback() {
+    public func stopPlayback() {
         playbackGeneration &+= 1
         audioPlayer.stopPlayback()
     }
@@ -237,7 +237,7 @@ final class PiperSpeechSynthesisClient: SpeechSynthesizing {
     /// user's first real answer speaks without a stutter. It runs through the same
     /// serial engine as everything else, so even if the user triggers a real
     /// request before warm-up finishes, the two syntheses queue instead of racing.
-    func warmUp() {
+    public func warmUp() {
         let engine = self.engine
         let sampleText: String = (language == .bengali) ? "প্রস্তুত।" : "ready."
         Task.detached(priority: .utility) {
@@ -383,5 +383,5 @@ final class PiperSpeechSynthesisClient: SpeechSynthesizing {
         )
     }
 
-    enum PiperError: Error { case synthesisFailed, playbackFailed }
+    public enum PiperError: Error { case synthesisFailed, playbackFailed }
 }

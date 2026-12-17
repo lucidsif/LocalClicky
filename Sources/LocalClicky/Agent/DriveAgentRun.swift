@@ -195,6 +195,10 @@ final class DriveAgentRun: AgentWorld {
     private var loadedUserAppSkills: [AppSkillHint] = []
     private var pendingInitialPrefetch: DriveInitialPrefetch?
     private var initialSpeculativeIntent: SpeculativeIntentSnapshot?
+    private var lastObservedElementCount: Int?
+    private var lastStepNeededDetailEscalation: Bool = false
+    private var lastStaticScreenKey: StaticScreenReuseKey?
+    private var cachedStaticVisualFused: [AXIndexedElement] = []
 
     private(set) var isActive = false
     private(set) var isAsking = false {
@@ -288,6 +292,10 @@ final class DriveAgentRun: AgentWorld {
         currentIndexedElements.removeAll()
         previousIndexedElements.removeAll()
         currentStepNumber = 0
+        lastObservedElementCount = nil
+        lastStepNeededDetailEscalation = false
+        lastStaticScreenKey = nil
+        cachedStaticVisualFused.removeAll()
         currentBatchTotal = 0
         currentBatchIndex = 0
         preferredTargetBundleID = nil
@@ -650,7 +658,12 @@ final class DriveAgentRun: AgentWorld {
         let actionBackend = backend
         let shouldQueryPageState = pid != 0 && Self.isBrowser(bundleIdentifier: frontBundleID)
         let shouldCaptureScreen = executionMode != .accessibilityOnly
-        let captureEdgeCap = maxScreenshotEdge
+        let captureEdgeCap = AdaptiveCapturePolicy.effectiveLongEdge(
+            userCap: maxScreenshotEdge,
+            stepNumber: currentStepNumber,
+            knownElementCount: lastObservedElementCount,
+            previousStepHadRetryOrNoChange: lastStepNeededDetailEscalation
+        )
         let focusAppKitPoint = windowFrame.map {
             CGPoint(x: $0.midX, y: primaryHeight - $0.midY)
         }
@@ -842,8 +855,27 @@ final class DriveAgentRun: AgentWorld {
         let (indexed, refLookup) = Self.buildIndexedElements(from: liveElements)
         indexedElements = refLookup
         var effectiveIndexed = indexed
+        let currentAXSignature = indexed.prefix(24)
+            .map { "\($0.ref)|\($0.role)|\($0.label)" }
+            .joined(separator: ";")
+        let staticKey: StaticScreenReuseKey? = lastObservedScreenHash.map {
+            StaticScreenReuseKey(
+                pid: lastFrontPid,
+                bundleID: frontBundleID,
+                frameHash: $0,
+                axSignature: currentAXSignature
+            )
+        }
+        let isUnchangedStaticScreen = staticKey?.matches(lastStaticScreenKey) ?? false
+        lastObservedElementCount = indexed.count
+        lastStepNeededDetailEscalation = isUnchangedStaticScreen
 
-        if indexed.count < 8,
+        if isUnchangedStaticScreen, !cachedStaticVisualFused.isEmpty {
+            effectiveIndexed = cachedStaticVisualFused
+            for el in cachedStaticVisualFused where el.role == VisualElementFusion.visualIconRole {
+                visualIconElements[el.ref] = el
+            }
+        } else if indexed.count < 8,
            executionMode != .accessibilityOnly,
            !jpeg.isEmpty,
            let mapping = lastMapping,
@@ -891,6 +923,11 @@ final class DriveAgentRun: AgentWorld {
                     visualIconElements[el.ref] = el
                 }
             }
+        }
+
+        if !isUnchangedStaticScreen {
+            lastStaticScreenKey = staticKey
+            cachedStaticVisualFused = (effectiveIndexed.count > indexed.count) ? effectiveIndexed : []
         }
 
         currentIndexedElements = effectiveIndexed

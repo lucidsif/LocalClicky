@@ -19,8 +19,8 @@ import SwiftUI
 // MARK: - Observable State Model
 
 @MainActor
-final class ChatHistoryNotchModel: ObservableObject {
-    enum StatusTone: Equatable {
+public final class ChatHistoryNotchModel: ObservableObject {
+    public enum StatusTone: Equatable {
         case idle
         case listening
         case thinking
@@ -28,38 +28,38 @@ final class ChatHistoryNotchModel: ObservableObject {
         case live
     }
 
-    @Published var entries: [ChatHistoryEntry] = []
-    @Published var isExpanded: Bool = false
-    @Published var isPinned: Bool = false
-    @Published var isHovering: Bool = false
-    @Published var activeStatusText: String? = nil
-    @Published var statusTone: StatusTone = .idle
-    @Published var activeBackendLabel: String = ""
-    @Published var copiedEntryID: UUID? = nil
-    @Published var copiedUserEntryID: UUID? = nil
-    @Published var copiedAllRecently: Bool = false
-    @Published var composerText: String = ""
-    @Published var isComposerFocused: Bool = false
-    @Published var focusRequestToken: Int = 0
-    @Published var speakTypedReplies: Bool = ModelPreferences.speakTextChatReplies
-    @Published var isResponding: Bool = false
-    @Published var isListeningVoice: Bool = false
+    @Published public var entries: [ChatHistoryEntry] = []
+    @Published public var isExpanded: Bool = false
+    @Published public var isPinned: Bool = false
+    @Published public var isHovering: Bool = false
+    @Published public var activeStatusText: String? = nil
+    @Published public var statusTone: StatusTone = .idle
+    @Published public var activeBackendLabel: String = ""
+    @Published public var copiedEntryID: UUID? = nil
+    @Published public var copiedUserEntryID: UUID? = nil
+    @Published public var copiedAllRecently: Bool = false
+    @Published public var composerText: String = ""
+    @Published public var isComposerFocused: Bool = false
+    @Published public var focusRequestToken: Int = 0
+    @Published public var speakTypedReplies: Bool = false
+    @Published public var isResponding: Bool = false
+    @Published public var isListeningVoice: Bool = false
 
-    var onCopyEntry: (@MainActor (ChatHistoryEntry) -> Void)?
-    var onCopyUserText: (@MainActor (ChatHistoryEntry) -> Void)?
-    var onCopyAll: (@MainActor () -> Void)?
-    var onClearHistory: (@MainActor () -> Void)?
-    var onHoverChanged: (@MainActor (Bool) -> Void)?
-    var onTogglePin: (@MainActor () -> Void)?
-    var onSubmitText: (@MainActor (String) -> Void)?
-    var onStopResponding: (@MainActor () -> Void)?
-    var onToggleSpeakTypedReplies: (@MainActor () -> Void)?
-    var onToggleVoiceFromNotch: (@MainActor () -> Void)?
-    var onComposerFocusChanged: (@MainActor (Bool) -> Void)?
-    var onExplicitBlurComposer: (@MainActor () -> Void)?
-    var onClickCollapsedPill: (@MainActor () -> Void)?
+    public var onCopyEntry: (@MainActor (ChatHistoryEntry) -> Void)?
+    public var onCopyUserText: (@MainActor (ChatHistoryEntry) -> Void)?
+    public var onCopyAll: (@MainActor () -> Void)?
+    public var onClearHistory: (@MainActor () -> Void)?
+    public var onHoverChanged: (@MainActor (Bool) -> Void)?
+    public var onTogglePin: (@MainActor () -> Void)?
+    public var onSubmitText: (@MainActor (String) -> Void)?
+    public var onStopResponding: (@MainActor () -> Void)?
+    public var onToggleSpeakTypedReplies: (@MainActor () -> Void)?
+    public var onToggleVoiceFromNotch: (@MainActor () -> Void)?
+    public var onComposerFocusChanged: (@MainActor (Bool) -> Void)?
+    public var onExplicitBlurComposer: (@MainActor () -> Void)?
+    public var onClickCollapsedPill: (@MainActor () -> Void)?
 
-    init(
+    public init(
         entries: [ChatHistoryEntry] = [],
         isExpanded: Bool = false,
         isPinned: Bool = false,
@@ -113,8 +113,8 @@ private enum ChatHistoryNotchPalette {
 
 // MARK: - SwiftUI Notch View
 
-struct ChatHistoryNotchView: View {
-    @ObservedObject var model: ChatHistoryNotchModel
+public struct ChatHistoryNotchView: View {
+    @ObservedObject public var model: ChatHistoryNotchModel
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
@@ -123,11 +123,11 @@ struct ChatHistoryNotchView: View {
     @State private var isConfirmingClear: Bool = false
     @State private var clearConfirmTask: Task<Void, Never>?
 
-    static let collapsedWidth: CGFloat = 176
-    static let collapsedHeight: CGFloat = 24
-    static let expandedWidth: CGFloat = 468
-    static let minExpandedHeight: CGFloat = 216
-    static let maxExpandedHeight: CGFloat = 480
+    public static let collapsedWidth: CGFloat = 176
+    public static let collapsedHeight: CGFloat = 24
+    public static let expandedWidth: CGFloat = 468
+    public static let minExpandedHeight: CGFloat = 216
+    public static let maxExpandedHeight: CGFloat = 480
 
     private static let bottomAnchorID = "chat-history-notch-bottom-anchor"
     private static let zeroLLMRouteLabels: Set<String> = ["Desktop", "Browser", "App", "Clipboard"]
@@ -151,7 +151,7 @@ struct ChatHistoryNotchView: View {
         model.statusTone != .idle
     }
 
-    var body: some View {
+    public var body: some View {
         ZStack(alignment: .top) {
             if model.isExpanded {
                 expandedDrawer
@@ -1067,10 +1067,10 @@ private struct StreamingPulseDots: View {
 
 // MARK: - Non-Activating Borderless NSPanel + ActiveAlways Hover Container
 
-final class ChatHistoryNotchPanel: NSPanel {
-    var onEscape: (() -> Void)?
+public final class ChatHistoryNotchPanel: NSPanel {
+    public var onEscape: (() -> Void)?
 
-    init(contentRect: CGRect) {
+    public init(contentRect: CGRect) {
         super.init(
             contentRect: contentRect,
             styleMask: [.borderless, .nonactivatingPanel],
@@ -1092,14 +1092,14 @@ final class ChatHistoryNotchPanel: NSPanel {
         isReleasedWhenClosed = false
     }
 
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
+    public override var canBecomeKey: Bool { true }
+    public override var canBecomeMain: Bool { false }
 
-    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+    public override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
         frameRect
     }
 
-    override func cancelOperation(_ sender: Any?) {
+    public override func cancelOperation(_ sender: Any?) {
         if let onEscape {
             onEscape()
         } else {
@@ -1141,7 +1141,8 @@ private final class NotchHoverContainerView: NSView {
 // MARK: - Window Controller
 
 @MainActor
-final class ChatHistoryNotchWindowController {
+public final class ChatHistoryNotchWindowController {
+    public init() {}
     private static let collapsedWindowHeight: CGFloat = ChatHistoryNotchView.collapsedHeight
     private static let hoverOpenDelayNanoseconds: UInt64 = 70_000_000
     private static let hoverCloseGraceNanoseconds: UInt64 = 340_000_000
@@ -1164,7 +1165,7 @@ final class ChatHistoryNotchWindowController {
     private var isPointerHovering: Bool = false
     private var previousFrontmostApp: NSRunningApplication?
 
-    var isVisible: Bool {
+    public var isVisible: Bool {
         panel?.isVisible == true
     }
 
@@ -1177,7 +1178,7 @@ final class ChatHistoryNotchWindowController {
         }
     }
 
-    func show(model: ChatHistoryNotchModel) {
+    public func show(model: ChatHistoryNotchModel) {
         bindCallbacks(on: model)
         let rootView = ChatHistoryNotchView(model: model)
 
@@ -1225,7 +1226,7 @@ final class ChatHistoryNotchWindowController {
         newPanel.orderFrontRegardless()
     }
 
-    func hide() {
+    public func hide() {
         hoverOpenTask?.cancel()
         hoverOpenTask = nil
         hoverCloseTask?.cancel()
@@ -1267,13 +1268,13 @@ final class ChatHistoryNotchWindowController {
         hostingView = nil
     }
 
-    func refreshLayout() {
+    public func refreshLayout() {
         positionPanel()
     }
 
     /// Expands the notch drawer (when visible) so a freshly submitted typed turn
     /// stays visible while its reply streams in.
-    func expandForActiveResponse() {
+    public func expandForActiveResponse() {
         guard let model = observedModel, isVisible else { return }
         hoverCloseTask?.cancel()
         hoverCloseTask = nil

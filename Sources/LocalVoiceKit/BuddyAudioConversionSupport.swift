@@ -8,12 +8,12 @@
 import AVFoundation
 import Foundation
 
-final class BuddyPCM16AudioConverter {
+public final class BuddyPCM16AudioConverter {
     private let targetAudioFormat: AVAudioFormat
     private var audioConverter: AVAudioConverter?
     private var currentInputFormatDescription: String?
 
-    init(targetSampleRate: Double) {
+    public init(targetSampleRate: Double) {
         self.targetAudioFormat = AVAudioFormat(
             commonFormat: .pcmFormatInt16,
             sampleRate: targetSampleRate,
@@ -22,7 +22,7 @@ final class BuddyPCM16AudioConverter {
         )!
     }
 
-    func convertToPCM16Data(from audioBuffer: AVAudioPCMBuffer) -> Data? {
+    public func convertToPCM16Data(from audioBuffer: AVAudioPCMBuffer) -> Data? {
         let inputFormatDescription = audioBuffer.format.settings.description
 
         if currentInputFormatDescription != inputFormatDescription {
@@ -69,7 +69,7 @@ final class BuddyPCM16AudioConverter {
     }
 
     /// Converts mono 16-bit little-endian signed PCM bytes into normalized `[-1.0, 1.0]` Float32 samples.
-    static func floatSamples(fromPCM16Data data: Data) -> [Float] {
+    public static func floatSamples(fromPCM16Data data: Data) -> [Float] {
         let bytesPerSample = MemoryLayout<Int16>.size
         let sampleCount = data.count / bytesPerSample
         guard sampleCount > 0 else { return [] }
@@ -89,10 +89,10 @@ final class BuddyPCM16AudioConverter {
     }
 }
 
-enum BuddyWAVFileBuilder {
+public enum BuddyWAVFileBuilder {
     /// Wraps mono Float32 samples in `[-1.0, 1.0]` (with optional leading silence)
     /// into an in-memory 16-bit PCM WAV payload.
-    static func buildWAVData(
+    public static func buildWAVData(
         fromFloatSamples samples: UnsafePointer<Float>,
         count: Int,
         sampleRate: Int,
@@ -113,7 +113,7 @@ enum BuddyWAVFileBuilder {
         return buildWAVData(fromPCM16MonoAudio: pcmData, sampleRate: sampleRate)
     }
 
-    static func buildWAVData(
+    public static func buildWAVData(
         fromPCM16MonoAudio pcm16AudioData: Data,
         sampleRate: Int,
         channelCount: Int = 1,

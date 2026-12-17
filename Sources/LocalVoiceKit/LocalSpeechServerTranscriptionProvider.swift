@@ -13,10 +13,10 @@ import AVFoundation
 import Foundation
 import LocalBrainKit
 
-enum LocalSpeechServerTranscriptionError: LocalizedError {
+public enum LocalSpeechServerTranscriptionError: LocalizedError {
     case serverUnavailable
 
-    var errorDescription: String? {
+    public var errorDescription: String? {
         switch self {
         case .serverUnavailable:
             return "The local Speech Server (127.0.0.1:8301) is unavailable."
@@ -24,7 +24,7 @@ enum LocalSpeechServerTranscriptionError: LocalizedError {
     }
 }
 
-final class LocalSpeechServerTranscriptionProvider: BuddyTranscriptionProvider {
+public final class LocalSpeechServerTranscriptionProvider: BuddyTranscriptionProvider {
     private let serverURL: URL
     private let client: LocalSpeechServerClient
     private let fallbackProvider: (any BuddyTranscriptionProvider)?
@@ -32,7 +32,7 @@ final class LocalSpeechServerTranscriptionProvider: BuddyTranscriptionProvider {
     private let languageLock = NSLock()
     private var _languageHint: String
 
-    init(
+    public init(
         baseURL: URL = LocalSpeechServerClient.defaultBaseURL,
         languageHint: String = "",
         fallbackProvider: (any BuddyTranscriptionProvider)? = nil
@@ -43,7 +43,7 @@ final class LocalSpeechServerTranscriptionProvider: BuddyTranscriptionProvider {
         self._languageHint = Self.normalizeLanguageHint(languageHint)
     }
 
-    var languageHint: String {
+    public var languageHint: String {
         get {
             languageLock.lock()
             defer { languageLock.unlock() }
@@ -57,12 +57,12 @@ final class LocalSpeechServerTranscriptionProvider: BuddyTranscriptionProvider {
         }
     }
 
-    let displayName = "Speech Server (Whisper)"
-    let requiresSpeechRecognitionPermission = false
-    let isConfigured = true
-    var unavailableExplanation: String? { nil }
+    public let displayName = "Speech Server (Whisper)"
+    public let requiresSpeechRecognitionPermission = false
+    public let isConfigured = true
+    public var unavailableExplanation: String? { nil }
 
-    func startStreamingSession(
+    public func startStreamingSession(
         keyterms: [String],
         onTranscriptUpdate: @escaping (String) -> Void,
         onFinalTranscriptReady: @escaping (String) -> Void,
@@ -102,7 +102,7 @@ final class LocalSpeechServerTranscriptionProvider: BuddyTranscriptionProvider {
     /// (shared with conversational listener / batch callers).
     /// Returns `nil` when `serverURL` is non-loopback, the server is unreachable,
     /// or the returned transcript is empty.
-    static func transcribeViaServer(
+    public static func transcribeViaServer(
         wavData: Data,
         languageHint: String,
         serverURL: URL = LocalSpeechServerClient.defaultBaseURL,

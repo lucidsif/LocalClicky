@@ -16,6 +16,7 @@
 //    Contrast. It uses no tertiary text colour and no text-only button.
 //
 
+import ClickyChromeKit
 import AppKit
 import LocalBrainKit
 import SwiftUI

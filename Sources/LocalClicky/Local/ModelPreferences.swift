@@ -9,6 +9,7 @@
 
 import Foundation
 import LocalBrainKit
+import LocalVoiceKit
 
 enum ModelPreferences {
     private static let drawingKey = "drawingEnabled"
@@ -210,12 +211,14 @@ enum ModelPreferences {
         set { UserDefaults.standard.set(newValue, forKey: autoWebSearchOnPageGapKey) }
     }
 
-    /// Preferred spoken & response language mode (`auto`, `english`, or `bengali`).
-    /// Defaults to `.auto` (EN + বাংলা).
+    /// Preferred spoken & response language mode (`english`, `auto`, or `bengali`).
+    /// Defaults to `.english` for streaming Apple Neural Engine STT latency;
+    /// Bengali remains available on demand via UI config or voice switching
+    /// ("speak in Bengali" / "বাংলায় কথা বলো").
     static var spokenLanguageMode: SpokenLanguageMode {
         get {
             UserDefaults.standard.string(forKey: spokenLanguageModeKey)
-                .flatMap(SpokenLanguageMode.init(rawValue:)) ?? .auto
+                .flatMap(SpokenLanguageMode.init(rawValue:)) ?? .english
         }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: spokenLanguageModeKey) }
     }
@@ -646,5 +649,21 @@ enum ModelPreferences {
             UserDefaults.standard.removeObject(forKey: driveModelKey(for: backend))
             UserDefaults.standard.removeObject(forKey: driveProfileIDKey(for: backend))
         }
+    }
+}
+
+extension BuddyTranscriptionProviderFactory {
+    /// Selects the local speech-to-text backend for `mode` using persisted `ModelPreferences`.
+    static func makeProvider(for mode: SpokenLanguageMode) -> any BuddyTranscriptionProvider {
+        makeProvider(for: mode, sttPreference: .auto, activeBackend: ModelPreferences.activeBackend)
+    }
+
+    static func makeDefaultProvider() -> any BuddyTranscriptionProvider {
+        makeProvider(
+            for: ModelPreferences.spokenLanguageMode,
+            sttPreference: ModelPreferences.voiceSTTPreference,
+            activeBackend: ModelPreferences.activeBackend,
+            speechServerURL: ModelPreferences.resolvedSpeechServerURL
+        )
     }
 }

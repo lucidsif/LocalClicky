@@ -9,21 +9,21 @@ import AVFoundation
 import Foundation
 import Speech
 
-struct AppleSpeechTranscriptionProviderError: LocalizedError {
-    let message: String
+public struct AppleSpeechTranscriptionProviderError: LocalizedError {
+    public let message: String
 
-    var errorDescription: String? {
+    public var errorDescription: String? {
         message
     }
 }
 
-final class AppleSpeechTranscriptionProvider: BuddyTranscriptionProvider {
-    let displayName = "Apple Speech"
-    let requiresSpeechRecognitionPermission = true
-    let isConfigured = true
-    let unavailableExplanation: String? = nil
+public final class AppleSpeechTranscriptionProvider: BuddyTranscriptionProvider {
+    public let displayName = "Apple Speech"
+    public let requiresSpeechRecognitionPermission = true
+    public let isConfigured = true
+    public let unavailableExplanation: String? = nil
 
-    func startStreamingSession(
+    public func startStreamingSession(
         keyterms: [String],
         onTranscriptUpdate: @escaping (String) -> Void,
         onFinalTranscriptReady: @escaping (String) -> Void,
@@ -35,6 +35,7 @@ final class AppleSpeechTranscriptionProvider: BuddyTranscriptionProvider {
 
         return try AppleSpeechTranscriptionSession(
             speechRecognizer: speechRecognizer,
+            keyterms: keyterms,
             onTranscriptUpdate: onTranscriptUpdate,
             onFinalTranscriptReady: onFinalTranscriptReady,
             onError: onError
@@ -58,7 +59,13 @@ final class AppleSpeechTranscriptionProvider: BuddyTranscriptionProvider {
 }
 
 private final class AppleSpeechTranscriptionSession: NSObject, BuddyStreamingTranscriptionSession {
-    let finalTranscriptFallbackDelaySeconds: TimeInterval = 1.8
+    /// Tight fallback grace window after `endAudio()` so sluggish `isFinal`
+    /// callbacks don't stall push-to-talk submission when partial text is already ready.
+    let finalTranscriptFallbackDelaySeconds: TimeInterval = 0.55
+
+    private static let defaultContextualStrings: [String] = [
+        "Bengali", "Bangla", "LocalClicky", "Maple", "Safari", "Chrome", "YouTube", "Gmail", "Notes", "Bear"
+    ]
 
     private let recognitionRequest: SFSpeechAudioBufferRecognitionRequest
     private var recognitionTask: SFSpeechRecognitionTask?
@@ -74,6 +81,7 @@ private final class AppleSpeechTranscriptionSession: NSObject, BuddyStreamingTra
 
     init(
         speechRecognizer: SFSpeechRecognizer,
+        keyterms: [String],
         onTranscriptUpdate: @escaping (String) -> Void,
         onFinalTranscriptReady: @escaping (String) -> Void,
         onError: @escaping (Error) -> Void
@@ -88,6 +96,19 @@ private final class AppleSpeechTranscriptionSession: NSObject, BuddyStreamingTra
         recognitionRequest.shouldReportPartialResults = true
         recognitionRequest.taskHint = .dictation
         recognitionRequest.addsPunctuation = true
+        var mergedKeyterms: [String] = []
+        var seen = Set<String>()
+        for term in keyterms + Self.defaultContextualStrings {
+            let trimmed = term.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let key = trimmed.lowercased()
+            if seen.insert(key).inserted {
+                mergedKeyterms.append(trimmed)
+            }
+        }
+        if !mergedKeyterms.isEmpty {
+            recognitionRequest.contextualStrings = Array(mergedKeyterms.prefix(64))
+        }
 
         // LocalClicky's core promise is that nothing you say leaves the machine,
         // so we ALWAYS require on-device recognition — never only "if supported."

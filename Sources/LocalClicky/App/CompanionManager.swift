@@ -15,6 +15,8 @@
 //  inference routes through Studio Broker (loopback), T3 Pi, or T3 Maple.
 //
 
+import ClickyChromeKit
+import LocalVoiceKit
 import AppKit
 import AVFoundation
 import Combine
@@ -277,20 +279,23 @@ final class CompanionManager: ObservableObject {
     var activeEnglishVoiceDescription: String { speechSynthesizer.activeEnglishVoiceDescription }
     var bengaliTTSDescription: String { speechSynthesizer.bengaliVoiceDescription }
     var activeSTTDescription: String {
+        if voiceSTTPreference == .auto && spokenLanguageMode == .english {
+            return "Apple Speech (ANE)"
+        }
         switch voiceSTTPreference.effectivePreference(activeBackend: activeBackend) {
         case .appleBuiltIn:
-            return "Apple Speech"
+            return "Apple Speech (ANE)"
         case .onDeviceCPU:
-            return SherpaWhisperTranscriptionProvider.isModelInstalled ? "Whisper CPU" : "Apple Speech"
+            return SherpaWhisperTranscriptionProvider.isModelInstalled ? "Whisper CPU" : "Apple Speech (ANE)"
         case .speechServer, .auto:
             if isSpeechServerHealthy {
                 let port = ModelPreferences.resolvedSpeechServerURL.port ?? 8301
                 return "Speech Server (\(port))"
             }
             if spokenLanguageMode == .english {
-                return "Apple Speech"
+                return "Apple Speech (ANE)"
             }
-            return SherpaWhisperTranscriptionProvider.isModelInstalled ? "Whisper CPU" : "Apple Speech"
+            return SherpaWhisperTranscriptionProvider.isModelInstalled ? "Whisper CPU" : "Apple Speech (ANE)"
         }
     }
 
@@ -1010,6 +1015,37 @@ final class CompanionManager: ObservableObject {
         if providerCatalog.status(for: activeBackend) == nil {
             refreshProviders()
         }
+        prewarmActiveHarnesses()
+    }
+
+    var currentDeploymentMode: RuntimeDeploymentMode {
+        var overrides: [ModelRole: InferenceBackend] = [:]
+        for role in ModelRole.allCases {
+            overrides[role] = roleBackend(for: role)
+        }
+        return RuntimeDeploymentMode.infer(
+            activeBackend: activeBackend,
+            roleBackends: overrides,
+            driveBackend: ModelPreferences.driveBackend,
+            autoFailoverToMaple: ModelPreferences.autoFailoverToMaple
+        )
+    }
+
+    func applyDeploymentMode(_ mode: RuntimeDeploymentMode) {
+        let cfg = mode.configuration
+        if cfg.clearPerRoleBackendOverrides {
+            ModelPreferences.clearAllRoleBackendOverrides()
+            advocateBackendOverride = nil
+            ModelPreferences.advocateBackendOverride = nil
+        }
+        ModelPreferences.autoFailoverToMaple = cfg.autoFailoverToMaple
+        ModelPreferences.systemOneBackendMode = cfg.systemOneBackendMode
+        ModelPreferences.driveBackend = cfg.driveBackend
+        activeBackend = cfg.primaryBackend
+        ModelPreferences.activeBackend = cfg.primaryBackend
+        selectionRevision &+= 1
+        refreshVoiceEngines()
+        refreshProviders()
         prewarmActiveHarnesses()
     }
 
@@ -2400,8 +2436,8 @@ final class CompanionManager: ObservableObject {
                             spokenLanguageMode = .bengali
                         }
                     case .english:
-                        if spokenLanguageMode == .bengali {
-                            spokenLanguageMode = .auto
+                        if spokenLanguageMode != .english {
+                            spokenLanguageMode = .english
                         }
                     }
                 }
@@ -2489,6 +2525,92 @@ final class CompanionManager: ObservableObject {
                     )
                     settleAfterAction()
                     return
+                }
+
+                // Zero-LLM custom voice routines (`~/Library/Application Support/LocalClicky/shortcuts.md`).
+                // Zero disk I/O when the file does not exist; enforces RiskGate safety on all targets.
+                if inkPackage == nil,
+                   let routine = VoiceRoutineRegistry.match(transcript, in: VoiceRoutineRegistry.loadIfPresent()) {
+                    timer?.setRoute("voiceRoutine")
+                    switch routine.action {
+                    case .openURL(let url):
+                        claimedPressCapture?.task.cancel()
+                        claimedAXPrefetch?.cancel()
+                        NSWorkspace.shared.open(url)
+                        let reply = "opened \(url.host ?? url.absoluteString)."
+                        recordConversationExchange(
+                            user: transcript,
+                            assistant: reply,
+                            routeLabel: "Routine",
+                            isLiveCompanion: fromLiveCompanion,
+                            inputSource: resolvedInputSource
+                        )
+                        previousTurnUsedScreen = false
+                        await speakOnly(reply, speakAloud: speakAloud)
+                        if fromLiveCompanion && speakAloud {
+                            await drainLiveCompanionSpeechIfNeeded()
+                            liveCompanionEchoGate.recordSpeechEnded()
+                        }
+                        settleAfterAction()
+                        return
+                    case .openApp(let appName):
+                        claimedPressCapture?.task.cancel()
+                        claimedAXPrefetch?.cancel()
+                        await handleOpenAppCommand(
+                            transcript: "open \(appName)",
+                            speakAloud: speakAloud,
+                            inputSource: resolvedInputSource
+                        )
+                        settleAfterAction()
+                        return
+                    case .keyCombo(let combo):
+                        claimedPressCapture?.task.cancel()
+                        claimedAXPrefetch?.cancel()
+                        let reply: String
+                        if !WindowPositionManager.hasAccessibilityPermission() {
+                            reply = "i need accessibility permission to send shortcuts. enable localclicky in system settings."
+                        } else {
+                            let keyCombo = KeyCombo(combo)
+                            let pressed = await Task.detached(priority: .userInitiated) {
+                                DriveInputExecutor.press(keyCombo)
+                            }.value
+                            reply = pressed ? "ran \(routine.phrase)." : "i couldn't send that shortcut."
+                        }
+                        recordConversationExchange(
+                            user: transcript,
+                            assistant: reply,
+                            routeLabel: "Routine",
+                            isLiveCompanion: fromLiveCompanion,
+                            inputSource: resolvedInputSource
+                        )
+                        previousTurnUsedScreen = false
+                        await speakOnly(reply, speakAloud: speakAloud)
+                        if fromLiveCompanion && speakAloud {
+                            await drainLiveCompanionSpeechIfNeeded()
+                            liveCompanionEchoGate.recordSpeechEnded()
+                        }
+                        settleAfterAction()
+                        return
+                    case .driveTask(let task):
+                        let canHandOffPrefetch = !fromLiveCompanion && resolvedInputSource != .text
+                        if canHandOffPrefetch {
+                            handedOffAXPrefetch = true
+                        } else {
+                            claimedPressCapture?.task.cancel()
+                            claimedAXPrefetch?.cancel()
+                        }
+                        await handleDriveTranscript(
+                            task,
+                            fromLiveCompanion: fromLiveCompanion,
+                            speakAloud: speakAloud,
+                            inputSource: resolvedInputSource,
+                            prefetchedAXTask: canHandOffPrefetch ? claimedAXPrefetch : nil,
+                            prefetchedPressCapture: canHandOffPrefetch ? claimedPressCapture : nil,
+                            prefetchedSpeculativeIntent: canHandOffPrefetch ? claimedSpeculativeIntent : nil
+                        )
+                        settleAfterAction()
+                        return
+                    }
                 }
 
                 if route != .computerUse {
@@ -7063,6 +7185,17 @@ final class CompanionManager: ObservableObject {
         languageHint: String
     ) async -> String? {
         let effectiveSTT = voiceSTTPreference.effectivePreference(activeBackend: effectiveBackend)
+
+        // 0. Fast English-only ANE path (0% Studio GPU / 0% CPU Whisper wait) when
+        // Auto STT is active in English mode and Apple Speech is already authorized.
+        if voiceSTTPreference == .auto && spokenLanguageMode == .english && languageHint == "en" {
+            if let appleText = await Self.transcribeWAVWithOnDeviceAppleSpeech(wavData: segment.wavData) {
+                let cleaned = appleText.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !cleaned.isEmpty {
+                    return cleaned
+                }
+            }
+        }
 
         // 1. Optional loopback Speech Server (only when allowed for `effectiveBackend` & healthy).
         if voiceSTTPreference.effectiveAllowsStudioSpeechServer(activeBackend: effectiveBackend) && isSpeechServerHealthy {

@@ -10,6 +10,7 @@
 //  when wearing headphones.
 //
 
+import LocalVoiceKit
 import AudioToolbox
 import Combine
 import CoreMedia

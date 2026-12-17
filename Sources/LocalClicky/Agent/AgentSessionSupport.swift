@@ -7,68 +7,10 @@
 //
 
 import AppKit
+import ClickyChromeKit
 import Combine
 import Foundation
 import LocalBrainKit
-
-enum AgentCardMargins {
-    static let edgeMargin: CGFloat = 16
-
-    /// Returns a visible frame on the requested screen (falling back to main/first).
-    @MainActor
-    static func visibleFrame(for screen: NSScreen?) -> CGRect {
-        (screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? .zero
-    }
-
-    /// Clamps a panel origin so a card of `size` remains fully within `visibleFrame`
-    /// inset by `margin` across multi-monitor setups.
-    static func clampedOrigin(
-        _ origin: CGPoint,
-        size: CGSize,
-        in visibleFrame: CGRect,
-        margin: CGFloat = edgeMargin
-    ) -> CGPoint {
-        guard !visibleFrame.isEmpty else { return origin }
-        let minX = visibleFrame.minX + margin
-        let maxX = max(minX, visibleFrame.maxX - size.width - margin)
-        let minY = visibleFrame.minY + margin
-        let maxY = max(minY, visibleFrame.maxY - size.height - margin)
-        return CGPoint(
-            x: min(max(origin.x, minX), maxX),
-            y: min(max(origin.y, minY), maxY)
-        )
-    }
-
-    /// Returns a top-right frame for `size` inside `visibleFrame`, clamped to stay on screen.
-    static func safeFrame(
-        size: CGSize,
-        in visibleFrame: CGRect,
-        margin: CGFloat = edgeMargin
-    ) -> CGRect {
-        let desired = CGPoint(
-            x: visibleFrame.maxX - size.width - margin,
-            y: visibleFrame.maxY - size.height - margin
-        )
-        return CGRect(
-            origin: clampedOrigin(desired, size: size, in: visibleFrame, margin: margin),
-            size: size
-        )
-    }
-
-    /// Returns a clamped frame for the given `CardPlacement.Corner` inside `visibleFrame`.
-    static func safeFrame(
-        for corner: CardPlacement.Corner,
-        cardSize: CGSize,
-        in visibleFrame: CGRect,
-        margin: CGFloat = edgeMargin
-    ) -> CGRect {
-        let raw = CardPlacement.rect(for: corner, cardSize: cardSize, in: visibleFrame, margin: margin)
-        return CGRect(
-            origin: clampedOrigin(raw.origin, size: cardSize, in: visibleFrame, margin: margin),
-            size: cardSize
-        )
-    }
-}
 
 enum AgentAccessibilityAnnouncement {
     @MainActor

@@ -6,6 +6,7 @@
 //  Studio Broker, T3 Pi, and T3 Maple.
 //
 
+import ClickyChromeKit
 import LocalBrainKit
 import SwiftUI
 

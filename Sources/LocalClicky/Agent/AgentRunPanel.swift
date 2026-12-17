@@ -12,6 +12,7 @@
 //  captures skip the card, so a screenshot turn never sees it.
 //
 
+import ClickyChromeKit
 import AppKit
 import LocalBrainKit
 import SwiftUI

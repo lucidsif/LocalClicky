@@ -13,7 +13,7 @@ import Foundation
 import LocalBrainKit
 
 @MainActor
-final class AppleSpeechSynthesisClient: NSObject, SpeechSynthesizing {
+public final class AppleSpeechSynthesisClient: NSObject, SpeechSynthesizing {
     /// Must stay strongly referenced for the whole utterance — if the
     /// synthesizer deallocates, speech stops and didFinish never fires.
     private let speechSynthesizer = AVSpeechSynthesizer()
@@ -21,23 +21,23 @@ final class AppleSpeechSynthesisClient: NSObject, SpeechSynthesizing {
     /// True from speech start until the utterance finishes or is stopped. The
     /// transient-cursor hide loop polls this, so it must reliably flip back to
     /// false when playback ends.
-    private(set) var isPlaying = false
+    public private(set) var isPlaying = false
 
     /// Called when an utterance queued with an id starts speaking (see SpeechSynthesizing).
-    var onClipStart: (@MainActor (SpeechClipStart) -> Void)?
+    public var onClipStart: (@MainActor (SpeechClipStart) -> Void)?
     /// Clip ids of utterances that have not started yet, keyed by the utterance.
     private var pendingClipIDs: [ObjectIdentifier: Int] = [:]
     /// All utterances queued on `speechSynthesizer` that have neither finished nor been cancelled.
     private var activeUtterances: Set<ObjectIdentifier> = []
 
-    override init() {
+    public override init() {
         super.init()
         speechSynthesizer.delegate = self
     }
 
     /// True if at least one Bengali (`bn-BD` / `bn-IN`) Apple system voice is
     /// installed on this Mac.
-    static var hasInstalledBengaliVoice: Bool {
+    public static var hasInstalledBengaliVoice: Bool {
         bestAvailableVoice(for: .bengali) != nil
     }
 
@@ -45,7 +45,7 @@ final class AppleSpeechSynthesisClient: NSObject, SpeechSynthesizing {
     /// (English or Bengali). Returns as soon as speech is queued (the "returns
     /// when playback starts" contract the rest of the app relies on for state
     /// transitions).
-    func speakText(_ text: String, clipID: Int?) async throws {
+    public func speakText(_ text: String, clipID: Int?) async throws {
         try Task.checkCancellation()
 
         // Nothing to say — return without arming isPlaying, or the empty
@@ -66,7 +66,7 @@ final class AppleSpeechSynthesisClient: NSObject, SpeechSynthesizing {
         speechSynthesizer.speak(utterance)
     }
 
-    func stopPlayback() {
+    public func stopPlayback() {
         speechSynthesizer.stopSpeaking(at: .immediate)
         pendingClipIDs.removeAll()
         activeUtterances.removeAll()
@@ -81,7 +81,7 @@ final class AppleSpeechSynthesisClient: NSObject, SpeechSynthesizing {
     ///   `bn-BD` / `bn-IN` if multiple exist. Returns `nil` when no Bengali
     ///   voice is installed (never falls back to an English voice, which skips
     ///   Bengali Unicode silently).
-    static func bestAvailableVoice(for language: SpokenLanguage) -> AVSpeechSynthesisVoice? {
+    public static func bestAvailableVoice(for language: SpokenLanguage) -> AVSpeechSynthesisVoice? {
         switch language {
         case .english:
             let englishVoices = AVSpeechSynthesisVoice.speechVoices()
@@ -122,7 +122,7 @@ final class AppleSpeechSynthesisClient: NSObject, SpeechSynthesizing {
 extension AppleSpeechSynthesisClient: AVSpeechSynthesizerDelegate {
     // Delegate callbacks arrive on an arbitrary queue — hop to the main actor
     // before touching isPlaying.
-    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
+    public nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
         let key = ObjectIdentifier(utterance)
         Task { @MainActor in
             // Spoken text starts right away, so there is no silence to report.
@@ -131,7 +131,7 @@ extension AppleSpeechSynthesisClient: AVSpeechSynthesizerDelegate {
         }
     }
 
-    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+    public nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         let key = ObjectIdentifier(utterance)
         Task { @MainActor in
             self.pendingClipIDs.removeValue(forKey: key)
@@ -140,7 +140,7 @@ extension AppleSpeechSynthesisClient: AVSpeechSynthesizerDelegate {
         }
     }
 
-    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+    public nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
         let key = ObjectIdentifier(utterance)
         Task { @MainActor in
             self.pendingClipIDs.removeValue(forKey: key)

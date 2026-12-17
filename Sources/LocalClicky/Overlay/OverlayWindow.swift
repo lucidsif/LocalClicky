@@ -7,6 +7,7 @@
 //  seamlessly follows the cursor across multiple monitors.
 //
 
+import ClickyChromeKit
 import AppKit
 import AVFoundation
 import LocalBrainKit

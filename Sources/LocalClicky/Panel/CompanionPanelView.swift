@@ -8,6 +8,7 @@
 //  recording panel — dark, rounded, minimal, and special.
 //
 
+import ClickyChromeKit
 import AVFoundation
 import LocalBrainKit
 import SwiftUI
@@ -91,7 +92,7 @@ struct CompanionPanelView: View {
     @AppStorage(ModelPreferences.autoFailoverToMapleKey) private var autoFailoverToMaple: Bool = true
     @AppStorage(ModelPreferences.autoWebSearchOnPageGapKey) private var autoWebSearchOnPageGap: Bool = false
 
-    private let screenshotEdgeChoices: [Int] = [1280, 1440, 1600, 0]
+    private let screenshotEdgeChoices: [Int] = [1024, 1280, 1440, 1600, 0]
 
     private var maxScrollBodyHeight: CGFloat {
         let chromeHeight = headerHeight + footerHeight + 2
@@ -820,6 +821,36 @@ struct CompanionPanelView: View {
                 }
                 .buttonStyle(.plain)
                 .pointerCursor()
+            }
+
+            // 1-click Runtime Deployment Mode preset (100% Local | 100% Maple | Hybrid)
+            VStack(alignment: .leading, spacing: 3) {
+                Picker(
+                    "Runtime Mode",
+                    selection: Binding(
+                        get: { companionManager.currentDeploymentMode },
+                        set: { newMode in
+                            companionManager.applyDeploymentMode(newMode)
+                            autoFailoverToMaple = ModelPreferences.autoFailoverToMaple
+                            driveBackendRaw = ModelPreferences.driveBackend.rawValue
+                            selectionRevision += 1
+                            driveSelectionRevision += 1
+                        }
+                    )
+                ) {
+                    ForEach(RuntimeDeploymentMode.allCases, id: \.self) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.small)
+                .accessibilityLabel("Runtime deployment mode")
+
+                Text(companionManager.currentDeploymentMode.subtitle)
+                    .font(.system(size: 10))
+                    .foregroundColor(DS.Colors.textTertiary)
+                    .lineLimit(1)
             }
 
             // Default Engine segmented picker

@@ -12,10 +12,10 @@ import CSherpaOnnx
 import Foundation
 import LocalBrainKit
 
-final class SherpaSpeakerEmbeddingProvider: @unchecked Sendable {
+public final class SherpaSpeakerEmbeddingProvider: @unchecked Sendable {
     /// Shared warm singleton so voice enrollment and live Advocate audio
     /// reuse a single resident ONNX speaker-embedding session in RAM.
-    static let shared = SherpaSpeakerEmbeddingProvider()
+    public static let shared = SherpaSpeakerEmbeddingProvider()
 
     private static let minimumSampleCount = 4_800 // ~0.3 s at 16 kHz
 
@@ -23,21 +23,21 @@ final class SherpaSpeakerEmbeddingProvider: @unchecked Sendable {
 
     private init() {}
 
-    static var isModelInstalled: Bool {
+    public static var isModelInstalled: Bool {
         locateModelFile() != nil
     }
 
-    static var modelDisplayName: String? {
+    public static var modelDisplayName: String? {
         locateModelFile().map(displayName(for:))
     }
 
-    static func locateModelFile() -> URL? {
+    public static func locateModelFile() -> URL? {
         SherpaModelLocator.findModel(subpath: "speaker-id") { directory in
             SherpaModelLocator.preferredOnnxFile(in: directory, preferInt8: false)
         }
     }
 
-    static func displayName(for modelURL: URL) -> String {
+    public static func displayName(for modelURL: URL) -> String {
         let lower = modelURL.lastPathComponent.lowercased()
         if lower.contains("campplus") {
             return "CAM++ Neural"
@@ -50,7 +50,7 @@ final class SherpaSpeakerEmbeddingProvider: @unchecked Sendable {
 
     /// Preloads the ONNX speaker-embedding extractor asynchronously on utility
     /// priority so the first live utterance or enrollment phrase has no cold start.
-    func warmUp() {
+    public func warmUp() {
         let engine = self.engine
         Task.detached(priority: .utility) {
             await engine.warmUp()
@@ -59,7 +59,7 @@ final class SherpaSpeakerEmbeddingProvider: @unchecked Sendable {
 
     /// Extracts an L2-normalized neural speaker embedding from 16 kHz mono float samples.
     /// Returns `nil` when no model is installed, audio is shorter than ~0.3 s, or extraction fails.
-    func extractEmbedding(
+    public func extractEmbedding(
         from samples: [Float],
         sampleRate: Int32 = 16_000
     ) async -> (embedding: [Float], modelName: String)? {

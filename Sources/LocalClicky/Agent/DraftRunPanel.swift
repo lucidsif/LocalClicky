@@ -11,6 +11,7 @@
 //  and Escape reach it; once answered it gives key focus back.
 //
 
+import ClickyChromeKit
 import AppKit
 import LocalBrainKit
 import SwiftUI

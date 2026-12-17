@@ -16,83 +16,40 @@ import Combine
 import LocalBrainKit
 import SwiftUI
 
-// MARK: - Top-Right HUD Coordination Registry
-
-/// Lightweight `@MainActor` registry tracking active top-right HUD heights so
-/// stacked overlays (`LiveCompanionOverlayWindowController`,
-/// `AdvocateOverlayWindowController`, and Drive/Draft/Agent run panels) never
-/// overlap each other in the top-right corner.
-@MainActor
-enum TopRightHUDRegistry {
-    nonisolated static let liveCompanionID = "liveCompanion"
-    nonisolated static let advocateID = "advocate"
-    static let stackGap: CGFloat = 12
-    static let maxReservedInset: CGFloat = 400
-    static let didChangeNotification = Notification.Name("LocalClicky.TopRightHUDRegistryDidChange")
-
-    private static var reservedHeights: [String: CGFloat] = [:]
-
-    static func setReservedHeight(_ height: CGFloat, for id: String) {
-        let clamped = max(0, ceil(height))
-        let previous = reservedHeights[id] ?? 0
-        if clamped <= 0 {
-            guard reservedHeights.removeValue(forKey: id) != nil else { return }
-        } else {
-            guard abs(previous - clamped) > 0.5 else { return }
-            reservedHeights[id] = clamped
-        }
-        NotificationCenter.default.post(
-            name: didChangeNotification,
-            object: nil,
-            userInfo: ["id": id]
-        )
-    }
-
-    static func totalReservedTopInset(excluding id: String? = nil) -> CGFloat {
-        let activeHeights = reservedHeights.compactMap { key, value -> CGFloat? in
-            if let id, key == id { return nil }
-            return value > 0 ? value : nil
-        }
-        guard !activeHeights.isEmpty else { return 0 }
-        let total = activeHeights.reduce(0, +) + CGFloat(activeHeights.count) * stackGap
-        return min(maxReservedInset, total)
-    }
-}
-
 // MARK: - Observable State Model
 
 @MainActor
-final class AdvocateOverlayModel: ObservableObject {
-    @Published var isListening: Bool = false
-    @Published var isEvaluating: Bool = false
-    @Published var audioLevel: CGFloat = 0
-    @Published var briefTitle: String = ""
-    @Published var mode: AdvocateMode = .coach
-    @Published var speakerMode: SpeakerAttributionMode = .autoFirstIsUser
-    @Published var hasEnrolledUserVoice: Bool = false
-    @Published var hasSavedVoiceprint: Bool = false
-    @Published var enrolledAllyCount: Int = 0
-    @Published var enrolledAllyNames: [String] = []
-    @Published var isSystemAudioActive: Bool = false
-    @Published var hasNeuralVoiceprint: Bool = false
-    @Published var statusMessage: String? = nil
-    @Published var claimsTrackedCount: Int = 0
-    @Published var callsUsed: Int = 0
-    @Published var streamingAnswerCue: StreamingAnswerCue? = nil
-    @Published var streamingCoachCallout: StreamingCoachCallout? = nil
-    @Published var callouts: [AdvocateCallout] = []
-    @Published var maxPanelHeight: CGFloat = 720
+public final class AdvocateOverlayModel: ObservableObject {
+    @Published public var isListening: Bool = false
+    @Published public var isEvaluating: Bool = false
+    @Published public var audioLevel: CGFloat = 0
+    @Published public var briefTitle: String = ""
+    @Published public var mode: AdvocateMode = .coach
+    @Published public var speakerMode: SpeakerAttributionMode = .autoFirstIsUser
+    @Published public var hasEnrolledUserVoice: Bool = false
+    @Published public var hasSavedVoiceprint: Bool = false
+    @Published public var enrolledAllyCount: Int = 0
+    @Published public var enrolledAllyNames: [String] = []
+    @Published public var isSystemAudioActive: Bool = false
+    @Published public var hasNeuralVoiceprint: Bool = false
+    @Published public var statusMessage: String? = nil
+    @Published public var claimsTrackedCount: Int = 0
+    @Published public var callsUsed: Int = 0
+    @Published public var streamingAnswerCue: StreamingAnswerCue? = nil
+    @Published public var streamingCoachCallout: StreamingCoachCallout? = nil
+    @Published public var callouts: [AdvocateCallout] = []
+    @Published public var maxPanelHeight: CGFloat = 720
 
-    var onStopRequested: (@MainActor () -> Void)?
-    var onDismissCallout: (@MainActor (UUID) -> Void)?
-    var onDismissStreamingAnswerCue: (@MainActor () -> Void)?
-    var onDismissStreamingCoachCallout: (@MainActor () -> Void)?
-    var onClearAll: (@MainActor () -> Void)?
-    var onSelectMode: (@MainActor (AdvocateMode) -> Void)?
-    var onSelectSpeakerMode: (@MainActor (SpeakerAttributionMode) -> Void)?
-    var onLayoutMetricsChanged: (@MainActor () -> Void)?
+    public var onStopRequested: (@MainActor () -> Void)?
+    public var onDismissCallout: (@MainActor (UUID) -> Void)?
+    public var onDismissStreamingAnswerCue: (@MainActor () -> Void)?
+    public var onDismissStreamingCoachCallout: (@MainActor () -> Void)?
+    public var onClearAll: (@MainActor () -> Void)?
+    public var onSelectMode: (@MainActor (AdvocateMode) -> Void)?
+    public var onSelectSpeakerMode: (@MainActor (SpeakerAttributionMode) -> Void)?
+    public var onLayoutMetricsChanged: (@MainActor () -> Void)?
 
-    init(
+    public init(
         isListening: Bool = false,
         isEvaluating: Bool = false,
         audioLevel: CGFloat = 0,
@@ -284,10 +241,10 @@ private enum AdvocatePalette {
 
 // MARK: - Hand-Drawn Rough-Style Animated Marks
 
-struct AdvocateHandDrawnGlyph: View {
-    let mark: AdvocateVisualMark
-    let action: AdvocateAction
-    var cueMove: AnswerCueMove? = nil
+public struct AdvocateHandDrawnGlyph: View {
+    public let mark: AdvocateVisualMark
+    public let action: AdvocateAction
+    public var cueMove: AnswerCueMove? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var primaryProgress: CGFloat = 0
@@ -297,7 +254,7 @@ struct AdvocateHandDrawnGlyph: View {
         AdvocatePalette.glyphColor(for: mark, action: action, cueMove: cueMove)
     }
 
-    var body: some View {
+    public var body: some View {
         ZStack {
             Circle()
                 .fill(strokeColor.opacity(action == .contradiction ? 0.16 : 0.11))
@@ -666,8 +623,8 @@ private struct AdvocateCardsContentHeightKey: PreferenceKey {
     }
 }
 
-struct AdvocateOverlayView: View {
-    @ObservedObject var model: AdvocateOverlayModel
+public struct AdvocateOverlayView: View {
+    @ObservedObject public var model: AdvocateOverlayModel
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
@@ -677,8 +634,8 @@ struct AdvocateOverlayView: View {
     @State private var dismissedCurrentStreamingCue: Bool = false
     @State private var dismissedCurrentStreamingCoach: Bool = false
 
-    static let stackWidth: CGFloat = 388
-    static let outerPadding: CGFloat = 10
+    public static let stackWidth: CGFloat = 388
+    public static let outerPadding: CGFloat = 10
 
     private var visibleCallouts: [AdvocateCallout] {
         Array(model.callouts.prefix(AdvocateSessionState.maxActiveCallouts))
@@ -726,7 +683,7 @@ struct AdvocateOverlayView: View {
         return raw
     }
 
-    var body: some View {
+    public var body: some View {
         VStack(alignment: .trailing, spacing: 8) {
             VStack(alignment: .trailing, spacing: 8) {
                 statusPill
@@ -2015,8 +1972,8 @@ private struct AdvocateCalloutCardView: View {
 
 // MARK: - Floating Non-Activating NSPanel
 
-final class AdvocateOverlayPanel: NSPanel {
-    init(contentRect: CGRect) {
+public final class AdvocateOverlayPanel: NSPanel {
+    public init(contentRect: CGRect) {
         super.init(
             contentRect: contentRect,
             styleMask: [.borderless, .nonactivatingPanel],
@@ -2037,14 +1994,15 @@ final class AdvocateOverlayPanel: NSPanel {
         isReleasedWhenClosed = false
     }
 
-    override var canBecomeKey: Bool { false }
-    override var canBecomeMain: Bool { false }
+    public override var canBecomeKey: Bool { false }
+    public override var canBecomeMain: Bool { false }
 }
 
 // MARK: - Window Controller
 
 @MainActor
-final class AdvocateOverlayWindowController {
+public final class AdvocateOverlayWindowController {
+    public init() {}
     private static let topRightMargin: CGFloat = 20
 
     private var panel: AdvocateOverlayPanel?
@@ -2058,7 +2016,7 @@ final class AdvocateOverlayWindowController {
     private var lastAppliedTopOffset: CGFloat = 0
     private var resizeScheduled = false
 
-    var isVisible: Bool {
+    public var isVisible: Bool {
         panel?.isVisible == true
     }
 
@@ -2076,7 +2034,7 @@ final class AdvocateOverlayWindowController {
         }
     }
 
-    func show(model: AdvocateOverlayModel) {
+    public func show(model: AdvocateOverlayModel) {
         let rootView = AdvocateOverlayView(model: model)
 
         if let panel, let hostingView {
@@ -2119,7 +2077,7 @@ final class AdvocateOverlayWindowController {
         scheduleResizePass()
     }
 
-    func hide() {
+    public func hide() {
         observedModel?.onLayoutMetricsChanged = nil
         modelChangeCancellable?.cancel()
         modelChangeCancellable = nil
