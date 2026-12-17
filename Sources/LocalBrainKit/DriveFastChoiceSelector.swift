@@ -248,13 +248,19 @@ public enum DriveFastChoiceSelector {
         elements: [AXIndexedElement],
         history: [String] = [],
         displayFrame: CGRect? = nil,
-        timeoutSeconds: Double = 0.35
+        timeoutSeconds: Double = 0.35,
+        preShortlistedElements: [AXIndexedElement]? = nil
     ) -> SystemOneRequest {
-        let cappedElements = shortlistCandidates(
-            task: task,
-            elements: elements,
-            maxCount: min(shortlistLimit, maxCandidates)
-        )
+        let cappedElements: [AXIndexedElement]
+        if let pre = preShortlistedElements, !pre.isEmpty {
+            cappedElements = Array(pre.filter { !$0.isSecure }.prefix(min(shortlistLimit, maxCandidates)))
+        } else {
+            cappedElements = shortlistCandidates(
+                task: task,
+                elements: elements,
+                maxCount: min(shortlistLimit, maxCandidates)
+            )
+        }
 
         var candidates: [SystemOneCandidate] = []
         candidates.reserveCapacity(cappedElements.count)

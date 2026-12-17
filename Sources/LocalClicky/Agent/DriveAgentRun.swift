@@ -26,6 +26,31 @@ struct DriveInitialPrefetch: Sendable {
     let liveElements: [ScreenElement]
     let capture: CompanionScreenCapture?
     let axWalkMs: Double
+    let speculativeIntent: SpeculativeIntentSnapshot?
+
+    init(
+        pid: pid_t,
+        bundleID: String,
+        appName: String,
+        capturedAtNanoseconds: UInt64,
+        windowFrame: CGRect?,
+        pageHost: String?,
+        liveElements: [ScreenElement],
+        capture: CompanionScreenCapture?,
+        axWalkMs: Double,
+        speculativeIntent: SpeculativeIntentSnapshot? = nil
+    ) {
+        self.pid = pid
+        self.bundleID = bundleID
+        self.appName = appName
+        self.capturedAtNanoseconds = capturedAtNanoseconds
+        self.windowFrame = windowFrame
+        self.pageHost = pageHost
+        self.liveElements = liveElements
+        self.capture = capture
+        self.axWalkMs = axWalkMs
+        self.speculativeIntent = speculativeIntent
+    }
 
     func withCapture(_ capture: CompanionScreenCapture, capturedAtNanoseconds: UInt64) -> DriveInitialPrefetch {
         DriveInitialPrefetch(
@@ -37,7 +62,23 @@ struct DriveInitialPrefetch: Sendable {
             pageHost: pageHost,
             liveElements: liveElements,
             capture: capture,
-            axWalkMs: axWalkMs
+            axWalkMs: axWalkMs,
+            speculativeIntent: speculativeIntent
+        )
+    }
+
+    func withSpeculativeIntent(_ speculativeIntent: SpeculativeIntentSnapshot?) -> DriveInitialPrefetch {
+        DriveInitialPrefetch(
+            pid: pid,
+            bundleID: bundleID,
+            appName: appName,
+            capturedAtNanoseconds: capturedAtNanoseconds,
+            windowFrame: windowFrame,
+            pageHost: pageHost,
+            liveElements: liveElements,
+            capture: capture,
+            axWalkMs: axWalkMs,
+            speculativeIntent: speculativeIntent
         )
     }
 }
@@ -144,6 +185,7 @@ final class DriveAgentRun: AgentWorld {
     private var lastClickCGPoint: CGPoint?
     private var cachedElement: (originalTarget: AgentTarget, element: ScreenElement)?
     private var indexedElements: [String: ScreenElement] = [:]
+    private var visualIconElements: [String: AXIndexedElement] = [:]
     private var currentIndexedElements: [AXIndexedElement] = []
     private var previousIndexedElements: [AXIndexedElement] = []
     private var accessBegunPids: Set<pid_t> = []
@@ -152,6 +194,7 @@ final class DriveAgentRun: AgentWorld {
     private var currentBatchIndex: Int = 0
     private var loadedUserAppSkills: [AppSkillHint] = []
     private var pendingInitialPrefetch: DriveInitialPrefetch?
+    private var initialSpeculativeIntent: SpeculativeIntentSnapshot?
 
     private(set) var isActive = false
     private(set) var isAsking = false {
@@ -229,6 +272,7 @@ final class DriveAgentRun: AgentWorld {
     ) {
         taskText = task
         pendingInitialPrefetch = initialPrefetch
+        initialSpeculativeIntent = initialPrefetch?.speculativeIntent
         steps = DriveStepList(total: caps.maxSteps)
         stopFlag = false
         isDismissed = false
@@ -240,6 +284,7 @@ final class DriveAgentRun: AgentWorld {
         isSteeringInputActive = false
         resumePauseWaiters()
         indexedElements.removeAll()
+        visualIconElements.removeAll()
         currentIndexedElements.removeAll()
         previousIndexedElements.removeAll()
         currentStepNumber = 0
@@ -331,6 +376,7 @@ final class DriveAgentRun: AgentWorld {
         DriveInputExecutor.releaseAllHeldInputs()
         if byTalkPress { interruptedByTalkPress = true }
         stopFlag = true
+        initialSpeculativeIntent = nil
         isPaused = false
         resumePauseWaiters()
         if isAsking { resolveConsent(nil) }
@@ -450,6 +496,7 @@ final class DriveAgentRun: AgentWorld {
         lastCapturedJPEG = nil
         lastObservedScreenHash = nil
         indexedElements.removeAll()
+        visualIconElements.removeAll()
         currentIndexedElements.removeAll()
         previousIndexedElements.removeAll()
         currentBatchTotal = 0
@@ -460,6 +507,7 @@ final class DriveAgentRun: AgentWorld {
         lastFrontAppName = ""
         lastObservationWasSingleWindow = false
         pendingInitialPrefetch = nil
+        initialSpeculativeIntent = nil
         panel.setPhaseStatus(nil)
         panel.setBatchProgressLabel(nil)
         stopForegroundInterlocks()
@@ -538,6 +586,9 @@ final class DriveAgentRun: AgentWorld {
 
     func observe() async -> Observation {
         currentStepNumber += 1
+        if currentStepNumber > 1 {
+            initialSpeculativeIntent = nil
+        }
         currentBatchTotal = 0
         currentBatchIndex = 0
         panel.setStepCountLabel("Step \(currentStepNumber) / \(caps.maxSteps)")
@@ -558,6 +609,7 @@ final class DriveAgentRun: AgentWorld {
         lastClickCGPoint = nil
         lastObservedScreenHash = nil
         indexedElements.removeAll()
+        visualIconElements.removeAll()
         currentIndexedElements.removeAll()
 
         let primaryHeight = NSScreen.screens.first?.frame.height ?? NSScreen.main?.frame.height ?? 0
@@ -794,17 +846,69 @@ final class DriveAgentRun: AgentWorld {
 
         let (indexed, refLookup) = Self.buildIndexedElements(from: liveElements)
         indexedElements = refLookup
-        currentIndexedElements = indexed
+        var effectiveIndexed = indexed
+
+        if indexed.count < 8,
+           executionMode != .accessibilityOnly,
+           !jpeg.isEmpty,
+           let mapping = lastMapping,
+           (lastObservationWasSingleWindow || windowFrame != nil) {
+            let allowedBoundsCG: CGRect? = lastObservationWasSingleWindow ? nil : windowFrame
+            let excludedSecureFrames = liveElements.filter(\.isSecure).map(\.frame)
+            async let iconResult = OnDeviceIconDetector.detectIcons(inJPEG: jpeg, timeoutSeconds: 0.08)
+            async let ocrBoxes = ScreenTextRecognizer.recognizeTextBoxes(
+                inJPEG: jpeg,
+                accurate: false,
+                maxBoxes: 40,
+                timeoutSeconds: 0.12
+            )
+            let (icons, boxes) = await (iconResult, ocrBoxes)
+            if !icons.elements.isEmpty {
+                let fused = VisualElementFusion.mergeIntoRefIndex(
+                    axElements: indexed,
+                    detections: icons.elements,
+                    ocrBoxes: boxes,
+                    imageToCGTransform: { box in
+                        let topLeftCG = mapping.cgGlobalPoint(
+                            forDisplayLocalPoint: mapping.displayLocalPoint(
+                                forImagePoint: CGPoint(x: box.minX, y: box.minY)
+                            ),
+                            primaryScreenHeight: primaryHeight
+                        )
+                        let bottomRightCG = mapping.cgGlobalPoint(
+                            forDisplayLocalPoint: mapping.displayLocalPoint(
+                                forImagePoint: CGPoint(x: box.maxX, y: box.maxY)
+                            ),
+                            primaryScreenHeight: primaryHeight
+                        )
+                        return CGRect(
+                            x: min(topLeftCG.x, bottomRightCG.x),
+                            y: min(topLeftCG.y, bottomRightCG.y),
+                            width: abs(bottomRightCG.x - topLeftCG.x),
+                            height: abs(bottomRightCG.y - topLeftCG.y)
+                        )
+                    },
+                    excludedSecureFrames: excludedSecureFrames,
+                    allowedBoundsCG: allowedBoundsCG
+                )
+                effectiveIndexed = fused
+                for el in fused where el.role == VisualElementFusion.visualIconRole {
+                    visualIconElements[el.ref] = el
+                }
+            }
+        }
+
+        currentIndexedElements = effectiveIndexed
 
         let summary: String
-        if !indexed.isEmpty {
+        if !effectiveIndexed.isEmpty {
             onAXWalkMeasured?(measuredAXMs)
             summary = ComputerUseRefFormatter.diffSummary(
                 previous: previousIndexedElements,
-                current: indexed,
+                current: effectiveIndexed,
                 maxCharacters: maxChars
             )
-            previousIndexedElements = indexed
+            previousIndexedElements = effectiveIndexed
         } else {
             previousIndexedElements = []
             let probeRect: CGRect? = allowGridFallback ? (windowFrame ?? capture.map {
@@ -969,6 +1073,7 @@ final class DriveAgentRun: AgentWorld {
         history: [String],
         observation: Observation
     ) async -> AgentAction? {
+        defer { initialSpeculativeIntent = nil }
         guard !interrupted(),
               !currentIndexedElements.isEmpty,
               DriveFastChoiceSelector.isEligible(
@@ -977,6 +1082,39 @@ final class DriveAgentRun: AgentWorld {
                   history: history
               ) else {
             return nil
+        }
+
+        let preShortlisted: [AXIndexedElement]?
+        if currentStepNumber == 1,
+           visualIconElements.isEmpty,
+           currentIndexedElements.count > DriveFastChoiceSelector.shortlistLimit,
+           let snapshot = initialSpeculativeIntent,
+           snapshot.sourceElementCount == currentIndexedElements.filter({ !$0.isSecure }).count,
+           SpeculativeIntentRouter.canReuseShortlist(
+               snapshot: snapshot,
+               finalTranscript: taskText,
+               nowNanoseconds: DispatchTime.now().uptimeNanoseconds
+           ) {
+            let currentByRef = Dictionary(
+                currentIndexedElements.map { ($0.ref, $0) },
+                uniquingKeysWith: { first, _ in first }
+            )
+            var liveReused: [AXIndexedElement] = []
+            liveReused.reserveCapacity(snapshot.shortlistedElements.count)
+            var allValid = true
+            for el in snapshot.shortlistedElements {
+                guard let live = currentByRef[el.ref],
+                      !live.isSecure,
+                      live.role == el.role,
+                      live.label == el.label else {
+                    allValid = false
+                    break
+                }
+                liveReused.append(live)
+            }
+            preShortlisted = allValid && !liveReused.isEmpty ? liveReused : nil
+        } else {
+            preShortlisted = nil
         }
 
         let primaryHeight = NSScreen.screens.first?.frame.height ?? NSScreen.main?.frame.height ?? 0
@@ -988,7 +1126,8 @@ final class DriveAgentRun: AgentWorld {
             frontAppName: observation.frontAppName,
             elements: currentIndexedElements,
             history: history,
-            displayFrame: cgDisplayFrame
+            displayFrame: cgDisplayFrame,
+            preShortlistedElements: preShortlisted
         )
         guard let result = await systemOneClient.choose(request),
               !interrupted(),
@@ -1085,7 +1224,46 @@ final class DriveAgentRun: AgentWorld {
         guard lastFrontPid != 0 else { return nil }
 
         switch action {
-        case .clickRef(let ref, _), .typeRef(let ref, _, _):
+        case .clickRef(let ref, _):
+            if let element = indexedElements[ref] {
+                lastClickCGPoint = CGPoint(x: element.frame.midX, y: element.frame.midY)
+                let target = AgentTarget(
+                    role: element.role,
+                    label: element.label,
+                    frame: element.frame,
+                    isSecure: element.isSecure
+                )
+                cachedElement = (target, element)
+                return target
+            }
+            if let icon = visualIconElements[ref] {
+                let point = CGPoint(x: icon.frame.midX, y: icon.frame.midY)
+                lastClickCGPoint = point
+                // Always perform a live AX hit-test under the visual icon center so
+                // secure fields or labeled AX controls (Send/Delete/Password) are never bypassed.
+                if let liveHit = await backend.element(at: point, pid: lastFrontPid),
+                   FrameGuard.contains(point, in: liveHit.frame) {
+                    let target = AgentTarget(
+                        role: liveHit.role,
+                        label: liveHit.label,
+                        frame: liveHit.frame,
+                        isSecure: liveHit.isSecure
+                    )
+                    cachedElement = (target, liveHit)
+                    return target
+                }
+                cachedElement = nil
+                return AgentTarget(
+                    role: icon.role,
+                    label: icon.label,
+                    frame: icon.frame,
+                    isSecure: false
+                )
+            }
+            cachedElement = nil
+            return nil
+
+        case .typeRef(let ref, _, _):
             guard let element = indexedElements[ref] else {
                 cachedElement = nil
                 return nil
@@ -1245,17 +1423,17 @@ final class DriveAgentRun: AgentWorld {
         case .menu:
             return false
         case .doubleClick, .rightClick, .scrollAt:
-            if isBackgroundNative && (lastBackgroundWindowID != nil || target != nil) {
+            if isBackgroundNative && (lastBackgroundWindowID != nil || cachedScreenElement(for: target) != nil) {
                 return false
             }
             return true
         case .drag, .hover:
             return true
         case .click, .clickRef, .type, .typeRef, .scroll:
-            if isBackgroundNative && (lastBackgroundWindowID != nil || target != nil) {
+            let matchedElement = cachedScreenElement(for: target)
+            if isBackgroundNative && (lastBackgroundWindowID != nil || matchedElement != nil) {
                 return false
             }
-            let matchedElement = cachedScreenElement(for: target)
             let canSetValue = matchedElement?.canSetValue ?? false
             let canPress = matchedElement != nil
             return DriveForeground.needs(
@@ -1278,6 +1456,21 @@ final class DriveAgentRun: AgentWorld {
     }
 
     func readBack(_ target: AgentTarget) async -> AgentTarget? {
+        if cachedElement == nil && target.role == VisualElementFusion.visualIconRole {
+            guard lastFrontPid != 0 else { return nil }
+            let center = CGPoint(x: target.frame.midX, y: target.frame.midY)
+            // Re-verify the target window still contains this icon and no secure field appeared underneath.
+            if let liveFrame = await backend.focusedWindowFrame(pid: lastFrontPid),
+               !liveFrame.contains(center) {
+                return nil
+            }
+            if let liveHit = await backend.element(at: center, pid: lastFrontPid),
+               FrameGuard.contains(center, in: liveHit.frame),
+               liveHit.isSecure {
+                return nil
+            }
+            return target
+        }
         guard let cached = cachedElement, cached.originalTarget == target else { return nil }
         guard let refreshed = await backend.readBack(cached.element) else { return nil }
         cachedElement = (target, refreshed)
@@ -2008,6 +2201,7 @@ final class DriveAgentRun: AgentWorld {
                     let isMatch = expectPresent ? containsNeedle : !containsNeedle
                     if isMatch {
                         indexedElements = refLookup
+                        visualIconElements.removeAll()
                         currentIndexedElements = indexed
                         previousIndexedElements = indexed
                         return WaitConditionOutcome(

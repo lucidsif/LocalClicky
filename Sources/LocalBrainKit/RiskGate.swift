@@ -165,6 +165,9 @@ public enum RiskGate {
             return held && !allowedCombos.contains(key.canonical) ? "that key combination can change things." : nil
         case .click, .clickRef, .doubleClick, .rightClick:
             guard let role = ctx.targetRole else { return "nothing known is at that spot." }
+            if role == VisualElementFusion.visualIconRole {
+                return "that visual icon is not verified by accessibility."
+            }
             return dragLikeRoles.contains(role) ? "that control needs dragging." : nil
         default:
             return nil

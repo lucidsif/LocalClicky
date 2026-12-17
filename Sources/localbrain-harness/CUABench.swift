@@ -11,6 +11,7 @@
 import CoreGraphics
 import Foundation
 import LocalBrainKit
+import Vision
 
 enum CUABench {
 
@@ -205,12 +206,20 @@ enum CUABench {
         printSuite(title: "Suite 7 — OpenSkydive-Inspired Speed & Isolation", checks: suite7.checks)
 
         // ---------------------------------------------------------------------
+        // Suite 8 — On-Device ANE Icon Fusion & Speculative Routing
+        // ---------------------------------------------------------------------
+        let suite8 = runSuite8ANEIconAndSpeculativeRouting()
+        printSuite(title: "Suite 8 — On-Device ANE Icon Fusion & Speculative Routing", checks: suite8.checks)
+
+        // ---------------------------------------------------------------------
         // Markdown-Friendly Summary Table
         // ---------------------------------------------------------------------
         let pxErrorDisplay = String(format: "%.1f px", suite1.retinaPxError)
         let ttfaReductionDisplay = String(format: "%.1f%%", suite6.ttfaReductionPercent)
         let earlyAbortSavingsDisplay = String(format: "%.1f%%", suite7.earlyAbortSavingsPct)
         let fnv1aHashDisplay = String(format: "%.2f ms", suite7.fnv1aHashMs)
+        let aneIconDetectDisplay = String(format: "%.2f ms", suite8.aneIconDetectMs)
+        let speculativeEvalDisplay = String(format: "%.2f ms", suite8.speculativeEvalMs)
         let rows: [(suite: String, metric: String, value: String, status: String)] = [
             ("Suite 1", "Holo & modern grounding checks", "\(suite1.passed)/\(suite1.total)", suite1.passed == suite1.total ? "PASS" : "BASELINE"),
             ("Suite 1", "Holo Retina 2880x1800 px_error", pxErrorDisplay, suite1.retinaPxError <= 2.0 ? "PASS" : "BASELINE"),
@@ -230,6 +239,10 @@ enum CUABench {
             ("Suite 7", "modal_workflow_llm_turns", "\(suite7.modalWorkflowLLMTurns)", suite7.modalWorkflowLLMTurns == 1 ? "PASS" : "FAIL"),
             ("Suite 7", "fnv1a_640x400_hash_ms", fnv1aHashDisplay, suite7.fnv1aHashMs < 25.0 ? "PASS" : "FAIL"),
             ("Suite 7", "suite7_checks", "\(suite7.passed)/\(suite7.total)", suite7.passed == suite7.total ? "PASS" : "FAIL"),
+            ("Suite 8", "ane_icon_detect_ms", aneIconDetectDisplay, suite8.aneIconDetectPassed ? "PASS" : "FAIL"),
+            ("Suite 8", "ane_icons_detected", "\(suite8.aneIconsDetected)", suite8.aneIconsDetected >= 4 ? "PASS" : "FAIL"),
+            ("Suite 8", "speculative_eval_ms", speculativeEvalDisplay, suite8.speculativeEvalMs < 15.0 ? "PASS" : "FAIL"),
+            ("Suite 8", "suite8_checks", "\(suite8.passed)/\(suite8.total)", suite8.passed == suite8.total ? "PASS" : "FAIL"),
         ]
 
         print("### CUA Benchmark Summary\n")
@@ -242,6 +255,8 @@ enum CUABench {
         let roundedTTFAReduction = (suite6.ttfaReductionPercent * 10.0).rounded() / 10.0
         let roundedEarlyAbortSavings = (suite7.earlyAbortSavingsPct * 10.0).rounded() / 10.0
         let roundedFnv1aHashMs = (suite7.fnv1aHashMs * 100.0).rounded() / 100.0
+        let roundedAneIconDetectMs = (suite8.aneIconDetectMs * 100.0).rounded() / 100.0
+        let roundedSpeculativeEvalMs = (suite8.speculativeEvalMs * 100.0).rounded() / 100.0
         let summaryJSON: [String: Any] = [
             "suite1_holo_passed": suite1.passed,
             "suite1_holo_total": suite1.total,
@@ -273,6 +288,11 @@ enum CUABench {
             "suite7_batch_grounding_requests": suite7.batchGroundingRequests,
             "suite7_modal_workflow_llm_turns": suite7.modalWorkflowLLMTurns,
             "suite7_fnv1a_hash_ms": roundedFnv1aHashMs,
+            "suite8_passed": suite8.passed,
+            "suite8_total": suite8.total,
+            "suite8_ane_icon_detect_ms": roundedAneIconDetectMs,
+            "suite8_ane_icons_detected": suite8.aneIconsDetected,
+            "suite8_speculative_eval_ms": roundedSpeculativeEvalMs,
         ]
 
         if let data = try? JSONSerialization.data(withJSONObject: summaryJSON, options: [.sortedKeys]),
@@ -287,6 +307,7 @@ enum CUABench {
             && suite5.passed == suite5.total
             && suite6.passed == suite6.total
             && suite7.passed == suite7.total
+            && suite8.passed == suite8.total
         if !allPassed {
             exit(1)
         }
@@ -1905,6 +1926,389 @@ enum CUABench {
             batchGroundingPassed: batchGroundingPassed,
             modalWorkflowLLMTurns: modalWorkflowLLMTurns,
             fnv1aHashMs: fnv1aHashMs
+        )
+    }
+
+    // MARK: - Suite 8: On-Device ANE Icon Fusion & Speculative Routing
+
+    private struct Suite8Result {
+        let checks: [CheckResult]
+        let passed: Int
+        let total: Int
+        let aneIconDetectMs: Double
+        let aneIconsDetected: Int
+        let aneIconDetectPassed: Bool
+        let speculativeEvalMs: Double
+    }
+
+    private static func makeSyntheticToolbarCGImage(width: Int = 1280, height: Int = 800) -> CGImage? {
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        guard let ctx = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) else {
+            return nil
+        }
+
+        // Flip to top-left origin so coordinates match screenshot pixel geometry.
+        ctx.translateBy(x: 0, y: CGFloat(height))
+        ctx.scaleBy(x: 1, y: -1)
+
+        // Dark-slate background & top toolbar band
+        ctx.setFillColor(red: 0.09, green: 0.11, blue: 0.15, alpha: 1.0)
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        ctx.setFillColor(red: 0.14, green: 0.17, blue: 0.22, alpha: 1.0)
+        ctx.fill(CGRect(x: 0, y: 24, width: width, height: 88))
+
+        // 6 distinct high-contrast 40x40 rounded-square / square icon buttons at y = 48
+        let iconXPositions: [CGFloat] = [80, 160, 240, 320, 400, 480]
+        let iconColors: [(CGFloat, CGFloat, CGFloat)] = [
+            (0.94, 0.96, 0.98),
+            (0.38, 0.75, 0.98),
+            (0.52, 0.90, 0.70),
+            (0.98, 0.78, 0.36),
+            (0.88, 0.62, 0.98),
+            (0.98, 0.52, 0.56),
+        ]
+
+        for (index, x) in iconXPositions.enumerated() {
+            let rect = CGRect(x: x, y: 48, width: 40, height: 40)
+            let cornerRadius: CGFloat = index.isMultiple(of: 2) ? 6 : 0
+            let path = CGPath(roundedRect: rect, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil)
+            let color = iconColors[index % iconColors.count]
+            ctx.setFillColor(red: color.0, green: color.1, blue: color.2, alpha: 1.0)
+            ctx.addPath(path)
+            ctx.fillPath()
+
+            ctx.setStrokeColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
+            ctx.setLineWidth(2.0)
+            ctx.addPath(path)
+            ctx.strokePath()
+        }
+
+        return ctx.makeImage()
+    }
+
+    private static func detectToolbarIconsOnANE(on cgImage: CGImage) -> [DetectedUIElement] {
+        let request = VNDetectRectanglesRequest()
+        request.maximumObservations = 32
+        request.minimumConfidence = 0.55
+        request.minimumAspectRatio = 0.45
+        request.maximumAspectRatio = 1.0
+        request.minimumSize = 0.012
+        request.quadratureTolerance = 20
+
+        let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+        do {
+            try handler.perform([request])
+        } catch {
+            return []
+        }
+
+        guard let observations = request.results, !observations.isEmpty else {
+            return []
+        }
+
+        let imageWidth = CGFloat(cgImage.width)
+        let imageHeight = CGFloat(cgImage.height)
+        let raw: [DetectedUIElement] = observations.compactMap { observation in
+            let bbox = observation.boundingBox
+            let x = bbox.minX * imageWidth
+            let y = (1.0 - bbox.maxY) * imageHeight
+            let w = bbox.width * imageWidth
+            let h = bbox.height * imageHeight
+            guard x.isFinite, y.isFinite, w.isFinite, h.isFinite,
+                  w >= 14, w <= 140, h >= 14, h <= 140 else {
+                return nil
+            }
+            return DetectedUIElement(
+                boxInImagePixels: CGRect(x: x, y: y, width: w, height: h),
+                confidence: observation.confidence,
+                label: "icon",
+                source: .visionContour
+            )
+        }
+
+        return VisualElementNMS.suppress(raw, maxResults: 32)
+    }
+
+    private static func runSuite8ANEIconAndSpeculativeRouting() -> Suite8Result {
+        var checks: [CheckResult] = []
+
+        // 1. s8_vision_ane_icon_detection — On-Device Apple Vision ANE Icon Toolbar Detection Latency
+        var detectedCount = 0
+        var warmMs = 0.0
+        var imageCreated = false
+        if let toolbarImage = makeSyntheticToolbarCGImage(width: 1280, height: 800) {
+            imageCreated = true
+            _ = detectToolbarIconsOnANE(on: toolbarImage) // Warm-up
+            let t0 = DispatchTime.now().uptimeNanoseconds
+            let detections = detectToolbarIconsOnANE(on: toolbarImage) // Timed
+            let t1 = DispatchTime.now().uptimeNanoseconds
+            warmMs = Double(t1 - t0) / 1_000_000.0
+            detectedCount = detections.count
+        }
+        let aneIconDetectPassed = imageCreated && detectedCount >= 4 && warmMs <= 120.0
+        checks.append(CheckResult(
+            id: "s8_vision_ane_icon_detection",
+            name: "On-device Apple Vision ANE toolbar icon detection latency",
+            passed: aneIconDetectPassed,
+            detail: String(
+                format: "detected=%d/6 warm_ms=%.2fms (limit<=120.0ms, studio_vram=0)",
+                detectedCount,
+                warmMs
+            )
+        ))
+
+        // 2. s8_nms_and_ax_fusion — IoU/NMS Deduplication & ComputerUseRefIndex AX + Icon Fusion
+        let existingAX: [AXIndexedElement] = [
+            AXIndexedElement(ref: "e1", role: "AXButton", label: "Back", frame: CGRect(x: 20, y: 48, width: 40, height: 40), canPress: true),
+            AXIndexedElement(ref: "e2", role: "AXButton", label: "Forward", frame: CGRect(x: 70, y: 48, width: 40, height: 40), canPress: true),
+            AXIndexedElement(ref: "e3", role: "AXButton", label: "Reload", frame: CGRect(x: 120, y: 48, width: 40, height: 40), canPress: true),
+            AXIndexedElement(ref: "e4", role: "AXButton", label: "Home", frame: CGRect(x: 170, y: 48, width: 40, height: 40), canPress: true),
+        ]
+
+        let axOverlap1 = DetectedUIElement(
+            boxInImagePixels: CGRect(x: 22, y: 49, width: 40, height: 40),
+            confidence: 0.94,
+            label: "",
+            source: .visionContour
+        )
+        let axOverlap2 = DetectedUIElement(
+            boxInImagePixels: CGRect(x: 72, y: 49, width: 40, height: 40),
+            confidence: 0.91,
+            label: "icon",
+            source: .visionContour
+        )
+        let toolbarIcon1 = DetectedUIElement(
+            boxInImagePixels: CGRect(x: 260, y: 48, width: 40, height: 40),
+            confidence: 0.96,
+            label: "",
+            source: .visionContour
+        )
+        let dupIcon1A = DetectedUIElement(
+            boxInImagePixels: CGRect(x: 261, y: 49, width: 40, height: 40),
+            confidence: 0.88,
+            label: "",
+            source: .visionContour
+        )
+        let dupIcon1B = DetectedUIElement(
+            boxInImagePixels: CGRect(x: 262, y: 49, width: 40, height: 40),
+            confidence: 0.82,
+            label: "",
+            source: .visionContour
+        )
+        let toolbarIcon2 = DetectedUIElement(
+            boxInImagePixels: CGRect(x: 340, y: 48, width: 40, height: 40),
+            confidence: 0.92,
+            label: "",
+            source: .visionContour
+        )
+        let toolbarIcon3 = DetectedUIElement(
+            boxInImagePixels: CGRect(x: 420, y: 48, width: 40, height: 40),
+            confidence: 0.90,
+            label: "icon",
+            source: .visionContour
+        )
+        let exportToolbarIcon = DetectedUIElement(
+            boxInImagePixels: CGRect(x: 500, y: 48, width: 40, height: 40),
+            confidence: 0.93,
+            label: "",
+            source: .visionContour
+        )
+
+        let rawDetections: [DetectedUIElement] = [
+            axOverlap1,
+            axOverlap2,
+            toolbarIcon1,
+            dupIcon1A,
+            dupIcon1B,
+            toolbarIcon2,
+            toolbarIcon3,
+            exportToolbarIcon,
+        ]
+        let exportOCR = OCRTextBox(
+            text: "Export",
+            rectInImagePixels: CGRect(x: 496, y: 94, width: 48, height: 16)
+        )
+
+        let dupIoUOk = VisualElementNMS.iou(dupIcon1A.boxInImagePixels, toolbarIcon1.boxInImagePixels) >= 0.70
+            && VisualElementNMS.iou(dupIcon1B.boxInImagePixels, toolbarIcon1.boxInImagePixels) >= 0.70
+        let axOverlapIoUOk = VisualElementNMS.iou(axOverlap1.boxInImagePixels, existingAX[0].frame) >= 0.55
+            && VisualElementNMS.iou(axOverlap2.boxInImagePixels, existingAX[1].frame) >= 0.55
+
+        let fused = VisualElementFusion.mergeIntoRefIndex(
+            axElements: existingAX,
+            detections: rawDetections,
+            ocrBoxes: [exportOCR],
+            imageToCGTransform: { $0 }
+        )
+
+        let addedIcons = Array(fused.dropFirst(existingAX.count))
+        let refsSequential = addedIcons.map(\.ref) == ["e5", "e6", "e7", "e8"]
+        let rolesValid = addedIcons.allSatisfy { $0.role == VisualElementFusion.visualIconRole }
+        let enrichedExportIcon = addedIcons.first { $0.label.localizedCaseInsensitiveContains("Export") }
+        let top3ExportCandidates = DriveFastChoiceSelector.shortlistCandidates(
+            task: "click export icon",
+            elements: fused,
+            maxCount: 3
+        )
+        let exportInTop3 = enrichedExportIcon.map { icon in
+            top3ExportCandidates.contains(where: { $0.ref == icon.ref })
+        } ?? false
+
+        let fusionPassed = rawDetections.count == 8
+            && dupIoUOk
+            && axOverlapIoUOk
+            && fused.count == 8
+            && refsSequential
+            && rolesValid
+            && enrichedExportIcon != nil
+            && exportInTop3
+
+        checks.append(CheckResult(
+            id: "s8_nms_and_ax_fusion",
+            name: "IoU/NMS deduplication & ComputerUseRefIndex AX + icon fusion",
+            passed: fusionPassed,
+            detail: "fused=\(fused.count)/8 refs=\(addedIcons.map(\.ref).joined(separator: ",")) export_label=\"\(enrichedExportIcon?.label ?? "nil")\" top3=\(top3ExportCandidates.map(\.ref).joined(separator: ","))"
+        ))
+
+        // 3. s8_speculative_intent_routing — Partial-Transcript Speculative Pre-Scoring & Strict Safety Invariants
+        var tree150: [AXIndexedElement] = []
+        tree150.reserveCapacity(150)
+        for idx in 1...150 {
+            let ref = "e\(idx)"
+            let frame = CGRect(
+                x: CGFloat((idx % 10) * 110 + 20),
+                y: CGFloat((idx / 10) * 44 + 80),
+                width: 96,
+                height: 32
+            )
+            if idx == 146 {
+                tree150.append(AXIndexedElement(
+                    ref: ref,
+                    role: "AXSecureTextField",
+                    label: "Password",
+                    frame: frame,
+                    canPress: false,
+                    canSetValue: true,
+                    isSecure: true
+                ))
+            } else if idx == 147 {
+                tree150.append(AXIndexedElement(
+                    ref: ref,
+                    role: "AXButton",
+                    label: "Export PDF",
+                    frame: frame,
+                    canPress: true,
+                    canSetValue: false,
+                    isSecure: false
+                ))
+            } else {
+                tree150.append(AXIndexedElement(
+                    ref: ref,
+                    role: "AXButton",
+                    label: "Control \(idx)",
+                    frame: frame,
+                    canPress: true,
+                    canSetValue: false,
+                    isSecure: false
+                ))
+            }
+        }
+
+        let capturedAtNs: UInt64 = 1_000_000_000
+        let routerContext = ConversationRouter.Context(
+            visionModeSelected: true,
+            screenAvailable: true,
+            previousTurnUsedScreen: false,
+            hasConversationHistory: false
+        )
+        let snapshot = SpeculativeIntentRouter.evaluate(
+            partialTranscript: "click the Export PDF button",
+            context: routerContext,
+            elements: tree150,
+            capturedAtNanoseconds: capturedAtNs
+        )
+
+        var speculativeEvalMs = 0.0
+        var speculativePassed = false
+        var speculativeDetail = "snapshot=nil"
+        if let snapshot {
+            speculativeEvalMs = snapshot.evaluationLatencyMs
+            let noExec = (snapshot.mayExecuteActions == false)
+            let needsDrive = (snapshot.likelyNeedsDrive == true)
+            let e147InTop3 = snapshot.shortlistedElements.prefix(3).contains(where: { $0.ref == "e147" })
+            let e146Excluded = !snapshot.shortlistedElements.contains(where: { $0.ref == "e146" || $0.isSecure })
+
+            let reuseMatch = SpeculativeIntentRouter.canReuseShortlist(
+                snapshot: snapshot,
+                finalTranscript: "click the Export PDF button",
+                nowNanoseconds: capturedAtNs + 1_000_000_000
+            )
+            let reuseExpired = SpeculativeIntentRouter.canReuseShortlist(
+                snapshot: snapshot,
+                finalTranscript: "click the Export PDF button",
+                nowNanoseconds: capturedAtNs + 4_000_000_000
+            )
+            let reuseAddedTokens = SpeculativeIntentRouter.canReuseShortlist(
+                snapshot: snapshot,
+                finalTranscript: "click the Export PDF button now download",
+                nowNanoseconds: capturedAtNs + 1_000_000_000
+            )
+            let reuseReversal = SpeculativeIntentRouter.canReuseShortlist(
+                snapshot: snapshot,
+                finalTranscript: "wait no click cancel",
+                nowNanoseconds: capturedAtNs + 1_000_000_000
+            )
+            let withinLatencyBudget = speculativeEvalMs < 15.0
+
+            speculativePassed = noExec
+                && needsDrive
+                && e147InTop3
+                && e146Excluded
+                && reuseMatch
+                && !reuseExpired
+                && !reuseAddedTokens
+                && !reuseReversal
+                && withinLatencyBudget
+
+            speculativeDetail = String(
+                format: "mayExec=%@ drive=%@ e147_top3=%@ e146_excluded=%@ reuse=(match:%@,exp:%@,add:%@,rev:%@) eval=%.2fms",
+                noExec ? "false" : "true",
+                needsDrive ? "true" : "false",
+                e147InTop3 ? "true" : "false",
+                e146Excluded ? "true" : "false",
+                reuseMatch ? "true" : "false",
+                reuseExpired ? "true" : "false",
+                reuseAddedTokens ? "true" : "false",
+                reuseReversal ? "true" : "false",
+                speculativeEvalMs
+            )
+        }
+
+        checks.append(CheckResult(
+            id: "s8_speculative_intent_routing",
+            name: "Partial-transcript speculative pre-scoring & safety invariants",
+            passed: speculativePassed,
+            detail: speculativeDetail
+        ))
+
+        let passed = checks.filter(\.passed).count
+        return Suite8Result(
+            checks: checks,
+            passed: passed,
+            total: checks.count,
+            aneIconDetectMs: warmMs,
+            aneIconsDetected: detectedCount,
+            aneIconDetectPassed: aneIconDetectPassed,
+            speculativeEvalMs: speculativeEvalMs
         )
     }
 

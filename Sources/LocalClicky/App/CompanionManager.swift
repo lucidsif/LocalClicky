@@ -463,6 +463,11 @@ final class CompanionManager: ObservableObject {
     private var pendingInkTask: Task<InkTurnPackage?, Never>?
     private var pendingSelectionTask: Task<SelectedTextSnapshot?, Never>?
     private var pendingAXPrefetchTask: Task<DriveInitialPrefetch?, Never>?
+    private var pressCaptureGeneration: UInt64 = 0
+    private var latestSpeculativeIntent: SpeculativeIntentSnapshot?
+    private var lastSpeculativePartialTranscript: String?
+    private var lastSpeculativeEvalUptime: TimeInterval = 0
+    private var prefetchedAXIndexedForSpeculation: [AXIndexedElement] = []
 
     /// Decides when an idle voice state means the press was abandoned and its
     /// capture and ink can go (see bindVoiceStateObservation).
@@ -1735,6 +1740,9 @@ final class CompanionManager: ObservableObject {
     private func bindVoiceAndShortcutControllers() {
         voiceSessionController.isTapToToggleDictationEnabled = (dictationTriggerMode == .tapToToggle)
         voiceSessionController.setLiveCompanionShortcut(liveCompanionShortcut)
+        buddyDictationManager.onPartialTranscript = { [weak self] partial in
+            self?.handlePartialDictationTranscript(partial)
+        }
         voiceSessionController.bind(
             onAudioPower: { [weak self] powerLevel in
                 self?.currentAudioPowerLevel = powerLevel
@@ -1927,7 +1935,8 @@ final class CompanionManager: ObservableObject {
                 frontBundleID: targetBundleID,
                 frontAppName: targetAppName
             ) {
-                pendingAXPrefetchTask = Task {
+                let captureGeneration = pressCaptureGeneration
+                pendingAXPrefetchTask = Task { [weak self] in
                     let actionBackend = ActionBackends.current()
                     let isBrowser = BrowserPageContext.isSupportedBrowser(bundleIdentifier: targetBundleID)
                     let axStart = ProcessInfo.processInfo.systemUptime
@@ -1947,6 +1956,31 @@ final class CompanionManager: ObservableObject {
                     let (windowFrame, pageHost, liveElements) = await (windowFrameTask, pageHostTask, elementsTask)
                     guard !Task.isCancelled else { return nil }
                     let axWalkMs = (ProcessInfo.processInfo.systemUptime - axStart) * 1000
+                    let rawItems = liveElements.map { element in
+                        (
+                            role: element.role,
+                            label: element.label,
+                            value: element.value,
+                            frame: element.frame,
+                            canPress: !element.canSetValue,
+                            canSetValue: element.canSetValue,
+                            isSecure: element.isSecure
+                        )
+                    }
+                    let indexedForSpeculation = ComputerUseRefFormatter.buildIndex(from: rawItems)
+                    await MainActor.run { [weak self] in
+                        guard let self,
+                              !Task.isCancelled,
+                              self.pressCaptureGeneration == captureGeneration else {
+                            return
+                        }
+                        self.prefetchedAXIndexedForSpeculation = indexedForSpeculation
+                        if let existingPartial = self.lastSpeculativePartialTranscript,
+                           !indexedForSpeculation.isEmpty,
+                           (self.latestSpeculativeIntent?.shortlistedElements.isEmpty ?? true) {
+                            self.evaluateSpeculativePartial(existingPartial, at: ProcessInfo.processInfo.systemUptime)
+                        }
+                    }
                     return DriveInitialPrefetch(
                         pid: targetPid,
                         bundleID: targetBundleID,
@@ -1964,6 +1998,7 @@ final class CompanionManager: ObservableObject {
     }
 
     private func discardPressCapture() {
+        pressCaptureGeneration &+= 1
         pressCapture?.task.cancel()
         pressCapture = nil
         pendingInkTask?.cancel()
@@ -1972,6 +2007,50 @@ final class CompanionManager: ObservableObject {
         pendingSelectionTask = nil
         pendingAXPrefetchTask?.cancel()
         pendingAXPrefetchTask = nil
+        clearSpeculativeIntentState()
+    }
+
+    private func clearSpeculativeIntentState() {
+        latestSpeculativeIntent = nil
+        lastSpeculativePartialTranscript = nil
+        lastSpeculativeEvalUptime = 0
+        prefetchedAXIndexedForSpeculation = []
+    }
+
+    /// Strictly read-only speculative intent & AX candidate pre-scoring during
+    /// push-to-talk partial transcription. Never executes any action, never calls
+    /// any LLM, and never touches keys, mouse, or clipboard.
+    private func handlePartialDictationTranscript(_ partial: String) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard SpeculativeIntentRouter.shouldEvaluate(
+            partialTranscript: partial,
+            previousTranscript: lastSpeculativePartialTranscript,
+            elapsedSinceLastEvalSeconds: now - lastSpeculativeEvalUptime
+        ) else {
+            return
+        }
+        evaluateSpeculativePartial(partial, at: now)
+    }
+
+    private func evaluateSpeculativePartial(_ partial: String, at now: TimeInterval) {
+        let context = ConversationRouter.Context(
+            visionModeSelected: !isTextOnlyMode,
+            screenAvailable: hasScreenRecordingPermission,
+            previousTurnUsedScreen: previousTurnUsedScreen,
+            hasConversationHistory: !chatHistoryStore.entries.isEmpty,
+            previousTurnWasPointing: previousTurnWasPointing,
+            customSites: ModelPreferences.customSites,
+            hasRecentDesktopScroll: lastDesktopScroll?.isValid(at: Date().timeIntervalSinceReferenceDate) ?? false
+        )
+        let snapshot = SpeculativeIntentRouter.evaluate(
+            partialTranscript: partial,
+            context: context,
+            elements: prefetchedAXIndexedForSpeculation,
+            capturedAtNanoseconds: DispatchTime.now().uptimeNanoseconds
+        )
+        latestSpeculativeIntent = snapshot
+        lastSpeculativePartialTranscript = partial
+        lastSpeculativeEvalUptime = now
     }
 
     /// At key up: if the user drew something real, start preparing it for the
@@ -2132,6 +2211,8 @@ final class CompanionManager: ObservableObject {
         }
         pendingAXPrefetchTask?.cancel()
         pendingAXPrefetchTask = nil
+        pressCaptureGeneration &+= 1
+        clearSpeculativeIntentState()
 
         lastTranscript = normalized
         beginTurnTimer()
@@ -2231,6 +2312,9 @@ final class CompanionManager: ObservableObject {
         pendingSelectionTask = nil
         let claimedAXPrefetch = pendingAXPrefetchTask
         pendingAXPrefetchTask = nil
+        pressCaptureGeneration &+= 1
+        let claimedSpeculativeIntent = latestSpeculativeIntent
+        clearSpeculativeIntentState()
         currentResponseTask = Task {
             voiceState = .processing
             var turnOutcome = "completed"
@@ -2391,7 +2475,8 @@ final class CompanionManager: ObservableObject {
                         speakAloud: speakAloud,
                         inputSource: resolvedInputSource,
                         prefetchedAXTask: canHandOffPrefetch ? claimedAXPrefetch : nil,
-                        prefetchedPressCapture: canHandOffPrefetch ? claimedPressCapture : nil
+                        prefetchedPressCapture: canHandOffPrefetch ? claimedPressCapture : nil,
+                        prefetchedSpeculativeIntent: canHandOffPrefetch ? claimedSpeculativeIntent : nil
                     )
                     settleAfterAction()
                     return
@@ -2593,7 +2678,8 @@ final class CompanionManager: ObservableObject {
                         speakAloud: speakAloud,
                         inputSource: resolvedInputSource,
                         prefetchedAXTask: canHandOffPrefetch ? claimedAXPrefetch : nil,
-                        prefetchedPressCapture: canHandOffPrefetch ? claimedPressCapture : nil
+                        prefetchedPressCapture: canHandOffPrefetch ? claimedPressCapture : nil,
+                        prefetchedSpeculativeIntent: canHandOffPrefetch ? claimedSpeculativeIntent : nil
                     )
                     settleAfterAction()
                     return
@@ -6926,7 +7012,8 @@ final class CompanionManager: ObservableObject {
         speakAloud: Bool = true,
         inputSource: ChatInputSource? = nil,
         prefetchedAXTask: Task<DriveInitialPrefetch?, Never>? = nil,
-        prefetchedPressCapture: PressCapture? = nil
+        prefetchedPressCapture: PressCapture? = nil,
+        prefetchedSpeculativeIntent: SpeculativeIntentSnapshot? = nil
     ) async {
         var handedOffPrefetch = false
         defer {
@@ -7029,7 +7116,8 @@ final class CompanionManager: ObservableObject {
             speakAloud: speakAloud,
             inputSource: resolvedInputSource,
             prefetchedAXTask: prefetchedAXTask,
-            prefetchedPressCapture: prefetchedPressCapture
+            prefetchedPressCapture: prefetchedPressCapture,
+            prefetchedSpeculativeIntent: prefetchedSpeculativeIntent
         )
     }
 
@@ -7046,7 +7134,8 @@ final class CompanionManager: ObservableObject {
         speakAloud: Bool = true,
         inputSource: ChatInputSource? = nil,
         prefetchedAXTask: Task<DriveInitialPrefetch?, Never>? = nil,
-        prefetchedPressCapture: PressCapture? = nil
+        prefetchedPressCapture: PressCapture? = nil,
+        prefetchedSpeculativeIntent: SpeculativeIntentSnapshot? = nil
     ) async {
         let resolvedInputSource = inputSource ?? (fromLiveCompanion ? .liveCompanion : .voice)
         previousTurnUsedScreen = false
@@ -7102,6 +7191,9 @@ final class CompanionManager: ObservableObject {
             } else {
                 pressCapture.task.cancel()
             }
+        }
+        if let prefetchedSpeculativeIntent {
+            initialPrefetch = initialPrefetch?.withSpeculativeIntent(prefetchedSpeculativeIntent)
         }
         let driveContextWindow = (executionMode == .accessibilityOnly)
             ? LocalModels.textContextWindow

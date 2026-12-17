@@ -31,6 +31,9 @@ public enum ParseError: Error, Equatable, Sendable {
         case .noAction:
             return "your last reply had no valid JSON action object. reply with {\"action\":...} or {\"actions\":[...]}."
         case .malformed(let field):
+            if field == "text" {
+                return "invalid, missing, or empty field 'text' in your last action (text must be non-empty). provide non-empty text and reply with valid JSON or compact action lines."
+            }
             return "invalid or missing field '\(field)' in your last action. fix '\(field)' and reply with valid JSON."
         case .unknownAction(let name):
             return "unknown action '\(name)'. use an allowed action (click_ref, type_ref, click, double_click, right_click, type, key, scroll, menu, drag, hover, open_app, open_url, wait, ask_user, done)."

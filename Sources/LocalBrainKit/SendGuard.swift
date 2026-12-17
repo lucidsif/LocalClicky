@@ -45,11 +45,21 @@ public enum SendGuard {
         return words.joined(separator: " ")
     }
 
-    /// False for a control that sends or discards.
+    /// False for a control that sends or discards (including OCR-enriched visual icon labels
+    /// such as `"icon near Send"` or `"icon near Discard"`).
     public static func mayPress(label: String) -> Bool {
         let name = normalize(label)
         guard !name.isEmpty else { return true }
-        return !blockedLabels.contains { name == $0 || name.hasPrefix($0 + " ") }
+        let stripped = name.hasPrefix("icon near ")
+            ? String(name.dropFirst("icon near ".count))
+            : name
+        let candidates = stripped == name ? [name] : [name, stripped]
+        for candidate in candidates where !candidate.isEmpty {
+            if blockedLabels.contains(where: { candidate == $0 || candidate.hasPrefix($0 + " ") }) {
+                return false
+            }
+        }
+        return true
     }
 
     private static let sendTarget = try! NSRegularExpression(

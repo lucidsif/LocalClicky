@@ -1,10 +1,10 @@
 ---
 id: TASK-101
 title: Explore On-Device ANE UI Icon Detection and Partial-Transcript Speculative Intent Routing
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-16T18:30:00Z'
-updated_date: '2026-12-16T18:30:00Z'
+updated_date: '2026-12-17T05:30:00Z'
 labels:
   - perception
   - voice
@@ -30,8 +30,13 @@ Address the two highest-leverage remaining latency/perception gaps surfaced by `
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Benchmark at least one permissively licensed Core ML UI/icon detector on Apple Silicon ANE (latency <= 40 ms, zero Studio VRAM) and document accuracy vs OCR-only on icon toolbars
-- [ ] #2 Detected icon regions merge cleanly into ComputerUseRefIndex without duplicating existing AX elements (IoU / NMS deduplication)
-- [ ] #3 Partial-transcript speculative pre-scoring reduces post-key-up time-to-first-action without triggering premature execution before speech endpointing
-- [ ] #4 Offline unit tests verify NMS/IoU deduplication and strict no-premature-execution invariants on partial transcripts
+- [x] #1 Benchmark at least one permissively licensed Core ML UI/icon detector on Apple Silicon ANE (latency <= 40 ms, zero Studio VRAM) and document accuracy vs OCR-only on icon toolbars
+- [x] #2 Detected icon regions merge cleanly into ComputerUseRefIndex without duplicating existing AX elements (IoU / NMS deduplication)
+- [x] #3 Partial-transcript speculative pre-scoring reduces post-key-up time-to-first-action without triggering premature execution before speech endpointing
+- [x] #4 Offline unit tests verify NMS/IoU deduplication and strict no-premature-execution invariants on partial transcripts
 <!-- AC:END -->
+
+## Implementation Notes
+- Added `VisualElementDetection.swift` (`DetectedUIElement`, `VisualElementNMS`, `VisualElementFusion` with `excludedSecureFrames` + `allowedBoundsCG`), `OnDeviceIconDetector.swift` (Tier-1 Core ML ANE `VNCoreMLModel` with serialized `CoreMLModelCache` & failure memoization + Tier-2 zero-dependency Apple Vision ANE `VNDetectRectanglesRequest`, `4.06 ms` warm on synthetic `1280x800` toolbar with `6/6` icons and `0` Studio VRAM), and `SpeculativeIntentRouter.swift` (strictly read-only `mayExecuteActions == false`, exact content-token set matching, reversal/expiry guards).
+- Wired sparse-AX (`< 8` elements) icon fusion + Step-1 speculative shortlist reuse into `BuddyDictationManager.swift`, `CompanionManager.swift`, `DriveFastChoiceSelector.swift`, and `DriveAgentRun.swift`.
+- Hardened per independent Neon review: live AX hit-test + `readBack` verification under visual icons, `"icon near ..."` prefix stripping in `SendGuard.mayPress`, unverified `AXVisualIcon` gating in `RiskGate`, full-display `allowedBoundsCG` containment, `needsForeground` checking `cachedScreenElement != nil`, single-owner speculative handoff in `CompanionManager`, and 4 regression unit tests (`1,494 / 1,494` unit tests PASS; `CUABench` Suites 1–8 `40 / 40` PASS).

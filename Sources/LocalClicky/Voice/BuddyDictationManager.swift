@@ -310,6 +310,10 @@ final class BuddyDictationManager: NSObject, ObservableObject {
     /// session. The turn timer uses it to measure the cold engine start.
     var onListeningStarted: (() -> Void)?
 
+    /// Strictly read-only notification fired when streaming dictation emits
+    /// a partial transcript update (never submits or executes anything).
+    var onPartialTranscript: (@MainActor (String) -> Void)?
+
     private var transcriptionProvider: any BuddyTranscriptionProvider
     private let audioEngine = AVAudioEngine()
     private var activeTranscriptionSession: (any BuddyStreamingTranscriptionSession)?
@@ -611,6 +615,7 @@ final class BuddyDictationManager: NSObject, ObservableObject {
                           let session = sessionRef.session,
                           self.activeTranscriptionSession === session else { return }
                     self.latestRecognizedText = transcriptText
+                    self.onPartialTranscript?(transcriptText)
                 }
             },
             onFinalTranscriptReady: { [weak self] transcriptText in
